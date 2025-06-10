@@ -1,0 +1,28 @@
+{
+	"name": "tag-manager",
+	"private": true,
+	"description": "A smart tab management system with intelligent grouping, tagging, and organization features",
+	"version": "0.1.0",
+	"scripts": {
+		"build": "turbo build",
+		"dev": "turbo dev",
+		"lint": "turbo lint",
+		"type-check": "turbo type-check",
+		"test": "turbo test",
+		"clean": "turbo clean && rm -rf node_modules/.cache",
+		"ext:dev": "turbo dev --filter=extension",
+		"web:dev": "turbo dev --filter=web",
+		"ui:dev": "turbo dev --filter=ui"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^1.9.4",
+		"prettier": "^3.5.3",
+		"turbo": "^2.5.4",
+		"typescript": "5.8.2"
+	},
+	"packageManager": "pnpm@9.0.0",
+	"engines": {
+		"node": ">=18"
+	},
+	"workspaces": ["apps/*", "packages/*"]
+}

@@ -1,0 +1,10 @@
+{
+	"extends": "../../packages/config/src/tsconfig.base.json",
+	"compilerOptions": {
+		"outDir": "./.output",
+		"jsx": "react-jsx",
+		"types": ["chrome", "webextension-polyfill"]
+	},
+	"include": ["**/*.ts", "**/*.tsx", "entrypoints/**/*", "components/**/*"],
+	"exclude": ["node_modules", ".output", "dist"]
+}
