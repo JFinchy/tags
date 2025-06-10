@@ -1,11 +1,11 @@
 // Core types
-export * from "./types";
+export * from './types/index.js';
 
 // Services
-export * from "./services";
+export * from './services/index.js';
 
 // Utilities
-export * from "./utils";
+export * from './utils/index.js';
 
-// Storage
-export * from "./storage";
+// Browser APIs (for extension context)
+export * from './browser/index.js';
