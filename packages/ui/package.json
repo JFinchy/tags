@@ -16,9 +16,12 @@
 		"type-check": "tsc --noEmit"
 	},
 	"dependencies": {
+		"@radix-ui/react-slot": "^1.2.3",
+		"@tag-manager/core": "workspace:*",
+		"clsx": "^2.1.1",
 		"react": "^18.3.1",
 		"react-dom": "^18.3.1",
-		"@tag-manager/core": "workspace:*"
+		"tailwind-merge": "^3.3.0"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^1.9.4",
@@ -26,6 +29,10 @@
 		"@types/node": "^22.15.3",
 		"@types/react": "^18.3.0",
 		"@types/react-dom": "^18.3.0",
+		"autoprefixer": "^10.4.20",
+		"daisyui": "^5.0.43",
+		"postcss": "^8.4.49",
+		"tailwindcss": "^4.1.8",
 		"typescript": "5.8.2"
 	},
 	"peerDependencies": {
