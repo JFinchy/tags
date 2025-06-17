@@ -13,7 +13,6 @@ export interface GridProps extends React.HTMLAttributes<HTMLDivElement> {
 		xl?: 1 | 2 | 3 | 4 | 5 | 6 | 12;
 	};
 	className?: string;
-	children: React.ReactNode;
 }
 
 export interface GridItemProps extends React.HTMLAttributes<HTMLDivElement> {

@@ -1,18 +1,22 @@
 {
-	"extends": "../../packages/config/src/tsconfig.base.json",
+	"extends": "@repo/tailwind-config/typescript",
 	"compilerOptions": {
 		"plugins": [
 			{
 				"name": "next"
 			}
-		]
+		],
+		"baseUrl": ".",
+		"paths": {
+			"@tag-manager/ui": ["../../packages/ui/dist"],
+			"@tag-manager/ui/*": ["../../packages/ui/dist/*"]
+		}
 	},
 	"include": [
 		"**/*.ts",
 		"**/*.tsx",
 		"next-env.d.ts",
-		"next.config.js",
 		".next/types/**/*.ts"
 	],
-	"exclude": ["node_modules"]
+	"exclude": ["node_modules", "../../packages/**/dist"]
 }

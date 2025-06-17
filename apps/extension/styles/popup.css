@@ -1,6 +1,5 @@
-@import 'tailwindcss/base';
-@import 'tailwindcss/components';
-@import 'tailwindcss/utilities';
+@import "@repo/tailwind-config";
+@import "@tag-manager/ui/index.css";
 
 /* Extension popup specific styles */
 html, body {

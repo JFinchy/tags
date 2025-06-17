@@ -10,7 +10,6 @@ export interface StackProps extends React.HTMLAttributes<HTMLDivElement> {
 	justify?: "start" | "center" | "end" | "between" | "around" | "evenly";
 	wrap?: boolean;
 	className?: string;
-	children: React.ReactNode;
 }
 
 /**

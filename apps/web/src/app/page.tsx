@@ -1,3 +1,5 @@
+"use client";
+
 import { Button, Container, Stack, Card, CardHeader, CardContent } from "@tag-manager/ui";
 import Link from "next/link";
 
@@ -24,16 +26,64 @@ export default function HomePage() {
 						</a>
 					</Button>
 					<Button variant="outline" size="lg" asChild>
-						<Link href="/playground">
-							🎨 View Components
+						<Link href="/website-search">
+							🔍 Try Demo
 						</Link>
 					</Button>
 					<Button variant="ghost" size="lg" asChild>
-						<Link href="/dashboard">
-							📊 Get Started
+						<Link href="/playground">
+							🎨 Components
 						</Link>
 					</Button>
 				</Stack>
+			</Stack>
+
+			{/* Prototype Pages */}
+			<Stack direction="vertical" gap="lg" className="mt-16">
+				<h2 className="text-3xl font-bold text-center text-gray-900 mb-8">
+					Try the Prototypes
+				</h2>
+				
+				<div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+					<Card variant="elevated" className="hover:shadow-lg transition-shadow cursor-pointer">
+						<Link href="/website-search" className="block">
+							<CardHeader>
+								<h3 className="text-xl font-semibold text-gray-900">🔍 Website Search</h3>
+							</CardHeader>
+							<CardContent>
+								<p className="text-gray-600">
+									Search and manage your websites by tags with a clean grid layout and powerful filtering.
+								</p>
+							</CardContent>
+						</Link>
+					</Card>
+
+					<Card variant="elevated" className="hover:shadow-lg transition-shadow cursor-pointer">
+						<Link href="/tag-manager" className="block">
+							<CardHeader>
+								<h3 className="text-xl font-semibold text-gray-900">🏷️ Tag Manager</h3>
+							</CardHeader>
+							<CardContent>
+								<p className="text-gray-600">
+									Organize and manage your tags with a comprehensive list view and editing capabilities.
+								</p>
+							</CardContent>
+						</Link>
+					</Card>
+
+					<Card variant="elevated" className="hover:shadow-lg transition-shadow cursor-pointer">
+						<Link href="/workspace-manager" className="block">
+							<CardHeader>
+								<h3 className="text-xl font-semibold text-gray-900">📁 Workspace Manager</h3>
+							</CardHeader>
+							<CardContent>
+								<p className="text-gray-600">
+									Manage workspaces and available tabs with a tabbed interface and filtering options.
+								</p>
+							</CardContent>
+						</Link>
+					</Card>
+				</div>
 			</Stack>
 
 			{/* Feature Cards */}

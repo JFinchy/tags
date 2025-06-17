@@ -16,12 +16,14 @@
 		"test:e2e:extension": "playwright test tests/extension.spec.ts",
 		"clean": "turbo clean && rm -rf node_modules/.cache",
 		"ext:dev": "turbo dev --filter=@tag-manager/extension",
+		"ext:dev:chrome": "cd apps/extension && bun dev:chrome",
 		"web:dev": "turbo dev --filter=@tag-manager/web",
 		"ui:dev": "turbo dev --filter=@tag-manager/ui"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^1.9.4",
 		"@playwright/test": "^1.52.0",
+		"@tailwindcss/typography": "^0.5.16",
 		"@types/node": "^22.15.3",
 		"autoprefixer": "^10.4.20",
 		"daisyui": "^5.0.43",
@@ -34,7 +36,7 @@
 	},
 	"packageManager": "pnpm@9.0.0",
 	"engines": {
-		"node": ">=18"
+		"node": ">=22"
 	},
 	"workspaces": [
 		"apps/*",

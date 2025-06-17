@@ -1,0 +1,12 @@
+import { defineRunnerConfig } from 'wxt';
+
+export default defineRunnerConfig({
+  startUrls: [
+    'chrome://extensions/',
+    'https://google.com' // A simple page to test the extension on
+  ],
+  chromiumArgs: [
+    '--disable-web-security'
+  ],
+  openDevtools: false, // Start with devtools closed
+}); 

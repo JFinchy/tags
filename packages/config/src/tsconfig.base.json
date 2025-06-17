@@ -9,7 +9,7 @@
 		"noEmit": false,
 		"esModuleInterop": true,
 		"module": "ESNext",
-		"moduleResolution": "bundler",
+		"moduleResolution": "node",
 		"resolveJsonModule": true,
 		"isolatedModules": true,
 		"jsx": "preserve",
@@ -20,14 +20,7 @@
 			}
 		],
 		"baseUrl": ".",
-		"paths": {
-			"@tag-manager/ui": ["../../packages/ui/src"],
-			"@tag-manager/ui/*": ["../../packages/ui/src/*"],
-			"@tag-manager/core": ["../../packages/core/src"],
-			"@tag-manager/core/*": ["../../packages/core/src/*"],
-			"@tag-manager/config": ["../../packages/config/src"],
-			"@tag-manager/config/*": ["../../packages/config/src/*"]
-		}
+		"paths": {}
 	},
 	"include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
 	"exclude": ["node_modules", "dist", ".next"]

@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import path from 'path';
 
 /**
  * @see https://playwright.dev/docs/test-configuration
@@ -42,20 +43,15 @@ export default defineConfig({
     /* Extension testing project */
     {
       name: 'extension',
-      use: { 
-        ...devices['Desktop Chrome'],
-        // Configure for extension testing
-        headless: false,
-        // Extensions need to be loaded in non-headless mode
-      },
+      use: { ...devices['Desktop Chrome'] },
     },
   ],
 
   /* Run your local dev server before starting the tests */
-  webServer: {
-    command: 'pnpm dev',
-    url: 'http://localhost:3000',
-    reuseExistingServer: !process.env.CI,
-    timeout: 120_000,
-  },
+  // webServer: {
+  //   command: 'pnpm dev',
+  //   url: 'http://localhost:3001',
+  //   reuseExistingServer: !process.env.CI,
+  //   timeout: 120_000,
+  // },
 }); 

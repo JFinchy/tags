@@ -9,25 +9,31 @@
 		"build": "next build",
 		"start": "next start",
 		"lint": "biome check .",
-		"type-check": "tsc --noEmit"
+		"type-check": "tsc --noEmit",
+		"clean": "rm -rf .next"
 	},
 	"dependencies": {
+		"@heroicons/react": "^2.2.0",
+		"@stagewise-plugins/react": "^0.4.8",
+		"@stagewise/toolbar": "^0.4.8",
+		"@stagewise/toolbar-next": "^0.4.8",
 		"@tag-manager/core": "workspace:*",
 		"@tag-manager/ui": "workspace:*",
 		"daisyui": "^5.0.43",
 		"next": "^15.3.0",
-		"react": "^18.3.1",
-		"react-dom": "^18.3.1"
+		"react": "^19.1.0",
+		"react-dom": "^19.1.0"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^1.9.4",
-		"@tag-manager/config": "workspace:*",
+		"@repo/tailwind-config": "workspace:*",
+		"@tailwindcss/postcss": "^4.1.10",
 		"@types/node": "^22.15.3",
-		"@types/react": "^18.3.0",
-		"@types/react-dom": "^18.3.0",
+		"@types/react": "^19.1.8",
+		"@types/react-dom": "^19.1.6",
 		"autoprefixer": "^10.4.20",
 		"postcss": "^8.4.49",
-		"tailwindcss": "^3.4.0",
-		"typescript": "5.8.2"
+		"tailwindcss": "^4.1.10",
+		"typescript": "5.8.3"
 	}
 }

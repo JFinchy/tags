@@ -4,10 +4,10 @@ import * as React from "react";
 import { cn } from "../../lib/utils";
 
 export interface ContainerProps extends React.HTMLAttributes<HTMLDivElement> {
+	children: React.ReactNode;
 	size?: "sm" | "md" | "lg" | "xl" | "2xl" | "full";
 	padding?: "none" | "sm" | "md" | "lg";
 	className?: string;
-	children: React.ReactNode;
 }
 
 /**

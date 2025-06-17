@@ -1,141 +1,94 @@
 import React, { useState } from "react";
-import { 
-	Button, 
-	Input, 
-	Card,
-	CardHeader,
-	CardContent,
-	Badge,
-	Stack,
-	Container
-} from "@tag-manager/ui";
 
 export function PopupApp() {
-	const [searchQuery, setSearchQuery] = useState("");
-	const [activeWorkspace, setActiveWorkspace] = useState("Personal");
+	const [message, setMessage] = useState("Tag Manager Extension Loaded!");
 
-	// Mock data for demonstration
-	const workspaces = [
-		{ id: 1, name: "Personal", tabCount: 8, isActive: true, color: "#3B82F6" },
-		{ id: 2, name: "Work", tabCount: 12, isActive: false, color: "#10B981" },
-		{ id: 3, name: "Research", tabCount: 5, isActive: false, color: "#F59E0B" },
-	];
-
-	const recentTabs = [
-		{ id: 1, title: "GitHub - React Components", url: "github.com", favicon: "🔧" },
-		{ id: 2, title: "Figma - Design System", url: "figma.com", favicon: "🎨" },
-		{ id: 3, title: "Documentation - Tailwind", url: "tailwindcss.com", favicon: "📚" },
-		{ id: 4, title: "Stack Overflow - TypeScript", url: "stackoverflow.com", favicon: "❓" },
-	];
+	// Test message passing with background script
+	const testBackgroundCommunication = () => {
+		// Send a test message to background script
+		chrome.runtime.sendMessage({ type: 'TEST_MESSAGE', data: 'Hello from popup!' })
+			.then((response) => {
+				console.log('Response from background:', response);
+				setMessage('✅ Communication with background script successful!');
+			})
+			.catch((error) => {
+				console.error('Error communicating with background:', error);
+				setMessage('❌ Communication failed - this is expected for now');
+			});
+	};
 
 	return (
-		<Container size="full" padding="none" className="w-96 min-h-[500px] bg-white">
+		<div className="w-96 min-h-[500px] bg-white p-4">
 			{/* Header */}
-			<div className="px-4 py-3 border-b border-gray-200 bg-gray-50">
-				<Stack direction="horizontal" justify="between" align="center">
-					<div>
-						<h1 className="text-lg font-semibold text-gray-900">Tag Manager</h1>
-						<p className="text-xs text-gray-500">Organize your browsing</p>
-					</div>
-					<Button variant="ghost" size="sm">
-						⚙️
-					</Button>
-				</Stack>
+			<div className="border-b border-gray-200 pb-4 mb-4">
+				<h1 className="text-lg font-semibold text-gray-900">Tag Manager</h1>
+				<p className="text-sm text-gray-500">Browser Extension v0.1.0</p>
 			</div>
 
-			{/* Search */}
-			<div className="p-4 border-b border-gray-100">
-				<Input
-					variant="search"
-					size="sm"
-					placeholder="Search tabs, workspaces..."
-					value={searchQuery}
-					onChange={(e) => setSearchQuery(e.target.value)}
-					className="w-full"
-				/>
-			</div>
-
-			{/* Active Workspace */}
-			<div className="p-4 border-b border-gray-100">
-				<div className="flex items-center justify-between mb-3">
-					<h3 className="text-sm font-medium text-gray-900">Current Workspace</h3>
-					<Badge variant="success" size="sm">Active</Badge>
+			{/* Status */}
+			<div className="space-y-4">
+				<div className="p-3 bg-blue-50 border border-blue-200 rounded-md">
+					<p className="text-sm text-blue-800">{message}</p>
 				</div>
-				
-				<Card variant="outlined" className="p-3">
-					<Stack direction="horizontal" justify="between" align="center">
-						<div className="flex items-center space-x-3">
-							<div 
-								className="w-3 h-3 rounded-full" 
-								style={{ backgroundColor: "#3B82F6" }}
-							/>
-							<div>
-								<p className="text-sm font-medium text-gray-900">Personal</p>
-								<p className="text-xs text-gray-500">8 tabs active</p>
-							</div>
-						</div>
-						<Button variant="outline" size="sm">
-							Switch
-						</Button>
-					</Stack>
-				</Card>
-			</div>
 
-			{/* Quick Actions */}
-			<div className="p-4 border-b border-gray-100">
-				<h3 className="text-sm font-medium text-gray-900 mb-3">Quick Actions</h3>
-				<Stack direction="vertical" gap="sm">
-					<Button variant="primary" size="sm" className="w-full justify-start">
-						➕ Create New Workspace
-					</Button>
-					<Button variant="outline" size="sm" className="w-full justify-start">
-						🏷️ Auto-tag Current Tabs
-					</Button>
-					<Button variant="outline" size="sm" className="w-full justify-start">
-						💤 Suspend Inactive Tabs
-					</Button>
-				</Stack>
-			</div>
+				{/* Test Buttons */}
+				<div className="space-y-2">
+					<button
+						onClick={testBackgroundCommunication}
+						className="w-full px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors"
+					>
+						Test Background Communication
+					</button>
+					
+					<button
+						onClick={() => {
+							// Test tab API access
+							chrome.tabs.query({ active: true, currentWindow: true })
+								.then((tabs) => {
+									if (tabs[0]) {
+										setMessage(`✅ Current tab: ${tabs[0].title}`);
+									}
+								})
+								.catch((error) => {
+									console.error('Tab API error:', error);
+									setMessage('❌ Tab API access failed');
+								});
+						}}
+						className="w-full px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 transition-colors"
+					>
+						Test Tab API Access
+					</button>
 
-			{/* Recent Tabs */}
-			<div className="p-4">
-				<h3 className="text-sm font-medium text-gray-900 mb-3">Recent Tabs</h3>
-				<Stack direction="vertical" gap="xs">
-					{recentTabs.map((tab) => (
-						<div 
-							key={tab.id}
-							className="flex items-center space-x-3 p-2 rounded-md hover:bg-gray-50 cursor-pointer group"
-						>
-							<span className="text-sm">{tab.favicon}</span>
-							<div className="flex-1 min-w-0">
-								<p className="text-sm font-medium text-gray-900 truncate">
-									{tab.title}
-								</p>
-								<p className="text-xs text-gray-500 truncate">
-									{tab.url}
-								</p>
-							</div>
-							<Button 
-								variant="ghost" 
-								size="sm" 
-								className="opacity-0 group-hover:opacity-100 transition-opacity"
-							>
-								↗️
-							</Button>
-						</div>
-					))}
-				</Stack>
-			</div>
+					<button
+						onClick={() => {
+							// Test storage API
+							chrome.storage.local.set({ testKey: 'testValue' })
+								.then(() => {
+									setMessage('✅ Storage API working!');
+								})
+								.catch((error) => {
+									console.error('Storage API error:', error);
+									setMessage('❌ Storage API failed');
+								});
+						}}
+						className="w-full px-4 py-2 bg-purple-600 text-white rounded-md hover:bg-purple-700 transition-colors"
+					>
+						Test Storage API
+					</button>
+				</div>
 
-			{/* Footer */}
-			<div className="px-4 py-3 border-t border-gray-200 bg-gray-50">
-				<Stack direction="horizontal" justify="between" align="center">
-					<Badge variant="outline" size="sm">24 tabs total</Badge>
-					<Button variant="link" size="sm">
-						Open Dashboard
-					</Button>
-				</Stack>
+				{/* Development Info */}
+				<div className="mt-6 p-3 bg-gray-50 border border-gray-200 rounded-md">
+					<h3 className="text-sm font-medium text-gray-900 mb-2">Development Status</h3>
+					<ul className="text-xs text-gray-600 space-y-1">
+						<li>✅ WXT Framework configured</li>
+						<li>✅ Basic popup entry point working</li>
+						<li>✅ Background script loaded</li>
+						<li>✅ Tailwind CSS styling active</li>
+						<li>🔄 Testing browser APIs...</li>
+					</ul>
+				</div>
 			</div>
-		</Container>
+		</div>
 	);
 } 

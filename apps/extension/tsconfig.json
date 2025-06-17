@@ -1,5 +1,5 @@
 {
-	"extends": "../../packages/config/src/tsconfig.base.json",
+	"extends": "@repo/tailwind-config/typescript",
 	"compilerOptions": {
 		"outDir": "./.output",
 		"jsx": "react-jsx",

@@ -1,1 +1,2 @@
-@import "@tag-manager/ui/styles/globals.css"; 
+@import "@repo/tailwind-config";
+@import "@tag-manager/ui/index.css";

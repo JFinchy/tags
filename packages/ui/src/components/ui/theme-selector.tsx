@@ -41,51 +41,67 @@ const DAISYUI_THEMES = [
 export type DaisyUITheme = typeof DAISYUI_THEMES[number];
 
 interface ThemeSelectorProps {
-	value?: string;
-	onChange?: (theme: DaisyUITheme) => void;
+	initialTheme?: DaisyUITheme;
+	onThemeChange?: (theme: DaisyUITheme) => void;
 	className?: string;
+	rootElementRef?: React.RefObject<HTMLElement>;
 }
 
 /**
- * Theme selector component for switching between DaisyUI themes
- * 
- * @example
- * <ThemeSelector 
- *   value={currentTheme}
- *   onChange={(theme) => setTheme(theme)}
- * />
+ * Theme selector component for switching between DaisyUI themes.
+ * Persists the selected theme to localStorage and syncs across tabs.
  */
 export function ThemeSelector({ 
-	value = "light", 
-	onChange,
-	className 
+	initialTheme = "light", 
+	onThemeChange,
+	className,
+	rootElementRef
 }: ThemeSelectorProps) {
-	const handleThemeChange = (theme: DaisyUITheme) => {
-		// Apply theme to document
-		document.documentElement.setAttribute('data-theme', theme);
-		
-		// Store theme preference
-		localStorage.setItem('theme', theme);
-		
-		// Call onChange callback
-		onChange?.(theme);
-	};
-
-	// Initialize theme on mount
-	React.useEffect(() => {
-		const savedTheme = localStorage.getItem('theme') as DaisyUITheme;
-		if (savedTheme && DAISYUI_THEMES.includes(savedTheme)) {
-			document.documentElement.setAttribute('data-theme', savedTheme);
-			onChange?.(savedTheme);
-		} else {
-			document.documentElement.setAttribute('data-theme', value);
+	const [activeTheme, setActiveTheme] = React.useState<DaisyUITheme>(() => {
+		if (typeof window !== "undefined") {
+			const savedTheme = localStorage.getItem('theme') as DaisyUITheme;
+			if (savedTheme && DAISYUI_THEMES.includes(savedTheme)) {
+				return savedTheme;
+			}
 		}
-	}, [value, onChange]);
+		return initialTheme;
+	});
+
+	// Effect to apply the theme to the document, save to localStorage, and notify parent
+	React.useEffect(() => {
+		if (typeof window !== "undefined") {
+			const element = rootElementRef?.current ?? document.documentElement;
+			element.setAttribute('data-theme', activeTheme);
+			localStorage.setItem('theme', activeTheme);
+		}
+		onThemeChange?.(activeTheme);
+	}, [activeTheme, onThemeChange, rootElementRef]);
+
+	// Effect to listen to storage changes from other tabs/windows
+	React.useEffect(() => {
+		if (typeof window === "undefined") return;
+
+		const handleStorageChange = (event: StorageEvent) => {
+			if (event.key === 'theme' && event.newValue && DAISYUI_THEMES.includes(event.newValue as DaisyUITheme)) {
+				const newTheme = event.newValue as DaisyUITheme;
+				setActiveTheme(newTheme);
+			}
+		};
+
+		window.addEventListener('storage', handleStorageChange);
+		return () => {
+			window.removeEventListener('storage', handleStorageChange);
+		};
+	}, []); // Empty dependency array ensures this runs once on mount and cleans up on unmount
+
+	const handleThemeButtonClick = (theme: DaisyUITheme) => {
+		setActiveTheme(theme);
+	};
 
 	return (
 		<div className={cn("dropdown dropdown-end", className)}>
 			<div tabIndex={0} role="button" className="btn btn-outline btn-sm m-1">
-				🎨 {value}
+				🎨 {activeTheme} {/* Use internal activeTheme state for display */}
 				<svg 
 					width="12px" 
 					height="12px" 
@@ -106,10 +122,10 @@ export function ThemeSelector({
 							className={cn(
 								"theme-controller",
 								"justify-start",
-								value === theme && "active"
+								activeTheme === theme && "active" // Use internal activeTheme for active state
 							)}
-							data-theme={theme}
-							onClick={() => handleThemeChange(theme)}
+							data-theme={theme} // Keep for potential CSS targeting or DaisyUI behavior
+							onClick={() => handleThemeButtonClick(theme)}
 						>
 							<span className="flex w-full items-center gap-2">
 								<span className="flex shrink-0 items-center gap-1">
@@ -118,7 +134,7 @@ export function ThemeSelector({
 									<span className="block h-2 w-2 rounded-full bg-accent"></span>
 								</span>
 								<span className="flex-1 text-left capitalize">{theme}</span>
-								{value === theme && (
+								{activeTheme === theme && (
 									<svg 
 										width="16" 
 										height="16" 

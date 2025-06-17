@@ -1,0 +1,18 @@
+@import "tailwindcss";
+@plugin "daisyui" {
+  themes: forest --default, dark --prefersdark, light, cupcake, corporate, synthwave, retro, cyberpunk, garden, forest, lofi, pastel, fantasy, wireframe, cmyk, autumn, business, acid, night, coffee, winter;
+  root: ":root";
+  logs: false;
+}
+
+@theme {
+  /* Custom CSS variables for the Tag Manager project */
+  --blue-1000: #2a8af6;
+  --purple-1000: #a853ba;
+  --red-1000: #e92a67;
+  
+  /* Additional tag manager specific colors */
+  --tag-primary: oklch(55% 0.3 240);
+  --tag-secondary: oklch(70% 0.25 200);
+  --tag-accent: oklch(65% 0.25 160);
+}

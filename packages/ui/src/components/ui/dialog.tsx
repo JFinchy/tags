@@ -9,6 +9,12 @@ const DialogTrigger = DialogPrimitive.Trigger;
 const DialogPortal = DialogPrimitive.Portal;
 const DialogClose = DialogPrimitive.Close;
 
+// Ensure displayName is set for all components with null checks
+if (Dialog) Dialog.displayName = "Dialog";
+if (DialogTrigger) DialogTrigger.displayName = "DialogTrigger";
+if (DialogPortal) DialogPortal.displayName = "DialogPortal";
+if (DialogClose) DialogClose.displayName = "DialogClose";
+
 const DialogOverlay = React.forwardRef<
 	React.ElementRef<typeof DialogPrimitive.Overlay>,
 	React.ComponentPropsWithoutRef<typeof DialogPrimitive.Overlay>
@@ -19,7 +25,7 @@ const DialogOverlay = React.forwardRef<
 		{...props}
 	/>
 ));
-DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
+DialogOverlay.displayName = DialogPrimitive.Overlay?.displayName || "DialogOverlay";
 
 interface DialogContentProps extends React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> {
 	size?: "xs" | "sm" | "md" | "lg" | "xl" | "full";
@@ -53,7 +59,7 @@ const DialogContent = React.forwardRef<
 		</DialogPrimitive.Content>
 	</DialogPortal>
 ));
-DialogContent.displayName = DialogPrimitive.Content.displayName;
+DialogContent.displayName = DialogPrimitive.Content?.displayName || "DialogContent";
 
 const DialogHeader = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
 	<div
@@ -81,7 +87,7 @@ const DialogTitle = React.forwardRef<
 		{...props}
 	/>
 ));
-DialogTitle.displayName = DialogPrimitive.Title.displayName;
+DialogTitle.displayName = DialogPrimitive.Title?.displayName || "DialogTitle";
 
 const DialogDescription = React.forwardRef<
 	React.ElementRef<typeof DialogPrimitive.Description>,
@@ -93,7 +99,7 @@ const DialogDescription = React.forwardRef<
 		{...props}
 	/>
 ));
-DialogDescription.displayName = DialogPrimitive.Description.displayName;
+DialogDescription.displayName = DialogPrimitive.Description?.displayName || "DialogDescription";
 
 export {
 	Dialog,
