@@ -1,3 +1,2 @@
-/* This file is kept for backward compatibility */
-/* All Tailwind and DaisyUI styles are now imported from styles.css */
-@import "./styles.css";
+/* Component-level styles for the UI package */
+@import "./components/ui/index.css";

@@ -4,6 +4,7 @@
 	"description": "A smart tab management system with intelligent grouping, tagging, and organization features",
 	"version": "0.1.0",
 	"scripts": {
+		"dev:ui-web": "turbo dev --filter=@tag-manager/ui --filter=@tag-manager/web",
 		"build": "turbo build",
 		"dev": "turbo dev",
 		"lint": "turbo lint",
@@ -34,7 +35,7 @@
 		"turbo": "^2.5.4",
 		"typescript": "5.8.2"
 	},
-	"packageManager": "pnpm@9.0.0",
+	"packageManager": "pnpm@10.12.1",
 	"engines": {
 		"node": ">=22"
 	},

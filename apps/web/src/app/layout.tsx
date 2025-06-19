@@ -1,5 +1,5 @@
 // Import Tailwind CSS for the web app
-import "../styles/globals.css";
+import "./globals.css";
 // Import UI package CSS
 import "@tag-manager/ui/index.css";
 

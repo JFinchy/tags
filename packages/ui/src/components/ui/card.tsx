@@ -1,14 +1,97 @@
 "use client";
 
 import * as React from "react";
+import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "../../lib/utils";
 
-export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
-	variant?: "default" | "bordered" | "compact" | "side" | "glass";
-	size?: "sm" | "md" | "lg";
+const cardVariants = cva("card", {
+	defaultVariants: {
+		variant: "default",
+		size: "md",
+		selected: false,
+		selectedColor: "primary",
+	},
+	variants: {
+		variant: {
+			default: "",
+			bordered: "card-bordered",
+			compact: "card-compact",
+			side: "card-side",
+			glass: "glass",
+		},
+		size: {
+			sm: "w-64",
+			md: "w-96",
+			lg: "w-[32rem]",
+		},
+		selected: {
+			true: "selected z-[1]", // z-index: 1 moved from CSS
+		},
+		selectedColor: {
+			primary: "",
+			secondary: "",
+			accent: "",
+			info: "",
+			success: "",
+			warning: "",
+			error: "",
+			neutral: "",
+		},
+	},
+	compoundVariants: [
+		{
+			selected: true,
+			selectedColor: "primary",
+			className: "border-2 border-primary",
+		},
+		{
+			selected: true,
+			selectedColor: "secondary",
+			className: "border-2 border-secondary",
+		},
+		{
+			selected: true,
+			selectedColor: "accent",
+			className: "border-2 border-accent",
+		},
+		{
+			selected: true,
+			selectedColor: "info",
+			className: "border-2 border-info",
+		},
+		{
+			selected: true,
+			selectedColor: "success",
+			className: "border-2 border-success",
+		},
+		{
+			selected: true,
+			selectedColor: "warning",
+			className: "border-2 border-warning",
+		},
+		{
+			selected: true,
+			selectedColor: "error",
+			className: "border-2 border-error",
+		},
+		{
+			selected: true,
+			selectedColor: "neutral",
+			className: "border-2 border-neutral",
+		},
+	],
+});
+
+export interface CardProps 
+	extends React.HTMLAttributes<HTMLDivElement>, 
+		VariantProps<typeof cardVariants> {
 	imageSrc?: string;
 	imageAlt?: string;
 	actions?: React.ReactNode;
+	/**
+	 * If true, highlights the card as selected using DaisyUI border color
+	 */
+	isSelected?: boolean;
 }
 
 /**
@@ -25,33 +108,28 @@ export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
 const Card = React.forwardRef<HTMLDivElement, CardProps>(
 	({ 
 		className,
-		variant = "default",
-		size = "md",
+		variant,
+		size,
 		imageSrc,
 		imageAlt,
 		actions,
 		children,
+		isSelected,
+		selectedColor,
 		...props 
 	}, ref) => {
+		// Map isSelected to the selected variant prop for CVA
+		const selected = isSelected || false;
+		
 		const cardClasses = cn(
-			// Base DaisyUI card class
-			"card",
-			
-			// Variant styles
-			{
-				"card-bordered": variant === "bordered",
-				"card-compact": variant === "compact",
-				"card-side": variant === "side",
-				"glass": variant === "glass",
-			},
-			
-			// Size variants
-			{
-				"w-64": size === "sm",
-				"w-96": size === "md",
-				"w-[32rem]": size === "lg",
-			},
-			
+			cardVariants({ 
+				variant, 
+				size, 
+				selected,
+				selectedColor: selected ? selectedColor : undefined 
+			}),
+			// Add hover effect from CSS
+			"hover:shadow-[0_4px_24px_0_rgba(80,80,110,0.1),0_0_0_2px_var(--tw-prose-invert-links,#a5b4fc)] transition-[box-shadow,border-color] duration-150",
 			className
 		);
 

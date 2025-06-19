@@ -1,7 +1,4 @@
-'use client';
-
-import { useState } from 'react';
-import Link from 'next/link';
+import * as React from 'react';
 import { ArrowLeftIcon, MagnifyingGlassIcon, PlusIcon, PencilIcon, TrashIcon, ChevronDownIcon, Cog6ToothIcon } from '@heroicons/react/24/outline';
 
 interface Tag {
@@ -24,9 +21,21 @@ const mockTags: Tag[] = [
   { id: '10', name: 'Travel', color: 'bg-orange-500', websiteCount: 0 }
 ];
 
-export default function TagManagerPage() {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [expandedTag, setExpandedTag] = useState<string | null>(null);
+export interface TagManagerSidePanelProps {
+  isOpen: boolean;
+  onClose: () => void;
+  // Optionally: pass tags, handlers, etc. for real use
+}
+
+/**
+ * TagManagerSidePanel - a slide-in panel for tag management
+ *
+ * Usage:
+ * <TagManagerSidePanel isOpen={open} onClose={() => setOpen(false)} />
+ */
+export function TagManagerSidePanel({ isOpen, onClose }: TagManagerSidePanelProps) {
+  const [searchQuery, setSearchQuery] = React.useState('');
+  const [expandedTag, setExpandedTag] = React.useState<string | null>(null);
 
   const filteredTags = mockTags.filter(tag =>
     tag.name.toLowerCase().includes(searchQuery.toLowerCase())
@@ -36,29 +45,55 @@ export default function TagManagerPage() {
     setExpandedTag(expandedTag === tagId ? null : tagId);
   };
 
+  // Trap focus when open, close on ESC, etc. (optional: add for accessibility)
+  React.useEffect(() => {
+    if (!isOpen) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') onClose();
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   return (
-    <div className="min-h-screen bg-base-100">
+    <div
+      className={
+        'fixed top-0 right-0 h-full w-full max-w-md z-50 transition-transform duration-300 bg-base-100 border-l border-base-300 shadow-2xl' +
+        (isOpen ? ' translate-x-0' : ' translate-x-full pointer-events-none')
+      }
+      style={{ width: '100%', maxWidth: 420 }}
+      tabIndex={-1}
+      aria-modal="true"
+      role="dialog"
+    >
+      {/* Overlay */}
+      <div
+        className={
+          'fixed inset-0 bg-black/30 z-[-1] transition-opacity duration-300' +
+          (isOpen ? ' opacity-100' : ' opacity-0 pointer-events-none')
+        }
+        onClick={onClose}
+      />
       {/* Header */}
       <header className="p-6 border-b border-base-300">
         <div className="flex items-center justify-between mb-6">
           <div className="flex items-center gap-4">
-            <Link href="/website-search" className="btn btn-ghost btn-square btn-sm">
+            <button className="btn btn-ghost btn-square btn-sm" onClick={onClose} aria-label="Close panel">
               <ArrowLeftIcon className="h-4 w-4" />
-            </Link>
+            </button>
             <h1 className="text-2xl font-bold">Tag Manager</h1>
           </div>
           <div className="flex items-center gap-2">
-            <Link href="/workspace-manager" className="btn btn-ghost btn-square btn-sm" title="Workspace Manager">
+            <button className="btn btn-ghost btn-square btn-sm" title="Workspace Manager">
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
               </svg>
-            </Link>
+            </button>
             <button className="btn btn-ghost btn-square btn-sm">
               <Cog6ToothIcon className="h-4 w-4" />
             </button>
           </div>
         </div>
-
         {/* Search and Add */}
         <div className="flex items-center gap-4">
           <div className="relative flex-1 max-w-md">
@@ -79,9 +114,8 @@ export default function TagManagerPage() {
           </button>
         </div>
       </header>
-
       {/* Main Content */}
-      <main className="p-6">
+      <main className="p-6 overflow-y-auto h-[calc(100vh-96px)]">
         {/* Tags Section */}
         <div className="mb-6">
           <div className="flex items-center gap-2 mb-4">
@@ -90,7 +124,6 @@ export default function TagManagerPage() {
             </svg>
             <h2 className="text-lg font-semibold">Tags ({filteredTags.length})</h2>
           </div>
-
           {/* Tags List */}
           <div className="space-y-2">
             {filteredTags.map((tag) => (
@@ -108,7 +141,6 @@ export default function TagManagerPage() {
                       </span>
                     </div>
                   </div>
-                  
                   <div className="flex items-center gap-2">
                     <button className="btn btn-ghost btn-square btn-sm">
                       <PencilIcon className="h-4 w-4" />
@@ -126,7 +158,6 @@ export default function TagManagerPage() {
                     </button>
                   </div>
                 </div>
-
                 {/* Expanded Content */}
                 {expandedTag === tag.id && (
                   <div className="px-4 pb-4 border-t border-base-300 bg-base-100/50">
@@ -176,7 +207,6 @@ export default function TagManagerPage() {
               </div>
             ))}
           </div>
-
           {/* No Results */}
           {filteredTags.length === 0 && (
             <div className="text-center py-12">

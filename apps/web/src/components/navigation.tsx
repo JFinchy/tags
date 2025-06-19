@@ -17,36 +17,27 @@ export function Navigation() {
             </Link>
             
             <div className="hidden md:flex items-center space-x-6">
-              <Link 
-                href="/playground" 
-                className="text-gray-600 hover:text-gray-900 transition-colors font-medium"
-              >
-                Components
-              </Link>
-              <Link 
-                href="/website-search" 
-                className="text-gray-600 hover:text-gray-900 transition-colors font-medium"
-              >
-                <span className="flex items-center">Website Search <span className="ml-1.5 px-1.5 py-0.5 text-xs bg-primary-100 text-primary-700 rounded-full">Prototype</span></span>
-              </Link>
-              <Link 
-                href="/tag-manager" 
-                className="text-gray-600 hover:text-gray-900 transition-colors font-medium"
-              >
-                Tag Manager
-              </Link>
-              <Link 
-                href="/workspace-manager" 
-                className="text-gray-600 hover:text-gray-900 transition-colors font-medium"
-              >
-                Workspace Manager
-              </Link>
-              <Link 
-                href="/demo" 
-                className="text-gray-600 hover:text-gray-900 transition-colors font-medium"
-              >
-                Demo
-              </Link>
+              <div className="dropdown dropdown-hover">
+                <div tabIndex={0} role="button" className="text-gray-600 hover:text-gray-900 transition-colors font-medium">
+                  Prototypes
+                </div>
+                <ul tabIndex={0} className="dropdown-content z-[1] menu p-2 shadow bg-base-100 rounded-box w-52">
+                  <li><Link href="/prototype/website-search">🔍 Tab Search</Link></li>
+                  <li><Link href="/prototype/tag-manager">🏷️ Tag Manager</Link></li>
+                  <li><Link href="/prototype/workspace-manager">🗂️ Workspace Manager</Link></li>
+                </ul>
+              </div>
+              <div className="dropdown dropdown-hover">
+                <div tabIndex={0} role="button" className="text-gray-600 hover:text-gray-900 transition-colors font-medium">
+                  Internal
+                </div>
+                <ul tabIndex={0} className="dropdown-content z-[1] menu p-2 shadow bg-base-100 rounded-box w-52">
+                  <li><Link href="/internal/modal-demo">🎭 Modal Demo</Link></li>
+                  <li><Link href="/internal/playground">🎨 Components</Link></li>
+                  <li><Link href="/internal/demo">📊 Feature Demo</Link></li>
+                  <li><Link href="/internal/showcase">✨ Showcase</Link></li>
+                </ul>
+              </div>
             </div>
           </div>
           

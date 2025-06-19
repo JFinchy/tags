@@ -1,3 +1,4 @@
+import './index.css';
 // Base UI components
 export { Button } from './components/ui/button';
 export { Input } from './components/ui/input';
@@ -32,4 +33,5 @@ export type { ContainerProps } from "./components/layouts/container";
 export type { StackProps } from "./components/layouts/stack";
 export { Select, type SelectProps } from "./components/ui/select";
 export { Tooltip, type TooltipProps } from "./components/ui/tooltip";
+export * from './components/features/TagManagerSidePanel';
 export { Alert, type AlertProps } from "./components/ui/alert";

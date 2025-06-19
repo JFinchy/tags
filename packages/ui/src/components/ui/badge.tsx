@@ -1,13 +1,44 @@
 "use client";
 
 import * as React from "react";
+import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "../../lib/utils";
 
-export interface BadgeProps extends React.HTMLAttributes<HTMLDivElement> {
-	variant?: "default" | "outline" | "ghost";
-	color?: "primary" | "secondary" | "accent" | "neutral" | "info" | "success" | "warning" | "error";
-	size?: "xs" | "sm" | "md" | "lg" | "xl";
-}
+const badgeVariants = cva("badge", {
+	defaultVariants: {
+		variant: "default",
+		color: "neutral",
+		size: "md",
+	},
+	variants: {
+		variant: {
+			default: "",
+			outline: "badge-outline",
+			ghost: "badge-ghost",
+		},
+		color: {
+			primary: "badge-primary",
+			secondary: "badge-secondary",
+			accent: "badge-accent",
+			neutral: "badge-neutral",
+			info: "badge-info",
+			success: "badge-success",
+			warning: "badge-warning",
+			error: "badge-error",
+		},
+		size: {
+			xs: "badge-xs",
+			sm: "badge-sm",
+			md: "badge-md",
+			lg: "badge-lg",
+			xl: "badge-xl",
+		},
+	},
+});
+
+export interface BadgeProps 
+	extends Omit<React.HTMLAttributes<HTMLDivElement>, 'color'>,
+		VariantProps<typeof badgeVariants> {}
 
 /**
  * Badge component using DaisyUI styling with multiple variants and colors
@@ -20,43 +51,14 @@ export interface BadgeProps extends React.HTMLAttributes<HTMLDivElement> {
 const Badge = React.forwardRef<HTMLDivElement, BadgeProps>(
 	({ 
 		className,
-		variant = "default",
-		color = "neutral",
-		size = "md",
+		variant,
+		color,
+		size,
 		children,
 		...props 
 	}, ref) => {
 		const badgeClasses = cn(
-			// Base DaisyUI badge class
-			"badge",
-			
-			// Variant styles
-			{
-				"badge-outline": variant === "outline",
-				"badge-ghost": variant === "ghost",
-			},
-			
-			// Color variants
-			{
-				"badge-primary": color === "primary",
-				"badge-secondary": color === "secondary",
-				"badge-accent": color === "accent",
-				"badge-neutral": color === "neutral",
-				"badge-info": color === "info",
-				"badge-success": color === "success",
-				"badge-warning": color === "warning",
-				"badge-error": color === "error",
-			},
-			
-			// Size variants
-			{
-				"badge-xs": size === "xs",
-				"badge-sm": size === "sm",
-				"badge-md": size === "md",
-				"badge-lg": size === "lg",
-				"badge-xl": size === "xl",
-			},
-			
+			badgeVariants({ variant, color, size }),
 			className
 		);
 

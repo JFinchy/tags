@@ -101,7 +101,7 @@ export function ThemeSelector({
 	return (
 		<div className={cn("dropdown dropdown-end", className)}>
 			<div tabIndex={0} role="button" className="btn btn-outline btn-sm m-1">
-				🎨 {activeTheme} {/* Use internal activeTheme state for display */}
+				🎨
 				<svg 
 					width="12px" 
 					height="12px" 

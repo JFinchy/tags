@@ -2,21 +2,71 @@
 
 import * as React from "react";
 import { Slot } from "@radix-ui/react-slot";
+import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "../../lib/utils";
 
-export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-	variant?: "primary" | "secondary" | "accent" | "neutral" | "ghost" | "link" | "outline";
-	size?: "xs" | "sm" | "md" | "lg" | "xl";
+const buttonVariants = cva("btn", {
+	defaultVariants: {
+		variant: "primary",
+		size: "md",
+		buttonStyle: "solid",
+		shape: undefined,
+		loading: false,
+	},
+	variants: {
+		variant: {
+			primary: "btn-primary",
+			secondary: "btn-secondary",
+			accent: "btn-accent",
+			neutral: "btn-neutral",
+			info: "btn-info",
+			success: "btn-success",
+			warning: "btn-warning",
+			error: "btn-error",
+		},
+		size: {
+			xs: "btn-xs",
+			sm: "btn-sm",
+			md: "btn-md",
+			lg: "btn-lg",
+			xl: "btn-xl",
+		},
+		buttonStyle: {
+			solid: "",
+			outline: "btn-outline",
+			ghost: "btn-ghost",
+			link: "btn-link",
+		},
+		shape: {
+			wide: "btn-wide",
+			block: "btn-block",
+			square: "btn-square",
+			circle: "btn-circle",
+		},
+		loading: {
+			true: "loading",
+			false: "",
+		},
+	},
+});
+
+export interface ButtonProps 
+	extends React.ButtonHTMLAttributes<HTMLButtonElement>,
+		VariantProps<typeof buttonVariants> {
+	/**
+	 * Legacy color prop - use variant instead
+	 * @deprecated Use variant instead
+	 */
 	color?: "primary" | "secondary" | "accent" | "neutral" | "info" | "success" | "warning" | "error";
-	buttonStyle?: "solid" | "outline" | "ghost" | "link";
-	loading?: boolean;
+	/**
+	 * For backward compatibility with old API
+	 */
 	wide?: boolean;
 	block?: boolean;
 	square?: boolean;
 	circle?: boolean;
 	asChild?: boolean;
 	children: React.ReactNode;
-	className?: string;
 }
 
 /**
@@ -30,8 +80,8 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
  */
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 	({ 
-		variant = "primary",
-		size = "md", 
+		variant,
+		size, 
 		color,
 		buttonStyle,
 		loading = false,
@@ -45,46 +95,24 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 		disabled,
 		...props 
 	}, ref) => {
+		// Handle legacy props for backward compatibility
+		const effectiveVariant = color || variant;
+		
+		// Determine shape based on props
+		let shape: "wide" | "block" | "square" | "circle" | undefined = undefined;
+		if (wide) shape = "wide";
+		if (block) shape = "block";
+		if (square) shape = "square";
+		if (circle) shape = "circle";
+		
 		const buttonClasses = cn(
-			// Base DaisyUI button class
-			"btn",
-			
-			// Color variants (DaisyUI uses btn-{color} pattern)
-			{
-				"btn-primary": variant === "primary" || color === "primary",
-				"btn-secondary": variant === "secondary" || color === "secondary",
-				"btn-accent": variant === "accent" || color === "accent",
-				"btn-neutral": variant === "neutral" || color === "neutral",
-				"btn-info": color === "info",
-				"btn-success": color === "success",
-				"btn-warning": color === "warning",
-				"btn-error": color === "error",
-			},
-			
-			// Style variants
-			{
-				"btn-outline": variant === "outline" || buttonStyle === "outline",
-				"btn-ghost": variant === "ghost" || buttonStyle === "ghost",
-				"btn-link": variant === "link" || buttonStyle === "link",
-			},
-			
-			// Size variants
-			{
-				"btn-xs": size === "xs",
-				"btn-sm": size === "sm",
-				"btn-md": size === "md",
-				"btn-lg": size === "lg",
-				"btn-xl": size === "xl",
-			},
-			
-			// Shape and layout modifiers
-			{
-				"btn-wide": wide,
-				"btn-block": block,
-				"btn-square": square,
-				"btn-circle": circle,
-			},
-			
+			buttonVariants({
+				variant: effectiveVariant,
+				size,
+				buttonStyle,
+				shape,
+				loading,
+			}),
 			className
 		);
 
