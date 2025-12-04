@@ -10,6 +10,7 @@ const cardVariants = cva("card", {
 		size: "md",
 		selected: false,
 		selectedColor: "primary",
+		outlineColor: undefined,
 	},
 	variants: {
 		variant: {
@@ -37,8 +38,51 @@ const cardVariants = cva("card", {
 			error: "",
 			neutral: "",
 		},
+		outlineColor: {
+			primary: "",
+			secondary: "",
+			accent: "",
+			info: "",
+			success: "",
+			warning: "",
+			error: "",
+			neutral: "",
+		},
 	},
 	compoundVariants: [
+		// Outline color variants (not selected)
+		{
+			outlineColor: "primary",
+			className: "border border-primary",
+		},
+		{
+			outlineColor: "secondary",
+			className: "border border-secondary",
+		},
+		{
+			outlineColor: "accent",
+			className: "border border-accent",
+		},
+		{
+			outlineColor: "info",
+			className: "border border-info",
+		},
+		{
+			outlineColor: "success",
+			className: "border border-success",
+		},
+		{
+			outlineColor: "warning",
+			className: "border border-warning",
+		},
+		{
+			outlineColor: "error",
+			className: "border border-error",
+		},
+		{
+			outlineColor: "neutral",
+			className: "border border-neutral",
+		},
 		{
 			selected: true,
 			selectedColor: "primary",
@@ -92,6 +136,11 @@ export interface CardProps
 	 * If true, highlights the card as selected using DaisyUI border color
 	 */
 	isSelected?: boolean;
+	/**
+	 * Apply an outline with the specified DaisyUI theme color
+	 * Only applied when not selected (selected state takes precedence)
+	 */
+	outline?: "primary" | "secondary" | "accent" | "info" | "success" | "warning" | "error" | "neutral";
 }
 
 /**
@@ -116,6 +165,7 @@ const Card = React.forwardRef<HTMLDivElement, CardProps>(
 		children,
 		isSelected,
 		selectedColor,
+		outline,
 		...props 
 	}, ref) => {
 		// Map isSelected to the selected variant prop for CVA
@@ -126,7 +176,8 @@ const Card = React.forwardRef<HTMLDivElement, CardProps>(
 				variant, 
 				size, 
 				selected,
-				selectedColor: selected ? selectedColor : undefined 
+				selectedColor: selected ? selectedColor : undefined,
+				outlineColor: !selected && outline ? outline : undefined
 			}),
 			// Add hover effect from CSS
 			"hover:shadow-[0_4px_24px_0_rgba(80,80,110,0.1),0_0_0_2px_var(--tw-prose-invert-links,#a5b4fc)] transition-[box-shadow,border-color] duration-150",

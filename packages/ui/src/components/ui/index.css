@@ -1,0 +1,44 @@
+/* Minimal utility styles for Tag Manager UI components */
+
+/* Focus ring utility for accessibility */
+.tm-focus-ring:focus-visible {
+  outline: 2px solid oklch(var(--p));
+  outline-offset: 2px;
+}
+
+/* Animation utilities */
+.tm-animate-in {
+  animation: tm-fade-in 150ms ease-out;
+}
+
+.tm-animate-out {
+  animation: tm-fade-out 150ms ease-in;
+}
+
+@keyframes tm-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes tm-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* Scrollbar utilities */
+.tm-scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.tm-scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}

@@ -1,16 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { Container, Stack, Button } from "@tag-manager/ui";
+import { useAuth } from "../contexts/AuthContext";
+import { Button } from "@tag-manager/ui";
 
 export function Navigation() {
+  const { user, isAuthenticated, signOut } = useAuth();
   return (
     <nav className="border-b border-gray-200 bg-white">
-      <Container size="2xl" padding="none">
-        <div className="flex items-center justify-between h-16 px-4">
+      <div className="container mx-auto px-4 max-w-7xl">
+        <div className="flex items-center justify-between h-16">
           <div className="flex items-center space-x-8">
             <Link href="/" className="flex items-center space-x-2">
-              <div className="w-8 h-8 bg-primary-600 rounded-lg flex items-center justify-center">
+              <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center">
                 <span className="text-white font-bold text-sm">TM</span>
               </div>
               <span className="text-xl font-semibold text-gray-900">Tag Manager</span>
@@ -25,6 +27,7 @@ export function Navigation() {
                   <li><Link href="/prototype/website-search">🔍 Tab Search</Link></li>
                   <li><Link href="/prototype/tag-manager">🏷️ Tag Manager</Link></li>
                   <li><Link href="/prototype/workspace-manager">🗂️ Workspace Manager</Link></li>
+                  <li><Link href="/prototype/auth">🔐 Authentication</Link></li>
                 </ul>
               </div>
               <div className="dropdown dropdown-hover">
@@ -42,15 +45,33 @@ export function Navigation() {
           </div>
           
           <div className="flex items-center space-x-4">
-            <Button variant="outline" size="sm">
+            <button className="btn btn-outline btn-sm">
               Install Extension
-            </Button>
-            <Button variant="primary" size="sm">
-              Get Started
-            </Button>
+            </button>
+            
+            {isAuthenticated ? (
+              <div className="dropdown dropdown-end">
+                <div tabIndex={0} role="button" className="btn btn-primary btn-sm gap-2">
+                  <div className="avatar">
+                    <div className="w-6 rounded-full">
+                      <img src={user?.avatar || "https://api.dicebear.com/7.x/avataaars/svg?seed=default"} alt="Profile" />
+                    </div>
+                  </div>
+                  <span className="hidden md:inline">{user?.name}</span>
+                </div>
+                <ul tabIndex={0} className="dropdown-content z-[1] menu p-2 shadow bg-base-100 rounded-box w-52">
+                  <li><Link href="/prototype/profile">Profile Settings</Link></li>
+                  <li><button onClick={() => signOut()}>Sign Out</button></li>
+                </ul>
+              </div>
+            ) : (
+              <Link href="/prototype/auth">
+                <Button variant="primary" size="sm">Sign In</Button>
+              </Link>
+            )}
           </div>
         </div>
-      </Container>
+      </div>
     </nav>
   );
 }

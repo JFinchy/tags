@@ -1,12 +1,7 @@
 import { defineConfig } from "wxt";
-import { resolve } from "path";
 
 export default defineConfig({
 	modules: ['@wxt-dev/module-react'],
-	srcDir: resolve(__dirname, 'src'),
-	entrypointsDir: resolve(__dirname, 'entrypoints'),
-	outDir: resolve(__dirname, 'dist'),
-	publicDir: resolve(__dirname, 'public'),
 	manifest: {
 		name: "Tag Manager",
 		description: "Smart tab management with intelligent grouping and tagging",
@@ -24,10 +19,10 @@ export default defineConfig({
 		// side_panel: {
 		// 	default_path: "sidepanel.html",
 		// },
-		// background: {
-		// 	service_worker: "background.js",
-		// 	type: "module",
-		// },
+		background: {
+			service_worker: "background.js",
+			type: "module",
+		},
 		// options_page: "options.html",
 		web_accessible_resources: [
 			{
@@ -46,8 +41,8 @@ export default defineConfig({
 		  keepProfileChanges: true,
 		  chromiumArgs: [
 			'--user-data-dir=./.wxt/chrome-data',
-			'--disable-extensions-except=./dist/chrome-mv3',
-			'--load-extension=./dist/chrome-mv3',
+			'--disable-extensions-except=./.output/chrome-mv3',
+			'--load-extension=./.output/chrome-mv3',
 			'--disable-web-security',
 			'--disable-features=VizDisplayCompositor'
 		  ],

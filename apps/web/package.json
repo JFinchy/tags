@@ -5,7 +5,7 @@
 	"private": true,
 	"description": "Web application for the Tag Manager system",
 	"scripts": {
-		"dev": "next dev --turbopack",
+		"dev": "next dev",
 		"build": "next build",
 		"start": "next start",
 		"lint": "biome check .",

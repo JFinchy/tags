@@ -4,6 +4,7 @@ export { Button } from './components/ui/button';
 export { Input } from './components/ui/input';
 export { Dialog, DialogTrigger, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogClose } from './components/ui/dialog';
 export { Card, CardBody, CardTitle, CardActions, CardContent, CardHeader } from './components/ui/card';
+export { Modal } from './components/ui/modal';
 export { Badge } from './components/ui/badge';
 export { Switch } from './components/ui/switch';
 export { Checkbox, type CheckboxProps } from "./components/ui/checkbox";
@@ -33,5 +34,6 @@ export type { ContainerProps } from "./components/layouts/container";
 export type { StackProps } from "./components/layouts/stack";
 export { Select, type SelectProps } from "./components/ui/select";
 export { Tooltip, type TooltipProps } from "./components/ui/tooltip";
-export * from './components/features/TagManagerSidePanel';
+// Temporarily disabled due to dependency issues
+// export * from './components/features/TagManagerSidePanel';
 export { Alert, type AlertProps } from "./components/ui/alert";

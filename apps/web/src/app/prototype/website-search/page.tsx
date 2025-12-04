@@ -17,8 +17,10 @@ import {
   EllipsisVerticalIcon,
   Cog6ToothIcon,
   Bars3Icon
+  
 } from '@heroicons/react/24/outline';
 import { ThemeSelector } from '@tag-manager/ui';
+import { TabSettingsModal } from '../../../components/modals/TabSettingsModal';
 
 interface Tab {
   id: string;
@@ -27,11 +29,21 @@ interface Tab {
   icon: string;
   favicon?: string;
   workspace: string;
-  status: 'active' | 'suspended';
+  status: 'active' | 'suspended' | 'archived';
   lastAccessed: string;
   memoryUsage: string;
   tags: string[];
   isPinned: boolean;
+  customName?: string;
+  description?: string;
+  domain: string;
+  path: string;
+  chromeGroupId?: string;
+  chromeGroupName?: string;
+  chromeGroupColor?: string;
+  createdAt: string;
+  archivedAt?: string;
+  tabOrder: number;
 }
 
 interface Workspace {
@@ -41,13 +53,32 @@ interface Workspace {
   tabCount: number;
 }
 
+interface DomainSettings {
+  domain: string;
+  allowMultiple: boolean;
+  customName?: string;
+  description?: string;
+  groupWithDomains?: string[];
+  groupWithPaths?: string[];
+  groupWithTags?: string[];
+}
+
+interface TaggedBookmark {
+  id: string;
+  name: string;
+  url: string;
+  tags: string[];
+  description?: string;
+  createdAt: string;
+}
+
 const mockWorkspaces: Workspace[] = [
   { id: '1', name: 'Work', color: 'bg-blue-500', tabCount: 8 },
   { id: '2', name: 'Personal', color: 'bg-green-500', tabCount: 12 },
   { id: '3', name: 'Learning', color: 'bg-purple-500', tabCount: 6 }
 ];
 
-const mockTabs: Tab[] = [
+const initialMockTabs: Tab[] = [
   {
     id: '1',
     name: 'GitHub Issues - Project Repository',
@@ -58,7 +89,13 @@ const mockTabs: Tab[] = [
     lastAccessed: '2 min ago',
     memoryUsage: '24.4 MB',
     tags: ['Development', 'Work'],
-    isPinned: true
+    isPinned: true,
+    domain: 'github.com',
+    path: '/user/project/issues',
+    createdAt: '2024-01-20T10:30:00Z',
+    tabOrder: 1,
+    customName: 'Project Issues',
+    description: 'Main project issue tracker'
   },
   {
     id: '2',
@@ -70,7 +107,11 @@ const mockTabs: Tab[] = [
     lastAccessed: '5 min ago',
     memoryUsage: '97.7 MB',
     tags: ['Design', 'Work'],
-    isPinned: false
+    isPinned: false,
+    domain: 'figma.com',
+    path: '/design/system',
+    createdAt: '2024-01-20T10:25:00Z',
+    tabOrder: 2
   },
   {
     id: '3',
@@ -79,10 +120,14 @@ const mockTabs: Tab[] = [
     icon: '🐦',
     workspace: 'Personal',
     status: 'suspended',
-    lastAccessed: '1 hour ago',
+    lastAccessed: '23 hours ago',
     memoryUsage: '73.2 MB',
-    tags: ['Social Media', 'News'],
-    isPinned: false
+    tags: [],
+    isPinned: false,
+    domain: 'twitter.com',
+    path: '/',
+    createdAt: '2024-01-19T11:30:00Z',
+    tabOrder: 3
   },
   {
     id: '4',
@@ -94,7 +139,14 @@ const mockTabs: Tab[] = [
     lastAccessed: '30 min ago',
     memoryUsage: '48.8 MB',
     tags: ['Productivity', 'Personal'],
-    isPinned: true
+    isPinned: true,
+    domain: 'notion.so',
+    path: '/dashboard',
+    createdAt: '2024-01-20T09:00:00Z',
+    tabOrder: 4,
+    chromeGroupId: 'group-1',
+    chromeGroupName: 'Productivity',
+    chromeGroupColor: 'blue'
   },
   {
     id: '5',
@@ -106,7 +158,11 @@ const mockTabs: Tab[] = [
     lastAccessed: '2 hours ago',
     memoryUsage: '32.1 MB',
     tags: ['Development', 'Learning'],
-    isPinned: false
+    isPinned: false,
+    domain: 'react.dev',
+    path: '/docs',
+    createdAt: '2024-01-20T08:00:00Z',
+    tabOrder: 5
   },
   {
     id: '6',
@@ -118,7 +174,28 @@ const mockTabs: Tab[] = [
     lastAccessed: '15 min ago',
     memoryUsage: '156.3 MB',
     tags: ['Learning', 'Video'],
-    isPinned: false
+    isPinned: false,
+    domain: 'youtube.com',
+    path: '/watch?v=tutorial',
+    createdAt: '2024-01-20T09:45:00Z',
+    tabOrder: 6
+  },
+  {
+    id: '7',
+    name: 'Old Reddit Thread',
+    url: 'reddit.com/r/programming/comments/old-thread',
+    icon: '🔴',
+    workspace: 'Personal',
+    status: 'archived',
+    lastAccessed: '8 days ago',
+    memoryUsage: '0 MB',
+    tags: ['Programming'],
+    isPinned: false,
+    domain: 'reddit.com',
+    path: '/r/programming/comments/old-thread',
+    createdAt: '2024-01-12T14:00:00Z',
+    archivedAt: '2024-01-19T14:00:00Z',
+    tabOrder: 7
   }
 ];
 
@@ -134,8 +211,9 @@ const tagColors: Record<string, string> = {
   'Video': 'badge-error'
 };
 
-type FilterMode = 'all' | 'active' | 'suspended' | 'pinned';
+type FilterMode = 'all' | 'active' | 'suspended' | 'pinned' | 'archived' | 'untagged';
 type ViewMode = 'detailed' | 'grid' | 'compact';
+type SortMode = 'tabOrder' | 'name' | 'lastAccessed' | 'memory' | 'workspace' | 'domain';
 
 interface SearchTerm {
   id: string;
@@ -150,12 +228,55 @@ export default function TabSearchPage() {
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
   const [selectedWorkspace, setSelectedWorkspace] = useState<string>('all');
   const [selectedTabs, setSelectedTabs] = useState<string[]>([]);
-  const [sortBy, setSortBy] = useState<'name' | 'lastAccessed' | 'memory' | 'workspace'>('lastAccessed');
+  const [sortBy, setSortBy] = useState<SortMode>('tabOrder');
+  const [showArchived, setShowArchived] = useState(false);
+  const [domainSettings, setDomainSettings] = useState<DomainSettings[]>([]);
+  const [taggedBookmarks, setTaggedBookmarks] = useState<TaggedBookmark[]>([]);
+  
+  // Drag and drop states
+  const [draggedTab, setDraggedTab] = useState<string | null>(null);
+  const [dragOverTab, setDragOverTab] = useState<string | null>(null);
+  
+  // Modal states
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [selectedTabForSettings, setSelectedTabForSettings] = useState<Tab | null>(null);
+  const [hoveredTag, setHoveredTag] = useState<{tabId: string, tag: string} | null>(null);
+  const [showExpiryTooltip, setShowExpiryTooltip] = useState<{tabId: string, x: number, y: number} | null>(null);
+  const [mockTabs, setMockTabs] = useState<Tab[]>(initialMockTabs);
 
   // Get all unique tags from tabs
   const allTags = Array.from(new Set(mockTabs.flatMap(tab => tab.tags)));
 
+  // Helper functions
+  const isTabNearExpiry = (tab: Tab): boolean => {
+    if (tab.isPinned || tab.tags.length > 0) return false;
+    const lastAccessed = new Date(tab.createdAt);
+    const now = new Date();
+    const hoursSinceAccess = (now.getTime() - lastAccessed.getTime()) / (1000 * 60 * 60);
+    return hoursSinceAccess >= 20; // Show warning 4 hours before 24hr mark
+  };
+
+  const getTimeDisplayClass = (tab: Tab): string => {
+    return isTabNearExpiry(tab) ? 'text-error font-bold animate-pulse' : 'text-base-content/60';
+  };
+
+  const getDomainFromUrl = (url: string): string => {
+    try {
+      return new URL(`https://${url}`).hostname;
+    } catch {
+      return url.split('/')[0];
+    }
+  };
+
+  const shouldShowTab = (tab: Tab): boolean => {
+    if (showArchived) return tab.status === 'archived';
+    return tab.status !== 'archived';
+  };
+
   const filteredTabs = mockTabs.filter(tab => {
+    // First filter by archived status
+    if (!shouldShowTab(tab)) return false;
+    
     // Check current search query
     const matchesCurrentSearch = 
       !searchQuery || 
@@ -185,7 +306,9 @@ export default function TabSearchPage() {
       filterMode === 'all' ||
       (filterMode === 'active' && tab.status === 'active') ||
       (filterMode === 'suspended' && tab.status === 'suspended') ||
-      (filterMode === 'pinned' && tab.isPinned);
+      (filterMode === 'pinned' && tab.isPinned) ||
+      (filterMode === 'archived' && tab.status === 'archived') ||
+      (filterMode === 'untagged' && tab.tags.length === 0 && !tab.isPinned);
     
     const matchesWorkspace = 
       selectedWorkspace === 'all' || tab.workspace === selectedWorkspace;
@@ -195,24 +318,41 @@ export default function TabSearchPage() {
 
   const sortedTabs = [...filteredTabs].sort((a, b) => {
     switch (sortBy) {
+      case 'tabOrder':
+        return a.tabOrder - b.tabOrder;
       case 'name':
-        return a.name.localeCompare(b.name);
+        return (a.customName || a.name).localeCompare(b.customName || b.name);
       case 'memory':
         return parseFloat(b.memoryUsage) - parseFloat(a.memoryUsage);
       case 'workspace':
         return a.workspace.localeCompare(b.workspace);
+      case 'domain':
+        return a.domain.localeCompare(b.domain);
       case 'lastAccessed':
       default:
         return 0; // Would need proper date comparison
     }
   });
 
-  const toggleTabSelection = (tabId: string) => {
-    setSelectedTabs(prev => 
-      prev.includes(tabId) 
-        ? prev.filter(id => id !== tabId)
-        : [...prev, tabId]
-    );
+  const toggleTabSelection = (tabId: string, multiSelect = false) => {
+    setSelectedTabs(prev => {
+      if (multiSelect) {
+        return prev.includes(tabId) 
+          ? prev.filter(id => id !== tabId)
+          : [...prev, tabId];
+      } else {
+        // Single select mode - only select this tab
+        return prev.includes(tabId) ? [] : [tabId];
+      }
+    });
+  };
+
+  const selectAllTabs = () => {
+    setSelectedTabs(sortedTabs.map(tab => tab.id));
+  };
+
+  const clearSelection = () => {
+    setSelectedTabs([]);
   };
 
   const handleBulkAction = (action: 'suspend' | 'activate' | 'close' | 'move') => {
@@ -262,6 +402,100 @@ export default function TabSearchPage() {
     setSearchTerms([]);
     setFilterMode('all');
     setSelectedWorkspace('all');
+  };
+
+  // Drag and drop handlers
+  const handleDragStart = (e: React.DragEvent, tabId: string) => {
+    setDraggedTab(tabId);
+    
+    // If dragging a tab that's not selected, select it first
+    if (!selectedTabs.includes(tabId)) {
+      setSelectedTabs([tabId]);
+    }
+    
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', tabId);
+    
+    // Create drag image showing number of selected tabs
+    const dragImage = document.createElement('div');
+    dragImage.className = 'bg-primary text-primary-content px-3 py-1 rounded-full text-sm font-medium shadow-lg';
+    dragImage.textContent = selectedTabs.includes(tabId) 
+      ? `${selectedTabs.length} tab${selectedTabs.length !== 1 ? 's' : ''}` 
+      : '1 tab';
+    dragImage.style.position = 'absolute';
+    dragImage.style.top = '-1000px';
+    document.body.appendChild(dragImage);
+    e.dataTransfer.setDragImage(dragImage, 50, 25);
+    setTimeout(() => document.body.removeChild(dragImage), 0);
+  };
+
+  const handleDragOver = (e: React.DragEvent, tabId?: string) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    setDragOverTab(tabId || null);
+  };
+
+  const handleDragLeave = () => {
+    setDragOverTab(null);
+  };
+
+  const handleDrop = (e: React.DragEvent, targetTabId?: string) => {
+    e.preventDefault();
+    setDragOverTab(null);
+    
+    if (!draggedTab) return;
+    
+    if (targetTabId && targetTabId !== draggedTab) {
+      // Handle reordering or grouping logic here
+      console.log('🎯 Dropped tab(s) near:', targetTabId);
+      console.log('📦 Selected tabs being moved:', selectedTabs.includes(draggedTab) ? selectedTabs : [draggedTab]);
+    } else {
+      // Dropped in empty space
+      console.log('📍 Dropped in empty space - deselecting tabs');
+      setSelectedTabs([]);
+    }
+    
+    setDraggedTab(null);
+  };
+
+  const handleDragEnd = () => {
+    setDraggedTab(null);
+    setDragOverTab(null);
+  };
+
+  const openTabSettings = (tab: Tab) => {
+    setSelectedTabForSettings(tab);
+    setSettingsModalOpen(true);
+  };
+
+  // Update tab settings
+  const updateTab = (updatedTab: Tab) => {
+    // In a real app, this would update the tab in the database
+    console.log('Updated tab:', updatedTab);
+    setSelectedTabForSettings(updatedTab);
+  };
+
+  // Remove tag from tab
+  const removeTagFromTab = (tabId: string, tagToRemove: string) => {
+    // In a real app, this would update the tab in the database
+    const updatedTabs = mockTabs.map(tab => {
+      if (tab.id === tabId) {
+        return {
+          ...tab,
+          tags: tab.tags.filter(tag => tag !== tagToRemove)
+        };
+      }
+      return tab;
+    });
+    
+    // Update the local state
+    setMockTabs(updatedTabs);
+    setHoveredTag(null);
+    console.log(`Removed tag '${tagToRemove}' from tab ${tabId}`);
+  };
+
+  const updateDomainSettings = (settings: DomainSettings[]) => {
+    setDomainSettings(settings);
   };
 
 
@@ -333,13 +567,24 @@ export default function TabSearchPage() {
               <select
                 className="select select-bordered select-sm"
                 value={sortBy}
-                onChange={e => setSortBy(e.target.value as any)}
+                onChange={e => setSortBy(e.target.value as SortMode)}
               >
+                <option value="tabOrder">Tab Order</option>
                 <option value="lastAccessed">Recent</option>
                 <option value="name">Name</option>
                 <option value="memory">Memory</option>
                 <option value="workspace">Workspace</option>
+                <option value="domain">Domain</option>
               </select>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setShowArchived(!showArchived)}
+                  className={`btn btn-sm ${showArchived ? 'btn-secondary' : 'btn-outline'}`}
+                >
+                  📦 {showArchived ? 'Hide' : 'Show'} Archived
+                </button>
+              </div>
 
               {searchTerms.length > 0 && (
                 <button 
@@ -385,33 +630,49 @@ export default function TabSearchPage() {
             </div>
           )}
           
-          <div className="flex gap-2">
-            {(['all', 'active', 'suspended', 'pinned'] as FilterMode[]).map((filter) => (
-              <button
-                key={filter}
-                onClick={() => setFilterMode(filter)}
-                className={`btn btn-sm ${filterMode === filter ? 'btn-primary' : 'btn-outline'}`}
-              >
-                {filter === 'all' && 'All Tabs'}
-                {filter === 'active' && (
-                  <>
-                    <PlayIcon className="w-3 h-3" />
-                    Active
-                  </>
-                )}
-                {filter === 'suspended' && (
-                  <>
-                    <PauseIcon className="w-3 h-3" />
-                    Suspended
-                  </>
-                )}
-                {filter === 'pinned' && (
-                  <>
-                    📌 Pinned
-                  </>
-                )}
-              </button>
-            ))}
+          <div className="flex gap-2 flex-wrap">
+            {(['all', 'active', 'suspended', 'pinned', 'untagged', 'archived'] as FilterMode[]).map((filter) => {
+              // Don't show archived filter if we're in archived mode
+              if (filter === 'archived' && showArchived) return null;
+              if (filter !== 'archived' && showArchived) return null;
+              
+              return (
+                <button
+                  key={filter}
+                  onClick={() => setFilterMode(filter)}
+                  className={`btn btn-sm ${filterMode === filter ? 'btn-primary' : 'btn-outline'}`}
+                >
+                  {filter === 'all' && (showArchived ? 'All Archived' : 'All Tabs')}
+                  {filter === 'active' && (
+                    <>
+                      <PlayIcon className="w-3 h-3" />
+                      Active
+                    </>
+                  )}
+                  {filter === 'suspended' && (
+                    <>
+                      <PauseIcon className="w-3 h-3" />
+                      Suspended
+                    </>
+                  )}
+                  {filter === 'pinned' && (
+                    <>
+                      📌 Pinned
+                    </>
+                  )}
+                  {filter === 'untagged' && (
+                    <>
+                      ⚠️ Untagged
+                    </>
+                  )}
+                  {filter === 'archived' && (
+                    <>
+                      📦 Archived
+                    </>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
       </header>
@@ -464,11 +725,32 @@ export default function TabSearchPage() {
                   <XMarkIcon className="w-4 h-4" />
                   Close
                 </button>
+                <button
+                  className="btn btn-sm btn-ghost"
+                  onClick={clearSelection}
+                >
+                  Clear
+                </button>
               </div>
             )}
           </div>
           
+          {/* Selection Tools */}
           <div className="flex items-center gap-2">
+            {sortedTabs.length > 0 && (
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={selectAllTabs}
+                  className="btn btn-sm btn-ghost"
+                  title="Select All"
+                >
+                  Select All
+                </button>
+                <div className="text-xs text-base-content/50">
+                  Drag to reorder • Ctrl+click for multi-select
+                </div>
+              </div>
+            )}
             <button
               onClick={() => setViewMode('detailed')}
               className={`btn btn-square btn-sm ${viewMode === 'detailed' ? 'btn-primary' : 'btn-ghost'}`}
@@ -509,9 +791,24 @@ export default function TabSearchPage() {
             {sortedTabs.map((tab) => (
               <div
                 key={tab.id}
-                className={`grid grid-cols-12 gap-2 items-center p-3 rounded-lg bg-base-200 hover:bg-base-300 transition-colors ${
-                  selectedTabs.includes(tab.id) ? 'ring-2 ring-primary' : ''
+                className={`grid grid-cols-12 gap-2 items-center p-3 rounded-lg transition-all duration-200 cursor-pointer ${
+                  selectedTabs.includes(tab.id) 
+                    ? 'ring-2 ring-primary bg-primary/10' 
+                    : 'bg-base-200 hover:bg-base-300'
+                } ${
+                  draggedTab === tab.id ? 'opacity-50 scale-95' : ''
+                } ${
+                  dragOverTab === tab.id ? 'ring-2 ring-secondary bg-secondary/10' : ''
                 }`}
+                draggable
+                onDragStart={(e) => handleDragStart(e, tab.id)}
+                onDragEnd={handleDragEnd}
+                onDragOver={(e) => handleDragOver(e, tab.id)}
+                onDragLeave={handleDragLeave}
+                onDrop={(e) => handleDrop(e, tab.id)}
+                onClick={(e) => {
+                  toggleTabSelection(tab.id, e.ctrlKey || e.metaKey);
+                }}
               >
                 {/* Checkbox + Icon */}
                 <div className="col-span-1 flex items-center gap-2">
@@ -519,20 +816,41 @@ export default function TabSearchPage() {
                     type="checkbox" 
                     className="checkbox checkbox-xs"
                     checked={selectedTabs.includes(tab.id)}
-                    onChange={() => toggleTabSelection(tab.id)}
+                    onChange={(e) => {
+                      e.stopPropagation();
+                      toggleTabSelection(tab.id, e.ctrlKey || e.metaKey);
+                    }}
                   />
-                  <div className="text-sm">{tab.icon}</div>
+                  <div className="text-sm select-none">🔄 {tab.icon}</div>
                 </div>
                 
                 {/* Tab Name + URL */}
                 <div className="col-span-4 min-w-0">
                   <div className="flex items-center gap-2">
-                    <h3 className="font-medium truncate text-sm">{tab.name}</h3>
+                    <h3 className="font-medium truncate text-sm">
+                      {tab.customName || tab.name}
+                      {tab.customName && (
+                        <span className="ml-1 text-xs text-base-content/50">✏️</span>
+                      )}
+                    </h3>
                     {getTabStatusIcon(tab)}
+                    {tab.chromeGroupName && (
+                      <span 
+                        className={`badge badge-xs text-white`}
+                        style={{ backgroundColor: tab.chromeGroupColor || '#6366f1' }}
+                      >
+                        {tab.chromeGroupName}
+                      </span>
+                    )}
                   </div>
                   <div className="text-xs text-base-content/60 truncate font-mono">
                     {tab.url}
                   </div>
+                  {tab.description && (
+                    <div className="text-xs text-base-content/50 truncate italic">
+                      {tab.description}
+                    </div>
+                  )}
                 </div>
                 
                 {/* Tags */}
@@ -554,9 +872,19 @@ export default function TabSearchPage() {
                 </div>
                 
                 {/* Last Accessed + Memory */}
-                <div className="col-span-2 text-xs text-base-content/60">
-                  <div>{tab.lastAccessed}</div>
+                <div className="col-span-2 text-xs">
+                  <div className={getTimeDisplayClass(tab)}>
+                    {tab.lastAccessed}
+                    {isTabNearExpiry(tab) && (
+                      <span className="ml-1" title="Tab will be archived soon">⚠️</span>
+                    )}
+                  </div>
                   <div className="text-base-content/50">{tab.memoryUsage}</div>
+                  {tab.status === 'archived' && tab.archivedAt && (
+                    <div className="text-xs text-base-content/40">
+                      Archived: {new Date(tab.archivedAt).toLocaleDateString()}
+                    </div>
+                  )}
                 </div>
                 
                 {/* Actions */}
@@ -578,6 +906,10 @@ export default function TabSearchPage() {
                         <TagIcon className="h-3 w-3" />
                         Edit Tags
                       </a></li>
+                      <li><a onClick={() => openTabSettings(tab)}>
+                        <Cog6ToothIcon className="h-3 w-3" />
+                        Tab Settings
+                      </a></li>
                       <li><a className="text-error">
                         <XMarkIcon className="h-3 w-3" />
                         Close Tab
@@ -589,13 +921,30 @@ export default function TabSearchPage() {
             ))}
           </div>
         ) : (
-          <div className={viewMode === 'detailed' ? 'space-y-2' : 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4'}>
+          <div 
+            className={viewMode === 'detailed' ? 'space-y-2' : 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4'}
+            onDragOver={(e) => handleDragOver(e)}
+            onDrop={(e) => handleDrop(e)}
+          >
             {sortedTabs.map((tab) => (
               <div
                 key={tab.id}
-                className={`card bg-base-200 shadow-sm hover:shadow-md transition-all ${
+                className={`card bg-base-200 shadow-sm hover:shadow-md transition-all cursor-pointer ${
                   selectedTabs.includes(tab.id) ? 'ring-2 ring-primary' : ''
+                } ${
+                  draggedTab === tab.id ? 'opacity-50 scale-95' : ''
+                } ${
+                  dragOverTab === tab.id ? 'ring-2 ring-secondary bg-secondary/10' : ''
                 }`}
+                draggable
+                onDragStart={(e) => handleDragStart(e, tab.id)}
+                onDragEnd={handleDragEnd}
+                onDragOver={(e) => handleDragOver(e, tab.id)}
+                onDragLeave={handleDragLeave}
+                onDrop={(e) => handleDrop(e, tab.id)}
+                onClick={(e) => {
+                  toggleTabSelection(tab.id, e.ctrlKey || e.metaKey);
+                }}
               >
                 <div className="card-body p-4">
                   <div className="flex items-start gap-3">
@@ -603,27 +952,71 @@ export default function TabSearchPage() {
                       type="checkbox" 
                       className="checkbox checkbox-sm mt-1"
                       checked={selectedTabs.includes(tab.id)}
-                      onChange={() => toggleTabSelection(tab.id)}
+                      onChange={(e) => {
+                        e.stopPropagation();
+                        toggleTabSelection(tab.id, e.ctrlKey || e.metaKey);
+                      }}
                     />
                     
                     <div className="text-xl">{tab.icon}</div>
                     
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1">
-                        <h3 className="font-medium truncate text-sm">{tab.name}</h3>
+                        <h3 className="font-medium truncate text-sm">
+                          {tab.customName || tab.name}
+                          {tab.customName && (
+                            <span className="ml-1 text-xs text-base-content/50">✏️</span>
+                          )}
+                        </h3>
                         {getTabStatusIcon(tab)}
+                        {tab.chromeGroupName && (
+                          <span 
+                            className={`badge badge-xs text-white`}
+                            style={{ backgroundColor: tab.chromeGroupColor || '#6366f1' }}
+                          >
+                            {tab.chromeGroupName}
+                          </span>
+                        )}
                       </div>
                       
                       <div className="text-xs text-base-content/70 truncate mb-2">
                         {tab.url}
                       </div>
                       
+                      {tab.description && (
+                        <div className="text-xs text-base-content/50 truncate italic mb-2">
+                          {tab.description}
+                        </div>
+                      )}
+                      
                       <div className="flex items-center justify-between text-xs">
                         <div className="flex items-center gap-2">
                           <span className={`w-2 h-2 rounded-full ${mockWorkspaces.find(w => w.name === tab.workspace)?.color || 'bg-gray-500'}`}></span>
                           <span>{tab.workspace}</span>
                         </div>
-                        <span className="text-base-content/50">{tab.lastAccessed}</span>
+                        <span className={getTimeDisplayClass(tab)}>
+                          {tab.lastAccessed}
+                          {isTabNearExpiry(tab) && (
+                            <span 
+                              className="ml-1 cursor-help" 
+                              onMouseEnter={(e) => {
+                                setShowExpiryTooltip({
+                                  tabId: tab.id,
+                                  x: e.clientX,
+                                  y: e.clientY
+                                });
+                              }}
+                              onMouseLeave={() => setShowExpiryTooltip(null)}
+                            >
+                              ⚠️
+                            </span>
+                          )}
+                        </span>
+                        {tab.status === 'archived' && tab.archivedAt && (
+                          <div className="text-xs text-base-content/40">
+                            Archived: {new Date(tab.archivedAt).toLocaleDateString()}
+                          </div>
+                        )}
                       </div>
                       
                       <div className="flex items-center justify-between mt-2">
@@ -631,9 +1024,23 @@ export default function TabSearchPage() {
                           {tab.tags.map((tag) => (
                             <span 
                               key={tag}
-                              className={`badge badge-xs ${tagColors[tag] || 'badge-neutral'}`}
+                              className={`badge badge-xs ${tagColors[tag] || 'badge-neutral'} group flex items-center transition-all duration-200 ${hoveredTag?.tabId === tab.id && hoveredTag?.tag === tag ? 'pr-4' : 'pr-2'}`}
+                              onMouseEnter={() => setHoveredTag({tabId: tab.id, tag})}
+                              onMouseLeave={() => setHoveredTag(null)}
                             >
                               {tag}
+                              <span 
+                                className={`ml-0.5 inline-flex items-center justify-center transition-all ${hoveredTag?.tabId === tab.id && hoveredTag?.tag === tag ? 'opacity-100 w-2.5 ml-1' : 'opacity-0 w-0 ml-0'} overflow-hidden`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  removeTagFromTab(tab.id, tag);
+                                }}
+                                title={`Remove ${tag} tag`}
+                                role="button"
+                                tabIndex={0}
+                              >
+                                <XMarkIcon className="h-2 w-2 text-error" />
+                              </span>
                             </span>
                           ))}
                         </div>
@@ -658,6 +1065,10 @@ export default function TabSearchPage() {
                           <TagIcon className="h-3 w-3" />
                           Edit Tags
                         </a></li>
+                        <li><a onClick={() => openTabSettings(tab)}>
+                          <Cog6ToothIcon className="h-3 w-3" />
+                          Tab Settings
+                        </a></li>
                         <li><a className="text-error">
                           <XMarkIcon className="h-3 w-3" />
                           Close Tab
@@ -679,6 +1090,44 @@ export default function TabSearchPage() {
           </div>
         )}
       </main>
+      
+      {/* Tab Settings Modal */}
+      <TabSettingsModal
+        isOpen={settingsModalOpen}
+        onClose={() => {
+          setSettingsModalOpen(false);
+          setSelectedTabForSettings(null);
+        }}
+        tab={selectedTabForSettings || undefined}
+        domainSettings={domainSettings}
+        onUpdateDomainSettings={updateDomainSettings}
+        onUpdateTab={updateTab}
+      />
+      
+      {/* Custom Tooltip for Tab Expiry Warning */}
+      {showExpiryTooltip && (
+        <div 
+          className="fixed z-50 bg-base-300 text-base-content p-3 rounded-md shadow-lg text-xs max-w-xs" 
+          style={{
+            left: `${showExpiryTooltip.x + 10}px`,
+            top: `${showExpiryTooltip.y + 10}px`,
+          }}
+        >
+          <div className="font-semibold mb-1">Auto-Archive Notice</div>
+          <p>
+            This tab will be automatically archived after 24 hours of inactivity.
+          </p>
+          <p className="mt-1">
+            {(() => {
+              const tab = mockTabs.find((t: Tab) => t.id === showExpiryTooltip.tabId);
+              if (!tab) return '';
+              const hours = parseInt(tab.lastAccessed);
+              const remaining = 24 - hours;
+              return `It has been inactive for ${tab.lastAccessed.replace(' ago', '')} and will be archived in ${remaining} hour${remaining === 1 ? '' : 's'}.`;
+            })()}
+          </p>
+        </div>
+      )}
     </div>
   );
 }

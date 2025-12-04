@@ -1,22 +1,30 @@
 {
-	"extends": "@repo/tailwind-config/typescript",
-	"compilerOptions": {
-		"plugins": [
-			{
-				"name": "next"
-			}
-		],
-		"baseUrl": ".",
-		"paths": {
-			"@tag-manager/ui": ["../../packages/ui/dist"],
-			"@tag-manager/ui/*": ["../../packages/ui/dist/*"]
-		}
-	},
-	"include": [
-		"**/*.ts",
-		"**/*.tsx",
-		"next-env.d.ts",
-		".next/types/**/*.ts"
-	],
-	"exclude": ["node_modules", "../../packages/**/dist"]
+  "extends": "@repo/tailwind-config/typescript",
+  "compilerOptions": {
+    "plugins": [
+      {
+        "name": "next"
+      }
+    ],
+    "baseUrl": ".",
+    "paths": {
+      "@tag-manager/ui": [
+        "../../packages/ui/dist"
+      ],
+      "@tag-manager/ui/*": [
+        "../../packages/ui/dist/*"
+      ]
+    },
+    "forceConsistentCasingInFileNames": true
+  },
+  "include": [
+    "**/*.ts",
+    "**/*.tsx",
+    "next-env.d.ts",
+    ".next/types/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "../../packages/**/dist"
+  ]
 }

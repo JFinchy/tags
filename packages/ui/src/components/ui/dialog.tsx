@@ -21,7 +21,7 @@ const DialogOverlay = React.forwardRef<
 >(({ className, ...props }, ref) => (
 	<DialogPrimitive.Overlay
 		ref={ref}
-		className={cn("modal-backdrop", className)}
+		className={cn("modal-backdrop cursor-pointer", className)}
 		{...props}
 	/>
 ));
@@ -41,7 +41,7 @@ const DialogContent = React.forwardRef<
 			ref={ref}
 			className={cn(
 				// Base modal styles
-				"modal-box",
+				"modal-box relative",
 				// Size variants
 				{
 					"w-32 max-w-xs": size === "xs",

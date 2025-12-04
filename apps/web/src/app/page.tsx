@@ -1,13 +1,12 @@
 "use client";
 
-import { Button, Container, Stack, Card, CardHeader, CardContent } from "@tag-manager/ui";
 import Link from "next/link";
 
 export default function HomePage() {
 	return (
-		<Container size="2xl" padding="lg" className="min-h-screen">
+		<div className="container mx-auto px-8 min-h-screen max-w-7xl">
 			{/* Hero Section */}
-			<Stack direction="vertical" gap="2xl" align="center" className="py-16">
+			<div className="flex flex-col gap-16 items-center py-16">
 				<div className="text-center space-y-6">
 					<h1 className="text-6xl font-bold text-gray-900">
 						Tag Manager
@@ -19,27 +18,21 @@ export default function HomePage() {
 				</div>
 
 				{/* Action Buttons */}
-				<Stack direction="horizontal" gap="md" className="mt-8">
-					<Button variant="primary" size="lg" asChild>
-						<a href="https://chrome.google.com/webstore" target="_blank" rel="noopener noreferrer">
-							📱 Install Extension
-						</a>
-					</Button>
-					<Button variant="outline" size="lg" asChild>
-						<Link href="/prototype/website-search">
-							🔍 Try Prototypes
-						</Link>
-					</Button>
-					<Button variant="ghost" size="lg" asChild>
-						<Link href="/internal/modal-demo">
-							🎭 Modal Demo
-						</Link>
-					</Button>
-				</Stack>
-			</Stack>
+				<div className="flex gap-4 mt-8">
+					<a href="https://chrome.google.com/webstore" target="_blank" rel="noopener noreferrer" className="btn btn-primary btn-lg">
+						📱 Install Extension
+					</a>
+					<Link href="/prototype/website-search" className="btn btn-outline btn-lg">
+						🔍 Try Prototypes
+					</Link>
+					<Link href="/internal/modal-demo" className="btn btn-ghost btn-lg">
+						🎭 Modal Demo
+					</Link>
+				</div>
+			</div>
 
 			{/* Table of Contents */}
-			<Stack direction="vertical" gap="lg" className="mt-16">
+			<div className="flex flex-col gap-8 mt-16">
 				<h2 className="text-3xl font-bold text-center text-gray-900 mb-8">
 					Development Table of Contents
 				</h2>
@@ -53,53 +46,47 @@ export default function HomePage() {
 						</span>
 					</h3>
 					<div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-						<Card variant="elevated" className="hover:shadow-lg transition-shadow cursor-pointer">
+						<div className="card bg-base-100 shadow-lg hover:shadow-xl transition-shadow cursor-pointer">
 							<Link href="/prototype/website-search" className="block">
-								<CardHeader>
-									<h3 className="text-xl font-semibold text-gray-900">🔍 Tab Search</h3>
-								</CardHeader>
-								<CardContent>
+								<div className="card-body">
+									<h3 className="card-title text-xl font-semibold text-gray-900">🔍 Tab Search</h3>
 									<p className="text-gray-600">
 										Advanced tab search with include/exclude terms, 3 view modes (detailed, compact, grid), and bulk operations.
 									</p>
 									<div className="mt-3 text-sm text-blue-600">
 										Multi-term search • View modes • Bulk actions
 									</div>
-								</CardContent>
+								</div>
 							</Link>
-						</Card>
+						</div>
 
-						<Card variant="elevated" className="hover:shadow-lg transition-shadow cursor-pointer">
+						<div className="card bg-base-100 shadow-lg hover:shadow-xl transition-shadow cursor-pointer">
 							<Link href="/prototype/tag-manager" className="block">
-								<CardHeader>
-									<h3 className="text-xl font-semibold text-gray-900">🏷️ Tag Manager</h3>
-								</CardHeader>
-								<CardContent>
+								<div className="card-body">
+									<h3 className="card-title text-xl font-semibold text-gray-900">🏷️ Tag Manager</h3>
 									<p className="text-gray-600">
 										Unified tag management with expandable hierarchy, drag & drop operations, and smart suggestions.
 									</p>
 									<div className="mt-3 text-sm text-blue-600">
 										Expandable hierarchy • Drag & drop • Smart AI
 									</div>
-								</CardContent>
+								</div>
 							</Link>
-						</Card>
+						</div>
 
-						<Card variant="elevated" className="hover:shadow-lg transition-shadow cursor-pointer">
+						<div className="card bg-base-100 shadow-lg hover:shadow-xl transition-shadow cursor-pointer">
 							<Link href="/prototype/workspace-manager" className="block">
-								<CardHeader>
-									<h3 className="text-xl font-semibold text-gray-900">🗂️ Workspace Manager</h3>
-								</CardHeader>
-								<CardContent>
+								<div className="card-body">
+									<h3 className="card-title text-xl font-semibold text-gray-900">🗂️ Workspace Manager</h3>
 									<p className="text-gray-600">
 										Workspace gallery with status indicators, Tab Mover mode, and comprehensive workspace management.
 									</p>
 									<div className="mt-3 text-sm text-blue-600">
 										Gallery view • Tab Mover • Status indicators
 									</div>
-								</CardContent>
+								</div>
 							</Link>
-						</Card>
+						</div>
 					</div>
 				</div>
 
@@ -112,69 +99,61 @@ export default function HomePage() {
 						</span>
 					</h3>
 					<div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-						<Card variant="elevated" className="hover:shadow-lg transition-shadow cursor-pointer">
+						<div className="card bg-base-100 shadow-lg hover:shadow-xl transition-shadow cursor-pointer">
 							<Link href="/internal/modal-demo" className="block">
-								<CardHeader>
-									<h3 className="text-xl font-semibold text-gray-900">🎭 Modal Demo</h3>
-								</CardHeader>
-								<CardContent>
+								<div className="card-body">
+									<h3 className="card-title text-xl font-semibold text-gray-900">🎭 Modal Demo</h3>
 									<p className="text-gray-600">
 										Test all components as modals - perfect for browser extension integration and popup testing.
 									</p>
 									<div className="mt-3 text-sm text-purple-600">
 										Extension ready • Modal components • Event logging
 									</div>
-								</CardContent>
+								</div>
 							</Link>
-						</Card>
+						</div>
 
-						<Card variant="elevated" className="hover:shadow-lg transition-shadow cursor-pointer">
+						<div className="card bg-base-100 shadow-lg hover:shadow-xl transition-shadow cursor-pointer">
 							<Link href="/internal/playground" className="block">
-								<CardHeader>
-									<h3 className="text-xl font-semibold text-gray-900">🎨 Component Playground</h3>
-								</CardHeader>
-								<CardContent>
+								<div className="card-body">
+									<h3 className="card-title text-xl font-semibold text-gray-900">🎨 Component Playground</h3>
 									<p className="text-gray-600">
 										UI component library showcase and testing ground for design system components.
 									</p>
 									<div className="mt-3 text-sm text-purple-600">
 										UI components • Design system • Interactive examples
 									</div>
-								</CardContent>
+								</div>
 							</Link>
-						</Card>
+						</div>
 
-						<Card variant="elevated" className="hover:shadow-lg transition-shadow cursor-pointer">
+						<div className="card bg-base-100 shadow-lg hover:shadow-xl transition-shadow cursor-pointer">
 							<Link href="/internal/demo" className="block">
-								<CardHeader>
-									<h3 className="text-xl font-semibold text-gray-900">📊 Feature Demo</h3>
-								</CardHeader>
-								<CardContent>
+								<div className="card-body">
+									<h3 className="card-title text-xl font-semibold text-gray-900">📊 Feature Demo</h3>
 									<p className="text-gray-600">
 										Interactive demonstrations of key features and user workflows for stakeholder presentations.
 									</p>
 									<div className="mt-3 text-sm text-purple-600">
 										Feature showcase • User flows • Stakeholder demos
 									</div>
-								</CardContent>
+								</div>
 							</Link>
-						</Card>
+						</div>
 
-						<Card variant="elevated" className="hover:shadow-lg transition-shadow cursor-pointer">
+						<div className="card bg-base-100 shadow-lg hover:shadow-xl transition-shadow cursor-pointer">
 							<Link href="/internal/showcase" className="block">
-								<CardHeader>
-									<h3 className="text-xl font-semibold text-gray-900">✨ Feature Showcase</h3>
-								</CardHeader>
-								<CardContent>
+								<div className="card-body">
+									<h3 className="card-title text-xl font-semibold text-gray-900">✨ Feature Showcase</h3>
 									<p className="text-gray-600">
 										Highlight reel of completed features and capabilities for marketing and user onboarding.
 									</p>
 									<div className="mt-3 text-sm text-purple-600">
 										Marketing ready • Feature highlights • User onboarding
 									</div>
-								</CardContent>
+								</div>
 							</Link>
-						</Card>
+						</div>
 					</div>
 				</div>
 
@@ -196,52 +175,46 @@ export default function HomePage() {
 						</Link>
 					</div>
 				</div>
-			</Stack>
+			</div>
 
 			{/* Feature Overview */}
-			<Stack direction="vertical" gap="lg" className="mt-16">
+			<div className="flex flex-col gap-8 mt-16">
 				<h2 className="text-3xl font-bold text-center text-gray-900 mb-8">
 					Core Features
 				</h2>
 				
 				<div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-					<Card variant="elevated">
-						<CardHeader>
-							<h3 className="text-xl font-semibold text-gray-900">🏷️ Smart Tagging</h3>
-						</CardHeader>
-						<CardContent>
+					<div className="card bg-base-100 shadow-lg">
+						<div className="card-body">
+							<h3 className="card-title text-xl font-semibold text-gray-900">🏷️ Smart Tagging</h3>
 							<p className="text-gray-600">
 								Automatically categorize and tag your tabs based on content and domain patterns with AI assistance.
 							</p>
-						</CardContent>
-					</Card>
+						</div>
+					</div>
 
-					<Card variant="elevated">
-						<CardHeader>
-							<h3 className="text-xl font-semibold text-gray-900">📁 Workspace Management</h3>
-						</CardHeader>
-						<CardContent>
+					<div className="card bg-base-100 shadow-lg">
+						<div className="card-body">
+							<h3 className="card-title text-xl font-semibold text-gray-900">📁 Workspace Management</h3>
 							<p className="text-gray-600">
 								Organize tabs into workspaces for different projects, contexts, or workflows with visual status indicators.
 							</p>
-						</CardContent>
-					</Card>
+						</div>
+					</div>
 
-					<Card variant="elevated">
-						<CardHeader>
-							<h3 className="text-xl font-semibold text-gray-900">⚡ Performance</h3>
-						</CardHeader>
-						<CardContent>
+					<div className="card bg-base-100 shadow-lg">
+						<div className="card-body">
+							<h3 className="card-title text-xl font-semibold text-gray-900">⚡ Performance</h3>
 							<p className="text-gray-600">
 								Suspend inactive tabs automatically to reduce memory usage and improve browser performance.
 							</p>
-						</CardContent>
-					</Card>
+						</div>
+					</div>
 				</div>
-			</Stack>
+			</div>
 
 			{/* Tech Stack */}
-			<Stack direction="vertical" gap="md" className="mt-16 py-8 border-t border-gray-200">
+			<div className="flex flex-col gap-4 mt-16 py-8 border-t border-gray-200">
 				<h3 className="text-lg font-semibold text-center text-gray-700">
 					Built with Modern Technology
 				</h3>
@@ -252,7 +225,7 @@ export default function HomePage() {
 					<span>📦 TypeScript</span>
 					<span>🧩 WXT</span>
 				</div>
-			</Stack>
-		</Container>
+			</div>
+		</div>
 	);
 }

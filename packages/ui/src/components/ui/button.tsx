@@ -126,7 +126,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 					<Comp
 						ref={ref}
 						className={buttonClasses}
-						disabled={disabled || loading}
+						disabled={disabled || Boolean(loading)}
 						{...props}
 					>
 						<span className="loading loading-spinner loading-xs"></span>
@@ -151,7 +151,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 			<Comp
 				ref={ref}
 				className={buttonClasses}
-				disabled={disabled || loading}
+				disabled={disabled || Boolean(loading)}
 				{...props}
 			>
 				{loading && (
