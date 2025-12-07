@@ -10,24 +10,14 @@
   <script type="module">
     import React from 'react';
     import { createRoot } from 'react-dom/client';
-
-    function Popup() {
-      const testMessage = async () => {
-        const response = await browser.runtime.sendMessage({ type: 'TEST_MESSAGE' });
-        alert('Response: ' + response.message);
-      };
-
-      return React.createElement('div', { style: { padding: '16px', width: '320px' } },
-        React.createElement('h1', null, 'Tag Manager'),
-        React.createElement('button', { onClick: testMessage }, 'Test Background')
-      );
-    }
+    import '../styles/popup.css';
+    import { PopupApp } from '../components/popup-app';
 
     // Mount the component
     const container = document.getElementById('root');
     if (container) {
       const root = createRoot(container);
-      root.render(React.createElement(Popup));
+      root.render(React.createElement(PopupApp));
     }
   </script>
 </body>

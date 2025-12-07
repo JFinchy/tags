@@ -1,12 +1,16 @@
 import { defineConfig } from "wxt";
+import { resolve } from "node:path";
+
+console.log("WXT Config Loaded. CWD:", process.cwd());
 
 export default defineConfig({
 	modules: ['@wxt-dev/module-react'],
+    // ... other config ...
 	manifest: {
 		name: "Tag Manager",
 		description: "Smart tab management with intelligent grouping and tagging",
 		version: "0.1.0",
-		permissions: ["tabs", "storage", "activeTab", "storage", "scripting","bookmarks", "sessions"],
+		permissions: ["tabs", "storage", "activeTab", "scripting","bookmarks", "sessions"],
 		host_permissions: ["<all_urls>"],
 		content_security_policy: {
 			extension_pages: "script-src 'self' http://localhost:3000; object-src 'self';",
@@ -30,22 +34,25 @@ export default defineConfig({
 				matches: ["<all_urls>"],
 			},
 		],
+		commands: {
+			"open-tab-search": {
+				"suggested_key": {
+					"default": "Ctrl+Shift+Y",
+					"mac": "Command+Shift+Y"
+				},
+				"description": "Open Tab Search Dialog"
+			}
+		},
 	},
 	runner: {
 		startUrls: [
+			"chrome://extensions",
 			"https://example.com",
 			"https://espn.com",
 			"https://google.com",
 			"https://youtube.com"
 		  ],
 		  keepProfileChanges: true,
-		  chromiumArgs: [
-			'--user-data-dir=./.wxt/chrome-data',
-			'--disable-extensions-except=./.output/chrome-mv3',
-			'--load-extension=./.output/chrome-mv3',
-			'--disable-web-security',
-			'--disable-features=VizDisplayCompositor'
-		  ],
 		  openDevtools: false,
 		  disabled: false,
 	},

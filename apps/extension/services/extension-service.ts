@@ -63,11 +63,14 @@ export class ExtensionService {
    */
   static async getAllTabs(): Promise<ExtensionTab[]> {
     try {
-      const chromeTabs = await browser.tabs.query({});
+      // Use message passing for content script compatibility
+      const response = await this.sendMessage<any[]>('GET_ALL_TABS');
+      const chromeTabs = response.data || []; // data is the array of tabs from background
+      
       const stateResponse = await this.getExtensionState();
       const tabTags = stateResponse.data?.tabTags || {};
 
-      const extensionTabs: ExtensionTab[] = chromeTabs.map(tab => ({
+      const extensionTabs: ExtensionTab[] = chromeTabs.map((tab: any) => ({
         id: tab.id || 0,
         title: tab.title || 'Untitled',
         url: tab.url || '',
@@ -148,38 +151,19 @@ export class ExtensionService {
   }
 
   static async pinTab(tabId: number, pinned: boolean = true): Promise<ApiResponse> {
-    try {
-      await browser.tabs.update(tabId, { pinned });
-      return {
-        success: true,
-        message: `Tab ${pinned ? 'pinned' : 'unpinned'}`,
-        timestamp: new Date().toISOString()
-      };
-    } catch (error) {
-      return {
-        success: false,
-        message: error instanceof Error ? error.message : 'Failed to pin tab',
-        timestamp: new Date().toISOString()
-      };
-    }
+    return this.sendMessage('PIN_TAB', { tabId, pinned });
   }
 
   static async duplicateTab(tabId: number): Promise<ApiResponse> {
-    try {
-      const tab = await browser.tabs.get(tabId);
-      await browser.tabs.create({ url: tab.url, active: false });
-      return {
-        success: true,
-        message: 'Tab duplicated',
-        timestamp: new Date().toISOString()
-      };
-    } catch (error) {
-      return {
-        success: false,
-        message: error instanceof Error ? error.message : 'Failed to duplicate tab',
-        timestamp: new Date().toISOString()
-      };
-    }
+    return this.sendMessage('DUPLICATE_TAB', { tabId });
+  }
+
+  static async reloadTab(tabId: number): Promise<ApiResponse> {
+    return this.sendMessage('RELOAD_TAB', { tabId });
+  }
+
+  static async reorderTabs(tabId: number, newIndex: number): Promise<ApiResponse> {
+    return this.sendMessage('REORDER_TABS', { tabId, newIndex });
   }
 
   /**
