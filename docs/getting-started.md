@@ -341,10 +341,8 @@ pnpm dev:chrome
 ## 📚 Learning Resources
 
 ### Internal Documentation
-- **[STATUS.md](./STATUS.md)**: Current implementation status
-- **[ARCHITECTURE.md](./ARCHITECTURE.md)**: System architecture diagrams
-- **[SETUP.md](./SETUP.md)**: Comprehensive setup guide
-- **[../../TASKS.md](../../TASKS.md)**: Full project roadmap
+- **[Architecture](./architecture.md)**: System architecture diagrams
+- **[Roadmap](./roadmap.md)**: Full project roadmap and status
 
 ### External Resources
 - **WXT Docs**: https://wxt.dev/guide/
@@ -376,7 +374,7 @@ pnpm dev:chrome
    - How do smart suggestions work?
 
 4. **Check Current Tasks**:
-   - Read `../../TASKS.md`
+   - Read `./roadmap.md`
    - See what's next (Task 2.1b)
    - Understand the roadmap
 
@@ -399,7 +397,7 @@ pnpm dev:chrome
 3. Integrate with `@tag-manager/core` services
 4. Test tab lifecycle management
 
-**See**: `../../TASKS.md` → Task 2.1b for full details
+**See**: `./roadmap.md` → Task 2.1b for full details
 
 ---
 
@@ -446,7 +444,7 @@ pnpm dev:chrome
    - Popup DevTools for UI errors
    - Background DevTools for service worker errors
 
-3. **Check TASKS.md**:
+3. **Check Roadmap**:
    - See what's been completed
    - Understand current progress
    - Check acceptance criteria

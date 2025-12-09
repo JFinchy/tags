@@ -7,27 +7,18 @@ import {
   PencilIcon,
   TrashIcon,
   SparklesIcon,
-  ExclamationTriangleIcon
+  ExclamationTriangleIcon,
+  XMarkIcon
 } from '@heroicons/react/24/outline';
-import browser from 'webextension-polyfill';
+import { ExtensionService, type ExtensionTab } from '@/services/extension-service';
 
 interface Tag {
   id: string;
   name: string;
   color: string;
-  category: string;
   description?: string;
   count: number;
   lastUsed: string;
-}
-
-interface TaggedTab {
-  id: number;
-  name: string;
-  url: string;
-  icon?: string;
-  tags: string[];
-  isPinned: boolean;
 }
 
 interface ExtensionTagManagerContentProps {
@@ -42,7 +33,8 @@ export function ExtensionTagManagerContent({
   onBulkAction 
 }: ExtensionTagManagerContentProps) {
   const [tags, setTags] = useState<Tag[]>([]);
-  const [tabs, setTabs] = useState<TaggedTab[]>([]);
+  const [tabs, setTabs] = useState<ExtensionTab[]>([]);
+  const [activeTab, setActiveTab] = useState<ExtensionTab | null>(null);
   const [selectedTabs, setSelectedTabs] = useState<Set<number>>(new Set());
   const [expandedTags, setExpandedTags] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState('');
@@ -50,35 +42,25 @@ export function ExtensionTagManagerContent({
   const [isLoading, setIsLoading] = useState(false);
   const [showUntagged, setShowUntagged] = useState(true);
 
-  // Load tags from storage
+  // Load tags from service
   const loadTags = useCallback(async () => {
     try {
-      const result = await browser.storage.local.get(['tags']);
-      const storedTags = result.tags || [];
+      const storedTags = await ExtensionService.getTags();
       setTags(storedTags);
     } catch (error) {
       console.error('Error loading tags:', error);
     }
   }, []);
 
-  // Load tabs from Chrome API
+  // Load tabs from service
   const loadTabs = useCallback(async () => {
     try {
       setIsLoading(true);
-      const chromeTabs = await browser.tabs.query({});
-      const result = await browser.storage.local.get(['tabTags']);
-      const tabTags = result.tabTags || {};
-
-      const extensionTabs: TaggedTab[] = chromeTabs.map((tab, index) => ({
-        id: tab.id || index,
-        name: tab.title || 'Untitled',
-        url: tab.url || '',
-        icon: tab.favIconUrl,
-        tags: tabTags[tab.id || index] || [],
-        isPinned: tab.pinned || false
-      }));
-      
+      const extensionTabs = await ExtensionService.getAllTabs();
       setTabs(extensionTabs);
+      
+      const current = extensionTabs.find(t => t.active);
+      setActiveTab(current || null);
     } catch (error) {
       console.error('Error loading tabs:', error);
     } finally {
@@ -92,58 +74,57 @@ export function ExtensionTagManagerContent({
   }, [loadTags, loadTabs]);
 
   // Generate smart tag suggestions based on URL patterns
-  const generateSmartSuggestions = (tab: TaggedTab): string[] => {
-    const suggestions: string[] = [];
-    const domain = new URL(tab.url).hostname.toLowerCase();
-    
-    // Domain-based suggestions
-    if (domain.includes('github.com')) {
-      suggestions.push('Development', 'Code', 'Repository');
-    } else if (domain.includes('figma.com')) {
-      suggestions.push('Design', 'UI/UX', 'Prototype');
-    } else if (domain.includes('youtube.com')) {
-      suggestions.push('Learning', 'Video', 'Tutorial');
-    } else if (domain.includes('notion.so')) {
-      suggestions.push('Productivity', 'Notes', 'Planning');
-    } else if (domain.includes('stackoverflow.com')) {
-      suggestions.push('Development', 'Help', 'Problem Solving');
-    } else if (domain.includes('medium.com')) {
-      suggestions.push('Articles', 'Learning', 'Blog');
-    } else if (domain.includes('docs.google.com')) {
-      suggestions.push('Documents', 'Collaboration', 'Work');
-    }
+  const generateSmartSuggestions = (tab: ExtensionTab): string[] => {
+    try {
+      const suggestions: string[] = [];
+      if (!tab.url) return [];
+      
+      const url = new URL(tab.url);
+      const domain = url.hostname.toLowerCase();
+      
+      // Domain-based suggestions
+      if (domain.includes('github.com')) {
+        suggestions.push('Development', 'Code', 'Repository');
+      } else if (domain.includes('figma.com')) {
+        suggestions.push('Design', 'UI/UX', 'Prototype');
+      } else if (domain.includes('youtube.com')) {
+        suggestions.push('Learning', 'Video', 'Tutorial');
+      } else if (domain.includes('notion.so')) {
+        suggestions.push('Productivity', 'Notes', 'Planning');
+      } else if (domain.includes('stackoverflow.com')) {
+        suggestions.push('Development', 'Help', 'Problem Solving');
+      } else if (domain.includes('medium.com')) {
+        suggestions.push('Articles', 'Learning', 'Blog');
+      } else if (domain.includes('docs.google.com')) {
+        suggestions.push('Documents', 'Collaboration', 'Work');
+      }
 
-    // Title-based suggestions
-    const title = tab.name.toLowerCase();
-    if (title.includes('react') || title.includes('vue') || title.includes('angular')) {
-      suggestions.push('Frontend', 'JavaScript', 'Framework');
-    }
-    if (title.includes('api') || title.includes('backend')) {
-      suggestions.push('API', 'Backend', 'Server');
-    }
-    if (title.includes('tutorial') || title.includes('guide')) {
-      suggestions.push('Learning', 'Tutorial', 'Guide');
-    }
+      // Title-based suggestions
+      const title = (tab.title || '').toLowerCase();
+      if (title.includes('react') || title.includes('vue') || title.includes('angular')) {
+        suggestions.push('Frontend', 'JavaScript', 'Framework');
+      }
+      if (title.includes('api') || title.includes('backend')) {
+        suggestions.push('API', 'Backend', 'Server');
+      }
+      if (title.includes('tutorial') || title.includes('guide')) {
+        suggestions.push('Learning', 'Tutorial', 'Guide');
+      }
 
-    return [...new Set(suggestions)]; // Remove duplicates
+      return [...new Set(suggestions)]; // Remove duplicates
+    } catch (e) {
+      return [];
+    }
   };
 
   // Create a new tag
   const createTag = async (name: string, color?: string) => {
     try {
-      const newTag: Tag = {
-        id: `tag-${Date.now()}`,
-        name: name.trim(),
-        color: color || `#${Math.floor(Math.random()*16777215).toString(16)}`,
-        category: 'General',
-        count: 0,
-        lastUsed: new Date().toISOString()
-      };
-
-      const updatedTags = [...tags, newTag];
-      setTags(updatedTags);
-      await browser.storage.local.set({ tags: updatedTags });
-      onTagAction?.('create', newTag.id);
+      const response = await ExtensionService.createTag(name, color);
+      if (response.success) {
+        await loadTags();
+        onTagAction?.('create', response.data.id);
+      }
     } catch (error) {
       console.error('Error creating tag:', error);
     }
@@ -152,27 +133,9 @@ export function ExtensionTagManagerContent({
   // Add tag to tab
   const addTagToTab = async (tabId: number, tagName: string) => {
     try {
-      const result = await browser.storage.local.get(['tabTags']);
-      const tabTags = result.tabTags || {};
-      
-      if (!tabTags[tabId]) {
-        tabTags[tabId] = [];
-      }
-      
-      if (!tabTags[tabId].includes(tagName)) {
-        tabTags[tabId].push(tagName);
-        await browser.storage.local.set({ tabTags });
-        await loadTabs(); // Refresh tabs
-        
-        // Update tag usage count
-        const updatedTags = tags.map(tag => 
-          tag.name === tagName 
-            ? { ...tag, count: tag.count + 1, lastUsed: new Date().toISOString() }
-            : tag
-        );
-        setTags(updatedTags);
-        await browser.storage.local.set({ tags: updatedTags });
-      }
+      await ExtensionService.addTagToTab(tabId, tagName);
+      await loadTabs(); // Refresh tabs to show new tag
+      await loadTags(); // Refresh tags to update counts
     } catch (error) {
       console.error('Error adding tag to tab:', error);
     }
@@ -181,23 +144,9 @@ export function ExtensionTagManagerContent({
   // Remove tag from tab
   const removeTagFromTab = async (tabId: number, tagName: string) => {
     try {
-      const result = await browser.storage.local.get(['tabTags']);
-      const tabTags = result.tabTags || {};
-      
-      if (tabTags[tabId]) {
-        tabTags[tabId] = tabTags[tabId].filter((tag: string) => tag !== tagName);
-        await browser.storage.local.set({ tabTags });
-        await loadTabs(); // Refresh tabs
-        
-        // Update tag usage count
-        const updatedTags = tags.map(tag => 
-          tag.name === tagName 
-            ? { ...tag, count: Math.max(0, tag.count - 1) }
-            : tag
-        );
-        setTags(updatedTags);
-        await browser.storage.local.set({ tags: updatedTags });
-      }
+      await ExtensionService.removeTagFromTab(tabId, tagName);
+      await loadTabs();
+      await loadTags();
     } catch (error) {
       console.error('Error removing tag from tab:', error);
     }
@@ -208,10 +157,10 @@ export function ExtensionTagManagerContent({
     try {
       switch (action) {
         case 'open':
-          await browser.tabs.update(tabId, { active: true });
+          await ExtensionService.activateTab(tabId);
           break;
         case 'close':
-          await browser.tabs.remove(tabId);
+          await ExtensionService.closeTabs([tabId]);
           await loadTabs();
           break;
       }
@@ -259,6 +208,51 @@ export function ExtensionTagManagerContent({
 
   return (
     <div className="flex flex-col h-full">
+      {/* Active Tab Quick Edit */}
+      {activeTab && (
+        <div className="p-4 bg-base-200 border-b border-base-300">
+          <h3 className="text-sm font-semibold text-base-content/70 mb-2">Active Tab</h3>
+          <div className="flex items-start gap-3 bg-base-100 p-3 rounded-lg border border-base-300">
+            {activeTab.favIconUrl && <img src={activeTab.favIconUrl} alt="" className="w-5 h-5 mt-1" />}
+            <div className="flex-1 min-w-0">
+              <div className="font-medium truncate">{activeTab.title}</div>
+              <div className="text-xs text-base-content/60 truncate mb-2">{activeTab.url}</div>
+              
+              <div className="flex flex-wrap gap-2">
+                {activeTab.tags.map(tagName => (
+                  <span key={tagName} className="badge badge-primary gap-1">
+                    {tagName}
+                    <button 
+                      onClick={() => removeTagFromTab(activeTab.id, tagName)}
+                      className="hover:text-base-content"
+                    >
+                      <XMarkIcon className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+                
+                <div className="dropdown">
+                  <button tabIndex={0} className="badge badge-ghost border-dashed gap-1 cursor-pointer hover:bg-base-200">
+                    <PlusIcon className="w-3 h-3" /> Add Tag
+                  </button>
+                  <ul tabIndex={0} className="dropdown-content z-[1] menu p-2 shadow bg-base-100 rounded-box w-52 max-h-60 overflow-y-auto">
+                    {tags.filter(t => !activeTab.tags.includes(t.name)).map(tag => (
+                      <li key={tag.id}>
+                        <a onClick={() => addTagToTab(activeTab.id, tag.name)}>
+                          <div className="w-2 h-2 rounded-full" style={{ backgroundColor: tag.color }} />
+                          {tag.name}
+                        </a>
+                      </li>
+                    ))}
+                    {tags.length === 0 && <li className="text-xs opacity-50 p-2">No tags available</li>}
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Controls */}
       <div className="p-4 border-b border-base-300">
         {/* Search */}
@@ -374,9 +368,9 @@ export function ExtensionTagManagerContent({
                           }}
                           className="checkbox checkbox-sm"
                         />
-                        {tab.icon && <img src={tab.icon} alt="" className="w-4 h-4" />}
+                        {tab.favIconUrl && <img src={tab.favIconUrl} alt="" className="w-4 h-4" />}
                         <div className="flex-1 min-w-0">
-                          <div className="font-medium text-sm truncate">{tab.name}</div>
+                          <div className="font-medium text-sm truncate">{tab.title}</div>
                           <div className="text-xs text-base-content/60 truncate">{tab.url}</div>
                         </div>
                         
@@ -436,7 +430,7 @@ export function ExtensionTagManagerContent({
                         <div>
                           <h3 className="font-semibold">{tag.name}</h3>
                           <p className="text-xs text-base-content/60">
-                            {tagTabs.length} tabs • {tag.category}
+                            {tagTabs.length} tabs
                           </p>
                         </div>
                       </div>
@@ -469,9 +463,9 @@ export function ExtensionTagManagerContent({
                               }}
                               className="checkbox checkbox-sm"
                             />
-                            {tab.icon && <img src={tab.icon} alt="" className="w-4 h-4" />}
+                            {tab.favIconUrl && <img src={tab.favIconUrl} alt="" className="w-4 h-4" />}
                             <div className="flex-1 min-w-0">
-                              <div className="font-medium text-sm truncate">{tab.name}</div>
+                              <div className="font-medium text-sm truncate">{tab.title}</div>
                               <div className="text-xs text-base-content/60 truncate">{tab.url}</div>
                               <div className="flex gap-1 mt-1">
                                 {tab.tags.filter(t => t !== tag.name).map(tagName => (

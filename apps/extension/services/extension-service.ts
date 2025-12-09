@@ -8,6 +8,7 @@ export interface ExtensionTab {
   pinned: boolean;
   active: boolean;
   windowId: number;
+  index: number;
   tags: string[];
   status: 'active' | 'suspended' | 'pinned';
   lastAccessed: string;
@@ -52,6 +53,38 @@ export class ExtensionService {
   }
 
   /**
+   * Send a message to a specific tab (content script)
+   */
+  static async sendTabMessage<T = any>(tabId: number, type: string, payload?: any): Promise<ApiResponse<T>> {
+    try {
+      const response = await browser.tabs.sendMessage(tabId, { type, payload });
+      return { success: true, data: response, timestamp: new Date().toISOString() };
+    } catch (error) {
+      console.error(`Extension service error (sendTabMessage ${type}):`, error);
+      return {
+        success: false,
+        message: error instanceof Error ? error.message : 'Unknown error',
+        timestamp: new Date().toISOString()
+      };
+    }
+  }
+
+  /**
+   * Open the Tag Manager overlay in the active tab
+   */
+  static async openTagManagerOverlay(): Promise<ApiResponse> {
+    try {
+      const [activeTab] = await browser.tabs.query({ active: true, currentWindow: true });
+      if (!activeTab?.id) {
+        return { success: false, message: 'No active tab found' };
+      }
+      return this.sendTabMessage(activeTab.id, 'TOGGLE_TAG_MANAGER');
+    } catch (error) {
+      return { success: false, message: 'Failed to open Tag Manager' };
+    }
+  }
+
+  /**
    * Get current extension state from background script
    */
   static async getExtensionState(): Promise<ApiResponse<ExtensionState>> {
@@ -78,6 +111,7 @@ export class ExtensionService {
         pinned: tab.pinned || false,
         active: tab.active || false,
         windowId: tab.windowId || 0,
+        index: tab.index || 0,
         tags: tabTags[tab.id || 0] || [],
         status: tab.pinned ? 'pinned' : (tab.active ? 'active' : 'suspended'),
         lastAccessed: new Date().toISOString()
@@ -187,7 +221,7 @@ export class ExtensionService {
     }
   }
 
-  static async createTag(name: string, color?: string, category?: string): Promise<ApiResponse> {
+  static async createTag(name: string, color?: string): Promise<ApiResponse> {
     try {
       const result = await browser.storage.local.get(['tags']);
       const tags = result.tags || [];
@@ -196,7 +230,6 @@ export class ExtensionService {
         id: `tag-${Date.now()}`,
         name: name.trim(),
         color: color || `#${Math.floor(Math.random()*16777215).toString(16)}`,
-        category: category || 'General',
         count: 0,
         lastUsed: new Date().toISOString()
       };

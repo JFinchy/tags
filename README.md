@@ -1,84 +1,67 @@
-# Turborepo starter
+# Tag Manager
 
-This Turborepo starter is maintained by the Turborepo core team.
+> **Organize your browser tabs with Workspaces, Categories, and Tags.**
 
-## Using this example
+Tag Manager is a powerful browser extension that brings sanity to your browsing experience. By implementing a three-tier hierarchy (Workspaces > Categories > Tags), it helps you manage context switching, reduce memory usage, and keep your digital life organized.
 
-Run the following command:
+This repository is a monorepo containing the browser extension and a web-based companion/prototyping app.
 
-```sh
-npx create-turbo@latest
-```
+## 🚀 Key Features
 
-## What's inside?
+- **🏷️ Tag Manager:** A unified interface to manage tags, assign them to tabs, and organize your content.
+- **🗂️ Workspace Manager:** Group your tabs into distinct contexts (e.g., "Work", "Personal", "Research") to separate concerns and reduce clutter.
+- **🔍 Advanced Tab Search:** Find any tab instantly using powerful filters (e.g., `term -exclude`), visual chips, and fuzzy search.
+- **⚡ Smart Suggestions:** AI-powered tag recommendations based on URL patterns and page content.
+- **💻 Developer Mode:** Tools for managing localhost paths and browser storage for web developers.
 
-This Turborepo includes the following packages/apps:
+## 📂 Project Structure
 
-### Apps and Packages
+This project uses [Turborepo](https://turbo.build/) to manage the following applications and packages:
 
-- `docs`: a [Next.js](https://nextjs.org/) app
-- `web`: another [Next.js](https://nextjs.org/) app
-- `@repo/ui`: a stub React component library shared by both `web` and `docs` applications
-- `@repo/eslint-config`: `eslint` configurations (includes `eslint-config-next` and `eslint-config-prettier`)
-- `@repo/typescript-config`: `tsconfig.json`s used throughout the monorepo
+- **`apps/extension`**: The browser extension (built with [WXT](https://wxt.dev/)).
+- **`apps/web`**: A [Next.js](https://nextjs.org/) web application used for rapid prototyping of UI components and features.
+- **`packages/core`**: Shared business logic, types, and services.
+- **`packages/ui`**: Shared React components (Tailwind + DaisyUI).
+- **`packages/config`**: Shared configurations (Tailwind, TypeScript, etc.).
 
-Each package/app is 100% [TypeScript](https://www.typescriptlang.org/).
+## 📖 Documentation
 
-### Utilities
+- **[Getting Started](./docs/getting-started.md)**: Setup guide for developers.
+- **[Project Overview](./docs/overview.md)**: Detailed breakdown of features, concepts, and UX.
+- **[Architecture](./docs/architecture.md)**: Technical deep dive into the system design.
+- **[Roadmap](./docs/roadmap.md)**: Current status and future plans.
+- **[Quick Reference](./docs/quick-reference.md)**: Handy commands and tips.
+- **[Changelog](./docs/changelog.md)**: History of changes.
 
-This Turborepo has some additional tools already setup for you:
+## 🛠️ Quick Start
 
-- [TypeScript](https://www.typescriptlang.org/) for static type checking
-- [ESLint](https://eslint.org/) for code linting
-- [Prettier](https://prettier.io) for code formatting
+1.  **Install dependencies:**
+    ```bash
+    pnpm install
+    ```
 
-### Build
+2.  **Run the extension in development mode (Chrome):**
+    ```bash
+    pnpm ext:dev:chrome
+    ```
+    This will build the extension and launch a dedicated Chrome instance with it installed.
 
-To build all apps and packages, run the following command:
+3.  **Run the web prototype:**
+    ```bash
+    pnpm web:dev
+    ```
+    Open [http://localhost:3000](http://localhost:3000) to view the feature prototypes.
 
-```
-cd my-turborepo
-pnpm build
-```
+## 🧪 Prototyping
 
-### Develop
+We use the web application (`apps/web`) to prototype complex UI interactions before moving them to the extension. You can find these prototypes in `apps/web/src/app/prototype`:
+- **Tag Manager**: `/prototype/tag-manager`
+- **Workspace Manager**: `/prototype/workspace-manager`
 
-To develop all apps and packages, run the following command:
+## 🤝 Contributing
 
-```
-cd my-turborepo
-pnpm dev
-```
+Please read the [Roadmap](./docs/roadmap.md) to see what we are currently working on.
 
-### Remote Caching
+---
 
-> [!TIP]
-> Vercel Remote Cache is free for all plans. Get started today at [vercel.com](https://vercel.com/signup?/signup?utm_source=remote-cache-sdk&utm_campaign=free_remote_cache).
-
-Turborepo can use a technique known as [Remote Caching](https://turborepo.com/docs/core-concepts/remote-caching) to share cache artifacts across machines, enabling you to share build caches with your team and CI/CD pipelines.
-
-By default, Turborepo will cache locally. To enable Remote Caching you will need an account with Vercel. If you don't have an account you can [create one](https://vercel.com/signup?utm_source=turborepo-examples), then enter the following commands:
-
-```
-cd my-turborepo
-npx turbo login
-```
-
-This will authenticate the Turborepo CLI with your [Vercel account](https://vercel.com/docs/concepts/personal-accounts/overview).
-
-Next, you can link your Turborepo to your Remote Cache by running the following command from the root of your Turborepo:
-
-```
-npx turbo link
-```
-
-## Useful Links
-
-Learn more about the power of Turborepo:
-
-- [Tasks](https://turborepo.com/docs/crafting-your-repository/running-tasks)
-- [Caching](https://turborepo.com/docs/crafting-your-repository/caching)
-- [Remote Caching](https://turborepo.com/docs/core-concepts/remote-caching)
-- [Filtering](https://turborepo.com/docs/crafting-your-repository/running-tasks#using-filters)
-- [Configuration Options](https://turborepo.com/docs/reference/configuration)
-- [CLI Usage](https://turborepo.com/docs/reference/command-line-reference)
+*Built with [WXT](https://wxt.dev/), [React](https://react.dev/), [Tailwind CSS](https://tailwindcss.com/), and [DaisyUI](https://daisyui.com/).*

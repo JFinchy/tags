@@ -2,32 +2,22 @@ import React from 'react';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { 
-  PlayIcon, 
-  PauseIcon, 
+  EyeIcon,
+  ArrowPathIcon,
+  PauseIcon,
+  PlayIcon,
   TrashIcon, 
-  TagIcon 
+  TagIcon,
+  ListBulletIcon
 } from '@heroicons/react/24/outline';
-
-interface ExtensionTab {
-  id: number;
-  name: string;
-  url: string;
-  icon?: string;
-  workspace: string;
-  status: 'active' | 'suspended' | 'suspended'; // Fixed 'suspended' typo in original interface if it was there
-  lastAccessed: string;
-  memoryUsage?: string;
-  tags: string[];
-  isPinned: boolean;
-  windowId: number;
-}
+import { type ExtensionTab } from '../services/extension-service';
 
 interface SortableTabProps {
   tab: ExtensionTab;
   isSelected: boolean;
   onSelect: (checked: boolean) => void;
   onAction: (action: string, id: number) => void;
-  viewMode: 'list' | 'grid';
+  viewMode: 'detailed' | 'compact' | 'grid';
 }
 
 export function SortableTab({ tab, isSelected, onSelect, onAction, viewMode }: SortableTabProps) {
@@ -47,95 +37,168 @@ export function SortableTab({ tab, isSelected, onSelect, onAction, viewMode }: S
     opacity: isDragging ? 0.5 : 1,
   };
 
+  const handleAction = (e: React.MouseEvent, action: string) => {
+    e.stopPropagation(); // Prevent drag
+    onAction(action, tab.id);
+  };
+
+  const isSuspended = tab.status === 'suspended';
+
   return (
     <div 
       ref={setNodeRef} 
       style={style} 
       {...attributes} 
       {...listeners}
-      className={`card card-compact bg-base-200 hover:bg-base-300 transition-colors ${
-        isSelected ? 'ring-2 ring-primary' : ''
+      onClick={() => onSelect(!isSelected)}
+      className={`${
+        viewMode === 'compact' 
+          ? 'flex items-center gap-3 p-2 hover:bg-base-200 rounded'
+          : 'card card-compact bg-base-200 hover:bg-base-300'
+      } transition-colors cursor-grab active:cursor-grabbing ${
+        isSelected 
+          ? 'ring-2 ring-primary' 
+          : isSuspended 
+            ? 'ring-1 ring-warning bg-warning/5' 
+            : ''
       }`}
     >
-      <div className="card-body">
-        <div className="flex items-start gap-3">
+      {viewMode === 'compact' ? (
+        <>
+          <div className="cursor-grab active:cursor-grabbing p-1 text-base-content/30 hover:text-base-content">
+            <ListBulletIcon className="w-4 h-4" />
+          </div>
           <input
             type="checkbox"
             checked={isSelected}
             onChange={(e) => onSelect(e.target.checked)}
             className="checkbox checkbox-sm"
-            // Stop propagation so clicking checkbox doesn't trigger drag
-            onPointerDown={(e) => e.stopPropagation()} 
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            aria-label={tab.title}
           />
-          
-          {tab.icon && (
+          {tab.favIconUrl && (
             <img 
-              src={tab.icon} 
+              src={tab.favIconUrl} 
               alt="" 
-              className="w-4 h-4 flex-shrink-0"
-              onError={(e) => {
-                (e.target as HTMLImageElement).style.display = 'none';
-              }}
+              className={`w-4 h-4 flex-shrink-0 ${isSuspended ? 'opacity-50 grayscale' : ''}`}
+              onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
             />
           )}
-          
           <div className="flex-1 min-w-0">
-            <h4 className="font-medium text-sm truncate">{tab.name}</h4>
-            <p className="text-xs text-base-content/60 truncate">{tab.url}</p>
-            
-            <div className="flex items-center gap-1 mt-1">
-              {tab.isPinned && (
-                <span className="badge badge-info badge-xs">Pinned</span>
-              )}
-              <span className={`badge badge-xs ${
-                tab.status === 'active' ? 'badge-success' : 'badge-warning'
-              }`}>
-                {tab.status}
-              </span>
-              {tab.tags.length > 0 && (
-                <span className="badge badge-ghost badge-xs">
-                  <TagIcon className="w-2 h-2 mr-1" />
-                  {tab.tags.length}
-                </span>
-              )}
-            </div>
+            <span className={`font-medium text-sm truncate block ${isSuspended ? 'text-base-content/60' : ''}`}>
+              {tab.title}
+            </span>
           </div>
+                      <div className="flex gap-1 items-center">
+                        <div className="tooltip tooltip-bottom" data-tip="Focus Tab">
+                          <button
+                            onClick={(e) => handleAction(e, 'activate')}
+                            className="btn btn-ghost btn-xs"
+                            aria-label="Focus Tab"
+                          >
+                            <EyeIcon className="w-3 h-3" />
+                          </button>
+                        </div>
+                        
+                        <div className="tooltip tooltip-bottom" data-tip={isSuspended ? "Unsuspend" : "Suspend"}>
+                          <button
+                            onClick={(e) => handleAction(e, isSuspended ? 'activate' : 'suspend')}
+                            className={`btn btn-ghost btn-xs ${isSuspended ? 'text-warning' : ''}`}
+                            aria-label={isSuspended ? "Unsuspend Tab" : "Suspend Tab"}
+                          >
+                            {isSuspended ? <PlayIcon className="w-3 h-3" /> : <PauseIcon className="w-3 h-3" />}
+                          </button>
+                        </div>
           
-          <div className="dropdown dropdown-left" onPointerDown={(e) => e.stopPropagation()}>
-            <button className="btn btn-ghost btn-xs" tabIndex={0}>
-              ⋯
-            </button>
-            <ul className="dropdown-content menu p-2 shadow bg-base-100 rounded-box w-52 z-[10]">
-              <li>
-                <button onClick={() => onAction('activate', tab.id)}>
-                  <PlayIcon className="w-4 h-4" />
-                  Activate
-                </button>
-              </li>
-              <li>
-                <button onClick={() => onAction('suspend', tab.id)}>
-                  <PauseIcon className="w-4 h-4" />
-                  Suspend
-                </button>
-              </li>
-              <li>
-                <button onClick={() => onAction('pin', tab.id)}>
-                  Pin/Unpin
-                </button>
-              </li>
-              <li>
-                <button 
-                  onClick={() => onAction('close', tab.id)}
-                  className="text-error"
-                >
-                  <TrashIcon className="w-4 h-4" />
-                  Close
-                </button>
-              </li>
-            </ul>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
+                        <div className="tooltip tooltip-bottom" data-tip="Close">
+                          <button
+                            onClick={(e) => handleAction(e, 'close')}
+                            className="btn btn-ghost btn-xs text-error"
+                            aria-label="Close Tab"
+                          >
+                            <TrashIcon className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                ) : (
+                  <div className="card-body">
+                    <div className="flex items-start gap-3">
+                                  <input
+                                    type="checkbox"
+                                    checked={isSelected}
+                                    onChange={(e) => onSelect(e.target.checked)}
+                                    className="checkbox checkbox-sm"
+                                    onPointerDown={(e) => e.stopPropagation()}
+                                    onClick={(e) => e.stopPropagation()}
+                                    aria-label={tab.title}
+                                  />                      
+                      {tab.favIconUrl && (
+                        <img 
+                          src={tab.favIconUrl} 
+                          alt="" 
+                          className={`w-5 h-5 flex-shrink-0 ${isSuspended ? 'opacity-50 grayscale' : ''}`}
+                          onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
+                        />
+                      )}
+                      
+                      <div className="flex-1 min-w-0">
+                        <h4 className={`font-medium text-sm truncate ${isSuspended ? 'text-base-content/60' : ''}`}>
+                          {tab.title}
+                        </h4>
+                        <p className="text-xs text-base-content/60 truncate">{tab.url}</p>
+                        
+                        <div className="flex items-center gap-2 mt-2">
+                          {tab.pinned && (
+                            <span className="badge badge-info badge-xs">Pinned</span>
+                          )}
+                          
+                          {tab.tags.length > 0 && (
+                            <div className="flex flex-wrap gap-1">
+                              {tab.tags.map((tagName, index) => (
+                                <span key={index} className="badge badge-outline badge-xs">
+                                  {tagName}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      
+                      <div className="flex gap-1" onPointerDown={(e) => e.stopPropagation()}>
+                        <div className="tooltip tooltip-left" data-tip="Focus Tab">
+                          <button
+                            onClick={(e) => handleAction(e, 'activate')}
+                            className="btn btn-ghost btn-xs"
+                            aria-label="Focus Tab"
+                          >
+                            <EyeIcon className="w-3 h-3" />
+                          </button>
+                        </div>
+          
+                        <div className="tooltip tooltip-left" data-tip={isSuspended ? "Unsuspend" : "Suspend"}>
+                          <button
+                            onClick={(e) => handleAction(e, isSuspended ? 'activate' : 'suspend')}
+                            className={`btn btn-ghost btn-xs ${isSuspended ? 'text-warning' : ''}`}
+                            aria-label={isSuspended ? "Unsuspend Tab" : "Suspend Tab"}
+                          >
+                            {isSuspended ? <PlayIcon className="w-3 h-3" /> : <PauseIcon className="w-3 h-3" />}
+                          </button>
+                        </div>
+          
+                        <div className="tooltip tooltip-left" data-tip="Close">
+                          <button
+                            onClick={(e) => handleAction(e, 'close')}
+                            className="btn btn-ghost btn-xs text-error"
+                            aria-label="Close Tab"
+                          >
+                            <TrashIcon className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );}

@@ -15,6 +15,7 @@ export interface Workspace {
   createdAt: Date;
   lastAccessed: Date;
   tabCount: number;
+  tags: string[]; // Explicitly associated tags
   settings: WorkspaceSettings;
 }
 
@@ -32,6 +33,7 @@ export interface CreateWorkspaceData {
   description?: string;
   color?: string;
   icon?: string;
+  tags?: string[];
   copyTabsFromCurrent?: boolean;
   settings?: Partial<WorkspaceSettings>;
 }
@@ -41,6 +43,7 @@ export interface UpdateWorkspaceData {
   description?: string;
   color?: string;
   icon?: string;
+  tags?: string[];
   settings?: Partial<WorkspaceSettings>;
 }
 
@@ -111,13 +114,6 @@ export interface Tag {
   usageCount: number;
   createdAt: Date;
   lastUsed: Date;
-}
-
-export interface TagCategory {
-  id: string;
-  name: string;
-  color: string;
-  tags: string[]; // Array of tag IDs
 }
 
 export interface TagAssignment {

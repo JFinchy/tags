@@ -86,7 +86,10 @@ export function PopupApp() {
                                         </button>
 
                                         <button
-                                                onClick={() => openModal('tags')}
+                                                onClick={async () => {
+                                                        await ExtensionService.openTagManagerOverlay();
+                                                        window.close(); // Close popup to show overlay
+                                                }}
                                                 className="btn btn-accent btn-sm flex flex-col gap-1 h-16"
                                         >
                                                 <TagIcon className="w-5 h-5" />

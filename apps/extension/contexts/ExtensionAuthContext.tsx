@@ -1,6 +1,7 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import browser from 'webextension-polyfill';
+import React, { createContext, useContext, useEffect, useState } from 'react';
+
 import { User } from '../services/auth-service';
+import browser from 'webextension-polyfill';
 
 interface ExtensionAuthContextType {
   user: User | null;

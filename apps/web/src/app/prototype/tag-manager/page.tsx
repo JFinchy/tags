@@ -7,14 +7,10 @@ import {
   PlusIcon, 
   TagIcon, 
   MagnifyingGlassIcon,
-  FunnelIcon,
   EllipsisVerticalIcon,
   PencilIcon,
   TrashIcon,
-  DocumentDuplicateIcon,
   HashtagIcon,
-  UserGroupIcon,
-  BriefcaseIcon,
   XMarkIcon,
   PlayIcon,
   PauseIcon,
@@ -31,7 +27,6 @@ interface Tag {
   color: string;
   description?: string;
   tabCount: number;
-  category: 'work' | 'personal' | 'development' | 'entertainment' | 'research';
   isActive: boolean;
   lastUsed: string;
 }
@@ -53,7 +48,6 @@ const mockTags: Tag[] = [
     color: 'bg-blue-500',
     description: 'Development and coding related tabs',
     tabCount: 12,
-    category: 'development',
     isActive: true,
     lastUsed: '2 hours ago'
   },
@@ -63,7 +57,6 @@ const mockTags: Tag[] = [
     color: 'bg-purple-500',
     description: 'UI/UX design and creative tools',
     tabCount: 8,
-    category: 'work',
     isActive: true,
     lastUsed: '1 hour ago'
   },
@@ -73,7 +66,6 @@ const mockTags: Tag[] = [
     color: 'bg-green-500',
     description: 'Research articles and documentation',
     tabCount: 15,
-    category: 'research',
     isActive: false,
     lastUsed: '1 day ago'
   },
@@ -83,7 +75,6 @@ const mockTags: Tag[] = [
     color: 'bg-pink-500',
     description: 'Social platforms and communication',
     tabCount: 6,
-    category: 'personal',
     isActive: true,
     lastUsed: '30 min ago'
   },
@@ -93,7 +84,6 @@ const mockTags: Tag[] = [
     color: 'bg-orange-500',
     description: 'Online courses and tutorials',
     tabCount: 4,
-    category: 'research',
     isActive: true,
     lastUsed: '3 hours ago'
   }
@@ -175,14 +165,12 @@ const mockTaggedTabs: TaggedTab[] = [
 ];
 
 type ViewMode = 'unified' | 'tags' | 'tabs' | 'relationships';
-type FilterCategory = 'all' | 'work' | 'personal' | 'development' | 'entertainment' | 'research';
 
 export default function TagManagerPage() {
   const [viewMode, setViewMode] = useState<ViewMode>('unified');
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [expandedTags, setExpandedTags] = useState<string[]>(['Development', 'Design']); // Start with some expanded
   const [searchQuery, setSearchQuery] = useState('');
-  const [filterCategory, setFilterCategory] = useState<FilterCategory>('all');
   const [showCreateTag, setShowCreateTag] = useState(false);
   const [selectedTabs, setSelectedTabs] = useState<string[]>([]);
   const [hoveredTab, setHoveredTab] = useState<string | null>(null);
@@ -192,15 +180,12 @@ export default function TagManagerPage() {
   const [newTag, setNewTag] = useState({
     name: '',
     color: 'bg-blue-500',
-    description: '',
-    category: 'work' as const
+    description: ''
   });
 
   const filteredTags = mockTags.filter(tag => {
-    const matchesSearch = tag.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                         tag.description?.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesCategory = filterCategory === 'all' || tag.category === filterCategory;
-    return matchesSearch && matchesCategory;
+    return tag.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+           tag.description?.toLowerCase().includes(searchQuery.toLowerCase());
   });
 
   const filteredTabs = mockTaggedTabs.filter(tab => {
@@ -247,25 +232,13 @@ export default function TagManagerPage() {
     return suggestions.filter(s => !mockTags.some(tag => tag.name === s));
   };
 
-  const getCategoryIcon = (category: string) => {
-    switch (category) {
-      case 'work': return <BriefcaseIcon className="w-4 h-4" />;
-      case 'personal': return <UserGroupIcon className="w-4 h-4" />;
-      case 'development': return '💻';
-      case 'research': return '🔬';
-      case 'entertainment': return '🎬';
-      default: return <HashtagIcon className="w-4 h-4" />;
-    }
-  };
-
   const handleCreateTag = () => {
     console.log('Creating tag:', newTag);
     setShowCreateTag(false);
     setNewTag({
       name: '',
       color: 'bg-blue-500',
-      description: '',
-      category: 'work'
+      description: ''
     });
   };
 
@@ -384,33 +357,6 @@ export default function TagManagerPage() {
               </button>
             </div>
           )}
-
-          <div className="dropdown dropdown-end">
-            <button tabIndex={0} className="btn btn-outline btn-sm gap-2">
-              <FunnelIcon className="h-4 w-4" />
-              Filter
-            </button>
-            <ul tabIndex={0} className="dropdown-content z-[1] menu p-2 shadow bg-base-100 rounded-box w-52">
-              <li><a onClick={() => setFilterCategory('all')}>
-                <HashtagIcon className="h-4 w-4" />
-                All Categories
-              </a></li>
-              <li><a onClick={() => setFilterCategory('work')}>
-                <BriefcaseIcon className="h-4 w-4" />
-                Work
-              </a></li>
-              <li><a onClick={() => setFilterCategory('personal')}>
-                <UserGroupIcon className="h-4 w-4" />
-                Personal
-              </a></li>
-              <li><a onClick={() => setFilterCategory('development')}>
-                💻 Development
-              </a></li>
-              <li><a onClick={() => setFilterCategory('research')}>
-                🔬 Research
-              </a></li>
-            </ul>
-          </div>
         </div>
       </header>
 
@@ -479,9 +425,6 @@ export default function TagManagerPage() {
                           <div>
                             <h3 className="font-semibold text-lg">{tag.name}</h3>
                             <div className="flex items-center gap-2 text-sm text-base-content/70">
-                              {getCategoryIcon(tag.category)}
-                              <span>{tag.category}</span>
-                              <span>•</span>
                               <span>{tagTabs.length} tab{tagTabs.length !== 1 ? 's' : ''}</span>
                               <span>•</span>
                               <span>{tag.lastUsed}</span>
@@ -669,23 +612,6 @@ export default function TagManagerPage() {
                   value={newTag.description}
                   onChange={(e) => setNewTag(prev => ({ ...prev, description: e.target.value }))}
                 />
-              </div>
-              
-              <div>
-                <label className="label">
-                  <span className="label-text font-medium">Category</span>
-                </label>
-                <select 
-                  className="select select-bordered w-full"
-                  value={newTag.category}
-                  onChange={(e) => setNewTag(prev => ({ ...prev, category: e.target.value as any }))}
-                >
-                  <option value="work">Work</option>
-                  <option value="personal">Personal</option>
-                  <option value="development">Development</option>
-                  <option value="research">Research</option>
-                  <option value="entertainment">Entertainment</option>
-                </select>
               </div>
               
               <div>

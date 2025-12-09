@@ -12,27 +12,38 @@ import {
   PlayIcon,
   TrashIcon,
   EyeIcon,
-  ArrowPathIcon
+  ArrowPathIcon,
+  PlusIcon,
+  Bars3Icon
 } from '@heroicons/react/24/outline';
-import { ExtensionService } from '../../../services/extension-service';
+import {
+  DndContext,
+  closestCenter,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  DragEndEvent
+} from '@dnd-kit/core';
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  verticalListSortingStrategy
+} from '@dnd-kit/sortable';
+import { ExtensionService, type ExtensionTab } from '../../../services/extension-service';
+import { SortableTab } from '../../SortableTab';
+import { TagAssignmentPopover } from '../../TagAssignmentPopover';
 
 interface SearchTerm {
   term: string;
   type: 'include' | 'exclude';
 }
 
-interface ExtensionTab {
-  id: number;
+interface Tag {
+  id: string;
   name: string;
-  url: string;
-  icon?: string;
-  workspace: string;
-  status: 'active' | 'suspended' | 'pinned';
-  lastAccessed: string;
-  memoryUsage?: string;
-  tags: string[];
-  isPinned: boolean;
-  windowId: number;
+  color: string;
 }
 
 interface ExtensionTabSearchContentProps {
@@ -45,34 +56,43 @@ export function ExtensionTabSearchContent({
   onBulkAction
 }: ExtensionTabSearchContentProps) {
   const [tabs, setTabs] = useState<ExtensionTab[]>([]);
+  const [availableTags, setAvailableTags] = useState<Tag[]>([]);
   const [searchTerms, setSearchTerms] = useState<SearchTerm[]>([]);
   const [currentInput, setCurrentInput] = useState('');
   const [selectedTabs, setSelectedTabs] = useState<Set<number>>(new Set());
   const [viewMode, setViewMode] = useState<'detailed' | 'compact' | 'grid'>('detailed');
-  const [sortBy, setSortBy] = useState<'recent' | 'name' | 'memory' | 'workspace'>('recent');
+  const [sortBy, setSortBy] = useState<'recent' | 'name' | 'memory' | 'workspace' | 'order'>('recent');
   const [filterStatus, setFilterStatus] = useState<'all' | 'active' | 'suspended' | 'pinned'>('all');
   const [isLoading, setIsLoading] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: {
+        distance: 8,
+      },
+    }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    })
+  );
+
+  // Load tags
+  const loadTags = useCallback(async () => {
+    try {
+      const tags = await ExtensionService.getTags();
+      setAvailableTags(tags);
+    } catch (error) {
+      console.error('Error loading tags:', error);
+    }
+  }, []);
 
   // Load tabs from ExtensionService
   const loadTabs = useCallback(async () => {
     try {
       setIsLoading(true);
       const serviceTabs = await ExtensionService.getAllTabs();
-      
-      const extensionTabs: ExtensionTab[] = serviceTabs.map((tab) => ({
-        id: tab.id,
-        name: tab.title,
-        url: tab.url,
-        icon: tab.favIconUrl,
-        workspace: 'default',
-        status: tab.status,
-        lastAccessed: tab.lastAccessed,
-        tags: tab.tags,
-        isPinned: tab.pinned,
-        windowId: tab.windowId
-      }));
-      setTabs(extensionTabs);
+      setTabs(serviceTabs);
     } catch (error) {
       console.error('Error loading tabs:', error);
     } finally {
@@ -82,9 +102,10 @@ export function ExtensionTabSearchContent({
 
   useEffect(() => {
     loadTabs();
+    loadTags();
     // Focus search input when mounted
     setTimeout(() => inputRef.current?.focus(), 100);
-  }, [loadTabs]);
+  }, [loadTabs, loadTags]);
 
   // Handle search input
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -128,7 +149,7 @@ export function ExtensionTabSearchContent({
       // Search terms filter
       if (searchTerms.length === 0) return true;
 
-      const searchableText = `${tab.name} ${tab.url} ${tab.tags.join(' ')}`.toLowerCase();
+      const searchableText = `${tab.title} ${tab.url} ${tab.tags.join(' ')}`.toLowerCase();
       
       // Must match all include terms
       const includeTerms = searchTerms.filter(t => t.type === 'include');
@@ -145,16 +166,54 @@ export function ExtensionTabSearchContent({
     .sort((a, b) => {
       switch (sortBy) {
         case 'name':
-          return a.name.localeCompare(b.name);
+          return a.title.localeCompare(b.title);
         case 'memory':
-          return 0;
+          return 0; // TODO: Implement memory sorting if data available
         case 'workspace':
-          return a.workspace.localeCompare(b.workspace);
+          return 0; // Workspace sorting simplified
+        case 'order':
+          // Sort by windowId first, then index
+          if (a.windowId !== b.windowId) return a.windowId - b.windowId;
+          return a.index - b.index;
         case 'recent':
         default:
           return new Date(b.lastAccessed).getTime() - new Date(a.lastAccessed).getTime();
       }
     });
+
+  // Determine if drag and drop should be enabled
+  // Only enable when sorting by 'order' and no text filters are applied (to avoid confusion)
+  const isDragEnabled = sortBy === 'order' && searchTerms.length === 0 && filterStatus === 'all';
+
+  // Handle drag end
+  const handleDragEnd = async (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+
+    // Find actual objects to check window constraint
+    const activeTab = tabs.find(t => t.id === active.id);
+    const overTab = tabs.find(t => t.id === over.id);
+
+    if (!activeTab || !overTab) return;
+
+    // Only allow reordering within the same window for now
+    if (activeTab.windowId !== overTab.windowId) {
+      console.warn("Cross-window drag not supported in this view yet.");
+      return;
+    }
+
+    // Optimistic update
+    const oldIndex = tabs.findIndex((t) => t.id === active.id);
+    const newIndex = tabs.findIndex((t) => t.id === over.id);
+    
+    if (oldIndex !== -1 && newIndex !== -1) {
+      setTabs((items) => arrayMove(items, oldIndex, newIndex));
+      // Persist to browser
+      await ExtensionService.reorderTabs(activeTab.id, overTab.index);
+      // Reload tabs to confirm sync
+      // setTimeout(loadTabs, 500); 
+    }
+  };
 
   // Handle tab actions
   const handleTabAction = async (action: string, tabId: number) => {
@@ -175,7 +234,7 @@ export function ExtensionTabSearchContent({
         case 'pin':
           const tab = tabs.find(t => t.id === tabId);
           if (tab) {
-            await ExtensionService.pinTab(tabId, !tab.isPinned);
+            await ExtensionService.pinTab(tabId, !tab.pinned);
           }
           break;
       }
@@ -184,6 +243,17 @@ export function ExtensionTabSearchContent({
     } catch (error) {
       console.error(`Error performing ${action} on tab ${tabId}:`, error);
     }
+  };
+
+  // Handle bulk add tag
+  const handleBulkTagAdd = async (tagName: string) => {
+    const tabIds = Array.from(selectedTabs);
+    for (const tabId of tabIds) {
+      await ExtensionService.addTagToTab(tabId, tagName);
+    }
+    onBulkAction?.('tag', tabIds);
+    setSelectedTabs(new Set());
+    await loadTabs();
   };
 
   // Handle bulk actions
@@ -203,7 +273,7 @@ export function ExtensionTabSearchContent({
           for (const tabId of tabIds) {
             const tab = tabs.find(t => t.id === tabId);
             if (tab) {
-              await ExtensionService.pinTab(tabId, !tab.isPinned);
+              await ExtensionService.pinTab(tabId, !tab.pinned);
             }
           }
           break;
@@ -263,6 +333,7 @@ export function ExtensionTabSearchContent({
             <button
               onClick={() => setSearchTerms([])}
               className="btn btn-ghost btn-xs"
+              aria-label="Clear All Search Terms"
             >
               Clear All
             </button>
@@ -291,9 +362,9 @@ export function ExtensionTabSearchContent({
               className="select select-bordered select-sm"
             >
               <option value="recent">Recent</option>
+              <option value="order">Order (Drag & Drop)</option>
               <option value="name">Name</option>
               <option value="workspace">Workspace</option>
-              <option value="memory">Memory</option>
             </select>
           </div>
 
@@ -322,10 +393,22 @@ export function ExtensionTabSearchContent({
 
         {/* Bulk Actions */}
         {selectedTabs.size > 0 && (
-          <div className="flex gap-2 items-center mt-3 p-2 bg-base-200 rounded">
+          <div className="flex flex-wrap gap-2 items-center mt-3 p-2 bg-base-200 rounded">
             <span className="text-sm font-medium">
               {selectedTabs.size} selected
             </span>
+            
+            <div className="h-4 w-px bg-base-content/20 mx-1"></div>
+
+            {/* Add Tag - Right Hand Side */}
+            <TagAssignmentPopover 
+              tags={availableTags} 
+              onSelectTag={handleBulkTagAdd} 
+              onTagCreated={loadTags} // Pass loadTags to refresh after new tag creation
+            />
+
+            <div className="h-4 w-px bg-base-content/20 mx-1"></div>
+
             <button 
               onClick={() => handleBulkAction('close')}
               className="btn btn-error btn-xs"
@@ -346,6 +429,13 @@ export function ExtensionTabSearchContent({
             >
               Pin/Unpin
             </button>
+            <button
+              onClick={() => setSelectedTabs(new Set())}
+              className="btn btn-ghost btn-xs"
+              aria-label="Clear Selected Tabs"
+            >
+              Clear Selection
+            </button>
           </div>
         )}
       </div>
@@ -354,155 +444,41 @@ export function ExtensionTabSearchContent({
       <div className="flex-1 overflow-y-auto p-4">
         {isLoading ? (
           <div className="flex items-center justify-center h-32">
-            <span className="loading loading-spinner loading-md"></span>
+            <span role="status" className="loading loading-spinner loading-md"></span>
           </div>
         ) : (
-          <div className={
-            viewMode === 'grid' ? 'grid grid-cols-2 gap-3' :
-            viewMode === 'compact' ? 'space-y-1' : 'space-y-3'
-          }>
-            {filteredAndSortedTabs.map((tab) => (
-              <div 
-                key={tab.id}
-                className={`${
-                  viewMode === 'compact' 
-                    ? 'flex items-center gap-3 p-2 hover:bg-base-200 rounded'
-                    : 'card card-compact bg-base-200 hover:bg-base-300'
-                } transition-colors ${
-                  selectedTabs.has(tab.id) ? 'ring-2 ring-primary' : ''
-                }`}
-              >
-                {viewMode === 'compact' ? (
-                  <>
-                    <input
-                      type="checkbox"
-                      checked={selectedTabs.has(tab.id)}
-                      onChange={(e) => {
-                        const newSelected = new Set(selectedTabs);
-                        if (e.target.checked) {
-                          newSelected.add(tab.id);
-                        } else {
-                          newSelected.delete(tab.id);
-                        }
-                        setSelectedTabs(newSelected);
-                      }}
-                      className="checkbox checkbox-sm"
-                    />
-                    {tab.icon && (
-                      <img src={tab.icon} alt="" className="w-4 h-4" />
-                    )}
-                    <div className="flex-1 min-w-0">
-                      <span className="font-medium text-sm truncate block">{tab.name}</span>
-                    </div>
-                    <div className="flex gap-1">
-                      <button
-                        onClick={() => handleTabAction('activate', tab.id)}
-                        className="btn btn-ghost btn-xs"
-                        title="Activate Tab"
-                      >
-                        <EyeIcon className="w-3 h-3" />
-                      </button>
-                      <button
-                        onClick={() => handleTabAction('reload', tab.id)}
-                        className="btn btn-ghost btn-xs"
-                        title="Reload Tab"
-                      >
-                        <ArrowPathIcon className="w-3 h-3" />
-                      </button>
-                      <button
-                        onClick={() => handleTabAction('close', tab.id)}
-                        className="btn btn-ghost btn-xs text-error"
-                        title="Close Tab"
-                      >
-                        <TrashIcon className="w-3 h-3" />
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <div className="card-body">
-                    <div className="flex items-start gap-3">
-                      <input
-                        type="checkbox"
-                        checked={selectedTabs.has(tab.id)}
-                        onChange={(e) => {
-                          const newSelected = new Set(selectedTabs);
-                          if (e.target.checked) {
-                            newSelected.add(tab.id);
-                          } else {
-                            newSelected.delete(tab.id);
-                          }
-                          setSelectedTabs(newSelected);
-                        }}
-                        className="checkbox checkbox-sm"
-                      />
-                      
-                      {tab.icon && (
-                        <img src={tab.icon} alt="" className="w-5 h-5 flex-shrink-0" />
-                      )}
-                      
-                      <div className="flex-1 min-w-0">
-                        <h4 className="font-medium text-sm truncate">{tab.name}</h4>
-                        <p className="text-xs text-base-content/60 truncate">{tab.url}</p>
-                        
-                        <div className="flex items-center gap-2 mt-2">
-                          <span className={`badge badge-xs ${
-                            tab.status === 'active' ? 'badge-success' : 
-                            tab.status === 'pinned' ? 'badge-info' : 'badge-warning'
-                          }`}>
-                            {tab.status}
-                          </span>
-                          
-                          {tab.workspace && (
-                            <span className="badge badge-ghost badge-xs">
-                              {tab.workspace}
-                            </span>
-                          )}
-                          
-                          {tab.tags.length > 0 && (
-                            <span className="badge badge-outline badge-xs">
-                              <TagIcon className="w-2 h-2 mr-1" />
-                              {tab.tags.length}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      
-                      <div className="flex gap-1">
-                        <button
-                          onClick={() => handleTabAction('activate', tab.id)}
-                          className="btn btn-ghost btn-xs"
-                          title="Activate Tab"
-                        >
-                          <EyeIcon className="w-3 h-3" />
-                        </button>
-                        <button
-                          onClick={() => handleTabAction('reload', tab.id)}
-                          className="btn btn-ghost btn-xs"
-                          title="Reload Tab"
-                        >
-                          <ArrowPathIcon className="w-3 h-3" />
-                        </button>
-                        <button
-                          onClick={() => handleTabAction('suspend', tab.id)}
-                          className="btn btn-ghost btn-xs"
-                          title="Suspend Tab"
-                        >
-                          <PauseIcon className="w-3 h-3" />
-                        </button>
-                        <button
-                          onClick={() => handleTabAction('close', tab.id)}
-                          className="btn btn-ghost btn-xs text-error"
-                          title="Close Tab"
-                        >
-                          <TrashIcon className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
+          <DndContext
+            sensors={sensors}
+            collisionDetection={closestCenter}
+            onDragEnd={handleDragEnd}
+          >
+            <SortableContext
+              items={filteredAndSortedTabs.map(t => t.id)}
+              strategy={verticalListSortingStrategy}
+              disabled={!isDragEnabled}
+            >
+              <div className={
+                viewMode === 'grid' ? 'grid grid-cols-2 gap-3' :
+                viewMode === 'compact' ? 'space-y-1' : 'space-y-3'
+              }>
+                {filteredAndSortedTabs.map((tab) => (
+                  <SortableTab
+                    key={tab.id}
+                    tab={tab}
+                    isSelected={selectedTabs.has(tab.id)}
+                    onSelect={(checked) => {
+                      const newSelected = new Set(selectedTabs);
+                      if (checked) newSelected.add(tab.id);
+                      else newSelected.delete(tab.id);
+                      setSelectedTabs(newSelected);
+                    }}
+                    onAction={handleTabAction}
+                    viewMode={viewMode}
+                  />
+                ))}
               </div>
-            ))}
-          </div>
+            </SortableContext>
+          </DndContext>
         )}
         
         {!isLoading && filteredAndSortedTabs.length === 0 && (

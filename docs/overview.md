@@ -13,24 +13,19 @@
 
 ## 🏗️ **Core Organizational System**
 
-### **Three-Tier Hierarchy**
+### **Two-Tier Hierarchy**
 
 ```
 WORKSPACES (Top Level - Context)
 ├── Work
 ├── Personal  
 └── Learning
-    └── CATEGORIES (Middle Level - Tag Organization)
-        ├── Development
-        ├── Research
-        ├── Design
-        └── Entertainment
-            └── TAGS (Bottom Level - Content Labels)
-                ├── React
-                ├── JavaScript
-                ├── UI/UX
-                ├── Tutorial
-                └── Documentation
+    └── TAGS (Content Labels)
+        ├── React
+        ├── JavaScript
+        ├── UI/UX
+        ├── Tutorial
+        └── Documentation
 ```
 
 ### **Conceptual Framework**
@@ -38,27 +33,25 @@ WORKSPACES (Top Level - Context)
 | Level | Purpose | Scope | Examples | Relationship |
 |-------|---------|-------|----------|--------------|
 | **Workspaces** | Physical contexts | Broad, environment-based | "Work", "Personal", "Client XYZ" | Tab exists in exactly ONE workspace |
-| **Categories** | Functional purposes | Mid-level tag organization | "Development", "Research", "Entertainment" | Multiple tags belong to one category |
 | **Tags** | Specific descriptors | Granular content labels | "React", "Bug Fix", "API Docs" | Tab can have multiple tags |
 
 ### **Design Philosophy**
 - **Workspaces** = Browser tab groups (isolation)
 - **Tags** = Gmail labels (flexible, multiple)
-- **Categories** = Bookmark folders (organizational hierarchy)
 
 ---
 
 ## 🗂️ **Workspace Manager**
 
 ### **Overview**
-Completely redesigned from tab-based navigation to workspace-centric gallery view.
+A dedicated space to organize workspaces that allows users to quickly launch specific sets of tags. Workspaces act as collections of tags rather than just static lists of tabs.
 
 ### **Key Features**
 
 #### **Workspace Gallery View**
 - **Visual Cards**: Each workspace displayed as expandable card
-- **Status Indicators**: Color-coded borders (active/mixed/suspended)
-- **Tab Counts**: Shows total, active, and suspended tab counts
+- **Tag Association**: Users can add or remove tags from workspaces
+- **Launch Behavior**: Opening a workspace opens tabs as groups based on their tags
 - **Quick Actions**: Dropdown menus for workspace operations
 
 #### **Workspace Card Details**
@@ -69,12 +62,17 @@ interface Workspace {
   icon: string;
   color: string;
   tabCount: number;
+  tags: string[]; // Explicitly associated tags
   activeTabCount: number;
   suspendedTabCount: number;
   status: 'active' | 'mixed' | 'suspended';
   tabs: Tab[];
 }
 ```
+
+#### **Tab Group Launching**
+- **Grouped by Tag**: Tabs are automatically organized into browser tab groups corresponding to their tags.
+- **Conflict Resolution**: If a page (URL) exists in multiple tags that are being opened, it is placed in the group of the **first tag listed** for that workspace.
 
 #### **Tab Mover Mode**
 - **Dedicated Interface**: Separate view for moving tabs between workspaces
@@ -103,12 +101,17 @@ interface Workspace {
 
 ---
 
-## 🔍 **Tab Search**
+## 🔍 **Active Tabs & Search**
 
 ### **Overview**
-Advanced search interface with multi-term support and sophisticated filtering.
+A powerful space to filter tabs, easily add tags, and manage the arrangement of open pages.
 
 ### **Core Features**
+
+#### **Tab Management & Organization**
+- **Filter & Tag**: Quickly filter tabs and apply tags to them.
+- **Edit & Rearrange**: Drag-and-drop interface to reorder open pages.
+- **Bulk Actions**: Select multiple tabs to add tags or move them.
 
 #### **Hybrid Search Syntax**
 - **Include Terms**: Type normally → `react`
@@ -325,7 +328,6 @@ interface Tag {
   id: string;
   name: string;
   color: string;
-  category: string;
   description?: string;
   tabCount: number;
 }

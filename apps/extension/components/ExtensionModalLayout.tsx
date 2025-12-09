@@ -22,8 +22,14 @@ export function ExtensionModalLayout({
   onClose 
 }: ExtensionModalLayoutProps) {
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-base-100 rounded-lg shadow-xl w-[800px] h-[600px] flex flex-col overflow-hidden">
+    <div 
+      className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
+      onClick={onClose}
+    >
+      <div 
+        className="bg-base-100 rounded-lg shadow-xl w-[800px] h-[600px] flex flex-col overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
         
         {/* Header & Navigation */}
         <div className="border-b border-base-300 flex flex-col">

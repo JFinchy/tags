@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { SwatchIcon } from '@heroicons/react/24/outline';
 import browser from 'webextension-polyfill';
 
@@ -27,6 +27,8 @@ const THEMES = [
 
 export function ThemeSelector() {
   const [theme, setTheme] = useState<string>('forest');
+  const [isOpen, setIsOpen] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     // Load saved theme from extension storage
@@ -37,7 +39,6 @@ export function ThemeSelector() {
         if (savedTheme && THEMES.includes(savedTheme)) {
           applyTheme(savedTheme);
         } else {
-          // Default
           applyTheme('forest'); 
         }
       } catch (error) {
@@ -54,50 +55,64 @@ export function ThemeSelector() {
       }
     };
 
+    const handleClickOutside = (event: MouseEvent) => {
+      if (!isOpen) return;
+      // Use composedPath to handle Shadow DOM events correctly
+      const path = event.composedPath();
+      const isInside = path.some(node => node === dropdownRef.current);
+      if (!isInside) {
+        setIsOpen(false);
+      }
+    };
+
     browser.storage.onChanged.addListener(handleStorageChange);
-    return () => browser.storage.onChanged.removeListener(handleStorageChange);
+    document.addEventListener('mousedown', handleClickOutside);
+
+    return () => {
+      browser.storage.onChanged.removeListener(handleStorageChange);
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
   }, []);
 
   const applyTheme = (newTheme: string) => {
     setTheme(newTheme);
-    
-    // 1. Apply to documentElement (for Popup)
     document.documentElement.setAttribute('data-theme', newTheme);
-
-    // 2. Apply to Shadow DOM root if we are in a content script
-    // We can try to find the shadow host or a specific container.
-    // Since this component is rendered inside the shadow root, we can look up.
-    // However, traversing up out of shadow root is tricky if we want to style the HOST.
-    // A better way is to have a Context or Prop pass the theme to the top-level container.
-    // BUT, for a quick fix that often works in WXT content scripts:
-    
-    // Dispatch a custom event that the Overlay can listen to?
-    // Or simply rely on the storage listener in the Overlay (which we will add).
   };
 
   const handleThemeChange = async (newTheme: string) => {
     applyTheme(newTheme);
     await browser.storage.local.set({ theme: newTheme });
+    setIsOpen(false); // Close on selection
   };
 
   return (
-    <div className="dropdown dropdown-end">
-      <div tabIndex={0} role="button" className="btn btn-ghost btn-circle btn-sm" title="Change Theme">
+    <div className="relative" ref={dropdownRef}>
+      <button 
+        onClick={() => setIsOpen(!isOpen)}
+        className="btn btn-ghost btn-circle btn-sm" 
+        title="Change Theme"
+        aria-expanded={isOpen}
+      >
         <SwatchIcon className="w-5 h-5" />
-      </div>
-      <ul tabIndex={0} className="dropdown-content z-[50] menu p-2 shadow bg-base-100 rounded-box w-52 max-h-96 overflow-y-auto flex-nowrap block">
-        {THEMES.map((t) => (
-          <li key={t}>
-            <button 
-              className={`flex justify-between ${theme === t ? 'active' : ''}`}
-              onClick={() => handleThemeChange(t)}
-            >
-              <span className="capitalize">{t}</span>
-              {theme === t && <span>✓</span>}
-            </button>
-          </li>
-        ))}
-      </ul>
+      </button>
+      
+      {isOpen && (
+        <div className="absolute right-0 top-full mt-2 w-52 bg-base-100 rounded-box shadow-xl border border-base-300 z-[1000] max-h-96 overflow-y-auto">
+          <ul className="menu p-2">
+            {THEMES.map((t) => (
+              <li key={t}>
+                <button 
+                  className={`flex justify-between ${theme === t ? 'active' : ''}`}
+                  onClick={() => handleThemeChange(t)}
+                >
+                  <span className="capitalize">{t}</span>
+                  {theme === t && <span>✓</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }

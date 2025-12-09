@@ -1,5 +1,21 @@
+import { TabGroupService } from '../services/tab-group-service';
+
 export default defineBackground(() => {
   console.log('Hello background!', { id: browser.runtime.id });
+
+  // --- Event Listeners for Auto-Grouping ---
+
+  browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+    if (changeInfo.status === 'complete') {
+      TabGroupService.syncTab(tabId);
+    }
+  });
+
+  browser.tabs.onCreated.addListener((tab) => {
+    if (tab.id) {
+      TabGroupService.syncTab(tab.id);
+    }
+  });
 
   browser.commands.onCommand.addListener((command) => {
     if (command === "open-tab-search") {
@@ -89,6 +105,8 @@ export default defineBackground(() => {
             if (!tabTags[tabId].includes(tagName)) {
               tabTags[tabId].push(tagName);
               await browser.storage.local.set({ tabTags });
+              // Trigger sync to update groups
+              await TabGroupService.syncTab(tabId);
             }
             return { success: true };
             
@@ -99,6 +117,9 @@ export default defineBackground(() => {
              if (tTags[tId]) {
                tTags[tId] = tTags[tId].filter((t: string) => t !== tName);
                await browser.storage.local.set({ tabTags: tTags });
+               // Trigger sync (this might remove it from group if we implemented that logic, 
+               // but currently it only ADDS to group. We might want to re-evaluate groupings)
+               await TabGroupService.syncTab(tId);
              }
              return { success: true };
 

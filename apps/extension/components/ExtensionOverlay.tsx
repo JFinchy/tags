@@ -15,6 +15,8 @@ export default function ExtensionOverlay() {
     const handleMessage = (msg: any) => {
       if (msg.type === 'TOGGLE_TAB_SEARCH') {
         setActiveView(current => current === null ? 'search' : null);
+      } else if (msg.type === 'TOGGLE_TAG_MANAGER') {
+        setActiveView(current => current === null ? 'tags' : null);
       }
     };
 

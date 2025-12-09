@@ -10,7 +10,7 @@ export default defineConfig({
 		name: "Tag Manager",
 		description: "Smart tab management with intelligent grouping and tagging",
 		version: "0.1.0",
-		permissions: ["tabs", "storage", "activeTab", "scripting","bookmarks", "sessions"],
+		permissions: ["tabs", "storage", "activeTab", "scripting","bookmarks", "sessions", "tabGroups"],
 		host_permissions: ["<all_urls>"],
 		content_security_policy: {
 			extension_pages: "script-src 'self' http://localhost:3000; object-src 'self';",

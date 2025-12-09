@@ -1,36 +1,38 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/create-next-app).
+# Tag Manager - Web Prototype
 
-## Getting Started
+This Next.js application serves as a rapid prototyping environment for the **Tag Manager** browser extension. 
 
-First, run the development server:
+## 🎯 Purpose
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+Extension development can be slow due to build times and browser constraints. This web app allows us to:
+1.  **Build UI components faster** with hot reloading.
+2.  **Prototype complex features** (like the Workspace Manager and Tag Manager) in a controlled environment.
+3.  **Showcase features** to stakeholders without requiring extension installation.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## 🛠️ Prototypes
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+The following prototypes are currently available:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load Inter, a custom Google Font.
+-   **[Tag Manager](/prototype/tag-manager)**: The main interface for managing tags and tabs.
+-   **[Workspace Manager](/prototype/workspace-manager)**: The dashboard for managing workspaces.
 
-## Learn More
+## 🚀 Getting Started
 
-To learn more about Next.js, take a look at the following resources:
+1.  **Install dependencies** (if you haven't already at the root):
+    ```bash
+    pnpm install
+    ```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+2.  **Run the development server:**
+    ```bash
+    pnpm web:dev
+    ```
+    *Or from this directory: `pnpm dev`*
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+3.  **Open the prototype:**
+    Navigate to [http://localhost:3000](http://localhost:3000).
 
-## Deploy on Vercel
+## 📦 Structure
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+-   `src/app/prototype`: Contains the pages for each feature prototype.
+-   `src/components`: Shared components (often symlinked or imported from `@tag-manager/ui`).
