@@ -3,6 +3,7 @@ import { ExtensionModalLayout } from './ExtensionModalLayout';
 import { ExtensionTabSearchContent } from './modals/contents/ExtensionTabSearchContent';
 import { ExtensionWorkspaceContent } from './modals/contents/ExtensionWorkspaceContent';
 import { ExtensionTagManagerContent } from './modals/contents/ExtensionTagManagerContent';
+import { ExtensionDeveloperContent } from './modals/contents/ExtensionDeveloperContent';
 import browser from 'webextension-polyfill';
 
 type ViewType = 'search' | 'workspaces' | 'tags' | 'developer' | null;
@@ -56,7 +57,7 @@ export default function ExtensionOverlay() {
         {activeView === 'search' && <ExtensionTabSearchContent />}
         {activeView === 'workspaces' && <ExtensionWorkspaceContent />}
         {activeView === 'tags' && <ExtensionTagManagerContent />}
-        {activeView === 'developer' && <div className="p-8 text-center">Developer Mode Content Coming Soon</div>}
+        {activeView === 'developer' && <ExtensionDeveloperContent />}
       </ExtensionModalLayout>
     </div>
   );

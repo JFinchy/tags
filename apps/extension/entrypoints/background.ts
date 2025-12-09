@@ -93,6 +93,32 @@ export default defineBackground(() => {
             await browser.tabs.reload(message.payload.tabId);
             return { success: true };
 
+          case 'GET_TAB_GROUPS':
+            const groups = await browser.tabGroups.query({});
+            return {
+              success: true,
+              data: groups,
+              timestamp: new Date().toISOString()
+            };
+
+          case 'GROUP_TABS':
+            const newGroupId = await browser.tabs.group({ 
+              tabIds: message.payload.tabIds, 
+              groupId: message.payload.groupId 
+            });
+            return { 
+              success: true, 
+              data: newGroupId,
+              timestamp: new Date().toISOString() 
+            };
+
+          case 'UPDATE_GROUP':
+            await browser.tabGroups.update(
+              message.payload.groupId, 
+              message.payload.updateProperties
+            );
+            return { success: true };
+
           // Tag/Workspace operations just need to update storage, which can be done from client side mostly,
           // but for consistency we can add basic handlers or let the service handle storage directly if allowed.
           // Since ExtensionService seems to use storage.local directly for tags in some places, we'll stick to the patterns implied.

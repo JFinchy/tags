@@ -18,9 +18,10 @@ interface SortableTabProps {
   onSelect: (checked: boolean) => void;
   onAction: (action: string, id: number) => void;
   viewMode: 'detailed' | 'compact' | 'grid';
+  isDragEnabled: boolean;
 }
 
-export function SortableTab({ tab, isSelected, onSelect, onAction, viewMode }: SortableTabProps) {
+export function SortableTab({ tab, isSelected, onSelect, onAction, viewMode, isDragEnabled }: SortableTabProps) {
   const {
     attributes,
     listeners,
@@ -65,9 +66,11 @@ export function SortableTab({ tab, isSelected, onSelect, onAction, viewMode }: S
     >
       {viewMode === 'compact' ? (
         <>
-          <div className="cursor-grab active:cursor-grabbing p-1 text-base-content/30 hover:text-base-content">
-            <ListBulletIcon className="w-4 h-4" />
-          </div>
+          {isDragEnabled && (
+            <div className="cursor-grab active:cursor-grabbing p-1 text-base-content/30 hover:text-base-content" data-testid="drag-handle">
+              <ListBulletIcon className="w-4 h-4" />
+            </div>
+          )}
           <input
             type="checkbox"
             checked={isSelected}
@@ -125,15 +128,20 @@ export function SortableTab({ tab, isSelected, onSelect, onAction, viewMode }: S
                 ) : (
                   <div className="card-body">
                     <div className="flex items-start gap-3">
-                                  <input
-                                    type="checkbox"
-                                    checked={isSelected}
-                                    onChange={(e) => onSelect(e.target.checked)}
-                                    className="checkbox checkbox-sm"
-                                    onPointerDown={(e) => e.stopPropagation()}
-                                    onClick={(e) => e.stopPropagation()}
-                                    aria-label={tab.title}
-                                  />                      
+                      {isDragEnabled && (
+                        <div className="cursor-grab active:cursor-grabbing p-1 text-base-content/30 hover:text-base-content" data-testid="drag-handle">
+                          <ListBulletIcon className="w-4 h-4" />
+                        </div>
+                      )}
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={(e) => onSelect(e.target.checked)}
+                        className="checkbox checkbox-sm"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => e.stopPropagation()}
+                        aria-label={tab.title}
+                      />                      
                       {tab.favIconUrl && (
                         <img 
                           src={tab.favIconUrl} 

@@ -9,7 +9,8 @@ import {
   PinIcon,
   PlayIcon,
   ArrowPathIcon,
-  XMarkIcon
+  XMarkIcon,
+  FolderPlusIcon
 } from '@heroicons/react/24/outline';
 import { 
   DndContext, 
@@ -28,31 +29,32 @@ import {
   rectSortingStrategy
 } from '@dnd-kit/sortable';
 import browser from 'webextension-polyfill';
-import { ExtensionService } from '../../../services/extension-service';
+import { ExtensionService, type ExtensionTab } from '../../../services/extension-service';
 import { SortableTab } from '../../SortableTab';
 
-interface ExtensionTab {
-  id: number;
-  name: string;
-  url: string;
-  icon?: string;
-  workspace: string;
-  status: 'active' | 'suspended';
-  lastAccessed: string;
-  memoryUsage?: string;
-  tags: string[];
-  isPinned: boolean;
-  windowId: number;
-}
+// Removed local ExtensionTab interface, now importing from services/extension-service
 
 interface ExtensionWorkspaceContentProps {
   onWorkspaceAction?: (action: string, workspaceId: string) => void;
 }
 
+const CHROME_COLOR_MAP: Record<string, string> = {
+  grey: '#5f6368',
+  blue: '#1a73e8',
+  red: '#d93025',
+  yellow: '#e37400',
+  green: '#188038',
+  pink: '#d01884',
+  purple: '#9334e6',
+  cyan: '#007b83',
+  orange: '#fa903e',
+};
+
 export function ExtensionWorkspaceContent({ 
   onWorkspaceAction 
 }: ExtensionWorkspaceContentProps) {
   const [tabs, setTabs] = useState<ExtensionTab[]>([]);
+  const [tabGroups, setTabGroups] = useState<any[]>([]);
   const [workspaces, setWorkspaces] = useState<any[]>([]);
   const [selectedTabs, setSelectedTabs] = useState<Set<number>>(new Set());
   const [searchQuery, setSearchQuery] = useState('');
@@ -71,23 +73,22 @@ export function ExtensionWorkspaceContent({
     try {
       setIsLoading(true);
       const serviceTabs = await ExtensionService.getAllTabs();
-      const extensionTabs: ExtensionTab[] = serviceTabs.map((tab) => ({
-        id: tab.id,
-        name: tab.title,
-        url: tab.url,
-        icon: tab.favIconUrl,
-        workspace: 'default',
-        status: tab.status as 'active' | 'suspended',
-        lastAccessed: tab.lastAccessed,
-        tags: tab.tags,
-        isPinned: tab.pinned,
-        windowId: tab.windowId
-      }));
-      setTabs(extensionTabs);
+      // Directly use serviceTabs as they conform to the imported ExtensionTab interface
+      setTabs(serviceTabs);
     } catch (error) {
       console.error('Error loading tabs:', error);
     } finally {
       setIsLoading(false);
+    }
+  }, []);
+
+  // Load tab groups
+  const loadTabGroups = useCallback(async () => {
+    try {
+      const groups = await ExtensionService.getTabGroups();
+      setTabGroups(groups);
+    } catch (error) {
+      console.error('Error loading tab groups:', error);
     }
   }, []);
 
@@ -103,8 +104,9 @@ export function ExtensionWorkspaceContent({
 
   useEffect(() => {
     loadTabs();
+    loadTabGroups();
     loadWorkspaces();
-  }, [loadTabs, loadWorkspaces]);
+  }, [loadTabs, loadTabGroups, loadWorkspaces]);
 
   const handleDragEnd = async (event: DragEndEvent) => {
     const { active, over } = event;
@@ -138,14 +140,39 @@ export function ExtensionWorkspaceContent({
         case 'pin':
           const tab = tabs.find(t => t.id === tabId);
           if (tab) {
-            await ExtensionService.pinTab(tabId, !tab.isPinned);
+            await ExtensionService.pinTab(tabId, !tab.pinned);
           }
           break;
       }
       // Reload tabs after action
       await loadTabs();
+      await loadTabGroups();
     } catch (error) {
       console.error(`Error performing ${action} on tab ${tabId}:`, error);
+    }
+  };
+
+  // Handle create group
+  const handleCreateGroup = async () => {
+    try {
+      const tabIds = Array.from(selectedTabs);
+      if (tabIds.length === 0) return;
+
+      const groupName = window.prompt("Enter a name for the new group (optional):");
+      
+      const response = await ExtensionService.groupTabs(tabIds);
+      if (response.success && response.data) {
+        const groupId = response.data;
+        if (groupName) {
+          await ExtensionService.updateGroup(groupId, { title: groupName });
+        }
+      }
+      
+      setSelectedTabs(new Set());
+      await loadTabs();
+      await loadTabGroups();
+    } catch (error) {
+      console.error('Error creating group:', error);
     }
   };
 
@@ -166,22 +193,78 @@ export function ExtensionWorkspaceContent({
           for (const tabId of tabIds) {
             const tab = tabs.find(t => t.id === tabId);
             if (tab) {
-              await ExtensionService.pinTab(tabId, !tab.isPinned);
+              await ExtensionService.pinTab(tabId, !tab.pinned);
             }
           }
           break;
       }
       setSelectedTabs(new Set());
       await loadTabs();
+      await loadTabGroups();
     } catch (error) {
       console.error(`Error performing bulk ${action}:`, error);
     }
   };
 
   // Filter tabs based on search
-  const filteredTabs = tabs.filter(tab => 
-    tab.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    tab.url.toLowerCase().includes(searchQuery.toLowerCase())
+  const filteredTabs = tabs.filter(tab => {
+    return tab.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+           tab.url.toLowerCase().includes(searchQuery.toLowerCase());
+  });
+
+  // Group tabs for rendering
+  const groupedTabs = filteredTabs.reduce((acc, tab) => {
+    const groupId = tab.groupId && tab.groupId !== -1 ? tab.groupId : 'ungrouped';
+    if (!acc[groupId]) acc[groupId] = [];
+    acc[groupId].push(tab);
+    return acc;
+  }, {} as Record<string | number, ExtensionTab[]>);
+
+  const renderTabGroup = (groupId: string | number, groupTabs: ExtensionTab[]) => {
+    if (groupId === 'ungrouped') {
+      return (
+        <div key="ungrouped" className={viewMode === 'grid' ? 'grid grid-cols-2 gap-2' : 'space-y-2'}>
+          {groupTabs.map(tab => renderSortableTab(tab))}
+        </div>
+      );
+    }
+
+    const group = tabGroups.find(g => g.id === groupId);
+    const color = group?.color ? (CHROME_COLOR_MAP[group.color] || CHROME_COLOR_MAP['grey']) : CHROME_COLOR_MAP['grey'];
+    
+    return (
+      <div key={groupId} className="mb-4 rounded-lg border border-base-300 overflow-hidden">
+        <div 
+          className="px-3 py-2 text-sm font-medium text-white flex items-center gap-2"
+          style={{ backgroundColor: color }}
+        >
+          <span>{group?.title || 'Untitled Group'}</span>
+          <span className="text-xs opacity-75">({groupTabs.length} tabs)</span>
+        </div>
+        <div className={`p-2 bg-base-100 ${viewMode === 'grid' ? 'grid grid-cols-2 gap-2' : 'space-y-2'}`}>
+          {groupTabs.map(tab => renderSortableTab(tab))}
+        </div>
+      </div>
+    );
+  };
+
+  const renderSortableTab = (tab: ExtensionTab) => (
+    <SortableTab
+      key={tab.id}
+      tab={tab}
+      viewMode={viewMode}
+      isSelected={selectedTabs.has(tab.id)}
+      onSelect={(checked) => {
+        const newSelected = new Set(selectedTabs);
+        if (checked) {
+          newSelected.add(tab.id);
+        } else {
+          newSelected.delete(tab.id);
+        }
+        setSelectedTabs(newSelected);
+      }}
+      onAction={handleTabAction}
+    />
   );
 
   return (
@@ -213,6 +296,13 @@ export function ExtensionWorkspaceContent({
             <span className="text-sm text-base-content/70">
               {selectedTabs.size} selected
             </span>
+            <button 
+              onClick={handleCreateGroup}
+              className="btn btn-primary btn-xs"
+            >
+              <FolderPlusIcon className="w-3 h-3" />
+              Group
+            </button>
             <button 
               onClick={() => handleBulkAction('close')}
               className="btn btn-error btn-xs"
@@ -253,25 +343,14 @@ export function ExtensionWorkspaceContent({
               items={filteredTabs.map(t => t.id)}
               strategy={viewMode === 'list' ? verticalListSortingStrategy : rectSortingStrategy}
             >
-              <div className={viewMode === 'grid' ? 'grid grid-cols-2 gap-2' : 'space-y-2'}>
-                {filteredTabs.map((tab) => (
-                  <SortableTab
-                    key={tab.id}
-                    tab={tab}
-                    viewMode={viewMode}
-                    isSelected={selectedTabs.has(tab.id)}
-                    onSelect={(checked) => {
-                      const newSelected = new Set(selectedTabs);
-                      if (checked) {
-                        newSelected.add(tab.id);
-                      } else {
-                        newSelected.delete(tab.id);
-                      }
-                      setSelectedTabs(newSelected);
-                    }}
-                    onAction={handleTabAction}
-                  />
-                ))}
+              <div className="space-y-4">
+                {/* Render ungrouped tabs first */}
+                {groupedTabs['ungrouped'] && renderTabGroup('ungrouped', groupedTabs['ungrouped'])}
+                
+                {/* Render grouped tabs */}
+                {Object.keys(groupedTabs)
+                  .filter(groupId => groupId !== 'ungrouped')
+                  .map(groupId => renderTabGroup(Number(groupId), groupedTabs[groupId]))}
               </div>
             </SortableContext>
           </DndContext>
@@ -288,7 +367,7 @@ export function ExtensionWorkspaceContent({
       <div className="p-4 border-t border-base-300">
         <div className="flex justify-between items-center text-sm text-base-content/70">
           <span>{filteredTabs.length} tabs total</span>
-          <button onClick={loadTabs} className="btn btn-ghost btn-xs">
+          <button onClick={() => { loadTabs(); loadTabGroups(); }} className="btn btn-ghost btn-xs">
             Refresh
           </button>
         </div>

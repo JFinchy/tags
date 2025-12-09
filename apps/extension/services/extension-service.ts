@@ -9,6 +9,7 @@ export interface ExtensionTab {
   active: boolean;
   windowId: number;
   index: number;
+  groupId?: number;
   tags: string[];
   status: 'active' | 'suspended' | 'pinned';
   lastAccessed: string;
@@ -112,8 +113,9 @@ export class ExtensionService {
         active: tab.active || false,
         windowId: tab.windowId || 0,
         index: tab.index || 0,
+        groupId: tab.groupId,
         tags: tabTags[tab.id || 0] || [],
-        status: tab.pinned ? 'pinned' : (tab.active ? 'active' : 'suspended'),
+        status: tab.pinned ? 'pinned' : (tab.discarded ? 'suspended' : 'active'),
         lastAccessed: new Date().toISOString()
       }));
 
@@ -122,6 +124,33 @@ export class ExtensionService {
       console.error('Error getting all tabs:', error);
       return [];
     }
+  }
+
+  /**
+   * Get all tab groups
+   */
+  static async getTabGroups(): Promise<any[]> {
+    try {
+      const response = await this.sendMessage<any[]>('GET_TAB_GROUPS');
+      return response.data || [];
+    } catch (error) {
+      console.error('Error getting tab groups:', error);
+      return [];
+    }
+  }
+
+  /**
+   * Group tabs
+   */
+  static async groupTabs(tabIds: number[], groupId?: number): Promise<ApiResponse<number>> {
+    return this.sendMessage('GROUP_TABS', { tabIds, groupId });
+  }
+
+  /**
+   * Update tab group
+   */
+  static async updateGroup(groupId: number, updateProperties: { title?: string; color?: string; collapsed?: boolean }): Promise<ApiResponse> {
+    return this.sendMessage('UPDATE_GROUP', { groupId, updateProperties });
   }
 
   /**

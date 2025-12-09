@@ -147,9 +147,21 @@ describe('ExtensionTabSearchContent Features', () => {
   });
 
   describe('Sorting', () => {
-    it('sorts by recent access (default)', async () => {
+    it('sorts by tab order (default)', async () => {
       render(<ExtensionTabSearchContent />);
       await waitFor(() => screen.getByText('Google'));
+
+      const tabTitles = screen.getAllByRole('heading', { level: 4 }).map(h => h.textContent);
+      // Expected order based on mockTabs: Google (w1,i0), GitHub (w1,i1), React (w1,i2), Apple (w2,i0), Zebra (w2,i1)
+      expect(tabTitles).toEqual(['Google', 'GitHub', 'React', 'Apple', 'Zebra']);
+    });
+
+    it('sorts by recent access', async () => {
+      render(<ExtensionTabSearchContent />);
+      await waitFor(() => screen.getByText('Google'));
+
+      const sortBySelect = screen.getAllByRole('combobox')[1];
+      fireEvent.change(sortBySelect, { target: { value: 'recent' } });
 
       const tabTitles = screen.getAllByRole('heading', { level: 4 }).map(h => h.textContent);
       expect(tabTitles).toEqual(['Apple', 'React', 'GitHub', 'Google', 'Zebra']);
@@ -166,12 +178,17 @@ describe('ExtensionTabSearchContent Features', () => {
       expect(tabTitles).toEqual(['Apple', 'GitHub', 'Google', 'React', 'Zebra']);
     });
 
-    it('sorts by order (window/index)', async () => {
+    it('sorts by order (window/index) when drag mode is enabled', async () => {
       render(<ExtensionTabSearchContent />);
       await waitFor(() => screen.getByText('Google'));
 
-      const sortBySelect = screen.getAllByRole('combobox')[1];
-      fireEvent.change(sortBySelect, { target: { value: 'order' } });
+      // Click the Hand icon to enable drag mode
+      const dragModeButton = screen.getByTitle('Manual Reordering (Drag & Drop)');
+      fireEvent.click(dragModeButton);
+
+      // Verify sort dropdown is disabled
+      const sortBySelect = screen.getAllByRole('combobox')[1]; // Sort By is the second select
+      expect(sortBySelect).toBeDisabled();
 
       const tabTitles = screen.getAllByRole('heading', { level: 4 }).map(h => h.textContent);
       // Expected order based on mockTabs: Google (w1,i0), GitHub (w1,i1), React (w1,i2), Apple (w2,i0), Zebra (w2,i1)
@@ -487,8 +504,47 @@ describe('ExtensionTabSearchContent Features', () => {
   });
 
   describe('Drag and Drop', () => {
-    it.todo('enables drag and drop when sorting by "Order"');
-    it.todo('disables drag and drop when filter is active');
+    it('drag handle is not visible initially', async () => {
+      render(<ExtensionTabSearchContent />);
+      await waitFor(() => screen.getByText('Google'));
+      
+      const dragHandle = screen.queryByTestId('drag-handle'); 
+      expect(dragHandle).not.toBeInTheDocument();
+    });
+
+    it('drag handle becomes visible when drag mode is enabled', async () => {
+      render(<ExtensionTabSearchContent />);
+      await waitFor(() => screen.getByText('Google'));
+
+      const dragModeButton = screen.getByTitle('Manual Reordering (Drag & Drop)');
+      fireEvent.click(dragModeButton);
+      
+      const googleTabCard = screen.getByText('Google').closest('.card') || screen.getByText('Google').closest('.flex.items-center.gap-3') ; // More robust selector
+      const dragHandle = within(googleTabCard!).getByTestId('drag-handle'); 
+      expect(dragHandle).toBeInTheDocument();
+    });
+
+    it('drag handle becomes invisible when a search term is applied while drag mode is enabled', async () => {
+      render(<ExtensionTabSearchContent />);
+      await waitFor(() => screen.getByText('Google'));
+
+      const dragModeButton = screen.getByTitle('Manual Reordering (Drag & Drop)');
+      fireEvent.click(dragModeButton);
+
+      const googleTabCard = screen.getByText('Google').closest('.card') || screen.getByText('Google').closest('.flex.items-center.gap-3');
+      const dragHandle = within(googleTabCard!).getByTestId('drag-handle'); 
+      expect(dragHandle).toBeInTheDocument();
+
+      const input = screen.getByPlaceholderText(/Type term/i);
+      fireEvent.change(input, { target: { value: 'Git' } });
+      fireEvent.submit(input.closest('form')!);
+
+      // After applying a filter, drag should be disabled, so handle should disappear
+      await waitFor(() => {
+        expect(dragHandle).not.toBeInTheDocument(); // Drag handle should be gone
+      });
+    });
+
     it.todo('reorders tabs in the list on drag end');
     it.todo('persists new order to extension service');
   });

@@ -12,13 +12,18 @@ vi.mock('../../../services/extension-service', () => ({
     closeTabs: vi.fn(),
     suspendTab: vi.fn(),
     pinTab: vi.fn(),
-  },
+    getTags: vi.fn(), // Added getTags mock for ExtensionService in WorkspaceContent
+    getTabGroups: vi.fn(),
+    groupTabs: vi.fn(),
+    updateGroup: vi.fn(),
+  }
 }));
 
 // Mock Heroicons
 vi.mock('@heroicons/react/24/outline', () => ({
   XMarkIcon: () => <span data-testid="icon-close">X</span>,
   PlusIcon: () => <span>+</span>,
+  FolderPlusIcon: () => <span>Group</span>, // Add FolderPlusIcon mock
   Cog6ToothIcon: () => <span>Settings</span>,
   TrashIcon: () => <span>Trash</span>,
   PencilIcon: () => <span>Edit</span>,
@@ -33,31 +38,27 @@ vi.mock('@heroicons/react/24/outline', () => ({
   FunnelIcon: () => <span>Filter</span>,
   TagIcon: () => <span>Tag</span>,
   Squares2X2Icon: () => <span>Grid</span>,
+  ListBulletIcon: () => <span>ListBullet</span>, // Add ListBulletIcon mock
+  HandRaisedIcon: () => <span>HandRaised</span>, // Add HandRaisedIcon mock
 }));
 
-// Mock webextension-polyfill for the component's direct usage (if any left)
-// Note: The component was refactored to use ExtensionService partially, but still uses browser.tabs.query directly in some versions.
-// Let's assume we are testing the current version which uses `browser.tabs.query` directly in `loadTabs` (based on the file content I saw last).
-// Wait, I should check if I refactored ExtensionWorkspaceModal to use ExtensionService.
-// Looking at my previous step, I refactored ExtensionTabSearchModal, but I *only* planned to refactor ExtensionWorkspaceModal for DND.
-// The current ExtensionWorkspaceModal (read in previous turn) still imports and uses `browser` directly.
-// So I need to mock browser.
-
-import browser from 'webextension-polyfill';
+// No longer mocking 'webextension-polyfill' directly, as ExtensionService handles it.
 
 describe('ExtensionWorkspaceModal', () => {
   const mockOnClose = vi.fn();
 
   beforeEach(() => {
     vi.clearAllMocks();
-    // Mock browser.tabs.query for the component's direct call
-    (browser.tabs.query as any).mockResolvedValue([
-      { id: 1, title: 'Tab 1', url: 'https://example.com', active: false, pinned: false, windowId: 1 },
-      { id: 2, title: 'Tab 2', url: 'https://google.com', active: true, pinned: true, windowId: 1 },
+    (ExtensionService.getAllTabs as any).mockResolvedValue([
+      { id: 1, title: 'Tab 1', url: 'https://example.com', active: false, pinned: false, windowId: 1, index: 0, favIconUrl: 'icon1.png', tags: [], status: 'active', lastAccessed: new Date().toISOString(), groupId: 1 },
+      { id: 2, title: 'Tab 2', url: 'https://google.com', active: true, pinned: true, windowId: 1, index: 1, favIconUrl: 'icon2.png', tags: [], status: 'active', lastAccessed: new Date().toISOString(), groupId: 1 },
     ]);
-    
-    // Mock storage
-    (browser.storage.local.get as any).mockResolvedValue({ workspaces: [] });
+    (ExtensionService.getTags as any).mockResolvedValue([]); // Mock getTags for workspace content
+    (ExtensionService.getTabGroups as any).mockResolvedValue([
+      { id: 1, title: 'Test Group', color: 'blue', collapsed: false }
+    ]);
+    (ExtensionService.groupTabs as any).mockResolvedValue({ success: true, data: 1 });
+    (ExtensionService.updateGroup as any).mockResolvedValue({ success: true });
   });
 
   it('renders nothing when not open', () => {
@@ -71,6 +72,15 @@ describe('ExtensionWorkspaceModal', () => {
     await waitFor(() => {
       expect(screen.getByText('Tab 1')).toBeInTheDocument();
       expect(screen.getByText('Tab 2')).toBeInTheDocument();
+    });
+  });
+
+  it('renders tab groups', async () => {
+    render(<ExtensionWorkspaceModal isOpen={true} onClose={mockOnClose} />);
+    
+    await waitFor(() => {
+      expect(screen.getByText('Test Group')).toBeInTheDocument();
+      expect(screen.getByText('(2 tabs)')).toBeInTheDocument();
     });
   });
 
@@ -91,23 +101,9 @@ describe('ExtensionWorkspaceModal', () => {
   it('closes modal on close button click', async () => {
     render(<ExtensionWorkspaceModal isOpen={true} onClose={mockOnClose} />);
     
-    // Assuming the close button has the X icon which might not have accessible text, 
-    // but usually buttons are findable. The component has an XMarkIcon inside a button.
-    // Let's try to find by role button.
-    const buttons = screen.getAllByRole('button');
-    // The close button is usually the first or one of them. 
-    // In the component: <button onClick={onClose} ...><XMarkIcon .../></button>
-    // It doesn't have text. Let's add aria-label in the next refactor step for better testing/accessibility.
-    // For now, we can try finding by class if needed or just assume the first "ghost btn-circle" is it.
-    // Or actually, looking at the code: `<h2...>...</h2><button onClick={onClose} ...>`
+    const closeButton = screen.getByRole('button', { name: 'X' }); 
+    fireEvent.click(closeButton);
     
-    // Let's fire on the first button in the header.
-    // Better strategy: Find by display value or structure.
-    // Since I can't see the icon in JSDOM easily without aria-label.
-    // I'll assume it's the first button found in the header area.
-    
-    // Actually, let's just verify it renders for now.
-    // Testing interactions without aria-labels is brittle.
-    // I'll add aria-label in the refactor.
+    expect(mockOnClose).toHaveBeenCalledTimes(1);
   });
 });

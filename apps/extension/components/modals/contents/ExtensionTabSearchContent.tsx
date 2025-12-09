@@ -14,7 +14,8 @@ import {
   EyeIcon,
   ArrowPathIcon,
   PlusIcon,
-  Bars3Icon
+  Bars3Icon,
+  HandRaisedIcon
 } from '@heroicons/react/24/outline';
 import {
   DndContext,
@@ -61,7 +62,8 @@ export function ExtensionTabSearchContent({
   const [currentInput, setCurrentInput] = useState('');
   const [selectedTabs, setSelectedTabs] = useState<Set<number>>(new Set());
   const [viewMode, setViewMode] = useState<'detailed' | 'compact' | 'grid'>('detailed');
-  const [sortBy, setSortBy] = useState<'recent' | 'name' | 'memory' | 'workspace' | 'order'>('recent');
+  const [sortBy, setSortBy] = useState<'recent' | 'name' | 'memory' | 'workspace' | 'order'>('order');
+  const [isDragMode, setIsDragMode] = useState(false);
   const [filterStatus, setFilterStatus] = useState<'all' | 'active' | 'suspended' | 'pinned'>('all');
   const [isLoading, setIsLoading] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -164,6 +166,13 @@ export function ExtensionTabSearchContent({
       return matchesIncludes && matchesExcludes;
     })
     .sort((a, b) => {
+      // Prioritize Drag Mode (Order)
+      if (isDragMode) {
+        // Sort by windowId first, then index
+        if (a.windowId !== b.windowId) return a.windowId - b.windowId;
+        return a.index - b.index;
+      }
+
       switch (sortBy) {
         case 'name':
           return a.title.localeCompare(b.title);
@@ -182,8 +191,7 @@ export function ExtensionTabSearchContent({
     });
 
   // Determine if drag and drop should be enabled
-  // Only enable when sorting by 'order' and no text filters are applied (to avoid confusion)
-  const isDragEnabled = sortBy === 'order' && searchTerms.length === 0 && filterStatus === 'all';
+  const isDragEnabled = isDragMode && searchTerms.length === 0 && filterStatus === 'all';
 
   // Handle drag end
   const handleDragEnd = async (event: DragEndEvent) => {
@@ -207,7 +215,27 @@ export function ExtensionTabSearchContent({
     const newIndex = tabs.findIndex((t) => t.id === over.id);
     
     if (oldIndex !== -1 && newIndex !== -1) {
-      setTabs((items) => arrayMove(items, oldIndex, newIndex));
+      setTabs((currentTabs) => {
+        const reorderedTabs = arrayMove(currentTabs, oldIndex, newIndex);
+        
+        // We need to update the 'index' property of the tabs in the affected window
+        // to ensure the sort function (active in DragMode) respects the new order.
+        const affectedWindowId = activeTab.windowId;
+        
+        // Get all tabs for this window in their new order
+        const windowTabs = reorderedTabs.filter(t => t.windowId === affectedWindowId);
+        
+        // Update indices locally
+        return reorderedTabs.map(t => {
+          if (t.windowId === affectedWindowId) {
+            // Find the new index of this tab within the window's tabs
+            const newWindowIndex = windowTabs.findIndex(wt => wt.id === t.id);
+            return { ...t, index: newWindowIndex };
+          }
+          return t;
+        });
+      });
+
       // Persist to browser
       await ExtensionService.reorderTabs(activeTab.id, overTab.index);
       // Reload tabs to confirm sync
@@ -342,7 +370,7 @@ export function ExtensionTabSearchContent({
 
         {/* Filters and Controls */}
         <div className="flex justify-between items-center gap-4">
-          <div className="flex gap-2">
+          <div className="flex gap-2 items-center">
             {/* Status Filter */}
             <select
               value={filterStatus}
@@ -355,14 +383,28 @@ export function ExtensionTabSearchContent({
               <option value="pinned">Pinned</option>
             </select>
 
+            <div className="h-4 w-px bg-base-content/20 mx-1"></div>
+
+            {/* Drag Mode Toggle */}
+            <button
+              onClick={() => setIsDragMode(!isDragMode)}
+              className={`btn btn-sm btn-square ${isDragMode ? 'btn-primary' : 'btn-ghost'}`}
+              aria-label={isDragMode ? 'Disable Manual Reordering' : 'Enable Manual Reordering'}
+              title="Manual Reordering (Drag & Drop)"
+            >
+              <HandRaisedIcon className="w-4 h-4" />
+            </button>
+
             {/* Sort By */}
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as any)}
-              className="select select-bordered select-sm"
+              disabled={isDragMode}
+              className="select select-bordered select-sm w-fit"
+              aria-label="Sort Tabs"
             >
+              <option value="order">Tab Order</option>
               <option value="recent">Recent</option>
-              <option value="order">Order (Drag & Drop)</option>
               <option value="name">Name</option>
               <option value="workspace">Workspace</option>
             </select>
@@ -474,6 +516,7 @@ export function ExtensionTabSearchContent({
                     }}
                     onAction={handleTabAction}
                     viewMode={viewMode}
+                    isDragEnabled={isDragEnabled}
                   />
                 ))}
               </div>
