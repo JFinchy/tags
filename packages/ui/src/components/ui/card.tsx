@@ -7,7 +7,7 @@ import { cn } from "../../lib/utils";
 const cardVariants = cva("card", {
 	defaultVariants: {
 		variant: "default",
-		size: "md",
+		size: "full",
 		selected: false,
 		selectedColor: "primary",
 		outlineColor: undefined,
@@ -24,6 +24,7 @@ const cardVariants = cva("card", {
 			sm: "w-64",
 			md: "w-96",
 			lg: "w-[32rem]",
+			full: "w-full",
 		},
 		selected: {
 			true: "selected z-[1]", // z-index: 1 moved from CSS
@@ -171,9 +172,12 @@ const Card = React.forwardRef<HTMLDivElement, CardProps>(
 		// Map isSelected to the selected variant prop for CVA
 		const selected = isSelected || false;
 		
+		// Map outline to bordered for backward compatibility
+		const effectiveVariant = variant === ("outline" as any) ? "bordered" : variant;
+		
 		const cardClasses = cn(
 			cardVariants({ 
-				variant, 
+				variant: effectiveVariant, 
 				size, 
 				selected,
 				selectedColor: selected ? selectedColor : undefined,
@@ -215,21 +219,79 @@ const CardTitle = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivE
 );
 
 const CardActions = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
+
 	({ className, ...props }, ref) => (
+
 		<div ref={ref} className={cn("card-actions", className)} {...props} />
+
 	)
+
 );
 
+
+
+const CardFooter = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
+
+	({ className, ...props }, ref) => (
+
+		<div ref={ref} className={cn("mt-4 flex items-center", className)} {...props} />
+
+	)
+
+);
+
+
+
 Card.displayName = "Card";
+
 CardBody.displayName = "CardBody";
+
 CardTitle.displayName = "CardTitle";
+
 CardActions.displayName = "CardActions";
 
+CardFooter.displayName = "CardFooter";
+
+
+
 // Aliases for backward compatibility
+
 const CardContent = CardBody;
+
 const CardHeader = CardTitle;
 
+
+
 CardContent.displayName = "CardContent";
+
 CardHeader.displayName = "CardHeader";
 
-export { Card, CardBody, CardTitle, CardActions, CardContent, CardHeader }; 
+
+
+/**
+
+ * Composite Card component with sub-components accessible via dot notation
+
+ */
+
+const Root = Object.assign(Card, {
+
+	Body: CardBody,
+
+	Title: CardTitle,
+
+	Actions: CardActions,
+
+	Content: CardContent,
+
+	Header: CardHeader,
+
+	Footer: CardFooter,
+
+});
+
+
+
+export { Root as Card, CardBody, CardTitle, CardActions, CardContent, CardHeader, CardFooter };
+
+ 

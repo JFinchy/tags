@@ -20,7 +20,7 @@ import {
   
 } from '@heroicons/react/24/outline';
 import { ThemeSelector } from '@tag-manager/ui';
-import { TabSettingsModal } from '../../../components/modals/TabSettingsModal';
+import { TabSettingsModal } from '../../../components/modals';
 
 interface Tab {
   id: string;

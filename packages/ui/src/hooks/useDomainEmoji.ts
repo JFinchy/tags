@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { getDomainEmoji, getAllMappedDomains, MAPPING_STATS } from '../utils/domain-emojis';
+import { getDomainEmoji, getAllMappedDomains, MAPPING_STATS } from '@tag-manager/core';
 
 /**
  * React hook for getting domain emojis

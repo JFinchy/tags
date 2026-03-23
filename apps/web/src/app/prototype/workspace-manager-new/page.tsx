@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import WorkspaceManagerModal from '../../../components/modals/WorkspaceManagerModal';
+import { WorkspaceManagerModal } from '../../../components/modals';
 
 export default function NewWorkspaceManagerPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);

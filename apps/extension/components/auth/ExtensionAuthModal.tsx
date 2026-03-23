@@ -65,7 +65,7 @@ export function ExtensionAuthModal({ onClose }: ExtensionAuthModalProps) {
         <h1 className="text-2xl font-bold">Tag Manager</h1>
         {onClose && (
           <Button
-            variant="ghost"
+            buttonStyle="ghost"
             size="sm"
             onClick={onClose}
             className="rounded-full"
@@ -111,7 +111,7 @@ export function ExtensionAuthModal({ onClose }: ExtensionAuthModalProps) {
             </button>
           </div>
         </Card.Header>
-        <Card.Content>
+        <Card.Body>
           {error && (
             <div className="bg-red-50 text-red-600 p-3 rounded-md mb-4 text-sm">
               {error}
@@ -178,7 +178,7 @@ export function ExtensionAuthModal({ onClose }: ExtensionAuthModalProps) {
               </Button>
             </form>
           )}
-        </Card.Content>
+        </Card.Body>
         <Card.Footer>
           <p className="text-sm text-gray-500 text-center">
             {activeTab === "signin"

@@ -4,10 +4,11 @@
   "private": true,
   "description": "Browser extension for the Tag Manager system",
   "scripts": {
-    "build": "wxt build",
+    "build": "NODE_ENV=production wxt build",
     "dev": "wxt",
     "dev:chrome": "wxt -b chrome",
     "dev:firefox": "wxt -b firefox",
+    "test": "vitest",
     "type-check": "tsc --noEmit",
     "lint": "biome check .",
     "zip": "wxt zip"
@@ -22,7 +23,8 @@
     "@tag-manager/core": "workspace:*",
     "@tag-manager/ui": "workspace:*",
     "react": "^19.2.1",
-    "react-dom": "^19.2.1"
+    "react-dom": "^19.2.1",
+    "react-grab": "^0.0.78"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.3.8",

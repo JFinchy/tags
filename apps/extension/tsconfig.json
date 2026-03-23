@@ -6,7 +6,7 @@
 		"outDir": "./.output",
 		"jsx": "react-jsx",
 		"types": ["chrome", "webextension-polyfill"],
-		"moduleResolution": "node",
+		"moduleResolution": "bundler",
 		"esModuleInterop": true,
 		"allowSyntheticDefaultImports": true,
 		"strict": true,
@@ -17,9 +17,16 @@
 		"baseUrl": ".",
 		"paths": {
 			"@tag-manager/core": ["../../packages/core/src"],
-			"@tag-manager/ui": ["../../packages/ui/src"]
+			"@tag-manager/ui": ["../../packages/ui/src"],
+			"@/*": ["./*"]
 		}
 	},
-	"include": ["**/*.ts", "**/*.tsx", "entrypoints/**/*", "components/**/*"],
+	"include": [
+		"**/*.ts",
+		"**/*.tsx",
+		"entrypoints/**/*",
+		"components/**/*",
+		".wxt/types/*.d.ts"
+	],
 	"exclude": ["node_modules", ".output", "dist"]
 }

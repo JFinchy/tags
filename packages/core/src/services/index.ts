@@ -71,19 +71,19 @@ class EventEmitter {
 // ============================================================================
 
 export class WorkspaceService extends EventEmitter {
-  private storage: StorageProvider;
+  private provider: StorageProvider;
   private workspaces: Map<string, Workspace> = new Map();
   private activeWorkspaceId: string | null = null;
 
-  constructor(storage: StorageProvider) {
+  constructor(provider: StorageProvider) {
     super();
-    this.storage = storage;
+    this.provider = provider;
   }
 
   async initialize(): Promise<void> {
     try {
-      const workspacesData = await this.storage.get<Record<string, Workspace>>('workspaces');
-      const activeId = await this.storage.get<string>('activeWorkspaceId');
+      const workspacesData = await this.provider.get<Record<string, Workspace>>('workspaces');
+      const activeId = await this.provider.get<string>('activeWorkspaceId');
       
       if (workspacesData) {
         Object.values(workspacesData).forEach(workspace => {
@@ -267,7 +267,7 @@ export class WorkspaceService extends EventEmitter {
       this.activeWorkspaceId = id;
 
       await this.saveWorkspaces();
-      await this.storage.set('activeWorkspaceId', id);
+      await this.provider.set('activeWorkspaceId', id);
 
       this.emit<WorkspaceEvent>('workspace:switched', {
         type: 'workspace:switched',
@@ -327,12 +327,12 @@ export class WorkspaceService extends EventEmitter {
     this.workspaces.set(defaultWorkspace.id, defaultWorkspace);
     this.activeWorkspaceId = defaultWorkspace.id;
     await this.saveWorkspaces();
-    await this.storage.set('activeWorkspaceId', defaultWorkspace.id);
+    await this.provider.set('activeWorkspaceId', defaultWorkspace.id);
   }
 
   private async saveWorkspaces(): Promise<void> {
     const workspacesData = Object.fromEntries(this.workspaces.entries());
-    await this.storage.set('workspaces', workspacesData);
+    await this.provider.set('workspaces', workspacesData);
   }
 
   private generateId(): string {
@@ -362,20 +362,20 @@ export class WorkspaceService extends EventEmitter {
 // ============================================================================
 
 export class TabManager extends EventEmitter {
-  private storage: StorageProvider;
+  private provider: StorageProvider;
   private tabs: Map<string, Tab> = new Map();
   private workspaceService: WorkspaceService;
   private suspensionTimers: Map<string, NodeJS.Timeout> = new Map();
 
-  constructor(storage: StorageProvider, workspaceService: WorkspaceService) {
+  constructor(provider: StorageProvider, workspaceService: WorkspaceService) {
     super();
-    this.storage = storage;
+    this.provider = provider;
     this.workspaceService = workspaceService;
   }
 
   async initialize(): Promise<void> {
     try {
-      const tabsData = await this.storage.get<Record<string, Tab>>('tabs');
+      const tabsData = await this.provider.get<Record<string, Tab>>('tabs');
       if (tabsData) {
         Object.values(tabsData).forEach(tab => {
           this.tabs.set(tab.id, tab);
@@ -635,7 +635,7 @@ export class TabManager extends EventEmitter {
 
   private async saveTabs(): Promise<void> {
     const tabsData = Object.fromEntries(this.tabs.entries());
-    await this.storage.set('tabs', tabsData);
+    await this.provider.set('tabs', tabsData);
   }
 
   private generateId(): string {
@@ -677,17 +677,17 @@ export class TabManager extends EventEmitter {
 // ============================================================================
 
 export class TagService extends EventEmitter {
-  private storage: StorageProvider;
+  private provider: StorageProvider;
   private tags: Map<string, Tag> = new Map();
 
-  constructor(storage: StorageProvider) {
+  constructor(provider: StorageProvider) {
     super();
-    this.storage = storage;
+    this.provider = provider;
   }
 
   async initialize(): Promise<void> {
     try {
-      const tagsData = await this.storage.get<Record<string, Tag>>('tags');
+      const tagsData = await this.provider.get<Record<string, Tag>>('tags');
       if (tagsData) {
         Object.values(tagsData).forEach(tag => {
           this.tags.set(tag.id, tag);
@@ -828,7 +828,7 @@ export class TagService extends EventEmitter {
 
   private async saveTags(): Promise<void> {
     const tagsData = Object.fromEntries(this.tags.entries());
-    await this.storage.set('tags', tagsData);
+    await this.provider.set('tags', tagsData);
   }
 
   private generateId(): string {
@@ -852,6 +852,8 @@ export class TagService extends EventEmitter {
     };
   }
 }
+
+export * from './extension-service.js';
 
 // ============================================================================
 // SEARCH SERVICE

@@ -5,13 +5,12 @@ import {
   Dialog, 
   DialogContent, 
   DialogHeader, 
-  DialogTitle,
-  Button,
-  Card,
-  CardContent,
-  Stack,
-  Input
-} from "@tag-manager/ui";
+  DialogTitle
+} from "../ui/dialog";
+import { Button } from "../ui/button";
+import { Card, CardContent } from "../ui/card";
+import { Stack } from "../layouts/stack";
+import { Input } from "../ui/input";
 import type { ChangeEvent } from "react";
 
 // Mock data for tags
@@ -35,7 +34,7 @@ interface TagModalProps {
   onClose: () => void;
 }
 
-export function TagModal({ isOpen, onClose }: TagModalProps) {
+export default function TagModal({ isOpen, onClose }: TagModalProps) {
   const [tags, setTags] = useState(initialTags);
   const [selectedTags, setSelectedTags] = useState<string[]>(["1", "5"]); // Pre-select some tags
   const [newTagName, setNewTagName] = useState("");
@@ -151,7 +150,7 @@ export function TagModal({ isOpen, onClose }: TagModalProps) {
         
         {/* Actions */}
         <div className="flex justify-between mt-6">
-          <Button variant="outline" size="sm" onClick={onClose}>
+          <Button buttonStyle="outline" size="sm" onClick={onClose}>
             Cancel
           </Button>
           <Button variant="primary" size="sm" onClick={onClose}>

@@ -5,7 +5,7 @@ import { vi } from 'vitest';
 // Mock webextension-polyfill for tests
 vi.mock('webextension-polyfill', () => ({
   default: {
-    storage: {
+    provider: {
       local: {
         get: vi.fn(),
         set: vi.fn(),

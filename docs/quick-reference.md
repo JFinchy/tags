@@ -105,6 +105,7 @@ Open → Launch in new browser tab
 ## ⌨️ **Keyboard Shortcuts**
 
 ### **Global**
+- `Ctrl/Cmd + Shift + Y` → **Toggle Overlay** (open/close Tag Manager)
 - `Ctrl/Cmd + K` → **Quick search** (planned)
 - `Escape` → **Close modals**
 - `Tab` → **Navigate interface**

@@ -1,6 +1,16 @@
-// Browser API abstractions using webextension-polyfill for cross-browser compatibility
+/**
+ * Environment-agnostic browser API accessor.
+ * Designed to work in:
+ * 1. Web App (Mock mode) - returns undefined
+ * 2. Extension Background - returns browser/chrome
+ * 3. Extension Content Script - returns browser/chrome
+ */
+const getExtensionApi = (): any => {
+  if (typeof window === 'undefined' && typeof global === 'undefined') return undefined;
+  const g = (typeof window !== 'undefined' ? window : global) as any;
+  return g['browser'] || g['chrome'];
+};
 
-import browser from 'webextension-polyfill';
 import type { StorageProvider, Tab, CreateTabData, UpdateTabData } from '../types/index.js';
 
 // ============================================================================
@@ -16,54 +26,78 @@ export class BrowserStorageProvider implements StorageProvider {
 
   async get<T>(key: string): Promise<T | null> {
     try {
-      const result = await browser.storage[this.area].get(key);
+      const api = getExtensionApi();
+      if (!api) return null;
+      const s = api['storage'];
+      if (!s) return null;
+      const result = await s[this.area].get(key);
       return result[key] as T || null;
     } catch (error) {
-      console.error(`Failed to get storage key "${key}":`, error);
+      console.error(`Failed to get provider key "${key}":`, error);
       return null;
     }
   }
 
   async set<T>(key: string, value: T): Promise<void> {
     try {
-      await browser.storage[this.area].set({ [key]: value });
+      const api = getExtensionApi();
+      if (!api) return;
+      const s = api['storage'];
+      if (!s) return;
+      await s[this.area].set({ [key]: value });
     } catch (error) {
-      console.error(`Failed to set storage key "${key}":`, error);
+      console.error(`Failed to set provider key "${key}":`, error);
       throw error;
     }
   }
 
   async remove(key: string): Promise<void> {
     try {
-      await browser.storage[this.area].remove(key);
+      const api = getExtensionApi();
+      if (!api) return;
+      const s = api['storage'];
+      if (!s) return;
+      await s[this.area].remove(key);
     } catch (error) {
-      console.error(`Failed to remove storage key "${key}":`, error);
+      console.error(`Failed to remove provider key "${key}":`, error);
       throw error;
     }
   }
 
   async clear(): Promise<void> {
     try {
-      await browser.storage[this.area].clear();
+      const api = getExtensionApi();
+      if (!api) return;
+      const s = api['storage'];
+      if (!s) return;
+      await s[this.area].clear();
     } catch (error) {
-      console.error('Failed to clear storage:', error);
+      console.error('Failed to clear provider:', error);
       throw error;
     }
   }
 
   async getAll(): Promise<Record<string, unknown>> {
     try {
-      return await browser.storage[this.area].get();
+      const api = getExtensionApi();
+      if (!api) return {};
+      const s = api['storage'];
+      if (!s) return {};
+      return await s[this.area].get();
     } catch (error) {
-      console.error('Failed to get all storage:', error);
+      console.error('Failed to get all provider:', error);
       return {};
     }
   }
 
   onChanged(callback: (changes: { key: string; oldValue?: unknown; newValue?: unknown }[]) => void): void {
-    browser.storage.onChanged.addListener((changes, areaName) => {
+    const api = getExtensionApi();
+    if (!api) return;
+    const s = api['storage'];
+    if (!s || !s["onChanged"]) return;
+    s["onChanged"].addListener((changes: any, areaName: string) => {
       if (areaName === this.area) {
-        const formattedChanges = Object.entries(changes).map(([key, change]) => ({
+        const formattedChanges = Object.entries(changes).map(([key, change]: [string, any]) => ({
           key,
           oldValue: change.oldValue,
           newValue: change.newValue,
@@ -81,114 +115,146 @@ export class BrowserStorageProvider implements StorageProvider {
 export class BrowserTabManager {
   private listeners: Map<string, Function> = new Map();
 
-  async getAllTabs(): Promise<browser.Tabs.Tab[]> {
-    return browser.tabs.query({});
+  async getAllTabs(): Promise<any[]> {
+    const api = getExtensionApi();
+    if (!api || !api["tabs"]) return [];
+    return api["tabs"].query({});
   }
 
-  async getActiveTab(): Promise<browser.Tabs.Tab | null> {
-    const tabs = await browser.tabs.query({ active: true, currentWindow: true });
+  async getActiveTab(): Promise<any | null> {
+    const api = getExtensionApi();
+    if (!api || !api["tabs"]) return null;
+    const tabs = await api["tabs"].query({ active: true, currentWindow: true });
     return tabs[0] || null;
   }
 
-  async createTab(data: { url: string; active?: boolean; pinned?: boolean }): Promise<browser.Tabs.Tab> {
-    return browser.tabs.create({
+  async createTab(data: { url: string; active?: boolean; pinned?: boolean }): Promise<any> {
+    const api = getExtensionApi();
+    if (!api || !api["tabs"]) return null;
+    return api["tabs"].create({
       url: data.url,
       active: data.active ?? true,
       pinned: data.pinned ?? false,
     });
   }
 
-  async updateTab(tabId: number, data: { url?: string; pinned?: boolean; muted?: boolean }): Promise<browser.Tabs.Tab> {
-    return browser.tabs.update(tabId, data);
+  async updateTab(tabId: number, data: { url?: string; pinned?: boolean; muted?: boolean }): Promise<any> {
+    const api = getExtensionApi();
+    if (!api || !api["tabs"]) return null;
+    return api["tabs"].update(tabId, data);
   }
 
   async removeTab(tabId: number): Promise<void> {
-    await browser.tabs.remove(tabId);
+    const api = getExtensionApi();
+    if (!api || !api["tabs"]) return;
+    await api["tabs"].remove(tabId);
   }
 
-  async moveTabs(tabIds: number[], moveProperties: { windowId?: number; index: number }): Promise<browser.Tabs.Tab[]> {
-    const result = await browser.tabs.move(tabIds, moveProperties);
+  async moveTabs(tabIds: number[], moveProperties: { windowId?: number; index: number }): Promise<any[]> {
+    const api = getExtensionApi();
+    if (!api || !api["tabs"]) return [];
+    const result = await api["tabs"].move(tabIds, moveProperties);
     return Array.isArray(result) ? result : [result];
   }
 
   async groupTabs(tabIds: number[], groupId?: number): Promise<number | undefined> {
-    // Tab groups API is experimental and not available in all browsers
-    if ('tabGroups' in browser && browser.tabGroups) {
-      try {
-        return await (browser.tabGroups as any).group({ tabIds, groupId });
-      } catch (error) {
-        console.warn('Tab groups operation failed:', error);
-      }
+    const api = getExtensionApi();
+    if (!api || !api["tabGroups"]) {
+      console.warn('Tab groups not supported in this browser');
+      return undefined;
     }
-    // Fallback for browsers without tab groups
-    console.warn('Tab groups not supported in this browser');
-    return undefined;
+    try {
+      return await api["tabGroups"].group({ tabIds, groupId });
+    } catch (error) {
+      console.warn('Tab groups operation failed:', error);
+      return undefined;
+    }
   }
 
   async discardTab(tabId: number): Promise<void> {
+    const api = getExtensionApi();
+    if (!api || !api["tabs"] || !api["tabs"]["discard"]) return;
     try {
-      await browser.tabs.discard(tabId);
+      await api["tabs"].discard(tabId);
     } catch (error) {
       console.warn('Tab discard failed:', error);
     }
   }
 
   async captureTab(tabId: number): Promise<string> {
-    return browser.tabs.captureVisibleTab(undefined, { format: 'png', quality: 80 });
+    const api = getExtensionApi();
+    if (!api || !api["tabs"]) return '';
+    return api["tabs"].captureVisibleTab(undefined, { format: 'png', quality: 80 });
   }
 
   // Event listeners
-  onTabCreated(callback: (tab: browser.Tabs.Tab) => void): void {
-    const listener = (tab: browser.Tabs.Tab) => callback(tab);
-    browser.tabs.onCreated.addListener(listener);
+  onTabCreated(callback: (tab: any) => void): void {
+    const api = getExtensionApi();
+    if (!api || !api["tabs"] || !api["tabs"]["onCreated"]) return;
+    const listener = (tab: any) => callback(tab);
+    api["tabs"]["onCreated"].addListener(listener);
     this.listeners.set('created', listener);
   }
 
-  onTabUpdated(callback: (tabId: number, changeInfo: browser.Tabs.OnUpdatedChangeInfoType, tab: browser.Tabs.Tab) => void): void {
-    const listener = (tabId: number, changeInfo: browser.Tabs.OnUpdatedChangeInfoType, tab: browser.Tabs.Tab) => 
+  onTabUpdated(callback: (tabId: number, changeInfo: any, tab: any) => void): void {
+    const api = getExtensionApi();
+    if (!api || !api["tabs"] || !api["tabs"]["onUpdated"]) return;
+    const listener = (tabId: number, changeInfo: any, tab: any) => 
       callback(tabId, changeInfo, tab);
-    browser.tabs.onUpdated.addListener(listener);
+    api["tabs"]["onUpdated"].addListener(listener);
     this.listeners.set('updated', listener);
   }
 
-  onTabRemoved(callback: (tabId: number, removeInfo: browser.Tabs.OnRemovedRemoveInfoType) => void): void {
-    const listener = (tabId: number, removeInfo: browser.Tabs.OnRemovedRemoveInfoType) => 
+  onTabRemoved(callback: (tabId: number, removeInfo: any) => void): void {
+    const api = getExtensionApi();
+    if (!api || !api["tabs"] || !api["tabs"]["onRemoved"]) return;
+    const listener = (tabId: number, removeInfo: any) => 
       callback(tabId, removeInfo);
-    browser.tabs.onRemoved.addListener(listener);
+    api["tabs"]["onRemoved"].addListener(listener);
     this.listeners.set('removed', listener);
   }
 
-  onTabActivated(callback: (activeInfo: browser.Tabs.OnActivatedActiveInfoType) => void): void {
-    const listener = (activeInfo: browser.Tabs.OnActivatedActiveInfoType) => callback(activeInfo);
-    browser.tabs.onActivated.addListener(listener);
+  onTabActivated(callback: (activeInfo: any) => void): void {
+    const api = getExtensionApi();
+    if (!api || !api["tabs"] || !api["tabs"]["onActivated"]) return;
+    const listener = (activeInfo: any) => callback(activeInfo);
+    api["tabs"]["onActivated"].addListener(listener);
     this.listeners.set('activated', listener);
   }
 
-  onTabMoved(callback: (tabId: number, moveInfo: browser.Tabs.OnMovedMoveInfoType) => void): void {
-    const listener = (tabId: number, moveInfo: browser.Tabs.OnMovedMoveInfoType) => 
+  onTabMoved(callback: (tabId: number, moveInfo: any) => void): void {
+    const api = getExtensionApi();
+    if (!api || !api["tabs"] || !api["tabs"]["onMoved"]) return;
+    const listener = (tabId: number, moveInfo: any) => 
       callback(tabId, moveInfo);
-    browser.tabs.onMoved.addListener(listener);
+    api["tabs"]["onMoved"].addListener(listener);
     this.listeners.set('moved', listener);
   }
 
   removeAllListeners(): void {
+    const api = getExtensionApi();
+    if (!api || !api["tabs"]) return;
     this.listeners.forEach((listener, event) => {
-      switch (event) {
-        case 'created':
-          browser.tabs.onCreated.removeListener(listener as any);
-          break;
-        case 'updated':
-          browser.tabs.onUpdated.removeListener(listener as any);
-          break;
-        case 'removed':
-          browser.tabs.onRemoved.removeListener(listener as any);
-          break;
-        case 'activated':
-          browser.tabs.onActivated.removeListener(listener as any);
-          break;
-        case 'moved':
-          browser.tabs.onMoved.removeListener(listener as any);
-          break;
+      try {
+        switch (event) {
+          case 'created':
+            api["tabs"]["onCreated"].removeListener(listener as any);
+            break;
+          case 'updated':
+            api["tabs"]["onUpdated"].removeListener(listener as any);
+            break;
+          case 'removed':
+            api["tabs"]["onRemoved"].removeListener(listener as any);
+            break;
+          case 'activated':
+            api["tabs"]["onActivated"].removeListener(listener as any);
+            break;
+          case 'moved':
+            api["tabs"]["onMoved"].removeListener(listener as any);
+            break;
+        }
+      } catch (e) {
+        // Ignore removal errors
       }
     });
     this.listeners.clear();
@@ -200,32 +266,46 @@ export class BrowserTabManager {
 // ============================================================================
 
 export class BrowserWindowManager {
-  async getAllWindows(): Promise<browser.Windows.Window[]> {
-    return browser.windows.getAll({ populate: true });
+  async getAllWindows(): Promise<any[]> {
+    const api = getExtensionApi();
+    if (!api || !api["windows"]) return [];
+    return api["windows"].getAll({ populate: true });
   }
 
-  async getCurrentWindow(): Promise<browser.Windows.Window> {
-    return browser.windows.getCurrent({ populate: true });
+  async getCurrentWindow(): Promise<any> {
+    const api = getExtensionApi();
+    if (!api || !api["windows"]) return null;
+    return api["windows"].getCurrent({ populate: true });
   }
 
-  async createWindow(data: { url?: string; type?: browser.Windows.CreateType }): Promise<browser.Windows.Window> {
-    return browser.windows.create(data);
+  async createWindow(data: { url?: string; type?: any }): Promise<any> {
+    const api = getExtensionApi();
+    if (!api || !api["windows"]) return null;
+    return api["windows"].create(data);
   }
 
-  async focusWindow(windowId: number): Promise<browser.Windows.Window> {
-    return browser.windows.update(windowId, { focused: true });
+  async focusWindow(windowId: number): Promise<any> {
+    const api = getExtensionApi();
+    if (!api || !api["windows"]) return null;
+    return api["windows"].update(windowId, { focused: true });
   }
 
-  onWindowCreated(callback: (window: browser.Windows.Window) => void): void {
-    browser.windows.onCreated.addListener(callback);
+  onWindowCreated(callback: (window: any) => void): void {
+    const api = getExtensionApi();
+    if (!api || !api["windows"] || !api["windows"]["onCreated"]) return;
+    api["windows"]["onCreated"].addListener(callback);
   }
 
   onWindowRemoved(callback: (windowId: number) => void): void {
-    browser.windows.onRemoved.addListener(callback);
+    const api = getExtensionApi();
+    if (!api || !api["windows"] || !api["windows"]["onRemoved"]) return;
+    api["windows"]["onRemoved"].addListener(callback);
   }
 
   onWindowFocusChanged(callback: (windowId: number) => void): void {
-    browser.windows.onFocusChanged.addListener(callback);
+    const api = getExtensionApi();
+    if (!api || !api["windows"] || !api["windows"]["onFocusChanged"]) return;
+    api["windows"]["onFocusChanged"].addListener(callback);
   }
 }
 
@@ -235,11 +315,15 @@ export class BrowserWindowManager {
 
 export class BrowserRuntimeManager {
   async sendMessage<T = any>(message: any): Promise<T> {
-    return browser.runtime.sendMessage(message);
+    const api = getExtensionApi();
+    if (!api || !api["runtime"] || !api["runtime"]["sendMessage"]) throw new Error('Runtime API not available');
+    return api["runtime"].sendMessage(message);
   }
 
-  onMessage<T = any>(callback: (message: T, sender: browser.Runtime.MessageSender) => void | Promise<any>): void {
-    const listener = (message: any, sender: browser.Runtime.MessageSender, sendResponse: (response: any) => void) => {
+  onMessage<T = any>(callback: (message: T, sender: any) => void | Promise<any>): void {
+    const api = getExtensionApi();
+    if (!api || !api["runtime"] || !api["runtime"]["onMessage"]) return;
+    const listener = (message: any, sender: any, sendResponse: (response: any) => void) => {
       try {
         const result = callback(message as T, sender);
         if (result instanceof Promise) {
@@ -251,23 +335,31 @@ export class BrowserRuntimeManager {
       }
       return false;
     };
-    browser.runtime.onMessage.addListener(listener as any);
+    api["runtime"]["onMessage"].addListener(listener as any);
   }
 
-  onInstalled(callback: (details: browser.Runtime.OnInstalledDetailsType) => void): void {
-    browser.runtime.onInstalled.addListener(callback);
+  onInstalled(callback: (details: any) => void): void {
+    const api = getExtensionApi();
+    if (!api || !api["runtime"] || !api["runtime"]["onInstalled"]) return;
+    api["runtime"]["onInstalled"].addListener(callback);
   }
 
   onStartup(callback: () => void): void {
-    browser.runtime.onStartup.addListener(callback);
+    const api = getExtensionApi();
+    if (!api || !api["runtime"] || !api["runtime"]["onStartup"]) return;
+    api["runtime"]["onStartup"].addListener(callback);
   }
 
   getManifest(): any {
-    return browser.runtime.getManifest();
+    const api = getExtensionApi();
+    if (!api || !api["runtime"]) return {};
+    return api["runtime"].getManifest();
   }
 
   getURL(path: string): string {
-    return browser.runtime.getURL(path);
+    const api = getExtensionApi();
+    if (!api || !api["runtime"]) return path;
+    return api["runtime"].getURL(path);
   }
 }
 
@@ -276,37 +368,38 @@ export class BrowserRuntimeManager {
 // ============================================================================
 
 export class BrowserPermissionsManager {
-  async request(permissions: browser.Permissions.Permissions): Promise<boolean> {
-    if (!browser.permissions) {
+  async request(permissions: any): Promise<boolean> {
+    const api = getExtensionApi();
+    if (!api || !api["permissions"]) {
       console.warn('Permissions API not available');
       return false;
     }
-    return browser.permissions.request(permissions);
+    return api["permissions"].request(permissions);
   }
 
-  async contains(permissions: browser.Permissions.Permissions): Promise<boolean> {
-    if (!browser.permissions) {
-      return false;
+  async contains(permissions: any): Promise<boolean> {
+    const api = getExtensionApi();
+    if (!api || !api["permissions"]) return false;
+    return api["permissions"].contains(permissions);
+  }
+
+  async remove(permissions: any): Promise<boolean> {
+    const api = getExtensionApi();
+    if (!api || !api["permissions"]) return false;
+    return api["permissions"].remove(permissions);
+  }
+
+  onAdded(callback: (permissions: any) => void): void {
+    const api = getExtensionApi();
+    if (api && api["permissions"] && api["permissions"]["onAdded"]) {
+      api["permissions"]["onAdded"].addListener(callback);
     }
-    return browser.permissions.contains(permissions);
   }
 
-  async remove(permissions: browser.Permissions.Permissions): Promise<boolean> {
-    if (!browser.permissions) {
-      return false;
-    }
-    return browser.permissions.remove(permissions);
-  }
-
-  onAdded(callback: (permissions: browser.Permissions.Permissions) => void): void {
-    if (browser.permissions && browser.permissions.onAdded) {
-      browser.permissions.onAdded.addListener(callback);
-    }
-  }
-
-  onRemoved(callback: (permissions: browser.Permissions.Permissions) => void): void {
-    if (browser.permissions && browser.permissions.onRemoved) {
-      browser.permissions.onRemoved.addListener(callback);
+  onRemoved(callback: (permissions: any) => void): void {
+    const api = getExtensionApi();
+    if (api && api["permissions"] && api["permissions"]["onRemoved"]) {
+      api["permissions"]["onRemoved"].addListener(callback);
     }
   }
 }
@@ -316,14 +409,14 @@ export class BrowserPermissionsManager {
 // ============================================================================
 
 export class BrowserAPI {
-  public storage: BrowserStorageProvider;
+  public provider: BrowserStorageProvider;
   public tabs: BrowserTabManager;
   public windows: BrowserWindowManager;
   public runtime: BrowserRuntimeManager;
   public permissions: BrowserPermissionsManager;
 
   constructor(storageArea: 'local' | 'sync' | 'managed' = 'local') {
-    this.storage = new BrowserStorageProvider(storageArea);
+    this.provider = new BrowserStorageProvider(storageArea);
     this.tabs = new BrowserTabManager();
     this.windows = new BrowserWindowManager();
     this.runtime = new BrowserRuntimeManager();
@@ -332,7 +425,8 @@ export class BrowserAPI {
 
   // Utility methods
   isExtensionContext(): boolean {
-    return typeof browser !== 'undefined' && !!browser.runtime;
+    const api = getExtensionApi();
+    return typeof api !== 'undefined' && !!api["runtime"];
   }
 
   async getExtensionInfo() {
@@ -340,16 +434,17 @@ export class BrowserAPI {
       return null;
     }
     
+    const api = getExtensionApi();
     const manifest = this.runtime.getManifest();
     return {
       name: manifest.name,
       version: manifest.version,
-      id: browser.runtime.id,
+      id: api["runtime"].id,
     };
   }
 
   // Helper to convert browser tab to our Tab interface
-  convertBrowserTab(browserTab: browser.Tabs.Tab, workspaceId: string): Partial<Tab> {
+  convertBrowserTab(browserTab: any, workspaceId: string): Partial<Tab> {
     return {
       browserTabId: browserTab.id,
       url: browserTab.url || '',
@@ -371,6 +466,3 @@ export class BrowserAPI {
 
 // Export singleton instance
 export const browserAPI = new BrowserAPI();
-
-// Export individual managers for specific use cases
-export { browser };

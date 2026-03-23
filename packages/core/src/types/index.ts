@@ -15,7 +15,7 @@ export interface Workspace {
   createdAt: Date;
   lastAccessed: Date;
   tabCount: number;
-  tags: string[]; // Explicitly associated tags
+  tags?: string[]; // Explicitly associated tags
   settings: WorkspaceSettings;
 }
 

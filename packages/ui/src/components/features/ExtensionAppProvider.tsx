@@ -36,7 +36,7 @@ export function ExtensionAppProvider({ children }: { children: ReactNode }) {
     if (typeof chrome !== "undefined" && chrome?.storage) {
       const handler = (changes: { [key: string]: chrome.storage.StorageChange }, area: string) => {
         if (area === "sync" && changes.tags) {
-          setTags(changes.tags.newValue || []);
+          setTags((changes.tags.newValue as string[]) || []);
         }
       };
       chrome.storage.onChanged.addListener(handler);

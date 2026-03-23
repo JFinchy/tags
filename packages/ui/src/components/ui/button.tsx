@@ -23,6 +23,8 @@ const buttonVariants = cva("btn", {
 			success: "btn-success",
 			warning: "btn-warning",
 			error: "btn-error",
+			ghost: "btn-ghost",
+			link: "btn-link",
 		},
 		size: {
 			xs: "btn-xs",

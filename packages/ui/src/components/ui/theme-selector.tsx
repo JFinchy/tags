@@ -1,162 +1,152 @@
-"use client";
+import React, { useEffect, useState, useRef } from 'react';
+import { SwatchIcon } from '@heroicons/react/24/outline';
+import { useTagManager } from '../../contexts/TagManagerContext';
 
-import * as React from "react";
-import { cn } from "../../lib/utils";
+const THEMES = [
+  "forest",
+  "light",
+  "dark",
+  "cupcake",
+  "corporate",
+  "synthwave",
+  "retro",
+  "cyberpunk",
+  "garden",
+  "lofi",
+  "pastel",
+  "fantasy",
+  "wireframe",
+  "cmyk",
+  "autumn",
+  "business",
+  "acid",
+  "night",
+  "coffee",
+  "winter"
+];
 
-const DAISYUI_THEMES = [
-	"light",
-	"dark", 
-	"cupcake",
-	"bumblebee",
-	"emerald",
-	"corporate",
-	"synthwave",
-	"retro",
-	"cyberpunk",
-	"valentine",
-	"halloween",
-	"garden",
-	"forest",
-	"aqua",
-	"lofi",
-	"pastel",
-	"fantasy",
-	"wireframe",
-	"black",
-	"luxury",
-	"dracula",
-	"cmyk",
-	"autumn",
-	"business",
-	"acid",
-	"lemonade",
-	"night",
-	"coffee",
-	"winter",
-	"dim",
-	"nord",
-	"sunset"
-] as const;
+export function ThemeSelector() {
+  const { isMock } = useTagManager();
+  const [theme, setTheme] = useState<string>('forest');
+  const [isOpen, setIsOpen] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement>(null);
 
-export type DaisyUITheme = typeof DAISYUI_THEMES[number];
+  // Helper to get browser API safely without top-level import
+  const getBrowser = () => {
+    // @ts-ignore
+    if (typeof browser !== 'undefined') return browser;
+    // @ts-ignore
+    if (typeof chrome !== 'undefined') return chrome;
+    return undefined;
+  };
 
-interface ThemeSelectorProps {
-	initialTheme?: DaisyUITheme;
-	onThemeChange?: (theme: DaisyUITheme) => void;
-	className?: string;
-	rootElementRef?: React.RefObject<HTMLElement>;
+  useEffect(() => {
+    // Load saved theme
+    const loadTheme = async () => {
+      try {
+        let savedTheme: string | null = null;
+        
+        if (isMock) {
+          savedTheme = localStorage.getItem('theme');
+        } else {
+          const b = getBrowser();
+          if (b?.storage?.local) {
+            const result = await b.storage.local.get('theme');
+            savedTheme = result.theme as string;
+          }
+        }
+
+        if (savedTheme && THEMES.includes(savedTheme)) {
+          applyTheme(savedTheme);
+        } else {
+          applyTheme('forest'); 
+        }
+      } catch (error) {
+        console.error('Failed to load theme:', error);
+      }
+    };
+
+    loadTheme();
+
+    // Listen for storage changes (Extension only)
+    if (!isMock) {
+      const b = getBrowser();
+      const handleStorageChange = (changes: any, area: string) => {
+        if (area === 'local' && changes.theme) {
+          applyTheme(changes.theme.newValue);
+        }
+      };
+
+      if (b?.storage?.onChanged) {
+        b.storage.onChanged.addListener(handleStorageChange);
+        return () => b.storage.onChanged.removeListener(handleStorageChange);
+      }
+    }
+  }, [isMock]);
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (!isOpen) return;
+      // Use composedPath to handle Shadow DOM events correctly
+      const path = event.composedPath();
+      const isInside = path.some(node => node === dropdownRef.current);
+      if (!isInside) {
+        setIsOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [isOpen]);
+
+  const applyTheme = (newTheme: string) => {
+    setTheme(newTheme);
+    document.documentElement.setAttribute('data-theme', newTheme);
+  };
+
+  const handleThemeChange = async (newTheme: string) => {
+    applyTheme(newTheme);
+    
+    if (isMock) {
+      localStorage.setItem('theme', newTheme);
+    } else {
+      const b = getBrowser();
+      if (b?.storage?.local) {
+        await b.storage.local.set({ theme: newTheme });
+      }
+    }
+    
+    setIsOpen(false); // Close on selection
+  };
+
+  return (
+    <div className="relative" ref={dropdownRef}>
+      <button 
+        onClick={() => setIsOpen(!isOpen)}
+        className="btn btn-ghost btn-circle btn-sm" 
+        title="Change Theme"
+        aria-expanded={isOpen}
+      >
+        <SwatchIcon className="w-5 h-5" />
+      </button>
+      
+      {isOpen && (
+        <div className="absolute right-0 top-full mt-2 w-52 bg-base-100 rounded-box shadow-xl border border-base-300 z-[1000] max-h-96 overflow-y-auto">
+          <ul className="menu p-2">
+            {THEMES.map((t) => (
+              <li key={t}>
+                <button 
+                  className={`flex justify-between ${theme === t ? 'active' : ''}`}
+                  onClick={() => handleThemeChange(t)}
+                >
+                  <span className="capitalize">{t}</span>
+                  {theme === t && <span>✓</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
 }
-
-/**
- * Theme selector component for switching between DaisyUI themes.
- * Persists the selected theme to localStorage and syncs across tabs.
- */
-export function ThemeSelector({ 
-	initialTheme = "light", 
-	onThemeChange,
-	className,
-	rootElementRef
-}: ThemeSelectorProps) {
-	const [activeTheme, setActiveTheme] = React.useState<DaisyUITheme>(() => {
-		if (typeof window !== "undefined") {
-			const savedTheme = localStorage.getItem('theme') as DaisyUITheme;
-			if (savedTheme && DAISYUI_THEMES.includes(savedTheme)) {
-				return savedTheme;
-			}
-		}
-		return initialTheme;
-	});
-
-	// Effect to apply the theme to the document, save to localStorage, and notify parent
-	React.useEffect(() => {
-		if (typeof window !== "undefined") {
-			const element = rootElementRef?.current ?? document.documentElement;
-			element.setAttribute('data-theme', activeTheme);
-			localStorage.setItem('theme', activeTheme);
-		}
-		onThemeChange?.(activeTheme);
-	}, [activeTheme, onThemeChange, rootElementRef]);
-
-	// Effect to listen to storage changes from other tabs/windows
-	React.useEffect(() => {
-		if (typeof window === "undefined") return;
-
-		const handleStorageChange = (event: StorageEvent) => {
-			if (event.key === 'theme' && event.newValue && DAISYUI_THEMES.includes(event.newValue as DaisyUITheme)) {
-				const newTheme = event.newValue as DaisyUITheme;
-				setActiveTheme(newTheme);
-			}
-		};
-
-		window.addEventListener('storage', handleStorageChange);
-		return () => {
-			window.removeEventListener('storage', handleStorageChange);
-		};
-	}, []); // Empty dependency array ensures this runs once on mount and cleans up on unmount
-
-	const handleThemeButtonClick = (theme: DaisyUITheme) => {
-		setActiveTheme(theme);
-	};
-
-	return (
-		<div className={cn("dropdown dropdown-end", className)}>
-			<div tabIndex={0} role="button" className="btn btn-outline btn-sm m-1">
-				🎨
-				<svg 
-					width="12px" 
-					height="12px" 
-					className="ml-1 opacity-60 inline-block fill-current" 
-					xmlns="http://www.w3.org/2000/svg" 
-					viewBox="0 0 2048 2048"
-				>
-					<path d="m1799 349-1024 1024-1024-1024h2048z"></path>
-				</svg>
-			</div>
-			<ul 
-				tabIndex={0} 
-				className="dropdown-content menu bg-base-100 rounded-box z-[1] w-52 max-h-96 overflow-y-auto p-2 shadow-2xl border border-base-300"
-			>
-				{DAISYUI_THEMES.map((theme) => (
-					<li key={theme}>
-						<button
-							className={cn(
-								"theme-controller",
-								"justify-start",
-								activeTheme === theme && "active" // Use internal activeTheme for active state
-							)}
-							data-theme={theme} // Keep for potential CSS targeting or DaisyUI behavior
-							onClick={() => handleThemeButtonClick(theme)}
-						>
-							<span className="flex w-full items-center gap-2">
-								<span className="flex shrink-0 items-center gap-1">
-									<span className="block h-2 w-2 rounded-full bg-primary"></span>
-									<span className="block h-2 w-2 rounded-full bg-secondary"></span>
-									<span className="block h-2 w-2 rounded-full bg-accent"></span>
-								</span>
-								<span className="flex-1 text-left capitalize">{theme}</span>
-								{activeTheme === theme && (
-									<svg 
-										width="16" 
-										height="16" 
-										viewBox="0 0 24 24" 
-										fill="none" 
-										xmlns="http://www.w3.org/2000/svg"
-										className="opacity-60"
-									>
-										<path 
-											d="M9 12L11 14L15 10" 
-											stroke="currentColor" 
-											strokeWidth="2" 
-											strokeLinecap="round" 
-											strokeLinejoin="round"
-										/>
-									</svg>
-								)}
-							</span>
-						</button>
-					</li>
-				))}
-			</ul>
-		</div>
-	);
-} 

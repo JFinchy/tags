@@ -131,7 +131,7 @@ describe('WorkspaceService', () => {
       );
     });
 
-    it('should handle storage errors', async () => {
+    it('should handle provider errors', async () => {
       vi.mocked(mockStorage.set).mockRejectedValue(new Error('Storage error'));
 
       const createData = createMockCreateWorkspaceData();

@@ -1,33 +1,88 @@
+import browser from 'webextension-polyfill';
 import { TabGroupService } from '../services/tab-group-service';
+import { PurgatoryService } from '../services/purgatory-service';
 
 export default defineBackground(() => {
-  console.log('Hello background!', { id: browser.runtime.id });
+  console.log('🏷️ Tag Manager Background Script Initialized');
 
-  // --- Event Listeners for Auto-Grouping ---
+  // Initialize services
+  PurgatoryService.init();
 
-  browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  // Log registered commands
+  browser.commands.getAll().then(commands => {
+    console.log('Registered commands:', commands);
+  });
+
+  browser.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     if (changeInfo.status === 'complete') {
-      TabGroupService.syncTab(tabId);
+      await TabGroupService.syncTab(tabId);
+      
+      // Sync Purgatory
+      const { tabTags } = await browser.storage.local.get(['tabTags']);
+      const tags = tabTags?.[tabId] || [];
+      if (tags.length === 0) {
+        await PurgatoryService.addToPurgatory(tab);
+      } else {
+        await PurgatoryService.removeFromPurgatory(tabId);
+      }
     }
   });
 
-  browser.tabs.onCreated.addListener((tab) => {
+  browser.tabs.onCreated.addListener(async (tab) => {
     if (tab.id) {
-      TabGroupService.syncTab(tab.id);
+      await TabGroupService.syncTab(tab.id);
+      
+      // New tabs are usually untagged
+      await PurgatoryService.addToPurgatory(tab);
     }
+  });
+
+  browser.tabs.onRemoved.addListener(async (tabId) => {
+    await PurgatoryService.removeFromPurgatory(tabId);
   });
 
   browser.commands.onCommand.addListener((command) => {
+    console.log('🏷️ Command received in background:', command);
+    
+    // VISIBLE FEEDBACK: Update badge
+    browser.action.setBadgeText({ text: 'ON' });
+    browser.action.setBadgeBackgroundColor({ color: '#2a8af6' });
+    
     if (command === "open-tab-search") {
       browser.tabs.query({active: true, currentWindow: true}).then((tabs) => {
-        if (tabs[0]?.id) {
-          browser.tabs.sendMessage(tabs[0].id, { type: "TOGGLE_TAB_SEARCH" });
+        const activeTab = tabs[0];
+        if (activeTab?.id) {
+          console.log('🏷️ Targeting active tab for message:', activeTab.id, activeTab.url);
+          
+          if (activeTab.url?.startsWith('chrome://') || activeTab.url?.startsWith('about:')) {
+            console.warn('🏷️ Blocked: Cannot send messages to protected browser pages.');
+            return;
+          }
+          
+          console.log('🏷️ Sending TOGGLE_TAB_SEARCH message...');
+          browser.tabs.sendMessage(activeTab.id, { type: "TOGGLE_TAB_SEARCH" })
+            .then(() => console.log('🏷️ Message sent successfully!'))
+            .catch(err => {
+              console.error('🏷️ Failed to send message to tab:', err.message);
+              browser.action.setBadgeText({ text: 'ERR' });
+              browser.action.setBadgeBackgroundColor({ color: '#ff0000' });
+              
+              // Notification fallback
+              browser.notifications.create({
+                type: 'basic',
+                iconUrl: 'assets/icon-128.png',
+                title: 'Tag Manager Error',
+                message: 'Could not open search on this page. Please refresh the page or try another one.',
+                priority: 2
+              });
+            });
         }
       });
     }
   });
   
-  browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  browser.runtime.onMessage.addListener((message: any, sender, sendResponse) => {
+    console.log('Background received message:', message.type, { from: sender.url });
     const handleMessage = async () => {
       try {
         switch (message.type) {
@@ -47,7 +102,7 @@ export default defineBackground(() => {
             };
 
           case 'GET_EXTENSION_STATE':
-            const state = await browser.storage.local.get(['workspaces', 'activeWorkspace', 'tabTags', 'tags', 'recentTabs']);
+            const state = await browser.storage.local.get(['workspaces', 'activeWorkspace', 'tabTags', 'tags', 'recentTabs', 'theme', 'archived_tabs', 'purgatory_state']);
             return {
               success: true,
               data: {
@@ -55,7 +110,10 @@ export default defineBackground(() => {
                 activeWorkspace: state.activeWorkspace || 'default',
                 tabTags: state.tabTags || {},
                 tags: state.tags || [],
-                recentTabs: state.recentTabs || []
+                recentTabs: state.recentTabs || [],
+                theme: state.theme || 'forest',
+                archivedTabs: state.archived_tabs || [],
+                purgatory: state.purgatory_state || {}
               },
               timestamp: new Date().toISOString()
             };
@@ -119,10 +177,6 @@ export default defineBackground(() => {
             );
             return { success: true };
 
-          // Tag/Workspace operations just need to update storage, which can be done from client side mostly,
-          // but for consistency we can add basic handlers or let the service handle storage directly if allowed.
-          // Since ExtensionService seems to use storage.local directly for tags in some places, we'll stick to the patterns implied.
-          // But for "ADD_TAG_TO_TAB" which is called via sendMessage in ExtensionService:
           case 'ADD_TAG_TO_TAB':
             const { tabId, tagName } = message.payload;
             const tagData = await browser.storage.local.get(['tabTags']);
@@ -131,8 +185,9 @@ export default defineBackground(() => {
             if (!tabTags[tabId].includes(tagName)) {
               tabTags[tabId].push(tagName);
               await browser.storage.local.set({ tabTags });
-              // Trigger sync to update groups
               await TabGroupService.syncTab(tabId);
+              // Remove from Purgatory since it's now tagged
+              await PurgatoryService.removeFromPurgatory(tabId);
             }
             return { success: true };
             
@@ -143,11 +198,142 @@ export default defineBackground(() => {
              if (tTags[tId]) {
                tTags[tId] = tTags[tId].filter((t: string) => t !== tName);
                await browser.storage.local.set({ tabTags: tTags });
-               // Trigger sync (this might remove it from group if we implemented that logic, 
-               // but currently it only ADDS to group. We might want to re-evaluate groupings)
                await TabGroupService.syncTab(tId);
+               
+               // If it became untagged, add to Purgatory
+               if (tTags[tId].length === 0) {
+                 const tabObj = await browser.tabs.get(tId);
+                 if (tabObj) await PurgatoryService.addToPurgatory(tabObj);
+               }
              }
              return { success: true };
+
+          case 'UPDATE_WORKSPACE':
+            const { workspaceId } = message.payload;
+            await browser.storage.local.set({ activeWorkspace: workspaceId });
+            return { success: true };
+
+          case 'OPEN_URL':
+            await browser.tabs.create({ url: message.payload.url });
+            return { success: true };
+
+          case 'GET_PAGE_STORAGE':
+            const [activeTabForStorage] = await browser.tabs.query({ active: true, currentWindow: true });
+            if (!activeTabForStorage?.id || !activeTabForStorage.url) {
+              return { success: false, message: 'No active tab found' };
+            }
+            
+            const results = await browser.scripting.executeScript({
+              target: { tabId: activeTabForStorage.id },
+              func: () => {
+                const ls: any[] = [];
+                const ss: any[] = [];
+                for (let i = 0; i < localStorage.length; i++) {
+                  const key = localStorage.key(i);
+                  if (key) ls.push({ key, value: localStorage.getItem(key), type: 'localStorage' });
+                }
+                for (let i = 0; i < sessionStorage.length; i++) {
+                  const key = sessionStorage.length;
+                  if (key) ss.push({ key, value: sessionStorage.getItem(key), type: 'sessionStorage' });
+                }
+                return { localStorage: ls, sessionStorage: ss };
+              }
+            });
+
+            const cookies = await browser.cookies.getAll({ url: new URL(activeTabForStorage.url).origin });
+            const cookieItems = cookies.map(c => ({ key: c.name, value: c.value, type: 'cookie', domain: c.domain }));
+
+            return {
+              success: true,
+              data: {
+                ...(results[0]?.result as any),
+                cookies: cookieItems
+              }
+            };
+
+          case 'SET_STORAGE_ITEM':
+            const [activeTabSet] = await browser.tabs.query({ active: true, currentWindow: true });
+            if (!activeTabSet?.id) return { success: false, message: 'No active tab' };
+            
+            if (message.payload.type === 'cookie' && activeTabSet.url) {
+              await browser.cookies.set({ 
+                url: new URL(activeTabSet.url).origin, 
+                name: message.payload.key, 
+                value: message.payload.value 
+              });
+            } else {
+              await browser.scripting.executeScript({
+                target: { tabId: activeTabSet.id },
+                func: (key: string, value: string, type: string) => {
+                  if (type === 'localStorage') localStorage.setItem(key, value);
+                  else if (type === 'sessionStorage') sessionStorage.setItem(key, value);
+                },
+                args: [message.payload.key, message.payload.value, message.payload.type]
+              });
+            }
+            return { success: true };
+
+          case 'REMOVE_STORAGE_ITEM':
+            const [activeTabRemove] = await browser.tabs.query({ active: true, currentWindow: true });
+            if (!activeTabRemove?.id) return { success: false, message: 'No active tab' };
+            
+            if (message.payload.type === 'cookie' && activeTabRemove.url) {
+              await browser.cookies.remove({ 
+                url: new URL(activeTabRemove.url).origin, 
+                name: message.payload.key 
+              });
+            } else {
+              await browser.scripting.executeScript({
+                target: { tabId: activeTabRemove.id },
+                func: (key: string, type: string) => {
+                  if (type === 'localStorage') localStorage.removeItem(key);
+                  else if (type === 'sessionStorage') sessionStorage.removeItem(key);
+                },
+                args: [message.payload.key, message.payload.type]
+              });
+            }
+            return { success: true };
+
+          case 'GET_EXTENSION_STORAGE':
+            const allStorage = await browser.storage.local.get(null);
+            return { success: true, data: allStorage };
+
+          case 'REMOVE_EXTENSION_STORAGE_ITEM':
+            await browser.storage.local.remove(message.payload.key);
+            return { success: true };
+
+          case 'CLEAR_EXTENSION_STORAGE':
+            await browser.storage.local.clear();
+            return { success: true };
+
+          case 'RELOAD_EXTENSION':
+            browser.runtime.reload();
+            return { success: true };
+
+          case 'INJECT_STORAGE_SCRIPT':
+             const [activeTabInject] = await browser.tabs.query({ active: true, currentWindow: true });
+             if (!activeTabInject?.id) return { success: false, message: 'No active tab' };
+             
+             await browser.scripting.executeScript({
+               target: { tabId: activeTabInject.id },
+               func: new Function(`return ${message.payload.script}`)() as any,
+               args: message.payload.args
+             });
+             return { success: true };
+
+          case 'ARCHIVE_TAB':
+            await PurgatoryService.archiveTab(message.payload.tabId);
+            return { success: true };
+
+          case 'RESTORE_ARCHIVED_TAB':
+            await PurgatoryService.restoreTab(message.payload.archiveId);
+            return { success: true };
+
+          case 'DELETE_ARCHIVED_TAB':
+            const { archived_tabs = [] } = await browser.storage.local.get(['archived_tabs']);
+            const updated = archived_tabs.filter((a: any) => a.id !== message.payload.archiveId);
+            await browser.storage.local.set({ archived_tabs: updated });
+            return { success: true };
 
           default:
             return { success: false, message: 'Unknown message type' };

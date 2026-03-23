@@ -19,15 +19,6 @@ export default function ModalDemoPage() {
     setActiveModal(null);
   };
 
-  const handleAction = (action: string, id: string) => {
-    console.log(`Action: ${action}, ID: ${id}`);
-    // You can see these in browser console
-  };
-
-  const handleBulkAction = (action: string, ids: string[]) => {
-    console.log(`Bulk Action: ${action}, IDs:`, ids);
-  };
-
   return (
     <div className="min-h-screen bg-base-100 p-8">
       <div className="max-w-4xl mx-auto">
@@ -134,30 +125,24 @@ export default function ModalDemoPage() {
       <WorkspaceManagerModal
         isOpen={activeModal === 'workspace'}
         onClose={closeModal}
-        onWorkspaceAction={handleAction}
+        isMock={true}
       />
 
       <TabSearchModal
         isOpen={activeModal === 'search'}
         onClose={closeModal}
-        onTabAction={handleAction}
-        onBulkAction={handleBulkAction}
+        isMock={true}
       />
 
       <TagManagerModal
         isOpen={activeModal === 'tags'}
         onClose={closeModal}
-        onTagAction={handleAction}
-        onTabAction={handleAction}
-        onBulkAction={handleBulkAction}
+        isMock={true}
       />
 
       <DeveloperModeModal
         isOpen={activeModal === 'developer'}
         onClose={closeModal}
-        onPathAction={handleAction}
-        onStorageAction={handleAction}
-        onProfileAction={handleAction}
       />
     </div>
   );

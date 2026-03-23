@@ -6,24 +6,27 @@ import {
   CommandLineIcon,
   XMarkIcon
 } from '@heroicons/react/24/outline';
-import { ThemeSelector } from './theme-selector';
+import { ThemeSelector } from '../ui/theme-selector';
+import { TagManagerProvider } from '../../contexts/TagManagerContext';
 
-interface ExtensionModalLayoutProps {
+interface UnifiedModalLayoutProps {
   children: React.ReactNode;
   activeView: 'search' | 'workspaces' | 'tags' | 'developer' | null;
   onSwitchView: (view: 'search' | 'workspaces' | 'tags' | 'developer') => void;
   onClose: () => void;
+  isMock?: boolean;
 }
 
-export function ExtensionModalLayout({ 
+export function UnifiedModalLayout({ 
   children, 
   activeView, 
   onSwitchView,
-  onClose 
-}: ExtensionModalLayoutProps) {
+  onClose,
+  isMock = false
+}: UnifiedModalLayoutProps) {
   return (
     <div 
-      className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
+      className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[2147483647]"
       onClick={onClose}
     >
       <div 

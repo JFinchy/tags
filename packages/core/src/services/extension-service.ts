@@ -1,4 +1,12 @@
-import browser from 'webextension-polyfill';
+/**
+ * Environment-agnostic browser API accessor.
+ * Bypasses WXT auto-imports by using globalThis and bracket notation.
+ */
+const getBrowser = (): any => {
+  if (typeof window === 'undefined') return undefined;
+  const g = globalThis as any;
+  return g["browser"] || g["chrome"];
+};
 
 export interface ExtensionTab {
   id: number;
@@ -21,6 +29,7 @@ export interface ExtensionState {
   tabTags: Record<number, string[]>;
   tags: any[];
   recentTabs: number[];
+  archivedTabs: any[];
 }
 
 export interface ApiResponse<T = any> {
@@ -39,10 +48,14 @@ export class ExtensionService {
   /**
    * Send a message to the background script
    */
-  private static async sendMessage<T = any>(type: string, payload?: any): Promise<ApiResponse<T>> {
+  static async sendMessage<T = any>(type: string, payload?: any): Promise<ApiResponse<T>> {
     try {
-      const response = await browser.runtime.sendMessage({ type, payload });
-      return response;
+      const b = getBrowser();
+      if (!b || !b["runtime"] || !b["runtime"]["sendMessage"]) {
+        throw new Error('Extension runtime not available');
+      }
+      const response = await b["runtime"]["sendMessage"]({ type, payload });
+      return response as ApiResponse<T>;
     } catch (error) {
       console.error(`Extension service error (${type}):`, error);
       return {
@@ -58,8 +71,12 @@ export class ExtensionService {
    */
   static async sendTabMessage<T = any>(tabId: number, type: string, payload?: any): Promise<ApiResponse<T>> {
     try {
-      const response = await browser.tabs.sendMessage(tabId, { type, payload });
-      return { success: true, data: response, timestamp: new Date().toISOString() };
+      const b = getBrowser();
+      if (!b || !b["tabs"] || !b["tabs"]["sendMessage"]) {
+        throw new Error('Extension tabs API not available');
+      }
+      const response = await b["tabs"]["sendMessage"](tabId, { type, payload });
+      return { success: true, data: response as T, timestamp: new Date().toISOString() };
     } catch (error) {
       console.error(`Extension service error (sendTabMessage ${type}):`, error);
       return {
@@ -75,13 +92,29 @@ export class ExtensionService {
    */
   static async openTagManagerOverlay(): Promise<ApiResponse> {
     try {
-      const [activeTab] = await browser.tabs.query({ active: true, currentWindow: true });
+      const b = getBrowser();
+      if (!b || !b["tabs"] || !b["tabs"]["query"]) {
+        return { 
+          success: false, 
+          message: 'Extension tabs API not available',
+          timestamp: new Date().toISOString()
+        };
+      }
+      const [activeTab] = await b["tabs"]["query"]({ active: true, currentWindow: true });
       if (!activeTab?.id) {
-        return { success: false, message: 'No active tab found' };
+        return { 
+          success: false, 
+          message: 'No active tab found',
+          timestamp: new Date().toISOString()
+        };
       }
       return this.sendTabMessage(activeTab.id, 'TOGGLE_TAG_MANAGER');
     } catch (error) {
-      return { success: false, message: 'Failed to open Tag Manager' };
+      return { 
+        success: false, 
+        message: 'Failed to open Tag Manager',
+        timestamp: new Date().toISOString()
+      };
     }
   }
 
@@ -252,8 +285,12 @@ export class ExtensionService {
 
   static async createTag(name: string, color?: string): Promise<ApiResponse> {
     try {
-      const result = await browser.storage.local.get(['tags']);
-      const tags = result.tags || [];
+      const b = getBrowser();
+      if (!b || !b["storage"] || !b["storage"]["local"]) {
+        throw new Error('Storage API not available');
+      }
+      const result = await b["storage"]["local"].get(['tags']);
+      const tags = (result.tags as any[]) || [];
       
       const newTag = {
         id: `tag-${Date.now()}`,
@@ -264,7 +301,7 @@ export class ExtensionService {
       };
 
       tags.push(newTag);
-      await browser.storage.local.set({ tags });
+      await b["storage"]["local"].set({ tags });
 
       return {
         success: true,
@@ -283,8 +320,10 @@ export class ExtensionService {
 
   static async getTags(): Promise<any[]> {
     try {
-      const result = await browser.storage.local.get(['tags']);
-      return result.tags || [];
+      const b = getBrowser();
+      if (!b || !b["storage"] || !b["storage"]["local"]) return [];
+      const result = await b["storage"]["local"].get(['tags']);
+      return (result.tags as any[]) || [];
     } catch (error) {
       console.error('Error getting tags:', error);
       return [];
@@ -294,161 +333,51 @@ export class ExtensionService {
   /**
    * Developer Tools
    */
-  static async injectStorageScript(script: Function, args: any[] = []): Promise<ApiResponse> {
-    try {
-      const [activeTab] = await browser.tabs.query({ active: true, currentWindow: true });
-      if (!activeTab?.id) {
-        throw new Error('No active tab found');
-      }
+  static async injectStorageScript(script: string, args: any[] = []): Promise<ApiResponse> {
+    return this.sendMessage('INJECT_STORAGE_SCRIPT', { script, args });
+  }
 
-      return this.sendMessage('INJECT_STORAGE_SCRIPT', { 
-        tabId: activeTab.id, 
-        script: script.toString(), 
-        args 
-      });
+  static async getPageStorage(): Promise<{ localStorage: any[], sessionStorage: any[], cookies: any[] }> {
+    try {
+      // Get LS and SS via background message handler (which will use executeScript)
+      const storageResponse = await this.sendMessage('GET_PAGE_STORAGE');
+      return storageResponse.data || { localStorage: [], sessionStorage: [], cookies: [] };
     } catch (error) {
-      return {
-        success: false,
-        message: error instanceof Error ? error.message : 'Failed to inject script',
-        timestamp: new Date().toISOString()
-      };
+      console.error('Error getting page provider:', error);
+      return { localStorage: [], sessionStorage: [], cookies: [] };
     }
   }
 
-  static async getPageStorage(): Promise<{ localStorage: any[], sessionStorage: any[] }> {
-    try {
-      const [activeTab] = await browser.tabs.query({ active: true, currentWindow: true });
-      if (!activeTab?.id) {
-        throw new Error('No active tab found');
-      }
-
-      const results = await browser.scripting.executeScript({
-        target: { tabId: activeTab.id },
-        func: () => {
-          const data = {
-            localStorage: [] as any[],
-            sessionStorage: [] as any[]
-          };
-
-          // Get localStorage items
-          for (let i = 0; i < localStorage.length; i++) {
-            const key = localStorage.key(i);
-            if (key) {
-              data.localStorage.push({
-                key,
-                value: localStorage.getItem(key),
-                type: 'localStorage'
-              });
-            }
-          }
-
-          // Get sessionStorage items
-          for (let i = 0; i < sessionStorage.length; i++) {
-            const key = sessionStorage.key(i);
-            if (key) {
-              data.sessionStorage.push({
-                key,
-                value: sessionStorage.getItem(key),
-                type: 'sessionStorage'
-              });
-            }
-          }
-
-          return data;
-        }
-      });
-
-      return results[0]?.result || { localStorage: [], sessionStorage: [] };
-    } catch (error) {
-      console.error('Error getting page storage:', error);
-      return { localStorage: [], sessionStorage: [] };
-    }
+  static async setStorageItem(key: string, value: string, type: 'localStorage' | 'sessionStorage' | 'cookie' = 'localStorage'): Promise<ApiResponse> {
+    return this.sendMessage('SET_STORAGE_ITEM', { key, value, type });
   }
 
-  static async setStorageItem(key: string, value: string, type: 'localStorage' | 'sessionStorage' = 'localStorage'): Promise<ApiResponse> {
-    try {
-      const [activeTab] = await browser.tabs.query({ active: true, currentWindow: true });
-      if (!activeTab?.id) {
-        throw new Error('No active tab found');
-      }
-
-      await browser.scripting.executeScript({
-        target: { tabId: activeTab.id },
-        func: (key: string, value: string, type: string) => {
-          if (type === 'localStorage') {
-            localStorage.setItem(key, value);
-          } else if (type === 'sessionStorage') {
-            sessionStorage.setItem(key, value);
-          }
-        },
-        args: [key, value, type]
-      });
-
-      return {
-        success: true,
-        message: `${type} item set`,
-        timestamp: new Date().toISOString()
-      };
-    } catch (error) {
-      return {
-        success: false,
-        message: error instanceof Error ? error.message : 'Failed to set storage item',
-        timestamp: new Date().toISOString()
-      };
-    }
+  static async removeStorageItem(key: string, type: 'localStorage' | 'sessionStorage' | 'cookie' = 'localStorage'): Promise<ApiResponse> {
+    return this.sendMessage('REMOVE_STORAGE_ITEM', { key, type });
   }
 
-  static async removeStorageItem(key: string, type: 'localStorage' | 'sessionStorage' = 'localStorage'): Promise<ApiResponse> {
-    try {
-      const [activeTab] = await browser.tabs.query({ active: true, currentWindow: true });
-      if (!activeTab?.id) {
-        throw new Error('No active tab found');
-      }
+  static async getExtensionStorage(): Promise<Record<string, any>> {
+    const response = await this.sendMessage('GET_EXTENSION_STORAGE');
+    return response.data || {};
+  }
 
-      await browser.scripting.executeScript({
-        target: { tabId: activeTab.id },
-        func: (key: string, type: string) => {
-          if (type === 'localStorage') {
-            localStorage.removeItem(key);
-          } else if (type === 'sessionStorage') {
-            sessionStorage.removeItem(key);
-          }
-        },
-        args: [key, type]
-      });
+  static async removeExtensionStorageItem(key: string): Promise<ApiResponse> {
+    return this.sendMessage('REMOVE_EXTENSION_STORAGE_ITEM', { key });
+  }
 
-      return {
-        success: true,
-        message: `${type} item removed`,
-        timestamp: new Date().toISOString()
-      };
-    } catch (error) {
-      return {
-        success: false,
-        message: error instanceof Error ? error.message : 'Failed to remove storage item',
-        timestamp: new Date().toISOString()
-      };
-    }
+  static async clearExtensionStorage(): Promise<ApiResponse> {
+    return this.sendMessage('CLEAR_EXTENSION_STORAGE');
+  }
+
+  static async reloadExtension(): Promise<void> {
+    await this.sendMessage('RELOAD_EXTENSION');
   }
 
   /**
    * Development utilities
    */
   static async openDevUrl(url: string): Promise<ApiResponse> {
-    try {
-      await browser.tabs.create({ url });
-      return {
-        success: true,
-        message: 'URL opened',
-        timestamp: new Date().toISOString()
-      };
-    } catch (error) {
-      return {
-        success: false,
-        message: error instanceof Error ? error.message : 'Failed to open URL',
-        timestamp: new Date().toISOString()
-      };
-    }
+    return this.sendMessage('OPEN_URL', { url });
   }
 
   static async copyToClipboard(text: string): Promise<ApiResponse> {

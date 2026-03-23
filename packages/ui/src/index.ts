@@ -10,16 +10,27 @@ export { Switch } from './components/ui/switch';
 export { Checkbox, type CheckboxProps } from "./components/ui/checkbox";
 export { ThemeSelector } from './components/ui/theme-selector';
 
-// Feature components (placeholder for future development)
+// Feature components
 export { ExtensionAppProvider, useExtensionApp } from './components/features/ExtensionAppProvider';
-// export { WorkspaceManager } from './components/features/workspace-manager';
-// export { TagSelector } from './components/features/tag-selector';
-// export { TabGrid } from './components/features/tab-grid';
+export { WorkspaceManagerContent } from './components/features/workspace-manager/WorkspaceManagerContent';
+export { TabSearchContent } from './components/features/tab-search/TabSearchContent';
+export { TagManagerContent } from './components/features/tag-manager/TagManagerContent';
+export { DeveloperModeContent } from './components/features/developer-mode/DeveloperModeContent';
+
+// Contexts
+export { TagManagerProvider, useTagManager } from './contexts/TagManagerContext';
 
 // Layout components
 export { Container } from './components/layouts/container';
 export { Stack } from './components/layouts/stack';
 export { Grid, GridItem } from './components/layouts/grid';
+export { UnifiedModalLayout } from './components/layouts/UnifiedModalLayout';
+
+// Modals
+export * from './components/modals/index';
+
+// Hooks
+export { useDomainEmoji, useSimpleDomainEmoji } from './hooks/useDomainEmoji';
 
 // Utilities
 export { cn, createVariants, focusRing, generateTagColor } from "./lib/utils";
