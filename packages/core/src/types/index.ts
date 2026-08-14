@@ -275,6 +275,74 @@ export const ERROR_CODES = {
 export type ErrorCode = typeof ERROR_CODES[keyof typeof ERROR_CODES];
 
 // ============================================================================
+// DUPLICATE TAB PREVENTION TYPES (No Twins)
+// ============================================================================
+
+export type DedupeScope = 'all-windows' | 'current-window';
+
+export type DedupeAction =
+  | 'close-new-stay'
+  | 'close-old-stay'
+  | 'close-new-switch'
+  | 'close-old-switch';
+
+export type DedupeScopeMode = 'all-sites' | 'listed-sites-only';
+
+/**
+ * Which URL pieces factor into duplicate comparison. Each flag independently
+ * "ignores" (drops) that piece before comparing — e.g. ignorePath treats
+ * every path on a domain as the same page; ignoreQueryString treats
+ * ?a=1 and ?a=2 as the same page. Hostname is always compared.
+ */
+export interface UrlMatchStrategy {
+  ignorePath: boolean;
+  ignoreQueryString: boolean;
+  ignoreHash: boolean;
+}
+
+export interface DedupeRule {
+  id: string;
+  /** Hostname (e.g. "mail.google.com") or hostname+path prefix (e.g. "docs.google.com/document") this rule applies to. */
+  pattern: string;
+  /** Explicit per-site override: prevent duplicates here, or allow them, regardless of scopeMode's default for unlisted sites. */
+  preventDuplicates: boolean;
+  /** Per-site override of the default duplicate action. */
+  action?: DedupeAction;
+  /** Per-site override of the default URL match strategy. */
+  matchStrategy?: UrlMatchStrategy;
+  createdAt: Date;
+}
+
+export interface DedupeSettings {
+  enabled: boolean;
+  scope: DedupeScope;
+  scopeMode: DedupeScopeMode;
+  defaultAction: DedupeAction;
+  defaultMatchStrategy: UrlMatchStrategy;
+  /** Best-effort: skip prevention when a new tab looks like Chrome's native "Duplicate tab" action. */
+  respectNativeDuplicate: boolean;
+  /**
+   * In 'all-sites' mode, rules are exceptions (duplicates allowed there).
+   * In 'listed-sites-only' mode, rules are the monitored list (duplicates only prevented there).
+   */
+  rules: DedupeRule[];
+}
+
+export interface DedupeStats {
+  duplicatesPrevented: number;
+  domainCounts: Record<string, number>;
+  lastResetAt: Date;
+}
+
+export interface DedupeActivityEntry {
+  id: string;
+  domain: string;
+  url: string;
+  action: DedupeAction;
+  timestamp: Date;
+}
+
+// ============================================================================
 // UTILITY TYPES
 // ============================================================================
 

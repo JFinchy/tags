@@ -1,0 +1,313 @@
+import browser, { type Tabs } from 'webextension-polyfill';
+import { BrowserStorageProvider, DedupeService, normalizeUrlForMatch, extractDomain } from '@tag-manager/core';
+import type { DedupeAction } from '@tag-manager/core';
+
+const ALLOW_LINK_MENU_ID = 'no-twins-allow-link';
+const DUPLICATE_TAB_MENU_ID = 'no-twins-duplicate-tab';
+
+export default defineBackground(() => {
+  console.log('🚫👯 No Twins background initialized');
+
+  const provider = new BrowserStorageProvider('local');
+  const dedupeService = new DedupeService(provider);
+  const ready = dedupeService.initialize();
+
+  // Tabs we just created deliberately (via the context menu escape hatches) —
+  // skip prevention exactly once for these, then forget them.
+  const allowedOnce = new Set<number>();
+
+  browser.runtime.onInstalled.addListener(() => {
+    browser.contextMenus.create({
+      id: ALLOW_LINK_MENU_ID,
+      title: 'Open in new tab (allow duplicate)',
+      contexts: ['link'],
+    });
+    browser.contextMenus.create({
+      id: DUPLICATE_TAB_MENU_ID,
+      title: 'Duplicate tab (allow)',
+      contexts: ['page', 'action'],
+    });
+  });
+
+  browser.contextMenus.onClicked.addListener(async (info, tab) => {
+    if (info.menuItemId === ALLOW_LINK_MENU_ID && info.linkUrl) {
+      const created = await browser.tabs.create({
+        url: info.linkUrl,
+        index: typeof tab?.index === 'number' ? tab.index + 1 : undefined,
+        windowId: tab?.windowId,
+      });
+      if (created.id !== undefined) allowedOnce.add(created.id);
+      return;
+    }
+    if (info.menuItemId === DUPLICATE_TAB_MENU_ID && tab?.id !== undefined) {
+      const created = await browser.tabs.duplicate(tab.id);
+      if (created?.id !== undefined) allowedOnce.add(created.id);
+    }
+  });
+
+  function isHttpUrl(url: string | undefined): url is string {
+    return !!url && (url.startsWith('http://') || url.startsWith('https://'));
+  }
+
+  // Fixed ID so back-to-back duplicates replace the previous toast instead of stacking.
+  const NOTIFICATION_ID = 'no-twins-duplicate';
+
+  function notifyDuplicateClosed(domain: string): void {
+    browser.notifications
+      .create(NOTIFICATION_ID, {
+        type: 'basic',
+        iconUrl: browser.runtime.getURL('icon-128.png'),
+        title: 'No Twins',
+        message: `Tab already open — ${domain}`,
+      })
+      .catch(error => console.error('No Twins: failed to show notification', error));
+  }
+
+  /**
+   * Best-effort heuristic for "this tab was created via Chrome's native
+   * tab-strip 'Duplicate' command": no openerTabId, same window, lands
+   * immediately after the source tab, matching pinned state. Not an
+   * officially documented signal — see the plan's "Open risk" section.
+   */
+  function looksLikeNativeDuplicate(newTab: Tabs.Tab, sourceTab: Tabs.Tab): boolean {
+    return (
+      newTab.openerTabId === undefined &&
+      newTab.windowId === sourceTab.windowId &&
+      typeof newTab.index === 'number' &&
+      typeof sourceTab.index === 'number' &&
+      newTab.index === sourceTab.index + 1 &&
+      newTab.pinned === sourceTab.pinned
+    );
+  }
+
+  async function resolveDuplicate(newTab: Tabs.Tab, oldTab: Tabs.Tab, action: DedupeAction): Promise<void> {
+    const closeNew = action === 'close-new-stay' || action === 'close-new-switch';
+    const switchFocus = action === 'close-new-switch' || action === 'close-old-switch';
+    const closeId = closeNew ? newTab.id : oldTab.id;
+    const keepTab = closeNew ? oldTab : newTab;
+
+    if (closeId === undefined || keepTab.id === undefined) return;
+
+    await browser.tabs.remove(closeId);
+
+    if (switchFocus) {
+      await browser.tabs.update(keepTab.id, { active: true });
+      if (keepTab.windowId !== undefined) {
+        await browser.windows.update(keepTab.windowId, { focused: true });
+      }
+    }
+  }
+
+  async function findDuplicateFor(tab: Tabs.Tab): Promise<Tabs.Tab | undefined> {
+    const settings = dedupeService.getSettings();
+    const matchStrategy = dedupeService.resolveMatchStrategyFor(tab.url!);
+    const key = normalizeUrlForMatch(tab.url!, matchStrategy);
+
+    const candidates = await browser.tabs.query(
+      settings.scope === 'current-window' ? { windowId: tab.windowId } : {}
+    );
+
+    return candidates.find(
+      candidate =>
+        candidate.id !== tab.id &&
+        isHttpUrl(candidate.url) &&
+        normalizeUrlForMatch(candidate.url, matchStrategy) === key
+    );
+  }
+
+  /**
+   * True only when handleTab is reacting to the tab's *creation* event and
+   * the tab already carried its final URL at that instant. A native
+   * "Duplicate tab" copies the source tab directly, so its URL is present
+   * from birth. A plain new tab (Ctrl+T, new-tab button) — even one Chrome
+   * happens to insert right next to the active tab — always starts blank
+   * and only gets its real URL later via onUpdated. Gating on this, not
+   * just index/openerTabId, is what actually separates the two cases.
+   */
+  async function handleTab(tab: Tabs.Tab, options: { bornWithUrl: boolean }): Promise<void> {
+    await ready;
+    const settings = dedupeService.getSettings();
+    if (!settings.enabled) return;
+    if (tab.id === undefined || !isHttpUrl(tab.url)) return;
+
+    if (allowedOnce.has(tab.id)) {
+      allowedOnce.delete(tab.id);
+      return;
+    }
+
+    if (dedupeService.isSkippedByScope(tab.url)) return;
+
+    const duplicate = await findDuplicateFor(tab);
+    if (!duplicate) return;
+
+    const looksNative = looksLikeNativeDuplicate(tab, duplicate);
+    console.log('[No Twins] duplicate detected — diagnostic info:', {
+      newTabUrl: tab.url,
+      matchedTabUrl: duplicate.url,
+      bornWithUrl: options.bornWithUrl,
+      newTab_openerTabId: tab.openerTabId,
+      newTab_index: tab.index,
+      matchedTab_index: duplicate.index,
+      newTab_windowId: tab.windowId,
+      matchedTab_windowId: duplicate.windowId,
+      newTab_pinned: tab.pinned,
+      matchedTab_pinned: duplicate.pinned,
+      looksLikeNativeDuplicate: looksNative,
+      respectNativeDuplicateSetting: settings.respectNativeDuplicate,
+      willSkipAsNativeDuplicate: settings.respectNativeDuplicate && options.bornWithUrl && looksNative,
+    });
+
+    if (settings.respectNativeDuplicate && options.bornWithUrl && looksLikeNativeDuplicate(tab, duplicate)) {
+      return;
+    }
+
+    const action = dedupeService.resolveActionFor(tab.url);
+    const domain = extractDomain(tab.url);
+    await resolveDuplicate(tab, duplicate, action);
+    await dedupeService.recordPrevented({ domain, url: tab.url, action });
+    notifyDuplicateClosed(domain);
+  }
+
+  browser.tabs.onCreated.addListener(tab => {
+    handleTab(tab, { bornWithUrl: isHttpUrl(tab.url) })
+      .then(refreshBadge)
+      .catch(error => console.error('No Twins: failed handling created tab', error));
+  });
+
+  browser.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+    if (!changeInfo.url) return;
+    handleTab(tab, { bornWithUrl: false })
+      .then(refreshBadge)
+      .catch(error => console.error('No Twins: failed handling updated tab', error));
+  });
+
+  browser.tabs.onRemoved.addListener(() => {
+    refreshBadge().catch(() => {});
+  });
+
+  async function findAllDuplicateGroups() {
+    await ready;
+    const settings = dedupeService.getSettings();
+    const allTabs = await browser.tabs.query({});
+    const groups = new Map<string, Tabs.Tab[]>();
+
+    for (const t of allTabs) {
+      if (!isHttpUrl(t.url)) continue;
+      const strategy = dedupeService.resolveMatchStrategyFor(t.url);
+      const key = normalizeUrlForMatch(t.url, strategy);
+      const arr = groups.get(key) ?? [];
+      arr.push(t);
+      groups.set(key, arr);
+    }
+
+    return Array.from(groups.entries())
+      .filter(([, tabs]) => tabs.length > 1)
+      .map(([key, tabs]) => ({
+        key,
+        tabs: tabs.map(t => ({
+          id: t.id!,
+          title: t.title ?? t.url ?? '',
+          url: t.url!,
+          favIconUrl: t.favIconUrl,
+          active: !!t.active,
+          windowId: t.windowId!,
+        })),
+      }));
+  }
+
+  async function rescanAllTabs(): Promise<void> {
+    await ready;
+    if (!dedupeService.getSettings().enabled) return;
+    const allTabs = await browser.tabs.query({});
+    for (const t of allTabs) {
+      await handleTab(t, { bornWithUrl: false });
+    }
+  }
+
+  async function refreshBadge(): Promise<void> {
+    const groups = await findAllDuplicateGroups();
+    const extraTabCount = groups.reduce((sum, group) => sum + group.tabs.length - 1, 0);
+    await browser.action.setBadgeBackgroundColor({ color: '#ef4444' });
+    await browser.action.setBadgeText({ text: extraTabCount > 0 ? String(extraTabCount) : '' });
+  }
+
+  browser.runtime.onStartup.addListener(() => {
+    refreshBadge().catch(() => {});
+  });
+  ready.then(refreshBadge).catch(() => {});
+
+  browser.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
+    const handle = async () => {
+      await ready;
+      switch (message?.type) {
+        case 'GET_STATE': {
+          const tabs = await browser.tabs.query({});
+          return {
+            success: true,
+            data: {
+              settings: dedupeService.getSettings(),
+              stats: dedupeService.getStats(),
+              activity: dedupeService.getActivity(),
+              openTabCount: tabs.length,
+            },
+          };
+        }
+        case 'UPDATE_SETTINGS': {
+          const updated = await dedupeService.updateSettings(message.payload);
+          return { success: true, data: updated };
+        }
+        case 'ADD_RULE': {
+          const rule = await dedupeService.addRule(message.payload);
+          return { success: true, data: rule };
+        }
+        case 'UPDATE_RULE': {
+          const rule = await dedupeService.updateRule(message.payload.id, message.payload.data);
+          return { success: true, data: rule };
+        }
+        case 'REMOVE_RULE': {
+          await dedupeService.removeRule(message.payload.id);
+          return { success: true };
+        }
+        case 'GET_DUPLICATES': {
+          return { success: true, data: await findAllDuplicateGroups() };
+        }
+        case 'CLOSE_TAB': {
+          await browser.tabs.remove(message.payload.tabId);
+          return { success: true };
+        }
+        case 'RESCAN': {
+          await rescanAllTabs();
+          return { success: true };
+        }
+        case 'EXPORT_SETTINGS': {
+          return { success: true, data: dedupeService.exportSettings() };
+        }
+        case 'IMPORT_SETTINGS': {
+          const settings = await dedupeService.importSettings(message.payload.json);
+          return { success: true, data: settings };
+        }
+        case 'RESET_STATS': {
+          await dedupeService.resetStats();
+          return { success: true };
+        }
+        case 'CLEAR_ACTIVITY': {
+          await dedupeService.clearActivity();
+          return { success: true };
+        }
+        default:
+          return { success: false, message: `Unknown message type: ${message?.type}` };
+      }
+    };
+
+    handle()
+      .then(result => {
+        sendResponse(result);
+        refreshBadge().catch(() => {});
+      })
+      .catch(error => {
+        console.error('No Twins background error:', error);
+        sendResponse({ success: false, message: error?.message ?? String(error) });
+      });
+    return true;
+  });
+});

@@ -61,5 +61,7 @@ tasks/
 .roo/
 apps/extension/.output/
 apps/extension/.wxt/
+apps/no-twins/.output/
+apps/no-twins/.wxt/
 test-results/
 test-results.json

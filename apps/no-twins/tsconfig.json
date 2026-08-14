@@ -1,0 +1,33 @@
+{
+	"extends": "../../packages/config/src/tsconfig.base.json",
+	"compilerOptions": {
+		"target": "ES2022",
+		"lib": ["ES2022", "DOM", "DOM.Iterable"],
+		"outDir": "./.output",
+		"jsx": "react-jsx",
+		"types": ["chrome", "webextension-polyfill"],
+		"moduleResolution": "bundler",
+		"esModuleInterop": true,
+		"allowSyntheticDefaultImports": true,
+		"strict": true,
+		"skipLibCheck": true,
+		"resolveJsonModule": true,
+		"isolatedModules": true,
+		"noEmit": false,
+		"baseUrl": ".",
+		"paths": {
+			"@tag-manager/core": ["../../packages/core/src"],
+			"@tag-manager/ui": ["../../packages/ui/src"],
+			"@/*": ["./*"]
+		}
+	},
+	"include": [
+		"**/*.ts",
+		"**/*.tsx",
+		"entrypoints/**/*",
+		"components/**/*",
+		"services/**/*",
+		".wxt/types/*.d.ts"
+	],
+	"exclude": ["node_modules", ".output", "dist"]
+}

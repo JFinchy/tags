@@ -1,0 +1,12 @@
+@import "@repo/tailwind-config";
+@import "@tag-manager/ui/index.css";
+
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100vh;
+}
+
+#root {
+  min-height: 100vh;
+}
