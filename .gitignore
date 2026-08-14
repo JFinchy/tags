@@ -65,3 +65,8 @@ apps/no-twins/.output/
 apps/no-twins/.wxt/
 test-results/
 test-results.json
+
+# wxt/web-ext leaves persistent Chrome profile artifacts here when a
+# wxt.config.ts sets webExt.keepProfileChanges: true; these have been
+# accidentally committed before (huge, 100MB+). Ignore anywhere in the repo.
+**/.com.google.Chrome.*

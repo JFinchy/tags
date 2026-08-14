@@ -1,0 +1,30 @@
+#!/bin/sh
+# Blocks commits containing files over a size threshold, catching accidental
+# junk (build output, browser profiles, dumps) before it ever reaches git
+# history, where removing it later means rewriting commits. Added after two
+# ~100-200MB Chrome profile artifacts were accidentally committed to this
+# repo (apps/extension/.com.google.Chrome.*, see the commit around Dec 2025).
+
+max_bytes=$((10 * 1024 * 1024)) # 10MB
+
+over_limit=""
+for file in $(git diff --cached --name-only --diff-filter=ACM); do
+  if [ -f "$file" ]; then
+    size=$(wc -c < "$file" | tr -d ' ')
+    if [ "$size" -gt "$max_bytes" ]; then
+      size_mb=$((size / 1024 / 1024))
+      over_limit="${over_limit}\n  ${file} (${size_mb}MB)"
+    fi
+  fi
+done
+
+if [ -n "$over_limit" ]; then
+  echo "pre-commit: refusing to commit file(s) over 10MB:"
+  printf "%b\n" "$over_limit"
+  echo ""
+  echo "This is almost always build output or a stray local artifact, not something meant for git."
+  echo "If it's genuinely intentional: git commit --no-verify"
+  exit 1
+fi
+
+exit 0

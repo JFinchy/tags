@@ -61,6 +61,9 @@ export default defineConfig({
 	webExt: {
 		startUrls: [
 			"chrome://extensions",
+			// Clickable links for testing duplicate detection, cross-window/
+			// same-window consolidation, batches, and tab groups by hand.
+			"http://localhost:3020/test-links.html",
 			"https://example.com",
 			// Same domain, different paths — should NOT match by default.
 			"https://en.wikipedia.org/wiki/Cat",

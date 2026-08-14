@@ -16,6 +16,83 @@ export default defineBackground(() => {
   // skip prevention exactly once for these, then forget them.
   const allowedOnce = new Set<number>();
 
+  // --------------------------------------------------------------------
+  // Batch consolidation: when several related tabs get resolved in quick
+  // succession (e.g. three PR links opened from Slack, two of which turn
+  // out to already be open), later ones chain onto wherever the first one
+  // landed instead of each computing an independent target — otherwise
+  // survivors end up scattered across whatever spots their originals
+  // happened to occupy, and you lose track of where the first one went.
+  // --------------------------------------------------------------------
+
+  const CONSOLIDATION_WINDOW_MS = 3000;
+  // Above this many tabs in one burst, it stops looking like a deliberate
+  // handful of related links and starts looking like a session restore or
+  // a saved tab group being reopened — neither of which should get swept
+  // into consolidation.
+  const CONSOLIDATION_MAX_BATCH = 5;
+
+  interface ConsolidationAnchor {
+    windowId: number;
+    index: number; // where the next consolidated tab should land
+    groupId?: number; // set only when the anchor point is inside a group
+    timestamp: number;
+    batchSize: number;
+  }
+  let consolidationAnchor: ConsolidationAnchor | null = null;
+
+  // Session restore at browser startup can create a burst of tabs (some
+  // possibly "duplicates" of each other) that has nothing to do with a
+  // user deliberately opening related links — never consolidate during it.
+  let startupSuppressUntil = 0;
+  browser.runtime.onStartup.addListener(() => {
+    startupSuppressUntil = Date.now() + 8000;
+  });
+
+  function consolidationSuppressed(): boolean {
+    return Date.now() < startupSuppressUntil;
+  }
+
+  function getFreshAnchor(): ConsolidationAnchor | null {
+    if (!consolidationAnchor) return null;
+    if (Date.now() - consolidationAnchor.timestamp > CONSOLIDATION_WINDOW_MS) {
+      consolidationAnchor = null;
+      return null;
+    }
+    if (consolidationAnchor.batchSize >= CONSOLIDATION_MAX_BATCH) {
+      consolidationAnchor = null;
+      return null;
+    }
+    return consolidationAnchor;
+  }
+
+  /** Marks `afterTabId`'s current position as where the next consolidated tab should land. */
+  async function recordConsolidation(afterTabId: number, groupId: number | undefined): Promise<void> {
+    const t = await browser.tabs.get(afterTabId).catch(() => undefined);
+    if (!t || t.windowId === undefined || t.index === undefined) return;
+    consolidationAnchor = {
+      windowId: t.windowId,
+      index: t.index + 1,
+      groupId,
+      timestamp: Date.now(),
+      batchSize: (consolidationAnchor?.batchSize ?? 0) + 1,
+    };
+  }
+
+  /**
+   * A tab that isn't a duplicate of anything still gets pulled next to a
+   * very recent consolidation, so tabs opened together stay visually
+   * together — but it's only ever positioned near a group, never made a
+   * member of one, since it has no relationship to that group at all.
+   */
+  async function maybeConsolidateNonDuplicate(tab: Tabs.Tab): Promise<void> {
+    if (consolidationSuppressed() || tab.id === undefined) return;
+    const anchor = getFreshAnchor();
+    if (!anchor) return;
+    await browser.tabs.move(tab.id, { windowId: anchor.windowId, index: anchor.index });
+    await recordConsolidation(tab.id, undefined);
+  }
+
   browser.runtime.onInstalled.addListener(() => {
     browser.contextMenus.create({
       id: ALLOW_LINK_MENU_ID,
@@ -85,8 +162,12 @@ export default defineBackground(() => {
    * tab, it's moved into the spot the new tab was just sitting in — same
    * window or not — so it lands next to whatever else was just opened
    * alongside it, instead of staying wherever it happened to already be.
-   * Focus only follows into a different window when that's not required,
-   * i.e. never: crossing windows is the disruptive jump we're avoiding.
+   * If a recent consolidation already picked a spot (another duplicate
+   * from the same burst), this one chains onto that spot instead, so a
+   * whole burst converges on one place rather than each duplicate finding
+   * its own. Focus only follows into a different window when that's not
+   * required, i.e. never: crossing windows is the disruptive jump we're
+   * avoiding.
    */
   async function resolveDuplicate(newTab: Tabs.Tab, oldTab: Tabs.Tab, action: DedupeAction): Promise<void> {
     const closeNew = action === 'close-new-stay' || action === 'close-new-switch';
@@ -97,9 +178,17 @@ export default defineBackground(() => {
     if (closeId === undefined || keepTab.id === undefined) return;
 
     if (switchFocus && closeNew) {
-      await browser.tabs.move(keepTab.id, { windowId: newTab.windowId, index: newTab.index ?? -1 });
+      const anchor = consolidationSuppressed() ? null : getFreshAnchor();
+      const target = anchor
+        ? { windowId: anchor.windowId, index: anchor.index }
+        : { windowId: newTab.windowId, index: newTab.index ?? -1 };
+
+      await browser.tabs.move(keepTab.id, target);
       await browser.tabs.remove(closeId);
-      if (keepTab.windowId === newTab.windowId) {
+      if (!consolidationSuppressed()) {
+        await recordConsolidation(keepTab.id, undefined);
+      }
+      if (target.windowId === newTab.windowId) {
         await browser.tabs.update(keepTab.id, { active: true });
       }
       return;
@@ -111,6 +200,9 @@ export default defineBackground(() => {
       await browser.tabs.update(keepTab.id, { active: true });
       if (keepTab.windowId !== undefined) {
         await browser.windows.update(keepTab.windowId, { focused: true });
+      }
+      if (!consolidationSuppressed()) {
+        await recordConsolidation(keepTab.id, undefined);
       }
     }
   }
@@ -160,7 +252,10 @@ export default defineBackground(() => {
     if (dedupeService.isSkippedByScope(tab.url)) return;
 
     const duplicate = await findDuplicateFor(tab);
-    if (!duplicate) return;
+    if (!duplicate) {
+      await maybeConsolidateNonDuplicate(tab);
+      return;
+    }
 
     const domain = extractDomain(tab.url);
     const action = dedupeService.resolveActionFor(tab.url);
@@ -168,14 +263,21 @@ export default defineBackground(() => {
     // Tab groups are a stronger, more explicit signal of intentional
     // organization than our usual rules, so we never reposition a grouped
     // tab (moving it, especially across windows, would pull it out of its
-    // group). But the goal is still fewer tabs open overall: close the new
-    // duplicate and jump to the existing grouped one, wherever it is. Any
-    // other tabs that were just opened alongside it stay put and findable.
+    // group) — even to chain onto a different group's anchor from earlier
+    // in the same burst. But the goal is still fewer tabs open overall:
+    // close the new duplicate and jump to the existing grouped one,
+    // wherever it is. This group's tail becomes the anchor going forward,
+    // so later arrivals in the same burst land here too (see the note
+    // above maybeConsolidateNonDuplicate). Any other tabs already opened
+    // alongside it stay put and findable at the end of their tab strip.
     if (isGrouped(duplicate)) {
       await browser.tabs.remove(tab.id);
       await browser.tabs.update(duplicate.id!, { active: true });
       if (duplicate.windowId !== undefined) {
         await browser.windows.update(duplicate.windowId, { focused: true });
+      }
+      if (!consolidationSuppressed()) {
+        await recordConsolidation(duplicate.id!, duplicate.groupId);
       }
       await dedupeService.recordPrevented({ domain, url: tab.url, action });
       notifyDuplicateClosed(domain);
@@ -185,8 +287,12 @@ export default defineBackground(() => {
     // Only the new tab is grouped: its group wins outright. Remove the
     // stray duplicate and leave the new tab exactly where it already is,
     // no focus change needed since it's already where the user put it.
+    // This group becomes the anchor too, same reasoning as above.
     if (isGrouped(tab)) {
       await browser.tabs.remove(duplicate.id!);
+      if (!consolidationSuppressed()) {
+        await recordConsolidation(tab.id, tab.groupId);
+      }
       await dedupeService.recordPrevented({ domain, url: tab.url, action });
       notifyDuplicateClosed(domain);
       return;

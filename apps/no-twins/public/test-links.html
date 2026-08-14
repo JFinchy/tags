@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>No Twins — test links</title>
+<style>
+  body { font-family: -apple-system, system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 20px; line-height: 1.5; color: #1f2937; }
+  h1 { font-size: 20px; }
+  h2 { font-size: 15px; margin-top: 32px; border-top: 1px solid #e5e7eb; padding-top: 20px; }
+  p { color: #4b5563; font-size: 14px; }
+  .links a, button.burst { display: inline-block; margin: 4px 8px 4px 0; padding: 6px 12px; background: #eef2ff; color: #4338ca; border-radius: 6px; text-decoration: none; font-size: 13px; border: 1px solid #c7d2fe; cursor: pointer; }
+  .links a:hover, button.burst:hover { background: #e0e7ff; }
+  code { background: #f3f4f6; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+</style>
+</head>
+<body>
+  <h1>No Twins — test links</h1>
+  <p>This page only exists in dev builds (it's opened automatically alongside the other test tabs). It's for exercising duplicate detection, cross-window/same-window consolidation, and the batch-of-duplicates-opened-at-once behavior by hand.</p>
+
+  <h2>1. One at a time</h2>
+  <p>These match the tabs already open on boot. Click one, wait a second, click another, watch how each duplicate gets resolved individually.</p>
+  <div class="links">
+    <a href="https://example.com" target="_blank">example.com</a>
+    <a href="https://en.wikipedia.org/wiki/Cat" target="_blank">Wikipedia: Cat</a>
+    <a href="https://en.wikipedia.org/wiki/Dog" target="_blank">Wikipedia: Dog</a>
+    <a href="https://duckduckgo.com/?q=cats" target="_blank">DuckDuckGo: cats</a>
+    <a href="https://duckduckgo.com/?q=dogs" target="_blank">DuckDuckGo: dogs</a>
+  </div>
+
+  <h2>2. All at once (the batch scenario)</h2>
+  <p>Simulates opening three PR links from Slack in one go, two of which already exist. All three should end up sitting next to each other, not scattered across windows or tab positions.</p>
+  <button class="burst" onclick="burst()">Open 3 tabs at once</button>
+
+  <h2>3. Tab groups</h2>
+  <p>Right-click the open "Wikipedia: Cat" tab in the tab strip → <em>Add tab to new group</em> → name it anything. Then click the link below: the duplicate should close and you should get switched straight to the grouped tab, wherever it is.</p>
+  <div class="links">
+    <a href="https://en.wikipedia.org/wiki/Cat" target="_blank">Wikipedia: Cat (again)</a>
+  </div>
+  <p>To test batch + groups together: with that group still set up, click "Open 3 tabs at once" above. The Cat duplicate should join the group's resolution, and the other two (Dog + a genuinely new tab) should land right next to the group, not inside it.</p>
+
+  <script>
+    function burst() {
+      window.open('https://en.wikipedia.org/wiki/Cat', '_blank');
+      window.open('https://en.wikipedia.org/wiki/Dog', '_blank');
+      window.open('https://duckduckgo.com/?q=cats', '_blank');
+    }
+  </script>
+</body>
+</html>

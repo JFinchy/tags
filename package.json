@@ -4,6 +4,7 @@
 	"description": "A smart tab management system with intelligent grouping, tagging, and organization features",
 	"version": "0.1.0",
 	"scripts": {
+		"prepare": "git config core.hooksPath .githooks",
 		"dev": "turbo dev",
 		"dev:web": "turbo dev --filter=@tag-manager/web",
 		"dev:ext": "turbo dev --filter=@tag-manager/extension",
