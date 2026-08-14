@@ -80,6 +80,14 @@ export default defineBackground(() => {
     );
   }
 
+  /**
+   * Closes the losing tab per the configured action. When keeping the OLD
+   * tab, it's moved into the spot the new tab was just sitting in — same
+   * window or not — so it lands next to whatever else was just opened
+   * alongside it, instead of staying wherever it happened to already be.
+   * Focus only follows into a different window when that's not required,
+   * i.e. never: crossing windows is the disruptive jump we're avoiding.
+   */
   async function resolveDuplicate(newTab: Tabs.Tab, oldTab: Tabs.Tab, action: DedupeAction): Promise<void> {
     const closeNew = action === 'close-new-stay' || action === 'close-new-switch';
     const switchFocus = action === 'close-new-switch' || action === 'close-old-switch';
@@ -87,6 +95,15 @@ export default defineBackground(() => {
     const keepTab = closeNew ? oldTab : newTab;
 
     if (closeId === undefined || keepTab.id === undefined) return;
+
+    if (switchFocus && closeNew) {
+      await browser.tabs.move(keepTab.id, { windowId: newTab.windowId, index: newTab.index ?? -1 });
+      await browser.tabs.remove(closeId);
+      if (keepTab.windowId === newTab.windowId) {
+        await browser.tabs.update(keepTab.id, { active: true });
+      }
+      return;
+    }
 
     await browser.tabs.remove(closeId);
 
@@ -96,6 +113,11 @@ export default defineBackground(() => {
         await browser.windows.update(keepTab.windowId, { focused: true });
       }
     }
+  }
+
+  /** True when a tab belongs to a Chrome tab group. */
+  function isGrouped(t: Tabs.Tab): boolean {
+    return typeof t.groupId === 'number' && t.groupId !== browser.tabGroups.TAB_GROUP_ID_NONE;
   }
 
   async function findDuplicateFor(tab: Tabs.Tab): Promise<Tabs.Tab | undefined> {
@@ -140,6 +162,36 @@ export default defineBackground(() => {
     const duplicate = await findDuplicateFor(tab);
     if (!duplicate) return;
 
+    const domain = extractDomain(tab.url);
+    const action = dedupeService.resolveActionFor(tab.url);
+
+    // Tab groups are a stronger, more explicit signal of intentional
+    // organization than our usual rules, so we never reposition a grouped
+    // tab (moving it, especially across windows, would pull it out of its
+    // group). But the goal is still fewer tabs open overall: close the new
+    // duplicate and jump to the existing grouped one, wherever it is. Any
+    // other tabs that were just opened alongside it stay put and findable.
+    if (isGrouped(duplicate)) {
+      await browser.tabs.remove(tab.id);
+      await browser.tabs.update(duplicate.id!, { active: true });
+      if (duplicate.windowId !== undefined) {
+        await browser.windows.update(duplicate.windowId, { focused: true });
+      }
+      await dedupeService.recordPrevented({ domain, url: tab.url, action });
+      notifyDuplicateClosed(domain);
+      return;
+    }
+
+    // Only the new tab is grouped: its group wins outright. Remove the
+    // stray duplicate and leave the new tab exactly where it already is,
+    // no focus change needed since it's already where the user put it.
+    if (isGrouped(tab)) {
+      await browser.tabs.remove(duplicate.id!);
+      await dedupeService.recordPrevented({ domain, url: tab.url, action });
+      notifyDuplicateClosed(domain);
+      return;
+    }
+
     const looksNative = looksLikeNativeDuplicate(tab, duplicate);
     console.log('[No Twins] duplicate detected — diagnostic info:', {
       newTabUrl: tab.url,
@@ -157,12 +209,10 @@ export default defineBackground(() => {
       willSkipAsNativeDuplicate: settings.respectNativeDuplicate && options.bornWithUrl && looksNative,
     });
 
-    if (settings.respectNativeDuplicate && options.bornWithUrl && looksLikeNativeDuplicate(tab, duplicate)) {
+    if (settings.respectNativeDuplicate && options.bornWithUrl && looksNative) {
       return;
     }
 
-    const action = dedupeService.resolveActionFor(tab.url);
-    const domain = extractDomain(tab.url);
     await resolveDuplicate(tab, duplicate, action);
     await dedupeService.recordPrevented({ domain, url: tab.url, action });
     notifyDuplicateClosed(domain);

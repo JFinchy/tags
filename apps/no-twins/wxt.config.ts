@@ -27,7 +27,7 @@ export default defineConfig({
 	}),
 	manifest: {
 		name: "No Twins - Stop Duplicate Tabs",
-		description: "Closes duplicate tabs automatically and switches you back to the one you already had open.",
+		description: "Closes duplicate tabs automatically, without yanking you across windows to do it.",
 		version: "0.1.0",
 		icons: {
 			16: "icon-16.png",
@@ -37,7 +37,7 @@ export default defineConfig({
 			128: "icon-128.png",
 		},
 		// Deliberately minimal: no host_permissions, no content scripts.
-		permissions: ["tabs", "storage", "contextMenus", "windows", "notifications"],
+		permissions: ["tabs", "storage", "contextMenus", "windows", "notifications", "tabGroups"],
 		action: {
 			default_popup: "popup/index.html",
 			default_title: "No Twins",
