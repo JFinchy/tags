@@ -23,10 +23,11 @@ export function Navigation() {
                 <div tabIndex={0} role="button" className="text-gray-600 hover:text-gray-900 transition-colors font-medium">
                   Prototypes
                 </div>
-                <ul tabIndex={0} className="dropdown-content z-[1] menu p-2 shadow bg-base-100 rounded-box w-52">
+                <ul tabIndex={0} className="dropdown-content z-[1] menu p-2 shadow bg-base-100 rounded-box w-56">
                   <li><Link href="/prototype/website-search">🔍 Tab Search</Link></li>
                   <li><Link href="/prototype/tag-manager">🏷️ Tag Manager</Link></li>
                   <li><Link href="/prototype/workspace-manager">🗂️ Workspace Manager</Link></li>
+                  <li><Link href="/prototype/workspace-manager-new">🗂️ Workspace Manager (new)</Link></li>
                   <li><Link href="/prototype/auth">🔐 Authentication</Link></li>
                 </ul>
               </div>
@@ -39,6 +40,7 @@ export function Navigation() {
                   <li><Link href="/internal/playground">🎨 Components</Link></li>
                   <li><Link href="/internal/demo">📊 Feature Demo</Link></li>
                   <li><Link href="/internal/showcase">✨ Showcase</Link></li>
+                  <li><Link href="/developer-mode">💻 Developer Mode</Link></li>
                 </ul>
               </div>
             </div>

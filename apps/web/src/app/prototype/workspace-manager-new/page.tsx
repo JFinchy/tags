@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { WorkspaceManagerModal } from '../../../components/modals';
 
 export default function NewWorkspaceManagerPage() {
@@ -22,9 +23,12 @@ export default function NewWorkspaceManagerPage() {
               🗂️ New Workspace Manager
             </h1>
             <p className="text-xl text-gray-600 max-w-2xl mx-auto">
-              Current-first design prioritizing active workspace tab management 
+              Current-first design prioritizing active workspace tab management
               with easy access to other workspaces and Tab Search.
             </p>
+            <Link href="/prototype/workspace-manager" className="inline-flex mt-3 px-3 py-1 text-sm rounded-full border border-blue-300 text-blue-700 bg-blue-50 hover:bg-blue-100">
+              ← Compare to original version
+            </Link>
           </div>
 
           <div className="bg-white rounded-xl shadow-lg p-8">

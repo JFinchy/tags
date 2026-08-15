@@ -1,9 +1,15 @@
 import browser from 'webextension-polyfill';
+import { BrowserStorageProvider, WorkspaceService, TagService } from '@tag-manager/core';
 import { TabGroupService } from '../services/tab-group-service';
 import { PurgatoryService } from '../services/purgatory-service';
 
 export default defineBackground(() => {
   console.log('🏷️ Tag Manager Background Script Initialized');
+
+  // Source of truth for workspaces (packages/core), replacing the extension's
+  // former ad-hoc reads/writes of the `workspaces` / `activeWorkspace` storage keys.
+  const workspaceService = new WorkspaceService(new BrowserStorageProvider('local'));
+  const workspaceServiceReady = workspaceService.initialize();
 
   // Initialize services
   PurgatoryService.init();
@@ -102,14 +108,22 @@ export default defineBackground(() => {
             };
 
           case 'GET_EXTENSION_STATE':
-            const state = await browser.storage.local.get(['workspaces', 'activeWorkspace', 'tabTags', 'tags', 'recentTabs', 'theme', 'archived_tabs', 'purgatory_state']);
+            await workspaceServiceReady;
+            const state = await browser.storage.local.get(['tabTags', 'recentTabs', 'theme', 'archived_tabs', 'purgatory_state']);
+            const workspaceList = workspaceService.getAllWorkspaces();
+            const activeWorkspace = workspaceService.getActiveWorkspace();
+            // Fresh instance (not a background-lifetime singleton): tag definitions are also
+            // written from the popup/content-script context via ExtensionService, so a cached
+            // instance here could serve stale data. See ExtensionService.freshTagService.
+            const tagService = new TagService(new BrowserStorageProvider('local'));
+            await tagService.initialize();
             return {
               success: true,
               data: {
-                workspaces: state.workspaces || {},
-                activeWorkspace: state.activeWorkspace || 'default',
+                workspaces: Object.fromEntries(workspaceList.map(w => [w.id, w])),
+                activeWorkspace: activeWorkspace?.id || 'default',
                 tabTags: state.tabTags || {},
-                tags: state.tags || [],
+                tags: tagService.getAllTags(),
                 recentTabs: state.recentTabs || [],
                 theme: state.theme || 'forest',
                 archivedTabs: state.archived_tabs || [],
@@ -209,9 +223,12 @@ export default defineBackground(() => {
              return { success: true };
 
           case 'UPDATE_WORKSPACE':
+            await workspaceServiceReady;
             const { workspaceId } = message.payload;
-            await browser.storage.local.set({ activeWorkspace: workspaceId });
-            return { success: true };
+            const switchResult = await workspaceService.switchWorkspace(workspaceId);
+            return switchResult.success
+              ? { success: true }
+              : { success: false, message: switchResult.error?.message };
 
           case 'OPEN_URL':
             await browser.tabs.create({ url: message.payload.url });

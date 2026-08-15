@@ -69,9 +69,12 @@ export class TabGroupService {
             // We need to pass tabIds to create a group.
             groupId = await browser.tabs.group({ tabIds: [tab.id], createProperties: { windowId: tab.windowId } });
             
-            // Get tag color if available to style the group
+            // Get tag color if available to style the group.
+            // `tags` is stored as a Record<id, Tag> (TagService's shape), not an array.
             const { tags: allTags } = await browser.storage.local.get(['tags']);
-            const tagDef = allTags?.find((t: any) => t.name === primaryTag);
+            const tagDef = allTags
+              ? Object.values(allTags).find((t: any) => t.name === primaryTag)
+              : undefined;
             
             // Map hex color to closest Chrome group color or just use a default
             // Chrome colors: grey, blue, red, yellow, green, pink, purple, cyan, orange

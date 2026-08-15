@@ -8,6 +8,19 @@ const getBrowser = (): any => {
   return g["browser"] || g["chrome"];
 };
 
+import { TagService } from './index.js';
+import { BrowserStorageProvider } from '../browser/index.js';
+
+// Tag definitions (registry) are backed by TagService/BrowserStorageProvider rather than
+// raw storage reads, since ExtensionService is called from multiple, memory-isolated
+// extension contexts (popup, content script). A fresh instance per call avoids stale
+// in-memory caches across those contexts — StorageProvider reads are cheap.
+const freshTagService = async (): Promise<TagService> => {
+  const service = new TagService(new BrowserStorageProvider('local'));
+  await service.initialize();
+  return service;
+};
+
 export interface ExtensionTab {
   id: number;
   title: string;
@@ -289,23 +302,20 @@ export class ExtensionService {
       if (!b || !b["storage"] || !b["storage"]["local"]) {
         throw new Error('Storage API not available');
       }
-      const result = await b["storage"]["local"].get(['tags']);
-      const tags = (result.tags as any[]) || [];
-      
-      const newTag = {
-        id: `tag-${Date.now()}`,
-        name: name.trim(),
-        color: color || `#${Math.floor(Math.random()*16777215).toString(16)}`,
-        count: 0,
-        lastUsed: new Date().toISOString()
-      };
+      const tagService = await freshTagService();
+      const result = await tagService.createTag({ name: name.trim(), color });
 
-      tags.push(newTag);
-      await b["storage"]["local"].set({ tags });
+      if (!result.success) {
+        return {
+          success: false,
+          message: result.error?.message || 'Failed to create tag',
+          timestamp: new Date().toISOString()
+        };
+      }
 
       return {
         success: true,
-        data: newTag,
+        data: result.data,
         message: 'Tag created',
         timestamp: new Date().toISOString()
       };
@@ -322,8 +332,8 @@ export class ExtensionService {
     try {
       const b = getBrowser();
       if (!b || !b["storage"] || !b["storage"]["local"]) return [];
-      const result = await b["storage"]["local"].get(['tags']);
-      return (result.tags as any[]) || [];
+      const tagService = await freshTagService();
+      return tagService.getAllTags();
     } catch (error) {
       console.error('Error getting tags:', error);
       return [];

@@ -3,6 +3,12 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
 	modules: ['@wxt-dev/module-react'],
+	dev: {
+		server: {
+			// Pinned off 3000 so this never collides with the Next.js web app dev server.
+			port: 3010,
+		},
+	},
 	vite: () => ({
 		plugins: [
 			react({

@@ -2,12 +2,15 @@
  * Environment-agnostic browser API accessor.
  * Designed to work in:
  * 1. Web App (Mock mode) - returns undefined
- * 2. Extension Background - returns browser/chrome
+ * 2. Extension Background (MV3 service worker, globalThis === self) - returns browser/chrome
  * 3. Extension Content Script - returns browser/chrome
+ *
+ * Must use globalThis, not window/global: MV3 service workers have neither
+ * window nor Node's global, so those checks always returned undefined here
+ * and silently no-op'd every storage read/write in the background context.
  */
 const getExtensionApi = (): any => {
-  if (typeof window === 'undefined' && typeof global === 'undefined') return undefined;
-  const g = (typeof window !== 'undefined' ? window : global) as any;
+  const g = globalThis as any;
   return g['browser'] || g['chrome'];
 };
 

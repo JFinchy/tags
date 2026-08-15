@@ -147,10 +147,13 @@ export default function WorkspaceManagerPage() {
       <header className="p-6 border-b border-base-300">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-4">
-            <Link href="/website-search" className="btn btn-ghost btn-square btn-sm">
+            <Link href="/prototype/website-search" className="btn btn-ghost btn-square btn-sm">
               <ArrowLeftIcon className="h-4 w-4" />
             </Link>
             <h1 className="text-2xl font-bold">Workspace Manager</h1>
+            <Link href="/prototype/workspace-manager-new" className="badge badge-outline hover:badge-primary">
+              Compare to new version →
+            </Link>
           </div>
           
           <div className="flex items-center gap-2">
@@ -176,7 +179,7 @@ export default function WorkspaceManagerPage() {
               <Cog6ToothIcon className="h-4 w-4" />
             </button>
             
-            <Link href="/tag-manager" className="btn btn-ghost btn-square btn-sm" title="Tag Manager">
+            <Link href="/prototype/tag-manager" className="btn btn-ghost btn-square btn-sm" title="Tag Manager">
               <TagIcon className="w-4 h-4" />
             </Link>
           </div>
