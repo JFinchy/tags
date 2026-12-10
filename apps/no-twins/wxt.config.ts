@@ -28,7 +28,7 @@ export default defineConfig({
 	manifest: {
 		name: "No Twins - Stop Duplicate Tabs",
 		description: "Closes duplicate tabs automatically, without yanking you across windows to do it.",
-		version: "0.1.0",
+		version: "0.2.0",
 		icons: {
 			16: "icon-16.png",
 			32: "icon-32.png",
@@ -60,10 +60,10 @@ export default defineConfig({
 	},
 	webExt: {
 		startUrls: [
-			"chrome://extensions",
 			// Clickable links for testing duplicate detection, cross-window/
 			// same-window consolidation, batches, and tab groups by hand.
 			"http://localhost:3020/test-links.html",
+			"chrome://extensions",
 			"https://example.com",
 			// Same domain, different paths — should NOT match by default.
 			"https://en.wikipedia.org/wiki/Cat",

@@ -18,6 +18,7 @@
 		"test:e2e:ui": "playwright test --ui",
 		"test:e2e:web": "playwright test tests/web-app.spec.ts",
 		"test:e2e:ext": "playwright test tests/extension.spec.ts",
+		"test:e2e:no-twins": "pnpm --filter=@tag-manager/no-twins build && playwright test tests/no-twins.spec.ts tests/no-twins-dedupe.spec.ts --workers=1",
 		"clean": "turbo clean && rm -rf node_modules/.cache"
 	},
 	"devDependencies": {
