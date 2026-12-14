@@ -1,30 +1,30 @@
 // Tests for utility functions
 
-import { describe, it, expect, vi } from 'vitest';
 import { faker } from '@faker-js/faker';
+import { describe, expect, it, vi } from 'vitest';
 import {
-  formatTime,
-  timeAgo,
-  getDurationString,
-  slugify,
-  sanitizeString,
-  truncate,
-  fuzzyMatch,
   debounce,
-  throttle,
-  memoize,
-  isValidUrl,
+  delay,
   extractDomain,
-  isHexColor,
-  generateTagColor,
-  getContrastColor,
+  formatTime,
+  fuzzyMatch,
   generateId,
   generateShortId,
-  unique,
+  generateTagColor,
+  getContrastColor,
+  getDurationString,
   groupBy,
-  sortBy,
-  delay,
+  isHexColor,
+  isValidUrl,
+  memoize,
   retry,
+  sanitizeString,
+  slugify,
+  sortBy,
+  throttle,
+  timeAgo,
+  truncate,
+  unique,
 } from '../utils/index.js';
 
 describe('Date/Time Utilities', () => {
@@ -368,16 +368,14 @@ describe('Array Utilities', () => {
         { type: 'fruit', name: 'banana' },
       ];
 
-      const grouped = groupBy(items, item => item.type);
+      const grouped = groupBy(items, (item) => item.type);
 
       expect(grouped).toEqual({
         fruit: [
           { type: 'fruit', name: 'apple' },
           { type: 'fruit', name: 'banana' },
         ],
-        vegetable: [
-          { type: 'vegetable', name: 'carrot' },
-        ],
+        vegetable: [{ type: 'vegetable', name: 'carrot' }],
       });
     });
   });
@@ -385,13 +383,13 @@ describe('Array Utilities', () => {
   describe('sortBy', () => {
     it('should sort by key ascending', () => {
       const items = [{ value: 3 }, { value: 1 }, { value: 2 }];
-      const sorted = sortBy(items, item => item.value);
+      const sorted = sortBy(items, (item) => item.value);
       expect(sorted).toEqual([{ value: 1 }, { value: 2 }, { value: 3 }]);
     });
 
     it('should sort by key descending', () => {
       const items = [{ value: 1 }, { value: 3 }, { value: 2 }];
-      const sorted = sortBy(items, item => item.value, 'desc');
+      const sorted = sortBy(items, (item) => item.value, 'desc');
       expect(sorted).toEqual([{ value: 3 }, { value: 2 }, { value: 1 }]);
     });
   });
@@ -401,12 +399,12 @@ describe('Async Utilities', () => {
   describe('delay', () => {
     it('should delay execution', async () => {
       vi.useRealTimers(); // Use real timers for this specific test
-      
+
       const start = Date.now();
       await delay(50); // Reduced delay for faster tests
       const end = Date.now();
       expect(end - start).toBeGreaterThanOrEqual(45); // Allow some tolerance
-      
+
       vi.useFakeTimers(); // Restore fake timers
     }, 1000); // 1 second timeout
   });
@@ -414,7 +412,7 @@ describe('Async Utilities', () => {
   describe('retry', () => {
     it('should retry failed operations', async () => {
       vi.useRealTimers(); // Use real timers for retry logic
-      
+
       let attempts = 0;
       const failingFn = async () => {
         attempts++;
@@ -427,19 +425,19 @@ describe('Async Utilities', () => {
       const result = await retry(failingFn, 3, 1);
       expect(result).toBe('success');
       expect(attempts).toBe(3);
-      
+
       vi.useFakeTimers(); // Restore fake timers
     }, 1000);
 
     it('should throw after max attempts', async () => {
       vi.useRealTimers(); // Use real timers for retry logic
-      
+
       const alwaysFailingFn = async () => {
         throw new Error('Always fails');
       };
 
       await expect(retry(alwaysFailingFn, 2, 1)).rejects.toThrow('Always fails');
-      
+
       vi.useFakeTimers(); // Restore fake timers
     }, 1000);
   });

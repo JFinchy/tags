@@ -1,13 +1,13 @@
-"use client";
+'use client';
 
-import * as React from "react";
-import * as RadixTooltip from "@radix-ui/react-tooltip";
-import { cn } from "../../lib/utils";
+import * as RadixTooltip from '@radix-ui/react-tooltip';
+import type * as React from 'react';
+import { cn } from '../../lib/utils';
 
 export interface TooltipProps {
   content: React.ReactNode;
   children: React.ReactNode;
-  side?: "top" | "right" | "bottom" | "left";
+  side?: 'top' | 'right' | 'bottom' | 'left';
   delayDuration?: number;
   className?: string; // extra classes for content
 }
@@ -16,7 +16,7 @@ export interface TooltipProps {
 export const Tooltip: React.FC<TooltipProps> = ({
   content,
   children,
-  side = "top",
+  side = 'top',
   delayDuration = 200,
   className,
 }) => {
@@ -28,7 +28,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
           <RadixTooltip.Content
             side={side}
             className={cn(
-              "tooltip text-sm px-2 py-1 rounded-md bg-base-200 text-base-content shadow",
+              'tooltip text-sm px-2 py-1 rounded-md bg-base-200 text-base-content shadow',
               className
             )}
           >

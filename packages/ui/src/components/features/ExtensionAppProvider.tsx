@@ -1,6 +1,6 @@
-"use client";
+'use client';
 /// <reference types="chrome" />
-import React, { createContext, useContext, useEffect, useState, ReactNode } from "react";
+import React, { createContext, type ReactNode, useContext, useEffect, useState } from 'react';
 
 // Types for shared state (expand as needed)
 export interface ExtensionState {
@@ -17,8 +17,8 @@ export function ExtensionAppProvider({ children }: { children: ReactNode }) {
   // Example: sync with chrome.storage
   useEffect(() => {
     // Load tags from storage on mount
-    if (typeof chrome !== "undefined" && chrome?.storage) {
-      chrome.storage.sync.get(["tags"], (result: { tags?: string[] }) => {
+    if (typeof chrome !== 'undefined' && chrome?.storage) {
+      chrome.storage.sync.get(['tags'], (result: { tags?: string[] }) => {
         if (result.tags) setTags(result.tags);
       });
     }
@@ -26,16 +26,16 @@ export function ExtensionAppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     // Save tags to storage when changed
-    if (typeof chrome !== "undefined" && chrome?.storage) {
+    if (typeof chrome !== 'undefined' && chrome?.storage) {
       chrome.storage.sync.set({ tags });
     }
   }, [tags]);
 
   // Listen for storage changes from other UIs
   useEffect(() => {
-    if (typeof chrome !== "undefined" && chrome?.storage) {
+    if (typeof chrome !== 'undefined' && chrome?.storage) {
       const handler = (changes: { [key: string]: chrome.storage.StorageChange }, area: string) => {
-        if (area === "sync" && changes.tags) {
+        if (area === 'sync' && changes.tags) {
           setTags((changes.tags.newValue as string[]) || []);
         }
       };
@@ -53,6 +53,6 @@ export function ExtensionAppProvider({ children }: { children: ReactNode }) {
 
 export function useExtensionApp() {
   const ctx = useContext(ExtensionAppContext);
-  if (!ctx) throw new Error("Must use within ExtensionAppProvider");
+  if (!ctx) throw new Error('Must use within ExtensionAppProvider');
   return ctx;
 }

@@ -1,13 +1,13 @@
-import React from 'react';
-import { 
-  Squares2X2Icon,
-  MagnifyingGlassIcon,
-  TagIcon,
+import {
   CommandLineIcon,
-  XMarkIcon
+  MagnifyingGlassIcon,
+  Squares2X2Icon,
+  TagIcon,
+  XMarkIcon,
 } from '@heroicons/react/24/outline';
-import { ThemeSelector } from '../ui/theme-selector';
+import type React from 'react';
 import { TagManagerProvider } from '../../contexts/TagManagerContext';
+import { ThemeSelector } from '../ui/theme-selector';
 
 interface UnifiedModalLayoutProps {
   children: React.ReactNode;
@@ -17,23 +17,22 @@ interface UnifiedModalLayoutProps {
   isMock?: boolean;
 }
 
-export function UnifiedModalLayout({ 
-  children, 
-  activeView, 
+export function UnifiedModalLayout({
+  children,
+  activeView,
   onSwitchView,
   onClose,
-  isMock = false
+  isMock = false,
 }: UnifiedModalLayoutProps) {
   return (
-    <div 
+    <div
       className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[2147483647]"
       onClick={onClose}
     >
-      <div 
+      <div
         className="bg-base-100 rounded-lg shadow-xl w-[800px] h-[600px] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        
         {/* Header & Navigation */}
         <div className="border-b border-base-300 flex flex-col">
           {/* Top Bar */}
@@ -46,10 +45,7 @@ export function UnifiedModalLayout({
             </div>
             <div className="flex items-center gap-2">
               <ThemeSelector />
-              <button 
-                onClick={onClose}
-                className="btn btn-ghost btn-sm btn-circle"
-              >
+              <button onClick={onClose} className="btn btn-ghost btn-sm btn-circle">
                 <XMarkIcon className="w-5 h-5" />
               </button>
             </div>
@@ -91,9 +87,7 @@ export function UnifiedModalLayout({
         </div>
 
         {/* Main Content Area */}
-        <div className="flex-1 overflow-hidden relative bg-base-200/30">
-          {children}
-        </div>
+        <div className="flex-1 overflow-hidden relative bg-base-200/30">{children}</div>
       </div>
     </div>
   );

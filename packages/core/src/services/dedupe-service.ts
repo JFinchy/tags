@@ -1,13 +1,13 @@
 // Settings/rules/stats persistence for duplicate-tab prevention (No Twins).
 
-import {
-  DedupeSettings,
-  DedupeRule,
-  DedupeStats,
-  DedupeActivityEntry,
+import type {
   DedupeAction,
-  UrlMatchStrategy,
+  DedupeActivityEntry,
+  DedupeRule,
+  DedupeSettings,
+  DedupeStats,
   StorageProvider,
+  UrlMatchStrategy,
 } from '../types/index.js';
 import { matchesRulePattern } from '../utils/url-matching.js';
 import { EventEmitter } from './event-emitter.js';
@@ -67,7 +67,10 @@ export class DedupeService extends EventEmitter {
             ...defaultMatchStrategy(),
             ...storedSettings.defaultMatchStrategy,
           },
-          rules: (storedSettings.rules ?? []).map(r => ({ ...r, createdAt: new Date(r.createdAt) })),
+          rules: (storedSettings.rules ?? []).map((r) => ({
+            ...r,
+            createdAt: new Date(r.createdAt),
+          })),
         };
       } else {
         await this.saveSettings();
@@ -75,12 +78,16 @@ export class DedupeService extends EventEmitter {
 
       const storedStats = await this.provider.get<DedupeStats>(STATS_KEY);
       if (storedStats) {
-        this.stats = { ...defaultDedupeStats(), ...storedStats, lastResetAt: new Date(storedStats.lastResetAt) };
+        this.stats = {
+          ...defaultDedupeStats(),
+          ...storedStats,
+          lastResetAt: new Date(storedStats.lastResetAt),
+        };
       }
 
       const storedActivity = await this.provider.get<DedupeActivityEntry[]>(ACTIVITY_KEY);
       if (storedActivity) {
-        this.activity = storedActivity.map(a => ({ ...a, timestamp: new Date(a.timestamp) }));
+        this.activity = storedActivity.map((a) => ({ ...a, timestamp: new Date(a.timestamp) }));
       }
     } catch (error) {
       console.error('Failed to initialize DedupeService:', error);
@@ -136,13 +143,13 @@ export class DedupeService extends EventEmitter {
     id: string,
     data: Partial<Pick<DedupeRule, 'pattern' | 'preventDuplicates' | 'action' | 'matchStrategy'>>
   ): Promise<DedupeRule | null> {
-    const existing = this.settings.rules.find(r => r.id === id);
+    const existing = this.settings.rules.find((r) => r.id === id);
     if (!existing) return null;
 
     const updated: DedupeRule = { ...existing, ...data };
     this.settings = {
       ...this.settings,
-      rules: this.settings.rules.map(r => (r.id === id ? updated : r)),
+      rules: this.settings.rules.map((r) => (r.id === id ? updated : r)),
     };
     await this.saveSettings();
     this.emit('rule:updated', updated);
@@ -150,7 +157,7 @@ export class DedupeService extends EventEmitter {
   }
 
   async removeRule(id: string): Promise<void> {
-    this.settings = { ...this.settings, rules: this.settings.rules.filter(r => r.id !== id) };
+    this.settings = { ...this.settings, rules: this.settings.rules.filter((r) => r.id !== id) };
     await this.saveSettings();
     this.emit('rule:removed', { id });
   }
@@ -158,7 +165,7 @@ export class DedupeService extends EventEmitter {
   /** Finds the most specific rule (longest pattern) matching a URL, if any. */
   findRuleForUrl(url: string): DedupeRule | undefined {
     return this.settings.rules
-      .filter(rule => matchesRulePattern(url, rule.pattern))
+      .filter((rule) => matchesRulePattern(url, rule.pattern))
       .sort((a, b) => b.pattern.length - a.pattern.length)[0];
   }
 
@@ -194,7 +201,11 @@ export class DedupeService extends EventEmitter {
     return this.stats;
   }
 
-  async recordPrevented(entry: { domain: string; url: string; action: DedupeAction }): Promise<void> {
+  async recordPrevented(entry: {
+    domain: string;
+    url: string;
+    action: DedupeAction;
+  }): Promise<void> {
     this.stats = {
       ...this.stats,
       duplicatesPrevented: this.stats.duplicatesPrevented + 1,
@@ -248,7 +259,7 @@ export class DedupeService extends EventEmitter {
       ...defaultDedupeSettings(),
       ...parsed,
       defaultMatchStrategy: { ...defaultMatchStrategy(), ...parsed.defaultMatchStrategy },
-      rules: (parsed.rules ?? []).map(r => ({ ...r, createdAt: new Date(r.createdAt) })),
+      rules: (parsed.rules ?? []).map((r) => ({ ...r, createdAt: new Date(r.createdAt) })),
     };
     await this.saveSettings();
     this.emit('settings:updated', this.settings);

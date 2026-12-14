@@ -1,6 +1,11 @@
-import browser, { type Tabs } from 'webextension-polyfill';
-import { BrowserStorageProvider, DedupeService, normalizeUrlForMatch, extractDomain } from '@tag-manager/core';
 import type { DedupeAction } from '@tag-manager/core';
+import {
+  BrowserStorageProvider,
+  DedupeService,
+  extractDomain,
+  normalizeUrlForMatch,
+} from '@tag-manager/core';
+import browser, { type Tabs } from 'webextension-polyfill';
 
 const ALLOW_LINK_MENU_ID = 'no-twins-allow-link';
 const DUPLICATE_TAB_MENU_ID = 'no-twins-duplicate-tab';
@@ -67,7 +72,10 @@ export default defineBackground(() => {
   }
 
   /** Marks `afterTabId`'s current position as where the next consolidated tab should land. */
-  async function recordConsolidation(afterTabId: number, groupId: number | undefined): Promise<void> {
+  async function recordConsolidation(
+    afterTabId: number,
+    groupId: number | undefined
+  ): Promise<void> {
     const t = await browser.tabs.get(afterTabId).catch(() => undefined);
     if (!t || t.windowId === undefined || t.index === undefined) return;
     consolidationAnchor = {
@@ -137,7 +145,7 @@ export default defineBackground(() => {
         title: 'No Twins',
         message: `Tab already open — ${domain}`,
       })
-      .catch(error => console.error('No Twins: failed to show notification', error));
+      .catch((error) => console.error('No Twins: failed to show notification', error));
   }
 
   /**
@@ -169,7 +177,11 @@ export default defineBackground(() => {
    * required, i.e. never: crossing windows is the disruptive jump we're
    * avoiding.
    */
-  async function resolveDuplicate(newTab: Tabs.Tab, oldTab: Tabs.Tab, action: DedupeAction): Promise<void> {
+  async function resolveDuplicate(
+    newTab: Tabs.Tab,
+    oldTab: Tabs.Tab,
+    action: DedupeAction
+  ): Promise<void> {
     const closeNew = action === 'close-new-stay' || action === 'close-new-switch';
     const switchFocus = action === 'close-new-switch' || action === 'close-old-switch';
     const closeId = closeNew ? newTab.id : oldTab.id;
@@ -222,7 +234,7 @@ export default defineBackground(() => {
     );
 
     return candidates.find(
-      candidate =>
+      (candidate) =>
         candidate.id !== tab.id &&
         isHttpUrl(candidate.url) &&
         normalizeUrlForMatch(candidate.url, matchStrategy) === key
@@ -312,7 +324,8 @@ export default defineBackground(() => {
       matchedTab_pinned: duplicate.pinned,
       looksLikeNativeDuplicate: looksNative,
       respectNativeDuplicateSetting: settings.respectNativeDuplicate,
-      willSkipAsNativeDuplicate: settings.respectNativeDuplicate && options.bornWithUrl && looksNative,
+      willSkipAsNativeDuplicate:
+        settings.respectNativeDuplicate && options.bornWithUrl && looksNative,
     });
 
     if (settings.respectNativeDuplicate && options.bornWithUrl && looksNative) {
@@ -324,17 +337,17 @@ export default defineBackground(() => {
     notifyDuplicateClosed(domain);
   }
 
-  browser.tabs.onCreated.addListener(tab => {
+  browser.tabs.onCreated.addListener((tab) => {
     handleTab(tab, { bornWithUrl: isHttpUrl(tab.url) })
       .then(refreshBadge)
-      .catch(error => console.error('No Twins: failed handling created tab', error));
+      .catch((error) => console.error('No Twins: failed handling created tab', error));
   });
 
   browser.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
     if (!changeInfo.url) return;
     handleTab(tab, { bornWithUrl: false })
       .then(refreshBadge)
-      .catch(error => console.error('No Twins: failed handling updated tab', error));
+      .catch((error) => console.error('No Twins: failed handling updated tab', error));
   });
 
   browser.tabs.onRemoved.addListener(() => {
@@ -360,7 +373,7 @@ export default defineBackground(() => {
       .filter(([, tabs]) => tabs.length > 1)
       .map(([key, tabs]) => ({
         key,
-        tabs: tabs.map(t => ({
+        tabs: tabs.map((t) => ({
           id: t.id!,
           title: t.title ?? t.url ?? '',
           url: t.url!,
@@ -456,11 +469,11 @@ export default defineBackground(() => {
     };
 
     handle()
-      .then(result => {
+      .then((result) => {
         sendResponse(result);
         refreshBadge().catch(() => {});
       })
-      .catch(error => {
+      .catch((error) => {
         console.error('No Twins background error:', error);
         sendResponse({ success: false, message: error?.message ?? String(error) });
       });

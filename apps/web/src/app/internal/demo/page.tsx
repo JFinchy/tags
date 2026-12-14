@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Button, Container, Stack, Card, CardHeader, CardContent } from "@tag-manager/ui";
-import { TagModal } from "../../components/modals";
+import { TagModal } from "../../../components/modals";
 import type { ChangeEvent } from "react";
 
 export default function DemoPage() {

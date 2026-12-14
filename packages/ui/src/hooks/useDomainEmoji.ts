@@ -1,5 +1,5 @@
+import { getAllMappedDomains, getDomainEmoji, MAPPING_STATS } from '@tag-manager/core';
 import { useMemo } from 'react';
-import { getDomainEmoji, getAllMappedDomains, MAPPING_STATS } from '@tag-manager/core';
 
 /**
  * React hook for getting domain emojis
@@ -7,37 +7,37 @@ import { getDomainEmoji, getAllMappedDomains, MAPPING_STATS } from '@tag-manager
  */
 export function useDomainEmoji() {
   const getEmoji = useMemo(() => getDomainEmoji, []);
-  
+
   const getAllDomains = useMemo(() => getAllMappedDomains, []);
-  
+
   const stats = useMemo(() => MAPPING_STATS, []);
-  
+
   /**
    * Get emoji for a URL or domain with memoization
    */
   const getEmojiForUrl = useMemo(() => {
     const cache = new Map<string, string>();
-    
+
     return (urlOrDomain: string): string => {
       if (cache.has(urlOrDomain)) {
         return cache.get(urlOrDomain)!;
       }
-      
+
       const emoji = getEmoji(urlOrDomain);
       cache.set(urlOrDomain, emoji);
       return emoji;
     };
   }, [getEmoji]);
-  
+
   /**
    * Get emojis for multiple URLs/domains at once
    */
   const getEmojisForUrls = useMemo(() => {
     return (urlsOrDomains: string[]): string[] => {
-      return urlsOrDomains.map(url => getEmojiForUrl(url));
+      return urlsOrDomains.map((url) => getEmojiForUrl(url));
     };
   }, [getEmojiForUrl]);
-  
+
   /**
    * Check if a domain has a specific emoji mapping
    */
@@ -47,7 +47,7 @@ export function useDomainEmoji() {
       return emoji !== '🌐'; // Not the default emoji
     };
   }, [getEmojiForUrl]);
-  
+
   return {
     getEmoji: getEmojiForUrl,
     getEmojis: getEmojisForUrls,

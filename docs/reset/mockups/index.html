@@ -1,0 +1,1005 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tagged UI reference</title>
+<meta name="claude:search" content="Interactive UI reference mockup for Tagged, a keyboard-first Chrome extension for stashing, tagging and jumping between tabs. Shows the full extension tab, the in-page command palette dialog, the toolbar popup, the omnibox keyword and the design tokens, styled with Tailwind and DaisyUI. Resembles a Raycast or VS Code style command palette for browser tabs.">
+<link rel="stylesheet" href="tagged.css">
+<style>
+/* Mockup-only styles (browser chrome, fake page). App styles live in theme.css → tagged.css. */
+.fav{--h:200;width:1.25rem;height:1.25rem;border-radius:.375rem;display:grid;place-items:center;flex:none;font:600 .7rem/1 ui-sans-serif,system-ui;color:oklch(98% .02 var(--h));background:oklch(52% .14 var(--h))}
+.ico{width:1rem;height:1rem;flex:none}
+.frame{border:1px solid color-mix(in oklab,var(--color-base-content) 14%,transparent);border-radius:14px;overflow:clip;box-shadow:0 30px 60px -20px rgb(0 0 0/.45)}
+.chrome-tab{border-radius:10px 10px 0 0}
+.skel{background:color-mix(in oklab,var(--color-base-content) 8%,transparent);border-radius:6px}
+.pal-enter{animation:pal .12s ease-out}
+@keyframes pal{from{opacity:0;transform:translateY(-6px) scale(.985)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.pal-enter{animation:none}}
+[hidden]{display:none!important}
+</style>
+</head>
+<body data-theme="tagged" class="bg-base-300 text-base-content min-h-screen">
+
+<header class="sticky top-0 z-40 bg-base-300/90 backdrop-blur border-b border-base-content/10">
+  <div class="mx-auto max-w-[1280px] px-4 py-3 flex flex-wrap items-center gap-3">
+    <div class="flex items-center gap-2 mr-2">
+      <span class="grid place-items-center size-8 rounded-lg bg-primary text-primary-content" data-icon="tag"></span>
+      <div class="leading-tight">
+        <div class="font-semibold">Tagged</div>
+        <div class="text-xs text-base-content/60">UI reference · same theme and components as the built app</div>
+      </div>
+    </div>
+    <nav class="tabs tabs-box tabs-sm overflow-x-auto flex-nowrap whitespace-nowrap" role="tablist" id="surfaceTabs">
+      <a role="tab" class="tab" href="#full-tab">Full tab</a>
+      <a role="tab" class="tab" href="#popover">In-page dialog</a>
+      <a role="tab" class="tab" href="#popup">Popup</a>
+      <a role="tab" class="tab" href="#omnibox">Omnibox</a>
+      <a role="tab" class="tab" href="#settings">Settings</a>
+      <a role="tab" class="tab" href="#tokens">Tokens</a>
+    </nav>
+    <span class="ml-auto text-xs text-base-content/50">Sample data · interactive: try typing <kbd class="kbd kbd-xs">#</kbd> <kbd class="kbd kbd-xs">&gt;</kbd> <kbd class="kbd kbd-xs">@</kbd> <kbd class="kbd kbd-xs">!</kbd></span>
+  </div>
+</header>
+
+<main class="mx-auto max-w-[1280px] px-4 py-6">
+
+<!-- ============ FULL TAB ============ -->
+<section data-surface="full-tab">
+  <p class="text-sm text-base-content/70 mb-4 max-w-3xl">The full extension tab (<code class="font-mono text-xs">tagged.html</code>). The search bar is the same palette as the dialog, so every key works the same. Empty query shows the current sidebar view; typing switches to results.</p>
+  <div class="frame bg-base-100">
+    <div class="bg-base-300 flex items-end gap-1 px-3 pt-2">
+      <div class="chrome-tab bg-base-100 px-3 py-1.5 text-xs flex items-center gap-2 w-56"><span class="grid place-items-center size-4 rounded bg-primary text-primary-content" data-icon="tag" data-size="3"></span>Tagged<span class="ml-auto opacity-50" data-icon="xMark" data-size="3"></span></div>
+      <div class="px-3 py-1.5 text-xs text-base-content/50 flex items-center gap-2 w-48"><span class="fav" style="--h:140">L</span>Ledger · Invoices</div>
+    </div>
+    <div class="bg-base-100 border-b border-base-content/10 px-3 py-2 flex items-center gap-2">
+      <div class="flex-1 rounded-full bg-base-200 px-4 py-1.5 text-xs font-mono text-base-content/60 truncate">chrome-extension://…/tagged.html</div>
+      <span class="grid place-items-center size-7 rounded-full bg-primary/20 text-primary" data-icon="tag" data-size="4"></span>
+    </div>
+    <div class="grid md:grid-cols-[232px_minmax(0,1fr)] min-h-[720px]">
+      <aside class="bg-base-200 border-r border-base-content/10 p-3 flex flex-col gap-4">
+        <ul class="menu menu-sm w-full p-0" id="sideNav"></ul>
+        <div>
+          <div class="px-3 text-xs font-medium text-base-content/50 mb-2">Tags</div>
+          <div class="flex flex-wrap gap-1.5 px-2" id="sideTags"></div>
+        </div>
+        <div class="mt-auto rounded-box bg-base-100 p-3 text-xs space-y-2">
+          <div class="flex items-center justify-between"><span class="text-base-content/60">Retrieved this week</span><span class="font-semibold text-base" id="retrievalCount">6</span></div>
+          <progress class="progress progress-primary h-1.5" id="retrievalBar" value="43" max="100"></progress>
+          <div class="text-base-content/50">43% of saved pages opened again · goal 40%</div>
+          <div class="divider my-1"></div>
+          <div class="flex items-center gap-1.5 text-base-content/60"><span data-icon="clock" data-size="3.5"></span>Shelf on · next sweep in 14 min</div>
+        </div>
+      </aside>
+      <div class="min-w-0 flex flex-col">
+        <div class="p-4 border-b border-base-content/10 flex flex-wrap items-center gap-2">
+          <div class="flex-1 min-w-[260px]" id="palFull"></div>
+          <button class="btn btn-sm btn-ghost gap-1.5" data-toast="Stashed 9 tabs from this window · 2 pinned kept"><span data-icon="archiveBox" data-size="4"></span>Stash window</button>
+          <button class="btn btn-sm btn-primary gap-1.5" data-toast="Shelf ran: 3 tabs shelved to Other bookmarks › Tagged › Shelf · Undo in Shelf"><span data-icon="clock" data-size="4"></span>Shelf now</button>
+        </div>
+        <div class="flex-1 min-w-0 overflow-x-clip" id="fullBody"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ POPOVER ============ -->
+<section data-surface="popover" hidden>
+  <p class="text-sm text-base-content/70 mb-4 max-w-3xl">The in-page dialog. Opened by the palette shortcut, which grants <code class="font-mono text-xs">activeTab</code>; the background injects a shadow-DOM host with an iframe of an extension page, so it needs no site access. Esc is layered: text → chips → close.</p>
+  <div class="flex flex-wrap gap-2 mb-3">
+    <button class="btn btn-sm" id="reopenPal"><kbd class="kbd kbd-xs">⌘</kbd><kbd class="kbd kbd-xs">⇧</kbd><kbd class="kbd kbd-xs">Space</kbd> Open palette</button>
+    <button class="btn btn-sm" id="stashShortcut"><kbd class="kbd kbd-xs">⌥</kbd><kbd class="kbd kbd-xs">S</kbd> Stash this tab</button>
+    <button class="btn btn-sm" id="tagShortcut"><kbd class="kbd kbd-xs">⌥</kbd><kbd class="kbd kbd-xs">T</kbd> Tag this tab</button>
+    <span class="text-xs text-base-content/50 self-center">Default key combos are still open (§8); these are placeholders.</span>
+  </div>
+  <div class="frame bg-base-100 relative" style="height:700px" id="popFrame">
+    <div class="bg-base-300 flex items-end gap-1 px-3 pt-2">
+      <div class="chrome-tab bg-base-100 px-3 py-1.5 text-xs flex items-center gap-2 w-56"><span class="fav" style="--h:140">L</span>Ledger · Invoice #482</div>
+      <div class="px-3 py-1.5 text-xs text-base-content/50 flex items-center gap-2 w-48 whitespace-nowrap overflow-hidden"><span class="fav" style="--h:265">G</span><span class="truncate">PR #482 · Refresh token rotation</span></div>
+    </div>
+    <div class="bg-base-100 border-b border-base-content/10 px-3 py-2 flex items-center gap-2">
+      <div class="flex-1 rounded-full bg-base-200 px-4 py-1.5 text-xs font-mono text-base-content/60 truncate">localhost:3000/invoices/482?tab=lines</div>
+      <span class="grid place-items-center size-7 rounded-full bg-primary/20 text-primary" data-icon="tag" data-size="4"></span>
+    </div>
+    <!-- fake page under the dialog -->
+    <div class="grid grid-cols-[110px_1fr] sm:grid-cols-[180px_1fr] h-[calc(100%-82px)] bg-white text-neutral-800" aria-hidden="true">
+      <div class="bg-neutral-100 p-4 space-y-3"><div class="font-semibold">Ledger</div><div class="h-3 w-24 rounded bg-neutral-300"></div><div class="h-3 w-20 rounded bg-neutral-300"></div><div class="h-3 w-28 rounded bg-neutral-300"></div></div>
+      <div class="p-6 space-y-4"><div class="text-xl font-semibold">Invoice #482</div><div class="grid grid-cols-3 gap-3"><div class="h-20 rounded-lg bg-neutral-100"></div><div class="h-20 rounded-lg bg-neutral-100"></div><div class="h-20 rounded-lg bg-neutral-100"></div></div><div class="h-64 rounded-lg bg-neutral-100"></div></div>
+    </div>
+    <div class="absolute inset-x-0 bottom-0 top-[82px] bg-black/35 flex justify-center items-start pt-14 px-4" id="popLayer">
+      <div class="w-full max-w-[640px] pal-enter" id="palPop"></div>
+    </div>
+    <div class="toast toast-end toast-bottom absolute" id="pageToast"></div>
+  </div>
+</section>
+
+<!-- ============ POPUP ============ -->
+<section data-surface="popup" hidden>
+  <p class="text-sm text-base-content/70 mb-4 max-w-3xl">The toolbar popup (<code class="font-mono text-xs">_execute_action</code>). It's the fallback on <code class="font-mono text-xs">chrome://</code> and Web Store pages where the dialog can't be injected, and a quick place to tag or stash the current tab.</p>
+  <div class="frame bg-base-200 relative" style="height:680px">
+    <div class="bg-base-300 flex items-end gap-1 px-3 pt-2"><div class="chrome-tab bg-base-100 px-3 py-1.5 text-xs flex items-center gap-2 w-60"><span class="fav" style="--h:200">R</span>useEffect – React</div></div>
+    <div class="bg-base-100 border-b border-base-content/10 px-3 py-2 flex items-center gap-2">
+      <div class="flex-1 rounded-full bg-base-200 px-4 py-1.5 text-xs font-mono text-base-content/60 truncate">react.dev/reference/react/useEffect</div>
+      <span class="grid place-items-center size-7 rounded-full bg-primary text-primary-content ring-2 ring-primary/40" data-icon="tag" data-size="4"></span>
+    </div>
+    <div class="absolute right-3 top-[90px] w-[380px] max-w-[calc(100%-24px)] bg-base-100 rounded-box shadow-2xl border border-base-content/10 overflow-hidden">
+      <div class="p-4 space-y-3">
+        <div class="flex items-start gap-3">
+          <span class="fav mt-0.5" style="--h:200">R</span>
+          <div class="min-w-0 flex-1"><div class="text-sm font-medium truncate">useEffect – React</div><div class="text-xs font-mono text-base-content/50 truncate">react.dev/reference/react/useEffect</div></div>
+          <span class="badge badge-sm badge-ghost">open 14m</span>
+        </div>
+        <label class="input input-sm w-full flex-wrap h-auto min-h-9 py-1 gap-1">
+          <span data-icon="hashtag" data-size="4" class="opacity-50"></span>
+          <span class="tg tg-blue">#react</span><span class="tg tg-yellow">#docs</span>
+          <input class="w-auto flex-1 min-w-20" placeholder="Add tag…" aria-label="Add tag">
+        </label>
+        <div class="flex flex-wrap items-center gap-1.5 text-xs"><span class="text-base-content/50">Suggested for react.dev</span><button class="tg tg-blue opacity-70 cursor-pointer">+ #hooks</button><button class="tg tg-grey opacity-70 cursor-pointer">+ #reading</button></div>
+        <div class="grid grid-cols-3 gap-2">
+          <button class="btn btn-sm btn-primary" data-toast="Stashed useEffect – React · saved to Other bookmarks › Tagged">Stash tab</button>
+          <button class="btn btn-sm" data-toast="Stashed 9 tabs · 2 pinned kept">Stash window</button>
+          <button class="btn btn-sm" data-toast="Tab suspended (tabs.discard)">Suspend</button>
+        </div>
+      </div>
+      <div class="mx-3 mt-3 rounded-field bg-warning/15 px-3 py-2 text-xs flex items-center gap-2"><span data-icon="bolt" data-size="3.5"></span><span class="flex-1">Low power on · CPU 82% · 9 tabs suspended</span><a class="link link-hover" href="#full-tab" data-popperf>Details</a></div>
+      <div class="border-t border-base-content/10 p-3 mt-3">
+        <label class="input input-sm w-full"><span data-icon="magnifyingGlass" data-size="4" class="opacity-50"></span><input class="grow" placeholder="Search tabs and saved…" aria-label="Search"><kbd class="kbd kbd-xs">⌘⇧Space</kbd></label>
+      </div>
+      <div class="border-t border-base-content/10 py-2">
+        <div class="px-4 py-1 text-xs font-medium text-base-content/50">Recently stashed</div>
+        <ul class="list" id="popupRecent"></ul>
+      </div>
+      <div class="border-t border-base-content/10 px-4 py-2 flex items-center justify-between text-xs">
+        <span class="flex items-center gap-3"><a class="link link-hover flex items-center gap-1" href="#full-tab">Open Tagged <span data-icon="arrowTopRightOnSquare" data-size="3.5"></span></a><a class="btn btn-ghost btn-xs btn-square" href="#settings" aria-label="Settings" title="Settings"><span data-icon="cog6Tooth" data-size="4"></span></a></span>
+        <span class="badge badge-sm badge-soft badge-warning gap-1"><span data-icon="clock" data-size="3"></span>3 shelve soon</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ OMNIBOX ============ -->
+<section data-surface="omnibox" hidden>
+  <p class="text-sm text-base-content/70 mb-4 max-w-3xl">Omnibox keyword <code class="font-mono text-xs">t</code>. Type <code class="font-mono text-xs">t</code> then Space in the address bar; suggestions use Chrome's <code class="font-mono text-xs">&lt;match&gt;</code>/<code class="font-mono text-xs">&lt;url&gt;</code>/<code class="font-mono text-xs">&lt;dim&gt;</code> markup, so the styling is Chrome's, not ours. Enter on an open tab jumps to it.</p>
+  <div class="frame bg-base-100" style="height:430px">
+    <div class="bg-base-300 flex items-end gap-1 px-3 pt-2"><div class="chrome-tab bg-base-100 px-3 py-1.5 text-xs w-56">New Tab</div></div>
+    <div class="bg-base-100 px-3 py-2">
+      <div class="rounded-2xl bg-base-200 shadow-lg overflow-hidden max-w-3xl">
+        <div class="flex items-center gap-2 px-4 py-2.5 border-b border-base-content/10 text-sm">
+          <span class="badge badge-sm badge-primary gap-1"><span data-icon="tag" data-size="3"></span>Tagged</span>
+          <span>useEffect cleanup</span><span class="w-px h-4 bg-base-content animate-pulse"></span>
+        </div>
+        <ul class="text-sm" id="omniList"></ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ TOKENS ============ -->
+<section data-surface="tokens" hidden>
+  <p class="text-sm text-base-content/70 mb-4 max-w-3xl">Everything above comes from <code class="font-mono text-xs">theme.css</code> (copy it to <code class="font-mono text-xs">apps/tagged/assets/tailwind.css</code>) plus stock DaisyUI 5 component classes. Two themes: <b>tagged</b> (DaisyUI forest tokens, the v1 look) and <b>tagged-light</b>.</p>
+  <div class="grid lg:grid-cols-2 gap-4">
+    <div class="card card-border bg-base-100"><div class="card-body gap-3"><h3 class="card-title text-base">Theme colours</h3><div class="grid grid-cols-2 sm:grid-cols-3 gap-2" id="swatches"></div></div></div>
+    <div class="card card-border bg-base-100"><div class="card-body gap-3">
+      <h3 class="card-title text-base">Tag colours = Chrome tab-group colours</h3>
+      <div class="flex flex-wrap gap-2" id="tagSwatches"></div>
+      <div class="text-xs text-base-content/60">A tag picks a colour by hash (salvaged from <code class="font-mono">tab-group-service.ts:102-113</code>) and keeps it. When a workspace opens as a tab group, the group uses that colour.</div>
+      <div class="flex flex-wrap gap-2 items-center"><span class="tg tg-blue">#react</span><span class="tg tg-grey tg-neg">−#old</span><span class="tg tg-purple">is:pinned</span><span class="text-xs text-base-content/60">included · excluded · scope token</span></div>
+    </div></div>
+    <div class="card card-border bg-base-100"><div class="card-body gap-3">
+      <h3 class="card-title text-base">Components</h3>
+      <div class="flex flex-wrap gap-2"><button class="btn btn-primary btn-sm">Primary</button><button class="btn btn-sm">Default</button><button class="btn btn-ghost btn-sm">Ghost</button><button class="btn btn-soft btn-primary btn-sm">Soft</button><button class="btn btn-sm btn-square btn-ghost" aria-label="Settings"><span data-icon="cog6Tooth" data-size="4"></span></button></div>
+      <div class="flex flex-wrap gap-2 items-center"><kbd class="kbd kbd-sm">⌘</kbd><kbd class="kbd kbd-sm">K</kbd><kbd class="kbd kbd-xs">↵</kbd><kbd class="kbd kbd-xs">esc</kbd><span class="badge badge-sm badge-soft badge-warning gap-1"><span data-icon="clock" data-size="3"></span>shelves in 2h</span><span class="badge badge-sm badge-ghost">open</span><span class="badge badge-sm badge-soft badge-info">saved</span></div>
+      <label class="input w-full"><span data-icon="magnifyingGlass" data-size="4" class="opacity-50"></span><input class="grow" placeholder="input (field radius 2rem)"></label>
+      <div class="flex gap-4 items-center"><input type="checkbox" class="toggle toggle-primary toggle-sm" checked aria-label="toggle"><input type="checkbox" class="checkbox checkbox-sm" checked aria-label="checkbox"><select class="select select-sm w-40" aria-label="select"><option>24 hours</option></select></div>
+      <div class="text-xs text-base-content/60">Icons: Heroicons 2 outline (<code class="font-mono">@heroicons/react/24/outline</code>, already a dependency), 16px in rows, 20px in headers. Font: system UI stack; monospace for URLs and keys.</div>
+    </div></div>
+    <div class="card card-border bg-base-100"><div class="card-body gap-3">
+      <h3 class="card-title text-base">Palette row anatomy</h3>
+      <div class="rounded-box border border-base-content/10 overflow-hidden" id="anatomyRow"></div>
+      <ol class="text-xs text-base-content/70 list-decimal pl-5 space-y-0.5">
+        <li>Favicon (real favicon via <code class="font-mono">_favicon/</code> API; letter tile here)</li>
+        <li>Title or custom name, then pinned / audible / suspended glyphs</li>
+        <li>Domain in monospace</li><li>Tag chips, then workspace dot</li>
+        <li>Right side: Shelf warning, state badge, age</li>
+      </ol>
+      <div class="text-xs text-base-content/60">Sizes: row 40px (popover) / 48px (full tab), 13–14px title, 12px meta. Budgets: open &lt; 100 ms, search &lt; 150 ms.</div>
+    </div></div>
+  </div>
+</section>
+</main>
+
+<div class="toast toast-center toast-bottom z-50" id="toast"></div>
+
+<script>
+const ICONS={"magnifyingGlass":["m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z"],"tag":["M9.568 3H5.25A2.25 2.25 0 0 0 3 5.25v4.318c0 .597.237 1.17.659 1.591l9.581 9.581c.699.699 1.78.872 2.607.33a18.095 18.095 0 0 0 5.223-5.223c.542-.827.369-1.908-.33-2.607L11.16 3.66A2.25 2.25 0 0 0 9.568 3Z","M6 6h.008v.008H6V6Z"],"archiveBox":["m20.25 7.5-.625 10.632a2.25 2.25 0 0 1-2.247 2.118H6.622a2.25 2.25 0 0 1-2.247-2.118L3.75 7.5M10 11.25h4M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125Z"],"rectangleStack":["M6 6.878V6a2.25 2.25 0 0 1 2.25-2.25h7.5A2.25 2.25 0 0 1 18 6v.878m-12 0c.235-.083.487-.128.75-.128h10.5c.263 0 .515.045.75.128m-12 0A2.25 2.25 0 0 0 4.5 9v.878m13.5-3A2.25 2.25 0 0 1 19.5 9v.878m0 0a2.246 2.246 0 0 0-.75-.128H5.25c-.263 0-.515.045-.75.128m15 0A2.25 2.25 0 0 1 21 12v6a2.25 2.25 0 0 1-2.25 2.25H5.25A2.25 2.25 0 0 1 3 18v-6c0-.98.626-1.813 1.5-2.122"],"commandLine":["m6.75 7.5 3 2.25-3 2.25m4.5 0h3m-9 8.25h13.5A2.25 2.25 0 0 0 21 18V6a2.25 2.25 0 0 0-2.25-2.25H5.25A2.25 2.25 0 0 0 3 6v12a2.25 2.25 0 0 0 2.25 2.25Z"],"cog6Tooth":["M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 0 1 1.37.49l1.296 2.247a1.125 1.125 0 0 1-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 0 1 0 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 0 1-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 0 1-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 0 1-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 0 1-1.369-.49l-1.297-2.247a1.125 1.125 0 0 1 .26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 0 1 0-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 0 1-.26-1.43l1.297-2.247a1.125 1.125 0 0 1 1.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28Z","M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"],"bookmark":["M17.593 3.322c1.1.128 1.907 1.077 1.907 2.185V21L12 17.25 4.5 21V5.507c0-1.108.806-2.057 1.907-2.185a48.507 48.507 0 0 1 11.186 0Z"],"clock":["M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"],"moon":["M21.752 15.002A9.72 9.72 0 0 1 18 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 0 0 3 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 0 0 9.002-5.998Z"],"speakerWave":["M19.114 5.636a9 9 0 0 1 0 12.728M16.463 8.288a5.25 5.25 0 0 1 0 7.424M6.75 8.25l4.72-4.72a.75.75 0 0 1 1.28.53v15.88a.75.75 0 0 1-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.009 9.009 0 0 1 2.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75Z"],"xMark":["M6 18 18 6M6 6l12 12"],"plus":["M12 4.5v15m7.5-7.5h-15"],"arrowUturnLeft":["M9 15 3 9m0 0 6-6M3 9h12a6 6 0 0 1 0 12h-3"],"arrowTopRightOnSquare":["M13.5 6H5.25A2.25 2.25 0 0 0 3 8.25v10.5A2.25 2.25 0 0 0 5.25 21h10.5A2.25 2.25 0 0 0 18 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25"],"bolt":["m3.75 13.5 10.5-11.25L12 10.5h8.25L9.75 21.75 12 13.5H3.75Z"],"sparkles":["M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09ZM18.259 8.715 18 9.75l-.259-1.035a3.375 3.375 0 0 0-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 0 0 2.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 0 0 2.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 0 0-2.456 2.456ZM16.894 20.567 16.5 21.75l-.394-1.183a2.25 2.25 0 0 0-1.423-1.423L13.5 18.75l1.183-.394a2.25 2.25 0 0 0 1.423-1.423l.394-1.183.394 1.183a2.25 2.25 0 0 0 1.423 1.423l1.183.394-1.183.394a2.25 2.25 0 0 0-1.423 1.423Z"],"chevronDown":["m19.5 8.25-7.5 7.5-7.5-7.5"],"check":["m4.5 12.75 6 6 9-13.5"],"key":["M15.75 5.25a3 3 0 0 1 3 3m3 0a6 6 0 0 1-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1 1 21.75 8.25Z"],"adjustmentsHorizontal":["M10.5 6h9.75M10.5 6a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-9.75 0h9.75"],"arrowsRightLeft":["M7.5 21 3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5"],"puzzlePiece":["M14.25 6.087c0-.355.186-.676.401-.959.221-.29.349-.634.349-1.003 0-1.036-1.007-1.875-2.25-1.875s-2.25.84-2.25 1.875c0 .369.128.713.349 1.003.215.283.401.604.401.959v0a.64.64 0 0 1-.657.643 48.39 48.39 0 0 1-4.163-.3c.186 1.613.293 3.25.315 4.907a.656.656 0 0 1-.658.663v0c-.355 0-.676-.186-.959-.401a1.647 1.647 0 0 0-1.003-.349c-1.036 0-1.875 1.007-1.875 2.25s.84 2.25 1.875 2.25c.369 0 .713-.128 1.003-.349.283-.215.604-.401.959-.401v0c.31 0 .555.26.532.57a48.039 48.039 0 0 1-.642 5.056c1.518.19 3.058.309 4.616.354a.64.64 0 0 0 .657-.643v0c0-.355-.186-.676-.401-.959a1.647 1.647 0 0 1-.349-1.003c0-1.035 1.008-1.875 2.25-1.875 1.243 0 2.25.84 2.25 1.875 0 .369-.128.713-.349 1.003-.215.283-.4.604-.4.959v0c0 .333.277.599.61.58a48.1 48.1 0 0 0 5.427-.63 48.05 48.05 0 0 0 .582-4.717.532.532 0 0 0-.533-.57v0c-.355 0-.676.186-.959.401-.29.221-.634.349-1.003.349-1.035 0-1.875-1.007-1.875-2.25s.84-2.25 1.875-2.25c.37 0 .713.128 1.003.349.283.215.604.401.96.401v0a.656.656 0 0 0 .658-.663 48.422 48.422 0 0 0-.37-5.36c-1.886.342-3.81.574-5.766.689a.578.578 0 0 1-.61-.58v0Z"],"hashtag":["M5.25 8.25h15m-16.5 7.5h15m-1.8-13.5-3.9 19.5m-2.1-19.5-3.9 19.5"],"link":["M13.19 8.688a4.5 4.5 0 0 1 1.242 7.244l-4.5 4.5a4.5 4.5 0 0 1-6.364-6.364l1.757-1.757m13.35-.622 1.757-1.757a4.5 4.5 0 0 0-6.364-6.364l-4.5 4.5a4.5 4.5 0 0 0 1.242 7.244"],"trash":["m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0"],"chartBar":["M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 0 1 3 19.875v-6.75ZM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 0 1-1.125-1.125V8.625ZM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 0 1-1.125-1.125V4.125Z"],"arrowPath":["M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99"],"inboxStack":["m7.875 14.25 1.214 1.942a2.25 2.25 0 0 0 1.908 1.058h2.006c.776 0 1.497-.4 1.908-1.058l1.214-1.942M2.41 9h4.636a2.25 2.25 0 0 1 1.872 1.002l.164.246a2.25 2.25 0 0 0 1.872 1.002h2.092a2.25 2.25 0 0 0 1.872-1.002l.164-.246A2.25 2.25 0 0 1 16.954 9h4.636M2.41 9a2.25 2.25 0 0 0-.16.832V12a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 12V9.832c0-.287-.055-.57-.16-.832M2.41 9a2.25 2.25 0 0 1 .382-.632l3.285-3.832a2.25 2.25 0 0 1 1.708-.786h8.43c.657 0 1.281.287 1.709.786l3.284 3.832c.163.19.291.404.382.632M4.5 20.25h15A2.25 2.25 0 0 0 21.75 18v-2.625c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125V18a2.25 2.25 0 0 0 2.25 2.25Z"],"arrowDownTray":["M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"],"lockClosed":["M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z"],"cpuChip":["M8.25 3v1.5M4.5 8.25H3m18 0h-1.5M4.5 12H3m18 0h-1.5m-15 3.75H3m18 0h-1.5M8.25 19.5V21M12 3v1.5m0 15V21m3.75-18v1.5m0 15V21m-9-1.5h10.5a2.25 2.25 0 0 0 2.25-2.25V6.75a2.25 2.25 0 0 0-2.25-2.25H6.75A2.25 2.25 0 0 0 4.5 6.75v10.5a2.25 2.25 0 0 0 2.25 2.25Zm.75-12h9v9h-9v-9Z"]};
+ICONS.pin=["M9 3.75h6l-.75 5.25 3 3v1.5H6.75V12l3-3L9 3.75Z","M12 13.5v6.75"];ICONS.globeAlt=["M12 21a9.004 9.004 0 0 0 8.716-6.747M12 21a9.004 9.004 0 0 1-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 0 1 7.843 4.582M12 3a8.997 8.997 0 0 0-7.843 4.582m15.686 0A11.953 11.953 0 0 1 12 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0 1 21 12c0 .778-.099 1.533-.284 2.253m0 0A17.919 17.919 0 0 1 12 16.5c-3.162 0-6.133-.815-8.716-2.247m0 0A9.015 9.015 0 0 1 3 12c0-1.605.42-3.113 1.157-4.418"];ICONS.exclamationTriangle=["M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z"];ICONS.documentDuplicate=["M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 0 1-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 9.06 0 0 1 1.5.124m7.5 10.376h3.375c.621 0 1.125-.504 1.125-1.125V11.25c0-4.46-3.243-8.161-7.5-8.876a9.06 9.06 0 0 0-1.5-.124H9.375c-.621 0-1.125.504-1.125 1.125v3.5m7.5 10.375H9.375a1.125 1.125 0 0 1-1.125-1.125v-9.25m12 6.625v-1.875a3.375 3.375 0 0 0-3.375-3.375h-1.5a1.125 1.125 0 0 1-1.125-1.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H9.75"];ICONS.flag=["M3 3v1.5M3 21v-6m0 0 2.77-.693a9 9 0 0 1 6.208.682l.108.054a9 9 0 0 0 6.086.71l3.114-.732a48.524 48.524 0 0 1-.005-10.499l-3.11.732a9 9 0 0 1-6.085-.711l-.108-.054a9 9 0 0 0-6.208-.682L3 4.5M3 15V4.5"];ICONS.eyeSlash=["M3.98 8.223A10.477 10.477 0 0 0 1.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.451 10.451 0 0 1 12 4.5c4.756 0 8.773 3.162 10.065 7.498a10.522 10.522 0 0 1-4.293 5.774M6.228 6.228 3 3m3.228 3.228 3.65 3.65m7.894 7.894L21 21m-3.228-3.228-3.65-3.65m0 0a3 3 0 1 0-4.243-4.243m4.242 4.242L9.88 9.88"];ICONS.viewColumns=["M9 4.5v15m6-15v15m-10.875 0h15.75c.621 0 1.125-.504 1.125-1.125V5.625c0-.621-.504-1.125-1.125-1.125H4.125C3.504 4.5 3 5.004 3 5.625v12.75c0 .621.504 1.125 1.125 1.125Z"];ICONS.rectangleGroup=["M2.25 7.125C2.25 6.504 2.754 6 3.375 6h6c.621 0 1.125.504 1.125 1.125v3.75c0 .621-.504 1.125-1.125 1.125h-6a1.125 1.125 0 0 1-1.125-1.125v-3.75ZM14.25 8.625c0-.621.504-1.125 1.125-1.125h5.25c.621 0 1.125.504 1.125 1.125v8.25c0 .621-.504 1.125-1.125 1.125h-5.25a1.125 1.125 0 0 1-1.125-1.125v-8.25ZM3.75 16.125c0-.621.504-1.125 1.125-1.125h5.25c.621 0 1.125.504 1.125 1.125v2.25c0 .621-.504 1.125-1.125 1.125h-5.25a1.125 1.125 0 0 1-1.125-1.125v-2.25Z"];ICONS.chevronLeft=["M15.75 19.5 8.25 12l7.5-7.5"];ICONS.chevronRight=["m8.25 4.5 7.5 7.5-7.5 7.5"];
+{
+/* ---------- helpers ---------- */
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const icon = (n, size = 4, cls = '') => `<svg class="${cls}" style="width:${size/4}rem;height:${size/4}rem;flex:none" fill="none" viewBox="0 0 24 24" stroke-width="1.6" stroke="currentColor" aria-hidden="true">${(ICONS[n]||[]).map(d=>`<path stroke-linecap="round" stroke-linejoin="round" d="${d}"/>`).join('')}</svg>`;
+const hue = s => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+const fav = d => `<span class="fav" style="--h:${hue(d)}">${esc(d.replace(/^www\./,'')[0].toUpperCase())}</span>`;
+function hydrateIcons(root = document) { root.querySelectorAll('[data-icon]').forEach(el => { if (!el.firstChild) el.innerHTML = icon(el.dataset.icon, +(el.dataset.size || 4)); }); }
+
+/* ---------- sample data ---------- */
+const TAGC = { auth:'purple', api:'cyan', react:'blue', docs:'yellow', infra:'orange', reading:'green', 'bug-1423':'red', old:'grey', ledger:'pink', design:'pink', storage:'cyan', ai:'purple' };
+const tagChip = (t, neg) => `<span class="tg tg-${TAGC[t] || 'grey'}${neg ? ' tg-neg' : ''}">${neg ? '−' : ''}#${esc(t)}</span>`;
+const WS = [
+  { name:'auth-rewrite', color:'purple', inc:['auth','api'], exc:['old'], pages:11, open:4, bumped:[['Old auth middleware PR #301','old'],['Session cookie notes (2023)','old']] },
+  { name:'ledger-ui', color:'pink', inc:['ledger','design'], exc:[], pages:7, open:2, bumped:[] },
+  { name:'reading', color:'green', inc:['reading'], exc:['docs'], pages:23, open:0, bumped:[['MDN — AbortController','docs']] },
+];
+const OPEN = [
+  { t:'PR #482 · Refresh token rotation', u:'github.com/ledger-app/ledger/pull/482', tags:['auth','api'], ws:'auth-rewrite', age:2, win:1 },
+  { t:'Ledger · Invoice #482', u:'localhost:3000/invoices/482?tab=lines', tags:['ledger'], ws:'ledger-ui', pinned:1, age:0, win:1 },
+  { t:'useEffect – React', u:'react.dev/reference/react/useEffect', tags:['react','docs'], age:14, win:1 },
+  { t:'useEffect – React', u:'react.dev/reference/react/useEffect#usage', tags:['react','docs'], age:95, win:2, dup:1, flagged:1 },
+  { t:'Staging · Ledger · Invoices', u:'staging.ledger.dev/invoices', tags:['ledger'], ws:'ledger-ui', age:26, win:2 },
+  { t:'BUG-1423 Token refresh loops on 401', u:'linear.app/ledger/issue/BUG-1423', tags:['bug-1423','auth'], ws:'auth-rewrite', age:40, win:1 },
+  { t:'chrome.tabs API reference', u:'developer.chrome.com/docs/extensions/reference/api/tabs', tags:['docs'], age:65, win:2 },
+  { t:'Deployments · ledger', u:'vercel.com/ledger/deployments', tags:['infra'], age:130, win:2 },
+  { t:'RFC 6749 – The OAuth 2.0 Authorization Framework', u:'datatracker.ietf.org/doc/html/rfc6749', tags:['auth','reading'], ws:'auth-rewrite', age:190, win:1 },
+  { t:'Invoice redesign – Figma', u:'figma.com/design/ledger-invoices', tags:['design'], age:360, win:2, flagged:1 },
+  { t:'Postgres: Explicit Locking', u:'postgresql.org/docs/current/explicit-locking.html', tags:[], age:19*60, win:2, shelf:'5h', flagged:1 },
+  { t:'How to use advisory locks with Prisma?', u:'stackoverflow.com/questions/7800/advisory-locks', tags:[], age:22*60, win:1, shelf:'2h' },
+  { t:'Hacker News', u:'news.ycombinator.com', tags:[], age:23*60, win:2, shelf:'1h', flagged:1 },
+  { t:'lofi beats to code to', u:'youtube.com/watch?v=lofi', tags:[], age:300, win:2, audible:1 },
+  { t:'AbortController – Web APIs | MDN', u:'developer.mozilla.org/docs/Web/API/AbortController', tags:['docs','reading'], age:2*1440, win:1, suspended:1 },
+];
+const SAVED = [
+  { t:'WXT – Unit testing', u:'wxt.dev/guide/essentials/unit-testing', tags:['docs'], ago:'1d', note:'fakeBrowser + WxtVitest' },
+  { t:'OAuth 2.0 Security Best Current Practice', u:'datatracker.ietf.org/doc/html/draft-ietf-oauth-security-topics', tags:['auth','reading'], ago:'3d' },
+  { t:'Prompt API – Chrome built-in AI', u:'developer.chrome.com/docs/ai/prompt-api', tags:['reading','ai'], ago:'5d' },
+  { t:'Idempotency keys for payment APIs', u:'brandur.org/idempotency-keys', tags:['api','reading'], ago:'1w' },
+  { t:'Dexie.js – Compound indexes', u:'dexie.org/docs/Compound-Index', tags:['docs','storage'], ago:'1w' },
+  { t:'pgvector', u:'github.com/pgvector/pgvector', tags:['reading','storage'], ago:'2w' },
+  { t:'Old auth middleware PR #301', u:'github.com/ledger-app/ledger/pull/301', tags:['auth','old'], ago:'2mo' },
+  { t:'Grafana – API latency p95', u:'grafana.ledger.dev/d/api-latency', tags:[], ago:'shelved 6h', shelved:1 },
+];
+const CMDS = [
+  ['Stash this window','except pinned and grouped tabs','archiveBox','⌘⌫'],
+  ['Run Shelf now','3 tabs are past their idle time','clock',''],
+  ['Group matching tabs','turn the current results into a tab group','rectangleStack',''],
+  ['Group tabs by workspace, tag or site','ungrouped tabs in this window','rectangleGroup',''],
+  ['Close duplicate tabs','keeps the most recent of each page','documentDuplicate',''],
+  ['Back to home URL','for a pinned tab whose site has one','arrowUturnLeft',''],
+  ['Low power mode','on now · auto turns it off when calm','bolt',''],
+  ['Open beside current tab','split view with the highlighted result','viewColumns','⌥↵'],
+  ['Tile windows: quarters','also halves, main + side, three columns','viewColumns',''],
+  ['Snooze tab until tomorrow 9:00','stashes it and reopens it then','clock',''],
+  ['Copy as Markdown link','[title](url) of the current tab, or a list for a group','link',''],
+  ['Suspend other tabs','tabs.discard, keeps them in the strip','moon',''],
+  ['Copy URL','of the highlighted tab','link',''],
+  ['Toggle #tags in bookmark titles','currently off','hashtag',''],
+  ['Export JSON','all tags, notes and saved pages','arrowDownTray',''],
+  ['Open Tagged tab','full archive, workspaces, dev tools','arrowTopRightOnSquare',''],
+];
+const DEV = [
+  ['!staging','Switch Ledger to staging','staging.ledger.dev/invoices/482?tab=lines','arrowsRightLeft'],
+  ['!prod','Switch Ledger to production','app.ledger.dev/invoices/482?tab=lines','arrowsRightLeft'],
+  ['!local','Switch Ledger to local (current)','localhost:3000/invoices/482?tab=lines','arrowsRightLeft'],
+  ['!debug','Toggle query preset ?debug=1&verbose=true','keeps the path','adjustmentsHorizontal'],
+  ['!flags','Toggle query preset ?flags=new-nav,bulk-pay','keeps the path','adjustmentsHorizontal'],
+  ['!admin','Apply auth profile “admin” (localStorage + cookie)','manual profile · localhost, staging','key'],
+  ['!seed-user','Apply auth profile “seed-user”','auto on local','key'],
+];
+const ALLTAGS = (() => { const m = {}; [...OPEN, ...SAVED].forEach(x => x.tags.forEach(t => m[t] = (m[t] || 0) + 1)); return Object.entries(m).sort((a,b) => b[1]-a[1]); })();
+const ageStr = m => m < 1 ? 'now' : m < 60 ? m + 'm' : m < 1440 ? Math.round(m/60) + 'h' : Math.round(m/1440) + 'd';
+const dom = u => u.split('/')[0];
+
+let retrieval = 6;
+function toast(msg, kind = 'info') {
+  const host = currentSurface() === 'popover' ? document.getElementById('pageToast') : document.getElementById('toast');
+  const el = document.createElement('div');
+  el.className = 'alert alert-soft text-sm shadow-lg ' + (kind === 'success' ? 'alert-success' : kind === 'warning' ? 'alert-warning' : 'alert-info');
+  el.innerHTML = `<span>${esc(msg)}</span>`;
+  host.appendChild(el); setTimeout(() => el.remove(), 3200);
+}
+function bumpRetrieval() { retrieval++; document.getElementById('retrievalCount').textContent = retrieval; const b = document.getElementById('retrievalBar'); b.value = Math.min(100, +b.value + 4); }
+
+/* ---------- palette engine ---------- */
+function parse(chips, text) {
+  const f = { inc:[], exc:[], terms:[], nterms:[], scopes:[], partialTag:null };
+  const toks = [...chips.map(c => c.raw), ...text.split(/\s+/).filter(Boolean)];
+  const trailingPartial = text && !/\s$/.test(text) ? text.split(/\s+/).pop() : null;
+  for (const tk of toks) {
+    if (/^-#/.test(tk)) { if (tk.length > 2) f.exc.push(tk.slice(2).toLowerCase()); }
+    else if (/^#/.test(tk)) {
+      const v = tk.slice(1).toLowerCase(); if (!v) continue;
+      if (tk === trailingPartial && !ALLTAGS.some(([t]) => t === v)) f.partialTag = v; else f.inc.push(v);
+    }
+    else if (/^is:/.test(tk)) f.scopes.push(tk.slice(3));
+    else if (/^-/.test(tk) && tk.length > 1) f.nterms.push(tk.slice(1).toLowerCase());
+    else f.terms.push(tk.toLowerCase());
+  }
+  return f;
+}
+function matches(x, f, open) {
+  const hay = (x.t + ' ' + x.u).toLowerCase();
+  if (f.inc.some(t => !x.tags.includes(t))) return false;
+  if (f.partialTag && !x.tags.some(t => t.startsWith(f.partialTag))) return false;
+  if (f.exc.some(t => x.tags.includes(t))) return false;
+  if (f.terms.some(t => !hay.includes(t))) return false;
+  if (f.nterms.some(t => hay.includes(t))) return false;
+  for (const s of f.scopes) {
+    if (s === 'pinned' && !x.pinned) return false; if (s === 'untagged' && x.tags.length) return false;
+    if (s === 'suspended' && !x.suspended) return false; if (s === 'open' && !open) return false;
+    if (s === 'shelved' && !x.shelved) return false; if (s === 'flagged' && !x.flagged) return false; if (s === 'dup' && !x.dup) return false;
+  }
+  return true;
+}
+
+function rowHTML(item, i, st, compact) {
+  const sel = i === st.hi, picked = st.picked.has(item.key);
+  const base = `class="prow flex items-center gap-3 px-3 ${compact ? 'h-10' : 'h-12'} rounded-field cursor-pointer" role="option" id="${st.id}-o${i}" data-i="${i}" aria-selected="${sel}" data-picked="${picked}"`;
+  if (item.kind === 'tab' || item.kind === 'saved') {
+    const x = item.x, w = x.ws && WS.find(w => w.name === x.ws);
+    const glyphs = (x.pinned ? `<span title="Pinned" class="text-base-content/50">${icon('pin',3.5)}</span>` : '') + (x.audible ? `<span title="Playing audio" class="text-base-content/50">${icon('speakerWave',3.5)}</span>` : '') + (x.suspended ? `<span title="Suspended" class="text-base-content/50">${icon('moon',3.5)}</span>` : '') + (x.dup ? `<span class="badge badge-xs badge-soft badge-warning gap-1 shrink-0">${icon('documentDuplicate',3)}duplicate</span>` : '') + (x.flagged && !x.dup ? `<span title="Flagged: over tab budget" class="text-warning">${icon('flag',3.5)}</span>` : '');
+    const right = item.kind === 'tab'
+      ? (x.shelf ? `<span class="badge badge-xs badge-soft badge-warning gap-1">${icon('clock',3)}shelves in ${x.shelf}</span>` : '') + `<span class="text-xs text-base-content/40 w-8 text-right">${ageStr(x.age)}</span>`
+      : `<span class="badge badge-xs badge-soft badge-info">${x.shelved ? 'shelf' : 'saved'}</span><span class="text-xs text-base-content/40 ${compact ? 'w-8' : 'w-20'} text-right truncate">${esc(x.ago.replace('shelved ',''))}</span>`;
+    return `<li ${base}>${fav(dom(x.u))}<div class="min-w-0 flex-1 flex items-center gap-2"><span class="truncate text-sm">${esc(x.t)}</span>${glyphs}<span class="hidden sm:inline truncate text-xs font-mono text-base-content/45 shrink-[2]">${esc(compact ? dom(x.u) : x.u)}</span></div><div class="hidden md:flex items-center gap-1">${x.tags.slice(0, compact ? 2 : 3).map(t => tagChip(t)).join('')}${w ? `<span class="ws-dot ml-1 tg-${w.color}" title="@${w.name}"></span>` : ''}</div>${right}</li>`;
+  }
+  if (item.kind === 'ws') { const w = item.x; return `<li ${base}><span class="grid place-items-center size-5 rounded-md tg-${w.color}" style="background:color-mix(in oklab,var(--tg) 25%,transparent);color:var(--tg)">${icon('rectangleStack',3.5)}</span><div class="min-w-0 flex-1 flex items-center gap-2"><span class="text-sm">@${esc(w.name)}</span><span class="flex gap-1">${w.inc.map(t=>tagChip(t)).join('')}${w.exc.map(t=>tagChip(t,1)).join('')}</span></div><span class="text-xs text-base-content/50">${w.open ? `${w.open} open → jump` : `${w.pages} pages`}</span></li>`; }
+  if (item.kind === 'cmd') { const [n, d, ic, k] = item.x; return `<li ${base}><span class="text-base-content/60">${icon(ic)}</span><span class="text-sm">${esc(n)}</span><span class="text-xs text-base-content/45 truncate flex-1">${esc(d)}</span>${k ? `<kbd class="kbd kbd-xs">${k}</kbd>` : ''}</li>`; }
+  if (item.kind === 'dev') { const [n, d, s, ic] = item.x; return `<li ${base}><span class="text-base-content/60">${icon(ic)}</span><span class="text-sm font-mono">${esc(n)}</span><span class="text-sm truncate">${esc(d)}</span><span class="text-xs font-mono text-base-content/45 truncate flex-1 text-right">${esc(s)}</span></li>`; }
+  if (item.kind === 'newtag') return `<li ${base}><span class="text-primary">${icon('plus')}</span><span class="text-sm">Create tag ${tagChip(item.x)}</span></li>`;
+}
+
+function results(st) {
+  const text = st.text, mode = text[0] === '>' ? 'cmd' : text[0] === '@' ? 'ws' : text[0] === '!' ? 'dev' : 'all';
+  const q = (mode === 'all' ? text : text.slice(1)).trim().toLowerCase();
+  const groups = [];
+  if (mode === 'cmd') groups.push(['Commands', CMDS.filter(c => (c[0] + c[1]).toLowerCase().includes(q)).map(x => ({ kind:'cmd', x, key:'c'+x[0] }))]);
+  else if (mode === 'ws') groups.push(['Workspaces', WS.filter(w => w.name.includes(q)).map(x => ({ kind:'ws', x, key:'w'+x.name }))]);
+  else if (mode === 'dev') groups.push(['Dev · Ledger project', DEV.filter(d => (d[0] + d[1]).toLowerCase().includes(q)).map(x => ({ kind:'dev', x, key:'d'+x[0] }))]);
+  else {
+    const f = parse(st.chips, text), lim = st.compact ? 6 : 99;
+    const open = OPEN.filter(x => matches(x, f, true)).sort((a,b) => a.age - b.age).map(x => ({ kind:'tab', x, key:'o'+x.u }));
+    const saved = SAVED.filter(x => matches(x, f, false)).map(x => ({ kind:'saved', x, key:'s'+x.u }));
+    const ws = !f.inc.length && !f.exc.length && f.terms.length ? WS.filter(w => f.terms.every(t => w.name.includes(t))).map(x => ({ kind:'ws', x, key:'w'+x.name })) : [];
+    groups.push([`Open tabs · ${open.length}`, open.slice(0, lim)], [`Saved · ${saved.length}`, saved.slice(0, st.compact ? 4 : 99)], ['Workspaces', ws]);
+    if (f.partialTag && !ALLTAGS.some(([t]) => t.startsWith(f.partialTag))) groups.unshift(['Tags', [{ kind:'newtag', x:f.partialTag, key:'n' }]]);
+  }
+  return { mode, groups: groups.filter(g => g[1].length) };
+}
+
+function createPalette(host, opts) {
+  const st = { id: host.id, text:'', chips:[], hi:0, picked:new Set(), actions:false, ahi:0, compact:!!opts.compact, flat:[] };
+  host.innerHTML = `
+    <div class="${opts.compact ? 'bg-base-100 rounded-box shadow-2xl border border-base-content/10 overflow-hidden' : ''} relative" data-pal>
+      <label class="input ${opts.compact ? 'input-lg border-0 rounded-none w-full focus-within:outline-none bg-base-100' : 'w-full'} flex-wrap h-auto min-h-12 gap-1.5 py-1.5">
+        <span data-mode class="flex items-center"></span><span data-chips class="contents"></span>
+        <input data-in class="w-auto flex-1 min-w-32 text-[15px]" role="combobox" aria-expanded="true" aria-controls="${st.id}-list" aria-autocomplete="list" autocomplete="off" spellcheck="false"
+          placeholder="Search tabs and saved pages…">
+        <span class="hidden sm:flex gap-1 text-base-content/40 text-xs"><kbd class="kbd kbd-xs">#</kbd><kbd class="kbd kbd-xs">&gt;</kbd><kbd class="kbd kbd-xs">@</kbd><kbd class="kbd kbd-xs">!</kbd></span>
+      </label>
+      <div data-suggest class="px-4 py-1.5 text-xs border-t border-base-content/10 flex flex-wrap items-center gap-1.5" hidden></div>
+      <div data-bulk class="px-3 py-2 border-t border-base-content/10 bg-primary/10 flex flex-wrap items-center gap-2 text-sm" hidden></div>
+      <div data-body class="${opts.compact ? 'border-t border-base-content/10 max-h-[420px] overflow-auto py-1' : 'hidden'}"></div>
+      <div data-actions class="absolute right-3 z-10 w-72 bg-base-200 rounded-box shadow-2xl border border-base-content/10 p-1" style="bottom:${opts.compact ? '44px' : 'auto'};top:${opts.compact ? 'auto' : '56px'}" hidden></div>
+      <div data-foot class="${opts.compact ? 'border-t border-base-content/10 px-3 py-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-base-content/55' : 'hidden'}"></div>
+    </div>`;
+  const $ = s => host.querySelector(s), inp = $('[data-in]');
+  const body = () => opts.compact ? $('[data-body]') : opts.bodyEl();
+  st.render = () => {
+    const r = results(st); st.mode = r.mode;
+    const modeLbl = { cmd:['Commands','>'], ws:['Workspaces','@'], dev:['Dev','!'] }[r.mode];
+    $('[data-mode]').innerHTML = modeLbl ? `<span class="badge badge-sm badge-soft badge-primary font-mono">${modeLbl[1]} ${modeLbl[0]}</span>` : `<span class="text-base-content/50">${icon('magnifyingGlass', 5)}</span>`;
+    $('[data-chips]').innerHTML = st.chips.map((c, i) => `<button class="focus-ring" data-chip="${i}" title="Click to flip include/exclude">${c.tag ? tagChip(c.tag, c.neg) : `<span class="tg tg-grey ${c.neg ? 'tg-neg' : ''}">${c.neg ? '−' : ''}${esc(c.term)}</span>`}</button>`).join('');
+    inp.placeholder = st.chips.length ? '' : r.mode === 'all' ? 'Search tabs and saved pages…' : '';
+    // tag autocomplete strip
+    const last = st.text.split(/\s+/).pop() || '', tq = /^-?#/.test(last) ? last.replace(/^-?#/, '').toLowerCase() : null;
+    const sug = $('[data-suggest]');
+    if (r.mode === 'all' && tq !== null) {
+      const m = ALLTAGS.filter(([t]) => t.startsWith(tq)).slice(0, 6); st.tagSuggest = m[0] && m[0][0];
+      sug.hidden = false;
+      sug.innerHTML = m.length ? `<span class="text-base-content/50 mr-1">Tags</span>${m.map(([t, n], i) => `${tagChip(t)}<span class="text-base-content/40 mr-1">${n}</span>`).join('')}<span class="ml-auto text-base-content/45"><kbd class="kbd kbd-xs">Tab</kbd> complete · <kbd class="kbd kbd-xs">Space</kbd> add chip</span>`
+        : `<span class="text-base-content/50">No tag “${esc(tq)}” yet</span><span class="ml-auto text-base-content/45"><kbd class="kbd kbd-xs">Space</kbd> create #${esc(tq)}</span>`;
+    } else { sug.hidden = true; st.tagSuggest = null; }
+    // body
+    st.flat = r.groups.flatMap(g => g[1]); if (st.hi >= st.flat.length) st.hi = Math.max(0, st.flat.length - 1);
+    let i = 0;
+    const html = r.groups.map(([label, items]) => `<div class="px-3 pt-2 pb-1 text-xs font-medium text-base-content/50">${esc(label)}</div><ul class="px-1.5">${items.map(it => rowHTML(it, i++, st, st.compact)).join('')}</ul>`).join('')
+      || `<div class="p-8 text-center text-sm text-base-content/50">Nothing matches. ${st.chips.length ? 'Backspace removes the last chip.' : 'Try fewer words, or <kbd class="kbd kbd-xs">-term</kbd> to exclude.'}</div>`;
+    const b = body(); if (b) b.innerHTML = `<div id="${st.id}-list" role="listbox" aria-multiselectable="true" class="${st.compact ? '' : 'p-2'}">${html}</div>`;
+    inp.setAttribute('aria-activedescendant', st.flat.length ? `${st.id}-o${st.hi}` : '');
+    // bulk bar
+    const bulk = $('[data-bulk]');
+    bulk.hidden = !st.picked.size;
+    if (st.picked.size) bulk.innerHTML = `<span class="font-medium">${st.picked.size} selected</span><button class="btn btn-xs btn-primary" data-bulk-act="Stashed">Stash <span class="font-mono opacity-70">⌘⌫</span></button><button class="btn btn-xs" data-bulk-act="Tagged">Tag <span class="font-mono opacity-60">⌘E</span></button><button class="btn btn-xs" data-bulk-act="Grouped">Group</button><button class="btn btn-xs" data-bulk-act="Suspended">Suspend</button><button class="btn btn-xs btn-ghost" data-bulk-act="Closed">Close</button><button class="btn btn-xs btn-ghost ml-auto" data-clear>Clear</button>`;
+    // footer
+    const f = $('[data-foot]');
+    const k = (keys, label) => `<span class="flex items-center gap-1">${keys.map(x => `<kbd class="kbd kbd-xs">${x}</kbd>`).join('')}${label}</span>`;
+    f.innerHTML = r.mode === 'all'
+      ? [k(['↵'],'jump'), k(['⌘','↵'],'new tab'), k(['⇧','↑↓'],'select'), k(['⌘','K'],'actions'), k(['esc'], st.text ? 'clear' : st.chips.length ? 'clear chips' : 'close')].join('') + `<span class="ml-auto flex gap-3">${['# tag','> command','@ workspace','! dev'].map(s => `<span class="font-mono">${s}</span>`).join('')}</span>`
+      : [k(['↵'], r.mode === 'ws' ? 'open as group / jump' : 'run'), k(['⌫'],'back to search'), k(['esc'],'clear')].join('');
+    // actions panel
+    const ap = $('[data-actions]'); ap.hidden = !st.actions;
+    if (st.actions) {
+      const it = st.flat[st.hi]; const n = st.picked.size || 1;
+      st.alist = it && (it.kind === 'tab' || it.kind === 'saved') ? [['Jump to tab','↵'],['Open in new tab','⌘↵'],['Stash' + (n > 1 ? ` ${n} tabs` : ''),'⌘⌫'],['Edit tags','⌘E'],['Add note',''],['Copy URL','⌘⇧C'],['Suspend',''],['Add to workspace…',''],['Close tab','']] : [['Run','↵']];
+      ap.innerHTML = `<div class="px-2 py-1 text-xs text-base-content/50 truncate">Actions · ${it ? esc(it.x.t || it.x.name || it.x[0]) : ''}</div><ul class="menu menu-sm w-full p-0">${st.alist.map(([a, key], j) => `<li><a class="${j === st.ahi ? 'menu-active' : ''} flex justify-between" data-act="${j}">${esc(a)}${key ? `<kbd class="kbd kbd-xs">${key}</kbd>` : ''}</a></li>`).join('')}</ul>`;
+    }
+    const cur = document.getElementById(`${st.id}-o${st.hi}`); if (cur && document.activeElement === inp) cur.scrollIntoView({ block:'nearest' });
+    opts.onRender && opts.onRender(st);
+  };
+  const runItem = (it, newTab) => {
+    if (!it) return;
+    const x = it.x;
+    if (it.kind === 'tab') toast(newTab ? `Opened a copy of “${x.t}” in a new tab` : `Jumped to “${x.t}” · window ${x.win}`, 'success');
+    else if (it.kind === 'saved') { bumpRetrieval(); toast(`Reopened “${x.t}” from Other bookmarks › Tagged · counts as a retrieval`, 'success'); }
+    else if (it.kind === 'ws') toast(x.open ? `@${x.name}: ${x.open} pages already open → jumped to its group; opened ${x.pages - x.open - x.bumped.length} more` : `Opened @${x.name} as a tab group (${x.pages} pages)`, 'success');
+    else if (it.kind === 'cmd') toast(`Ran “${x[0]}”`, 'success');
+    else if (it.kind === 'dev') toast(`${x[1]} → ${x[2]}`, 'success');
+    else if (it.kind === 'newtag') { st.chips.push({ raw:'#' + x, tag:x }); TAGC[x] = 'green'; ALLTAGS.push([x, 0]); st.text = ''; inp.value = ''; st.render(); return toast(`Created #${x}`); }
+    opts.onRun && opts.onRun();
+  };
+  const commitToken = (tok) => {
+    const neg = tok.startsWith('-'), core = neg ? tok.slice(1) : tok;
+    if (core.startsWith('#') && core.length > 1) { const t = core.slice(1).toLowerCase(); if (!TAGC[t]) { TAGC[t] = 'green'; ALLTAGS.push([t, 0]); } st.chips.push({ raw:tok, tag:t, neg }); }
+    else if (neg && core.length) st.chips.push({ raw:tok, term:core, neg:true });
+    else if (/^is:\w+/.test(tok)) st.chips.push({ raw:tok, term:tok });
+    else return false;
+    return true;
+  };
+  inp.addEventListener('input', () => { st.text = inp.value; st.hi = 0; st.render(); });
+  inp.addEventListener('keydown', e => {
+    const mod = e.metaKey || e.ctrlKey;
+    if (st.actions) {
+      if (e.key === 'ArrowDown') { st.ahi = (st.ahi + 1) % st.alist.length; e.preventDefault(); return st.render(); }
+      if (e.key === 'ArrowUp') { st.ahi = (st.ahi - 1 + st.alist.length) % st.alist.length; e.preventDefault(); return st.render(); }
+      if (e.key === 'Enter') { e.preventDefault(); const a = st.alist[st.ahi][0]; st.actions = false; st.render(); return toast(`${a}${st.picked.size > 1 ? '' : ''} ✓`, 'success'); }
+      if (e.key === 'Escape' || (mod && e.key.toLowerCase() === 'k')) { e.preventDefault(); st.actions = false; return st.render(); }
+    }
+    if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); st.actions = !st.actions; st.ahi = 0; return st.render(); }
+    const down = e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n'), up = e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p');
+    if (down || up) {
+      e.preventDefault(); if (!st.flat.length) return;
+      if (e.shiftKey) st.picked.add(st.flat[st.hi].key);
+      st.hi = Math.min(st.flat.length - 1, Math.max(0, st.hi + (down ? 1 : -1)));
+      if (e.shiftKey) st.picked.add(st.flat[st.hi].key);
+      return st.render();
+    }
+    if (e.key === 'Enter') { e.preventDefault(); return runItem(st.flat[st.hi], mod); }
+    if ((e.key === ' ' || e.key === 'Tab') && st.mode === 'all') {
+      const words = inp.value.split(/\s+/); let last = words.pop();
+      if (e.key === 'Tab' && /^-?#/.test(last) && st.tagSuggest) last = (last.startsWith('-') ? '-#' : '#') + st.tagSuggest;
+      if (last && commitToken(last)) { e.preventDefault(); inp.value = st.text = words.join(' ') + (words.length ? ' ' : ''); st.hi = 0; return st.render(); }
+      if (e.key === 'Tab') { e.preventDefault(); return; }
+    }
+    if (e.key === 'Backspace' && mod && st.picked.size) { e.preventDefault(); toast(`Stashed ${st.picked.size} tabs to Other bookmarks › Tagged`, 'success'); st.picked.clear(); return st.render(); }
+    if ((e.key === 'e') && mod) { e.preventDefault(); inp.value = st.text = '#'; return st.render(); }
+    if (e.key === 'Backspace' && !inp.value && st.chips.length) { e.preventDefault(); st.chips.pop(); return st.render(); }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (st.picked.size) st.picked.clear(); else if (inp.value) inp.value = st.text = ''; else if (st.chips.length) st.chips = []; else { opts.onClose && opts.onClose(); return; }
+      st.hi = 0; return st.render();
+    }
+  });
+  host.addEventListener('click', e => {
+    const chip = e.target.closest('[data-chip]'); if (chip) { const c = st.chips[+chip.dataset.chip]; c.neg = !c.neg; c.raw = (c.neg ? '-' : '') + (c.tag ? '#' + c.tag : c.term.replace(/^-/, '')); st.render(); return inp.focus(); }
+    const ba = e.target.closest('[data-bulk-act]'); if (ba) { toast(`${ba.dataset.bulkAct} ${st.picked.size} tabs`, 'success'); st.picked.clear(); return st.render(); }
+    if (e.target.closest('[data-clear]')) { st.picked.clear(); return st.render(); }
+    const act = e.target.closest('[data-act]'); if (act) { toast(`${st.alist[+act.dataset.act][0]} ✓`, 'success'); st.actions = false; return st.render(); }
+  });
+  const rowClick = e => {
+    const row = e.target.closest('.prow'); if (!row || !row.closest(`#${st.id}-list`)) return;
+    const i = +row.dataset.i, it = st.flat[i];
+    if (e.metaKey || e.ctrlKey || e.shiftKey) { st.picked.has(it.key) ? st.picked.delete(it.key) : st.picked.add(it.key); st.hi = i; st.render(); }
+    else { st.hi = i; st.render(); runItem(it); }
+    inp.focus();
+  };
+  (opts.compact ? host : document.getElementById('fullBody')).addEventListener('click', rowClick);
+  st.inp = inp; st.reset = () => { st.text = ''; st.chips = []; st.picked.clear(); st.actions = false; inp.value = ''; st.hi = 0; st.render(); };
+  st.setText = t => { inp.value = st.text = t; st.hi = 0; st.render(); };
+  st.render();
+  return st;
+}
+
+/* ---------- full tab: sidebar views ---------- */
+const VIEWS = [
+  ['everything','Everything','magnifyingGlass', OPEN.length + SAVED.length],
+  ['shelf','Shelf','clock', 3],
+  ['workspaces','Workspaces','rectangleStack', WS.length],
+  ['groups','Groups & splits','rectangleGroup', 5],
+  ['sites','Sites','globeAlt', 9],
+  ['dev','Dev projects','commandLine', 1],
+  ['perf','Performance','bolt', 'on'],
+  ['settings','Settings','cog6Tooth', ''],
+];
+let view = 'everything';
+const sideNav = document.getElementById('sideNav');
+const fullBody = document.getElementById('fullBody');
+
+function renderSide() {
+  sideNav.innerHTML = VIEWS.map(([id, label, ic, n]) => `<li><a data-view="${id}" class="${id === view ? 'menu-active' : ''}">${icon(ic)}${label}${n !== '' ? `<span class="badge badge-xs badge-ghost ml-auto">${n}</span>` : ''}</a></li>`).join('');
+  document.getElementById('sideTags').innerHTML = ALLTAGS.slice(0, 11).map(([t, n]) => `<button class="focus-ring" data-sidetag="${t}" title="${n} pages">${tagChip(t)}</button>`).join('');
+}
+const sectionHead = (title, sub, right = '') => `<div class="flex flex-wrap items-end gap-3 mb-4"><div><h2 class="text-xl font-semibold">${title}</h2><p class="text-sm text-base-content/60">${sub}</p></div><div class="ml-auto flex gap-2">${right}</div></div>`;
+
+function viewShelf() {
+  const soon = OPEN.filter(x => x.shelf);
+  return `<div class="p-6 max-w-4xl">${sectionHead('Shelf', 'Idle tabs are saved as bookmarks first, then closed. Tagging buys time, not immunity.', `<button class="btn btn-sm btn-primary" data-toast="Shelf ran: 3 tabs shelved">Run now</button>`)}
+    <div class="grid sm:grid-cols-3 gap-3 mb-6">
+      <div class="rounded-box bg-base-200 p-4"><div class="text-xs text-base-content/60">Untagged tabs</div><div class="flex items-center gap-2 mt-1"><span class="text-sm">shelve after</span><select class="select select-sm w-28" aria-label="Untagged idle time"><option>12 hours</option><option selected>24 hours</option><option>3 days</option></select></div></div>
+      <div class="rounded-box bg-base-200 p-4"><div class="text-xs text-base-content/60">Tagged tabs</div><div class="flex items-center gap-2 mt-1"><span class="text-sm">shelve after</span><select class="select select-sm w-28" aria-label="Tagged idle time"><option>3 days</option><option selected>7 days</option><option>Never</option></select></div></div>
+      <div class="rounded-box bg-base-200 p-4"><div class="text-xs text-base-content/60">Never shelved</div><div class="text-sm mt-2">Pinned and audible tabs</div></div>
+    </div>
+    <h3 class="text-sm font-medium mb-2 flex items-center gap-2">${icon('clock')}Shelving soon <span class="badge badge-sm badge-soft badge-warning">${soon.length}</span></h3>
+    <ul class="list bg-base-100 rounded-box border border-base-content/10 mb-6">${soon.map(x => `<li class="list-row items-center py-2.5">${fav(dom(x.u))}<div class="min-w-0"><div class="text-sm truncate">${esc(x.t)}</div><div class="text-xs font-mono text-base-content/45 truncate">${esc(x.u)} · idle ${ageStr(x.age)} · untagged</div></div><span class="badge badge-sm badge-soft badge-warning gap-1">${icon('clock',3)}in ${x.shelf}</span><button class="btn btn-xs" data-toast="Tagged #reading: now shelves after 7 days">Tag to keep</button><button class="btn btn-xs btn-ghost" data-toast="Shelved now">Shelve now</button></li>`).join('')}</ul>
+    <h3 class="text-sm font-medium mb-2 flex items-center gap-2">${icon('archiveBox')}Shelved in the last 24 hours <span class="text-xs text-base-content/50 font-normal">Other bookmarks › Tagged › Shelf</span></h3>
+    <ul class="list bg-base-100 rounded-box border border-base-content/10">${[['Grafana – API latency p95','grafana.ledger.dev/d/api-latency','6h ago'],['Prisma – Raw queries','prisma.io/docs/orm/prisma-client/queries/raw-database-access','9h ago'],['Show HN: A tiny SQLite GUI','news.ycombinator.com/item?id=4242','20h ago']].map(([t, u, a]) => `<li class="list-row items-center py-2.5">${fav(dom(u))}<div class="min-w-0"><div class="text-sm truncate">${esc(t)}</div><div class="text-xs font-mono text-base-content/45 truncate">${esc(u)}</div></div><span class="text-xs text-base-content/50">${a}</span><button class="btn btn-xs gap-1" data-undo>${icon('arrowUturnLeft',3.5)}Restore</button></li>`).join('')}</ul>
+  </div>`;
+}
+function viewWorkspaces() {
+  return `<div class="p-6">${sectionHead('Workspaces', 'Saved tag queries. Include tags, exclude tags; exclude wins. Opening one creates a tab group, or jumps to it if it’s already open.', `<button class="btn btn-sm gap-1">${icon('plus')}New workspace</button>`)}
+  <div class="grid lg:grid-cols-3 sm:grid-cols-2 gap-4">${WS.map(w => `<div class="card card-border bg-base-100"><div class="card-body p-4 gap-3">
+    <div class="flex items-center gap-2"><span class="ws-dot tg-${w.color}"></span><h3 class="font-semibold">@${w.name}</h3><span class="ml-auto badge badge-sm ${w.open ? 'badge-soft badge-success' : 'badge-ghost'}">${w.open ? w.open + ' open' : 'closed'}</span></div>
+    <div class="flex flex-wrap gap-1.5 items-center text-xs"><span class="text-base-content/50 w-14">include</span>${w.inc.map(t => tagChip(t)).join('')}</div>
+    <div class="flex flex-wrap gap-1.5 items-center text-xs"><span class="text-base-content/50 w-14">exclude</span>${w.exc.length ? w.exc.map(t => tagChip(t, 1)).join('') : '<span class="text-base-content/40">none</span>'}</div>
+    <div class="text-sm text-base-content/70">${w.pages} pages</div>
+    ${w.bumped.length ? `<details class="collapse collapse-arrow bg-base-200 rounded-field text-xs"><summary class="collapse-title py-2 min-h-0 text-xs">Bumped out: ${w.bumped.length}</summary><div class="collapse-content space-y-1">${w.bumped.map(([t, why]) => `<div class="flex items-center gap-2"><span class="truncate">${esc(t)}</span><span class="ml-auto shrink-0">because ${tagChip(why)}</span></div>`).join('')}</div></details>` : ''}
+    <div class="card-actions"><button class="btn btn-sm ${w.open ? '' : 'btn-primary'} flex-1" data-toast="${w.open ? `Jumped to the @${w.name} group` : `Opened @${w.name} as a tab group`}">${w.open ? 'Jump to group' : 'Open as group'}</button><button class="btn btn-sm btn-ghost btn-square" aria-label="Edit">${icon('adjustmentsHorizontal')}</button></div>
+  </div></div>`).join('')}</div></div>`;
+}
+/* ---------- round 8: sites, tab groups, dev navigation ---------- */
+const DUPS = [['allow','Allow duplicates'],['jump','Jump to existing'],['closeOld','Keep new, close old'],['flag','Flag only']];
+const DUPM = [['exact','Exact URL'],['noHash','Ignore #hash'],['noQuery','Ignore ?query'],['path','Same path only']];
+const SHELFS = [['default','Default (24h / 7d)'],['2h','Fast · 2 hours'],['3d','Slow · 3 days'],['never','Never shelve']];
+const MEMS = [['default','Chrome decides'],['keep','Keep loaded'],['first','Suspend first']];
+const ROUTES = [['','Wherever it opens'],['@ledger-ui','Group @ledger-ui'],['@auth-rewrite','Group @auth-rewrite'],['window','Its own window']];
+const SITES = [
+  { id:'ledger-local', pat:'localhost:3000/*', name:'Ledger · local', desc:'Ledger dev server (pnpm dev). Seeded from db/seed.ts; resets on restart.', tags:['ledger'], open:1, saved:4, dup:'jump', match:'noHash', shelf:'never', mem:'keep', route:'@ledger-ui', home:'/invoices', project:'local' },
+  { id:'ledger-staging', pat:'staging.ledger.dev/*', name:'Ledger · staging', desc:'Deploys from main on every merge. QA uses it too, so don’t run destructive seeds.', tags:['ledger'], open:1, saved:2, dup:'jump', match:'noHash', shelf:'default', mem:'default', route:'@ledger-ui', home:'/invoices', project:'staging' },
+  { id:'ledger-prod', pat:'app.ledger.dev/*', name:'Ledger · production', desc:'Real customer data. Read only; never apply auth profiles.', tags:['ledger'], open:0, saved:1, dup:'jump', match:'noHash', shelf:'2h', mem:'default', route:'', home:'/invoices', project:'prod', warn:1 },
+  { id:'gh', pat:'github.com/ledger-app/*', name:'Ledger repo', desc:'PRs and issues. One tab per PR.', tags:['ledger'], open:1, saved:3, dup:'jump', match:'noHash', shelf:'default', mem:'default', route:'' },
+  { id:'figma', pat:'figma.com/*', name:'Figma', desc:'Design files. Heavy: suspend these first when memory is low.', tags:['design'], open:1, saved:2, dup:'jump', match:'noQuery', shelf:'default', mem:'first', route:'', heavy:1 },
+  { id:'react', pat:'react.dev/*', name:'React docs', desc:'Official docs. Prefer these over blog posts.', tags:['react','docs'], open:2, saved:6, dup:'closeOld', match:'noHash', shelf:'3d', mem:'default', route:'' },
+  { id:'yt', pat:'youtube.com/*', name:'YouTube', desc:'', tags:[], open:1, saved:0, dup:'allow', match:'exact', shelf:'default', mem:'keep', route:'' },
+  { id:'hn', pat:'news.ycombinator.com/*', name:'Hacker News', desc:'Reading, not work. Shelve fast.', tags:['reading'], open:1, saved:9, dup:'jump', match:'exact', shelf:'2h', mem:'default', route:'' },
+  { id:'bank', pat:'*.mybank.com/*', name:'Bank', desc:'Never saved, never indexed, never shown in search.', tags:[], open:0, saved:0, dup:'jump', match:'noQuery', shelf:'never', mem:'default', route:'', private:1 },
+];
+let siteSel = 'ledger-local', siteTest = 'localhost:3000/invoices/482?tab=lines#totals';
+const optLabel = (opts, v) => (opts.find(o => o[0] === v) || ['', v])[1];
+function matchSite(url) {
+  const u = url.replace(/^https?:\/\//, '');
+  const hits = SITES.filter(s => { const p = s.pat.replace(/\*$/, ''); return p.startsWith('*.') ? u.split('/')[0].endsWith(p.slice(1).split('/')[0]) : u.startsWith(p); });
+  return hits.sort((a, b) => b.pat.length - a.pat.length);
+}
+function siteBadges(s) {
+  const b = [];
+  if (s.private) b.push(['eyeSlash','private','error']);
+  if (s.dup !== 'jump') b.push(['documentDuplicate', optLabel(DUPS, s.dup).toLowerCase(), 'ghost']);
+  if (s.shelf !== 'default') b.push(['clock', s.shelf === 'never' ? 'never shelves' : 'shelves ' + s.shelf, s.shelf === 'never' ? 'success' : 'ghost']);
+  if (s.mem !== 'default') b.push(['cpuChip', s.mem === 'keep' ? 'keep loaded' : 'suspend first', s.mem === 'first' ? 'warning' : 'ghost']);
+  if (s.route) b.push(['rectangleStack', s.route === 'window' ? 'own window' : s.route, 'ghost']);
+  if (s.project) b.push(['commandLine', '!' + s.project, 'ghost']);
+  return b.map(([ic, l, k]) => `<span class="badge badge-xs ${k === 'ghost' ? 'badge-ghost' : 'badge-soft badge-' + k} gap-1 whitespace-nowrap">${icon(ic, 3)}${esc(l)}</span>`).join('');
+}
+function viewSites() {
+  const s = SITES.find(x => x.id === siteSel) || SITES[0];
+  const sel = (k, opts, label) => `<select class="select select-sm w-full" data-site="${k}" aria-label="${label}">${opts.map(([v, l]) => `<option value="${v}" ${s[k] === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const field = (label, ctl, help = '') => `<label class="block"><span class="text-xs font-medium text-base-content/60">${label}</span><div class="mt-1">${ctl}</div>${help ? `<span class="text-xs text-base-content/45 mt-1 block">${help}</span>` : ''}</label>`;
+  const hits = matchSite(siteTest), win = hits[0];
+  const eff = k => win ? (win[k] !== undefined && win[k] !== '' ? win[k] : SET_DEFAULT_SITE[k]) : SET_DEFAULT_SITE[k];
+  return `<div class="p-6 max-w-6xl">${sectionHead('Sites', 'Your notes and rules for websites. A rule matches a URL pattern; the most specific pattern wins, and anything a rule leaves alone falls back to Settings.', `<button class="btn btn-sm gap-1" data-site-new>${icon('plus')}New rule</button>`)}
+  <div class="grid sm:grid-cols-3 gap-3 mb-5">
+    <div class="rounded-box bg-base-200 p-4 flex flex-col gap-2"><div class="flex items-center gap-2 text-sm font-medium">${icon('documentDuplicate')}2 duplicate tabs</div><div class="text-xs text-base-content/60">useEffect – React is open twice (window 1 and 2)</div><button class="btn btn-xs self-start" data-toast="Closed 1 duplicate · kept the most recent tab">Close duplicates</button></div>
+    <div class="rounded-box bg-base-200 p-4 flex flex-col gap-2"><div class="flex items-center gap-2 text-sm font-medium">${icon('cpuChip')}Free memory 11%<span class="badge badge-xs badge-soft badge-warning">below 15%</span></div><div class="text-xs text-base-content/60">System memory, not per tab. 5 idle tabs could be suspended; Figma goes first.</div><button class="btn btn-xs self-start" data-toast="Suspended 5 idle tabs (tabs.discard) · they reload when you click them">Suspend 5 idle</button></div>
+    <div class="rounded-box bg-base-200 p-4 flex flex-col gap-2"><div class="flex items-center gap-2 text-sm font-medium">${icon('flag')}Window 2: 31 tabs<span class="badge badge-xs badge-ghost">budget 25</span></div><div class="text-xs text-base-content/60">The 6 oldest idle tabs are flagged in search with is:flagged.</div><button class="btn btn-xs self-start" data-sitesearch="is:flagged">Review flagged</button></div>
+  </div>
+  <div class="grid lg:grid-cols-[minmax(0,1fr)_360px] gap-5 items-start">
+    <div class="min-w-0 space-y-4">
+      <ul class="list bg-base-100 rounded-box border border-base-content/10">${SITES.map(x => `<li class="list-row items-center py-2.5 cursor-pointer ${x.id === s.id ? 'bg-primary/10' : 'hover:bg-base-200'}" data-sitepick="${x.id}">${fav(x.pat.replace('*.', ''))}<div class="min-w-0"><div class="text-sm flex items-center gap-2"><span class="truncate font-medium">${esc(x.name)}</span><span class="font-mono text-xs text-base-content/45 truncate">${esc(x.pat)}</span></div><div class="text-xs text-base-content/60 truncate">${x.desc ? esc(x.desc) : '<span class="text-base-content/35">No description</span>'}</div><div class="flex flex-wrap gap-1 mt-1">${x.tags.map(t => tagChip(t)).join('')}${siteBadges(x)}</div></div><span class="text-xs text-base-content/50 whitespace-nowrap text-right">${x.open} open<br>${x.saved} saved</span></li>`).join('')}
+        <li class="list-row items-center py-2.5"><span class="fav" style="--h:0;background:var(--color-base-300);color:var(--color-base-content)">*</span><div class="min-w-0"><div class="text-sm font-medium">Every other site</div><div class="text-xs text-base-content/60">Jump to existing · ignore #hash · Shelf 24h / 7d · Chrome decides memory</div></div><button class="btn btn-xs btn-ghost" data-gosettings="dups">Defaults</button></li></ul>
+      <div class="rounded-box border border-base-content/10 p-4">
+        <div class="text-sm font-medium mb-2 flex items-center gap-2">${icon('magnifyingGlass')}Which rule applies?</div>
+        <label class="input input-sm w-full font-mono"><input class="w-auto flex-1" data-sitetest value="${esc(siteTest)}" aria-label="Test a URL"></label>
+        <div class="text-xs mt-3 space-y-1">${hits.length ? hits.map((h, i) => `<div class="flex items-center gap-2">${i === 0 ? `<span class="badge badge-xs badge-soft badge-success">wins</span>` : `<span class="badge badge-xs badge-ghost">also matches</span>`}<span class="font-mono">${esc(h.pat)}</span><span class="text-base-content/50">${esc(h.name)}</span></div>`).join('') : '<div class="text-base-content/50">No rule matches: Settings defaults apply.</div>'}</div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3 text-xs">${[['Duplicates', optLabel(DUPS, eff('dup'))],['Shelf', optLabel(SHELFS, eff('shelf'))],['Memory', optLabel(MEMS, eff('mem'))],['Opens in', optLabel(ROUTES, eff('route'))]].map(([k, v]) => `<div class="rounded-field bg-base-200 px-3 py-2"><div class="text-base-content/50">${k}</div><div class="font-medium">${esc(v)}</div></div>`).join('')}</div>
+      </div>
+    </div>
+    <aside class="card card-border bg-base-100 lg:sticky lg:top-20"><div class="card-body p-5 gap-3">
+      <div class="flex items-center gap-2">${fav(s.pat.replace('*.', ''))}<h3 class="font-semibold truncate">${esc(s.name)}</h3>${s.project ? `<button class="btn btn-xs btn-ghost ml-auto gap-1" data-goview="dev">${icon('commandLine', 3.5)}Ledger !${s.project}</button>` : ''}</div>
+      ${field('Name', `<input class="input input-sm w-full" value="${esc(s.name)}" data-site="name" aria-label="Name">`)}
+      ${field('Description', `<textarea class="textarea textarea-sm w-full h-16" data-site="desc" aria-label="Description" placeholder="What is this site for? Shown under its tabs in search, and searchable.">${esc(s.desc)}</textarea>`)}
+      ${field('URL pattern', `<input class="input input-sm w-full font-mono" value="${esc(s.pat)}" data-site="pat" aria-label="URL pattern">`, `Matches ${s.open} open tabs and ${s.saved} saved pages. * matches anything.`)}
+      ${field('Tags added when you save from this site', `<div class="flex flex-wrap gap-1 items-center min-h-8 rounded-field border border-base-content/20 px-2 py-1">${s.tags.map(t => tagChip(t)).join('')}<span class="text-xs text-base-content/40">+ tag</span></div>`)}
+      <div class="grid grid-cols-2 gap-3">${field('Duplicates', sel('dup', DUPS, 'Duplicates'))}${field('Same page means', sel('match', DUPM, 'Duplicate match'))}</div>
+      <div class="grid grid-cols-2 gap-3">${field('Shelf', sel('shelf', SHELFS, 'Shelf'))}${field('Memory', sel('mem', MEMS, 'Memory'))}</div>
+      ${field('Open new tabs from this site in', sel('route', ROUTES, 'Route'), 'Like Arc’s Air Traffic Control. Only links you open; nothing already open is moved.')}
+      ${field('Home URL', `<input class="input input-sm w-full font-mono" value="${esc(s.home || '')}" placeholder="/" data-site="home" aria-label="Home URL">`, 'A pinned tab of this site gets “Back to home”.')}
+      <label class="flex items-center gap-3 rounded-field bg-base-200 px-3 py-2"><input type="checkbox" class="toggle toggle-sm toggle-error" data-site="private" ${s.private ? 'checked' : ''}><span class="text-sm">Private site<span class="block text-xs text-base-content/50">Never saved, shelved into bookmarks, indexed or shown in search</span></span></label>
+      ${s.warn ? `<div class="alert alert-soft alert-warning text-xs py-2">${icon('exclamationTriangle')}<span>Marked as production: the palette asks before applying auth profiles or query presets here.</span></div>` : ''}
+      <div class="flex gap-2 pt-1"><button class="btn btn-sm btn-ghost text-error" data-toast="Deleted rule ${esc(s.pat)} · Undo">Delete rule</button><span class="ml-auto text-xs text-base-content/45 self-center">Saved as you type</span></div>
+    </div></aside>
+  </div></div>`;
+}
+const SET_DEFAULT_SITE = { dup:'jump', shelf:'default', mem:'default', route:'' };
+
+/* tab groups */
+const GROUPS = [
+  { title:'auth-rewrite', color:'purple', tabs:4, collapsed:false, link:'ws', idle:'2m' },
+  { title:'ledger-ui', color:'pink', tabs:2, collapsed:true, link:'ws', idle:'26m', suspended:2 },
+  { title:'Research', color:'grey', tabs:3, collapsed:false, link:null, idle:'5h' },
+  { title:'bug-1423', color:'red', tabs:2, collapsed:false, link:'tag', idle:'40m' },
+  { title:'Team standup', color:'cyan', tabs:2, collapsed:false, link:null, shared:1, idle:'1h' },
+];
+function stripGroup(g) {
+  const st = `class="tg-${g.color}" style="background:color-mix(in oklab,var(--tg) 28%,transparent);color:var(--tg);border:1px solid color-mix(in oklab,var(--tg) 55%,transparent)"`;
+  const pill = `<span ${st.replace('class="', 'class="rounded-md px-2 py-0.5 text-xs font-semibold whitespace-nowrap flex items-center gap-1 ')}>${g.shared ? icon('link', 3) : ''}${esc(g.title)}${g.collapsed ? ` <span class="opacity-70">${g.tabs}</span>` : ''}</span>`;
+  const tabs = g.collapsed ? '' : Array.from({ length: g.tabs }, (_, i) => `<span class="h-7 w-16 rounded-t-md bg-base-100 border-t-2 tg-${g.color} flex items-center gap-1 px-2 text-xs truncate" style="border-color:var(--tg)"><span class="size-2.5 rounded-full bg-base-content/30"></span><span class="truncate text-base-content/60">${i + 1}</span></span>`).join('');
+  return `<span class="flex items-end gap-1">${pill}${tabs}</span>`;
+}
+function viewGroups() {
+  return `<div class="p-6 max-w-5xl">${sectionHead('Tab groups', 'Chrome’s own groups and split views in this window. Tagged reads them, creates them and acts on them. It never keeps a copy, so nothing can drift.', `<button class="btn btn-sm gap-1" data-toast="Grouped 9 ungrouped tabs by workspace: 3 groups">${icon('rectangleStack')}Group ungrouped tabs</button>`)}
+  <div class="rounded-box border border-base-content/10 bg-base-300 p-2 pb-0 overflow-x-auto mb-2"><div class="flex items-end gap-3 min-w-max">${GROUPS.map(stripGroup).join('')}<span class="flex items-end gap-1"><span class="h-7 w-20 rounded-t-md bg-base-100 flex items-center px-2 text-xs text-base-content/60 truncate">HN</span><span class="h-7 w-20 rounded-t-md bg-base-100 flex items-center px-2 text-xs text-base-content/60 truncate">YouTube</span></span></div></div>
+  <div class="text-xs text-base-content/50 mb-5 flex flex-wrap gap-x-4">Window 1, as Chrome draws it<span class="inline-flex items-center gap-1">${icon('link', 3)}shared group (Chrome 137+)</span><span>Saved-but-closed groups (bookmark bar) are invisible to extensions</span></div>
+  <div class="grid md:grid-cols-2 gap-4 mb-6">${GROUPS.map(g => {
+    const link = g.link === 'ws' ? `<span class="badge badge-sm badge-soft badge-success gap-1">${icon('check', 3)}workspace @${esc(g.title)}</span>`
+      : g.link === 'tag' ? `<span class="badge badge-sm badge-soft badge-info gap-1">${icon('hashtag', 3)}matches tag</span>`
+      : g.shared ? `<span class="badge badge-sm badge-ghost gap-1">${icon('lockClosed', 3)}shared · read only</span>`
+      : `<span class="badge badge-sm badge-outline">not linked</span>`;
+    const acts = g.shared ? `<span class="text-xs text-base-content/50">Tagged searches shared groups but never moves, renames or stashes them.</span>`
+      : `<button class="btn btn-xs" data-toast="Stashed “${esc(g.title)}”: ${g.tabs} tabs saved with #${esc(g.title.toLowerCase())} and closed · Restore reopens it as a group">${icon('archiveBox', 3.5)}Stash group</button>
+         ${g.link === 'ws' ? '' : `<button class="btn btn-xs" data-toast="Saved workspace @${esc(g.title.toLowerCase())}: include #${esc(g.title.toLowerCase())} · its ${g.tabs} tabs were tagged">${icon('plus', 3.5)}Save as workspace</button>`}
+         <button class="btn btn-xs btn-ghost" data-toast="Suspended ${g.tabs} tabs in “${esc(g.title)}”">${icon('moon', 3.5)}Suspend</button>`;
+    return `<div class="card card-border bg-base-100"><div class="card-body p-4 gap-2"><div class="flex items-center gap-2"><span class="ws-dot tg-${g.color}"></span><h3 class="font-semibold whitespace-nowrap">${esc(g.title)}</h3><span class="ml-auto">${link}</span></div><div class="text-xs text-base-content/50 -mt-1">${g.tabs} tabs · ${g.collapsed ? 'collapsed' : 'open'} · used ${g.idle} ago</div>
+      ${g.suspended ? `<div class="text-xs text-base-content/60 flex items-center gap-1">${icon('moon', 3.5)}Collapsed 26 min: both tabs suspended to free memory</div>` : ''}
+      ${g.title === 'Research' ? `<div class="text-xs text-base-content/60">You made this group in Chrome. Tagged leaves it alone until you act on it.</div>` : ''}
+      <div class="flex flex-wrap gap-1.5 items-center">${acts}</div></div></div>`; }).join('')}</div>
+  ${splitSection()}
+  <h3 class="text-sm font-medium mb-2 mt-8">How Tagged works with groups</h3>
+  <ul class="rounded-box border border-base-content/10 divide-y divide-base-content/10 text-sm">${[
+    ['rectangleStack','A workspace opens as a group with the same title and colour.','Open @ledger-ui twice and the second time jumps to the group. Rename the group in Chrome and Tagged offers to rename the workspace, rather than silently unlinking.'],
+    ['hashtag','Tag colours are Chrome’s 9 group colours.','A group made from #auth is purple, like the tag. Group by tag, site or workspace from the palette with >group.'],
+    ['archiveBox','Stash group saves every tab with the group title as a tag.','Restore reopens them as the same group. This is how a group becomes searchable after it’s closed.'],
+    ['clock','Shelf treats a group as one unit.','Its idle time is its most recently used tab, and it shelves into a bookmark subfolder named after the group, so it can come back whole.'],
+    ['moon','Collapsed groups can suspend themselves.','Optional: after a group has been collapsed for 10 minutes, its tabs are discarded. Expanding reloads them on click.'],
+    ['lockClosed','Chrome’s saved and shared groups stay Chrome’s.','Extensions can’t see a saved group while it’s closed, so Tagged only acts on open groups. Shared groups are searched, never changed.'],
+  ].map(([ic, t, d]) => `<li class="flex gap-3 px-4 py-3"><span class="text-base-content/60 mt-0.5">${icon(ic)}</span><div><div class="font-medium">${t}</div><div class="text-xs text-base-content/60 mt-0.5">${d}</div></div></li>`).join('')}</ul></div>`;
+}
+
+/* dev projects: a browser frame you can drive */
+const ENVS = [['local','http://localhost:3000',true],['staging','https://staging.ledger.dev',true],['prod','https://app.ledger.dev',false]];
+const DEVPATHS = [['/invoices','Invoices',['ledger']],['/invoices/482','Invoice #482',['ledger','bug-1423']],['/settings/billing','Billing',['ledger']],['/admin/users','Admin · users',['auth']]];
+const PRESETS = [['debug','debug=1&verbose=true'],['flags','flags=new-nav,bulk-pay']];
+const devNav = { env:'local', path:'/invoices/482', base:'tab=lines', presets:{ debug:false, flags:false }, flash:'', hist:[] };
+function devUrl(env = devNav.env) {
+  const o = ENVS.find(e => e[0] === env)[1];
+  const q = [devNav.base, ...PRESETS.filter(([k]) => devNav.presets[k]).map(p => p[1])].filter(Boolean).join('&');
+  return { o, p: devNav.path, q: q ? '?' + q : '' };
+}
+function viewDev() {
+  const u = devUrl(), fl = devNav.flash, title = (DEVPATHS.find(p => p[0] === devNav.path) || ['', 'Ledger'])[1];
+  const hl = k => fl === k ? 'bg-warning/30 rounded px-0.5 transition-colors' : '';
+  const step = (n, t, d) => `<div class="flex gap-3"><span class="grid place-items-center size-6 rounded-full bg-primary text-primary-content text-xs font-bold shrink-0">${n}</span><div><div class="text-sm font-medium">${t}</div><div class="text-xs text-base-content/60">${d}</div></div></div>`;
+  return `<div class="p-6 max-w-5xl">${sectionHead('Dev projects', 'A project groups the sites that are the same app in different places. Switching environment changes only the origin of the tab you’re on; the path and query stay.', `<button class="btn btn-sm gap-1">${icon('plus')}New project</button>`)}
+  <div class="rounded-box border border-base-content/15 overflow-hidden shadow-lg mb-3" aria-label="Simulated browser">
+    <div class="bg-base-300 px-3 pt-2 flex items-end gap-1"><span class="flex items-center gap-1.5 mr-2 pb-2.5"><span class="size-2.5 rounded-full bg-error/70"></span><span class="size-2.5 rounded-full bg-warning/70"></span><span class="size-2.5 rounded-full bg-success/70"></span></span>
+      <span class="h-8 w-56 rounded-t-lg bg-base-100 flex items-center gap-2 px-3 text-xs"><span class="fav" style="--h:140">L</span><span class="truncate">${esc(title)} · Ledger</span><span class="badge badge-xs ${devNav.env === 'prod' ? 'badge-error' : devNav.env === 'staging' ? 'badge-warning' : 'badge-success'} badge-soft ml-auto">${devNav.env}</span></span>
+      <span class="h-7 w-40 rounded-t-lg bg-base-200/60 flex items-center gap-2 px-3 text-xs text-base-content/50 truncate">${fav('github.com')}PR #482</span></div>
+    <div class="bg-base-100 px-3 py-2 flex items-center gap-2 border-b border-base-content/10">
+      <button class="btn btn-ghost btn-xs btn-square" data-devback aria-label="Back" ${devNav.hist.length ? '' : 'disabled'}>${icon('chevronLeft')}</button><span class="btn btn-ghost btn-xs btn-square btn-disabled">${icon('chevronRight')}</span><span class="btn btn-ghost btn-xs btn-square">${icon('arrowPath')}</span>
+      <div class="flex-1 rounded-full bg-base-200 px-4 py-1.5 text-sm font-mono truncate" data-devurl><span class="${hl('o')}">${esc(u.o)}</span><span class="${hl('p')}">${esc(u.p)}</span><span class="${hl('q')} text-base-content/60">${esc(u.q)}</span></div>
+      <span class="grid place-items-center size-7 rounded-full bg-primary/20 text-primary">${icon('tag')}</span></div>
+    <div class="bg-base-200 p-4 grid md:grid-cols-[minmax(0,1fr)_260px] gap-4">
+      <div class="rounded-box bg-base-100 p-4 text-sm"><div class="text-xs text-base-content/50 mb-1">page content</div><div class="font-semibold">${esc(title)}</div>
+        <div class="text-xs text-base-content/60 mt-1">${devNav.env === 'local' ? 'Seeded data · 12 invoices' : devNav.env === 'staging' ? 'Staging data · deployed 2h ago' : 'Production · 48,210 invoices'}${devNav.presets.debug ? ' · <span class="text-warning">debug panel on</span>' : ''}${devNav.presets.flags ? ' · new nav' : ''}</div>
+        ${devNav.env === 'prod' ? `<div class="alert alert-soft alert-error text-xs py-2 mt-3">${icon('exclamationTriangle')}<span>Production. Tagged asks before applying auth profiles here.</span></div>` : ''}</div>
+      <div class="rounded-box bg-base-100 border border-base-content/10 shadow p-2 text-sm" aria-label="Palette preview">
+        <div class="flex items-center gap-2 px-2 py-1.5 rounded-field bg-base-200 font-mono text-xs">${icon('magnifyingGlass', 3.5)}!<span class="animate-pulse">|</span></div>
+        <ul class="mt-1">${ENVS.filter(e => e[0] !== devNav.env).map(([n]) => `<li><button class="w-full flex items-center gap-2 px-2 py-1.5 rounded-field hover:bg-base-200 text-left" data-env="${n}">${icon('arrowsRightLeft', 3.5)}<span class="font-mono text-xs">!${n}</span><span class="text-xs text-base-content/50 truncate">same path</span></button></li>`).join('')}
+        ${PRESETS.map(([k, q]) => `<li><button class="w-full flex items-center gap-2 px-2 py-1.5 rounded-field hover:bg-base-200 text-left" data-preset="${k}">${icon('adjustmentsHorizontal', 3.5)}<span class="font-mono text-xs">!${k}</span><span class="text-xs text-base-content/50 truncate">${devNav.presets[k] ? 'remove' : 'add'} ?${q.split('=')[0]}</span></button></li>`).join('')}
+        <li><button class="w-full flex items-center gap-2 px-2 py-1.5 rounded-field hover:bg-base-200 text-left" data-toast="Applied “admin” on ${devNav.env}: 2 localStorage keys, 1 cookie · reloaded">${icon('key', 3.5)}<span class="font-mono text-xs">!admin</span><span class="text-xs text-base-content/50">log in as admin</span></button></li></ul></div>
+    </div>
+  </div>
+  <div class="grid sm:grid-cols-3 gap-4 mb-6 px-1">${step(1, 'You’re on any page of the app', 'Tagged recognises localhost:3000 as Ledger · local, so dev actions rise to the top of the palette.')}${step(2, 'Type ! in the palette', 'Pick an environment, a query preset or an auth profile. Click them in the preview above to try it.')}${step(3, 'Same tab, same page, other place', '⌘↵ opens it in a new tab instead. Compare opens two environments side by side.')}</div>
+  <div class="flex flex-wrap gap-2 mb-6"><button class="btn btn-sm gap-1" data-toast="Opened staging next to local in Chrome split view (Chrome 155+; two windows side by side on older versions)">${icon('viewColumns')}Compare local ↔ staging</button><button class="btn btn-sm btn-ghost gap-1" data-toast="Copied ${esc(devUrl('staging').o + u.p + u.q)}">${icon('link')}Copy staging URL</button></div>
+  <div class="card card-border bg-base-100"><div class="card-body p-5 gap-5">
+    <div class="flex flex-wrap items-center gap-3"><span class="fav" style="--h:140">L</span><h3 class="text-lg font-semibold">Ledger</h3><span class="text-xs text-base-content/50">project settings</span></div>
+    <div><div class="text-xs font-medium text-base-content/50 mb-2">Environments · each one is a site in Sites, with its own description and rules</div>
+      <div class="grid sm:grid-cols-3 gap-2">${ENVS.map(([n, o, ok]) => { const site = SITES.find(x => x.project === n); return `<div class="rounded-box p-3 cursor-pointer ${n === devNav.env ? 'bg-primary/15 ring-1 ring-primary/40' : 'bg-base-200'}" data-env="${n}"><div class="flex items-center gap-2"><span class="font-mono text-sm">!${n}</span>${ok ? `<span class="badge badge-xs badge-soft badge-success gap-1 ml-auto">${icon('check',3)}site access</span>` : `<span class="badge badge-xs badge-outline ml-auto">no access</span>`}</div><div class="text-xs font-mono text-base-content/55 mt-1 truncate">${o.replace(/^https?:\/\//, '')}</div><div class="text-xs text-base-content/60 mt-1 line-clamp-2">${esc(site ? site.desc : '')}</div><button class="link link-hover text-xs mt-1" data-sitego="${site ? site.id : ''}">Site rules →</button></div>`; }).join('')}</div>
+      <div class="text-xs text-base-content/50 mt-2">Switching needs only <span class="font-mono">tabs</span>. Site access is asked per origin, and only for auth profiles.</div></div>
+    <div class="grid md:grid-cols-2 gap-5">
+      <div><div class="text-xs font-medium text-base-content/50 mb-2">Saved paths · click to go there in the current environment</div><ul class="list rounded-box border border-base-content/10">${DEVPATHS.map(([p, n, t]) => `<li class="list-row items-center py-2 cursor-pointer ${p === devNav.path ? 'bg-primary/10' : 'hover:bg-base-200'}" data-devpath="${p}"><span class="font-mono text-xs text-base-content/70">${esc(p)}</span><span class="text-sm truncate">${n}</span><span class="flex gap-1">${t.map(x => tagChip(x)).join('')}</span></li>`).join('')}</ul></div>
+      <div class="space-y-5">
+        <div><div class="text-xs font-medium text-base-content/50 mb-2">Query presets · toggles add or remove these params, keeping the rest</div><div class="space-y-2">${PRESETS.map(([k, q]) => `<label class="flex items-center gap-3 rounded-field bg-base-200 px-3 py-2"><input type="checkbox" class="toggle toggle-sm toggle-primary" data-presettog="${k}" ${devNav.presets[k] ? 'checked' : ''}><span class="font-mono text-sm">!${k}</span><span class="font-mono text-xs text-base-content/55 truncate">?${q}</span></label>`).join('')}</div></div>
+        <div><div class="text-xs font-medium text-base-content/50 mb-2">Auth profiles</div><div class="space-y-2">${[['admin','manual · run with !admin','localStorage: 2 keys · cookie: session'],['seed-user','auto · applies on navigation to local','localStorage: 3 keys']].map(([n, m, w]) => `<div class="flex items-center gap-3 rounded-field bg-base-200 px-3 py-2">${icon('key')}<div class="min-w-0"><div class="text-sm">${n} <span class="text-xs text-base-content/50">${m}</span></div><div class="text-xs text-base-content/50 truncate">${w}</div></div><button class="btn btn-xs ml-auto" data-toast="Applied profile “${n}” on ${devNav.env} and reloaded">Apply</button></div>`).join('')}</div></div>
+      </div>
+    </div>
+  </div></div></div>`;
+}
+function devGo(change, flash, msg) {
+  devNav.hist.push(JSON.stringify({ env:devNav.env, path:devNav.path, base:devNav.base, presets:{ ...devNav.presets } }));
+  change(); devNav.flash = flash; renderFull(); if (msg) toast(msg, 'success');
+  setTimeout(() => { devNav.flash = ''; const el = fullBody.querySelector('[data-devurl]'); if (el) el.querySelectorAll('span').forEach(s => s.classList.remove('bg-warning/30')); }, 1200);
+}
+/* ---------- round 9: performance / low power, split view + tiling ---------- */
+const LP = { mode:'auto', on:true, why:'CPU 82% for 3 min', fast:true, suspend:true, suspendAfter:'15m', mute:true, anim:false, video:false, lazy:true, pauseIdx:true, extOff:false };
+const gauge = (label, val, max, unit, warn, sub) => { const pct = Math.round(val / max * 100); return `<div class="rounded-box bg-base-200 p-4"><div class="flex items-center justify-between text-xs text-base-content/60">${label}${warn ? `<span class="badge badge-xs badge-soft badge-warning">trigger</span>` : ''}</div><div class="text-2xl font-semibold mt-1">${val}${unit}</div><progress class="progress ${warn ? 'progress-warning' : 'progress-primary'} h-1.5 mt-2" value="${pct}" max="100"></progress><div class="text-xs text-base-content/50 mt-1">${sub}</div></div>`; };
+function viewPerf() {
+  const tg = (k, dis) => `<input type="checkbox" class="toggle toggle-sm toggle-primary" data-lp="${k}" ${LP[k] ? 'checked' : ''} ${dis ? 'disabled' : ''}>`;
+  const item = (k, t, d, extra = '') => `<label class="flex items-start gap-3 py-2.5 border-b border-base-content/10 last:border-0 cursor-pointer"><span class="mt-0.5">${tg(k)}</span><span class="min-w-0 flex-1"><span class="text-sm font-medium block">${t}</span><span class="text-xs text-base-content/60 block">${d}</span></span>${extra}</label>`;
+  return `<div class="p-6 max-w-5xl">${sectionHead('Performance', 'Tagged can’t read how much memory or CPU a single tab uses. It can see the whole machine, so when the machine is struggling it lightens Chrome the ways an extension can: like Low Power Mode, but for tabs.', `<a class="btn btn-sm gap-1" data-toast="Opens chrome://settings/performance: Memory Saver and Energy Saver are Chrome’s own switches">${icon('arrowTopRightOnSquare')}Chrome’s performance settings</a>`)}
+  <div class="rounded-box p-5 mb-5 flex flex-wrap items-center gap-4 ${LP.on ? 'bg-warning/15 ring-1 ring-warning/40' : 'bg-base-200'}">
+    <span class="grid place-items-center size-12 rounded-full ${LP.on ? 'bg-warning text-warning-content' : 'bg-base-300'}">${icon('bolt', 6)}</span>
+    <div class="min-w-0 flex-1"><div class="text-lg font-semibold">Low power mode ${LP.on ? 'is on' : 'is off'}</div><div class="text-sm text-base-content/70">${LP.on ? `Turned on automatically: ${LP.why}. Turns off after 10 minutes below every threshold.` : 'Turns on by itself when a trigger below is crossed, or with >low power in the palette.'}</div></div>
+    <div class="join" role="group" aria-label="Low power mode">${[['off','Off'],['auto','Auto'],['on','On']].map(([v, l]) => `<button class="btn btn-sm join-item ${LP.mode === v ? 'btn-primary' : ''}" data-lpmode="${v}">${l}</button>`).join('')}</div>
+  </div>
+  <div class="grid sm:grid-cols-4 gap-3 mb-6">
+    ${gauge('CPU, whole machine', 82, 100, '%', true, 'busy above 70% for 2 min')}
+    ${gauge('Free memory', 11, 100, '%', true, '1.8 of 16 GB free · below 15%')}
+    ${gauge('Battery', 34, 100, '%', false, 'on battery · trigger below 20%')}
+    <div class="rounded-box bg-base-200 p-4"><div class="text-xs text-base-content/60">Tabs</div><div class="text-2xl font-semibold mt-1">23 <span class="text-sm font-normal text-base-content/50">loaded</span></div><div class="text-xs text-base-content/60 mt-2 space-y-0.5"><div>8 suspended · 1 playing audio</div><div>3 windows · 1 split view</div></div></div>
+  </div>
+  <div class="grid md:grid-cols-2 gap-5 mb-6 items-start">
+    <div class="card card-border bg-base-100"><div class="card-body p-5 gap-0"><h3 class="card-title text-base mb-1">While low power is on</h3><p class="text-xs text-base-content/60 mb-2">No extra access needed</p>
+      ${item('fast', 'Shelf runs 4× sooner', 'Untagged tabs shelve after 6h instead of 24h; tagged after 2 days. Still bookmarked first.')}
+      ${item('suspend', `Suspend background tabs`, 'Tabs you haven’t looked at for a while are unloaded (tabs.discard). They stay in the strip and reload on click.', `<select class="select select-xs w-24" data-lpsel="suspendAfter" aria-label="Suspend after">${['5m','15m','30m'].map(v => `<option ${LP.suspendAfter === v ? 'selected' : ''}>${v}</option>`).join('')}</select>`)}
+      ${item('mute', 'Mute background tabs', 'Except the tab you’re on and sites marked “keep loaded”, so your music keeps playing.')}
+      ${item('lazy', 'Load restored tabs lazily', 'Opening a workspace, a stashed group or a snapshot loads only the tab you land on.')}
+      ${item('pauseIdx', 'Pause Tagged’s own background work', 'Meaning-search indexing and backfill wait until the machine is calm.')}
+    </div></div>
+    <div class="card card-border bg-base-100"><div class="card-body p-5 gap-0"><h3 class="card-title text-base mb-1">Lighten the pages themselves</h3><p class="text-xs text-base-content/60 mb-2">Needs access to all sites, asked once, only if you turn one on</p>
+      ${item('anim', 'Stop animations and transitions', 'Pauses CSS animations, transitions and smooth scrolling on open pages. Pages look still, not broken.')}
+      ${item('video', 'Pause background video and stop autoplay', 'Videos in tabs you aren’t watching pause; new ones don’t start by themselves.')}
+      ${item('extOff', 'Pause heavy extensions', 'Turns off extensions you pick while low power is on, then turns them back on. Needs Chrome’s “manage extensions” permission.')}
+      <div class="alert alert-soft alert-info text-xs mt-3"><span>${icon('cpuChip')}</span><span>Chrome’s own Energy Saver lowers frame rates and background activity, and only Chrome can switch it. Tagged links to it; it can’t flip it for you.</span></div>
+    </div></div>
+  </div>
+  <div class="card card-border bg-base-100 mb-6"><div class="card-body p-5"><h3 class="card-title text-base">What’s making Chrome heavy?</h3><p class="text-xs text-base-content/60">What Tagged can see. For memory and CPU per tab, Chrome’s Task Manager has the real numbers: <kbd class="kbd kbd-xs">⇧</kbd> <kbd class="kbd kbd-xs">esc</kbd> on Windows, or Window › Task Manager on a Mac.</p>
+    <ul class="divide-y divide-base-content/10 text-sm mt-1">${[
+      ['documentDuplicate','2 duplicate tabs','useEffect – React, in two windows','Close duplicates'],
+      ['clock','11 tabs idle for more than a day','6 untagged · they’d shelve in low power','Shelve 6'],
+      ['speakerWave','1 background tab playing audio','lofi beats to code to · YouTube','Mute'],
+      ['puzzlePiece','4 extensions can read every site','Each one runs on every page you open','Review'],
+      ['rectangleGroup','Window 2 has 31 tabs','Over your budget of 25','Tile & tidy'],
+      ['archiveBox','localhost:3000 cache: 412 MB','Dev tools can clear one origin’s cache and storage','Clear site data'],
+    ].map(([ic, t, d, a]) => `<li class="flex items-center gap-3 py-2.5"><span class="text-base-content/60">${icon(ic)}</span><div class="min-w-0 flex-1"><div>${t}</div><div class="text-xs text-base-content/55 truncate">${d}</div></div><button class="btn btn-xs" data-toast="${a}: done (sample)">${a}</button></li>`).join('')}</ul>
+  </div></div>
+  <div class="text-xs text-base-content/50">Triggers and actions are in Settings › Performance &amp; low power. Nothing here closes a tab without a bookmark, and suspended tabs keep their place.</div></div>`;
+}
+
+/* split view + window tiling, appended to the Tab groups view */
+const TILES = [
+  ['halves','Halves','⌃⌥←/→',[[0,0,50,100],[50,0,50,100]]],
+  ['thirds','Main + side','⌃⌥M',[[0,0,66,100],[66,0,34,100]]],
+  ['quarters','Quarters','⌃⌥Q',[[0,0,50,50],[50,0,50,50],[0,50,50,50],[50,50,50,50]]],
+  ['three','Three columns','⌃⌥3',[[0,0,33.3,100],[33.3,0,33.3,100],[66.6,0,33.4,100]]],
+];
+let tileSel = 'quarters';
+function splitSection() {
+  const t = TILES.find(x => x[0] === tileSel);
+  const pane = (title, u, act) => `<div class="flex-1 min-w-0 rounded-md bg-base-100 ${act ? 'ring-2 ring-primary' : 'ring-1 ring-base-content/15'} p-2 text-xs"><div class="flex items-center gap-1.5">${fav(u)}<span class="truncate font-medium">${title}</span></div><div class="font-mono text-base-content/45 truncate mt-1">${u}</div></div>`;
+  const winColors = ['#8ab4f8','#f28b82','#81c995','#fdd663'];
+  return `<h3 class="text-sm font-medium mb-2 mt-8 flex items-center gap-2">${icon('viewColumns')}Split view and window tiling</h3>
+  <p class="text-xs text-base-content/60 mb-3">Chrome’s split view puts two tabs in one window (Chrome 145+). Extensions can create and undo splits from Chrome 155, but can’t set the divider or the stacked layout. So Tagged pairs tabs inside a window, and sizes whole windows across your screen.</p>
+  <div class="grid md:grid-cols-2 gap-4 mb-4">
+    <div class="card card-border bg-base-100"><div class="card-body p-4 gap-3"><div class="text-sm font-medium">This window’s split</div>
+      <div class="flex gap-2 rounded-box bg-base-300 p-2 h-24">${pane('Ledger · Invoice #482', 'localhost:3000/invoices/482', true)}${pane('Invoices API – docs', 'docs.ledger.dev/api/invoices', false)}</div>
+      <div class="flex flex-wrap gap-1.5">${[
+        ['arrowsRightLeft','Swap sides','Unsplit, reorder, split again: the panes swapped'],
+        ['magnifyingGlass','Replace right pane…','Palette opens; pick any tab or saved page to put beside Invoice #482'],
+        ['commandLine','Same page, staging','Right pane now shows staging.ledger.dev/invoices/482'],
+        ['xMark','Unsplit','tabs.unsplit: two ordinary tabs again'],
+      ].map(([ic, l, m]) => `<button class="btn btn-xs gap-1" data-toast="${m}">${icon(ic, 3.5)}${l}</button>`).join('')}</div>
+      <div class="text-xs text-base-content/55">From any palette result: <kbd class="kbd kbd-xs">⌥</kbd><kbd class="kbd kbd-xs">↵</kbd> opens it beside the current tab. Stash, snapshots and workspaces remember pairs and restore them as splits.</div></div></div>
+    <div class="card card-border bg-base-100"><div class="card-body p-4 gap-3"><div class="text-sm font-medium flex items-center">Tile windows<span class="ml-auto text-xs font-normal text-base-content/50">screen work area via system.display</span></div>
+      <div class="grid grid-cols-4 gap-2">${TILES.map(([id, l, k, rects]) => `<button class="rounded-field p-1.5 text-left ${id === tileSel ? 'bg-primary/15 ring-1 ring-primary/50' : 'bg-base-200 hover:bg-base-300'}" data-tile="${id}"><div class="relative h-10 rounded bg-base-300">${rects.map(([x, y, w, h], i) => `<span class="absolute rounded-sm" style="left:calc(${x}% + 1px);top:calc(${y}% + 1px);width:calc(${w}% - 2px);height:calc(${h}% - 2px);background:${winColors[i]}55;border:1px solid ${winColors[i]}"></span>`).join('')}</div><div class="text-xs mt-1 truncate">${l}</div><div class="text-[10px] font-mono text-base-content/50">${k}</div></button>`).join('')}</div>
+      <div class="relative h-28 rounded-box bg-base-300" aria-label="Tiling preview">${t[3].map(([x, y, w, h], i) => `<div class="absolute rounded-md text-[11px] p-1.5 overflow-hidden" style="left:calc(${x}% + 3px);top:calc(${y}% + 3px);width:calc(${w}% - 6px);height:calc(${h}% - 6px);background:color-mix(in oklab,${winColors[i]} 18%,var(--color-base-100));border:1px solid ${winColors[i]}"><b>Window ${i + 1}</b>${i === 0 ? '<span class="block opacity-70">split: local | docs</span>' : i === 1 ? '<span class="block opacity-70">@auth-rewrite</span>' : ''}</div>`).join('')}</div>
+      <div class="flex flex-wrap gap-1.5"><button class="btn btn-xs btn-primary" data-toast="Tiled 4 windows into quarters on this screen">Tile now</button><button class="btn btn-xs" data-toast="This window moved to the left half">This window: left half</button><button class="btn btn-xs" data-toast="Window 2 merged into this window; 31 tabs, 2 groups">Merge windows</button></div>
+      <div class="text-xs text-base-content/55">A window holding a split keeps its split, so quarters can show up to 8 pages. Shortcuts are unset by default; Chrome lets you bind each one.</div></div></div>
+  </div>`;
+}
+
+const SET = { theme:'system', surface:'dialog', toast:true, shelf:true, untagged:'24h', tagged:'7d', warn:'2h', sweep:'30m', titles:false, suggest:true, singleton:true, groupOpen:'group', collapse:true, grpLink:true, lpMode:'auto', cpuHigh:'70', batt:'20', grpShelf:'unit', grpSuspend:'off', dupDefault:'jump', dupMatch:'noHash', memLow:'15', memAct:'flag', budget:'25', semantic:'off', indexAll:false, retrieval:true, byok:'', syncOn:false };
+const SEC = [['general','General','cog6Tooth'],['shelf','Shelf','clock'],['tags','Tags','hashtag'],['tabs','Tabs & groups','rectangleGroup'],['dups','Duplicates','documentDuplicate'],['memory','Performance & low power','bolt'],['sites','Sites','globeAlt'],['search','Search','magnifyingGlass'],['keys','Keyboard','commandLine'],['access','Permissions & privacy','lockClosed'],['data','Data','archiveBox'],['pro','Pro','sparkles']];
+let setSec = 'general';
+function viewSettings() {
+  const where = w => `<span class="badge badge-xs badge-ghost font-mono">${w}</span>`;
+  const row = (t, d, ctl, w = 'sync') => `<div class="flex flex-wrap sm:flex-nowrap items-center gap-x-4 gap-y-2 py-3 border-b border-base-content/10 last:border-0"><div class="min-w-0 flex-1"><div class="text-sm font-medium flex items-center gap-2">${t}${w ? where(w) : ''}</div><div class="text-xs text-base-content/60 mt-0.5">${d}</div></div><div class="shrink-0">${ctl}</div></div>`;
+  const tog = (k, label, dis) => `<input type="checkbox" class="toggle toggle-primary" data-set="${k}" aria-label="${label}" ${SET[k] ? 'checked' : ''} ${dis ? 'disabled' : ''}>`;
+  const sel = (k, opts, label, dis) => `<select class="select select-sm w-36" data-set="${k}" aria-label="${label}" ${dis ? 'disabled' : ''}>${opts.map(([v, l]) => `<option value="${v}" ${SET[k] === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const card = (id, title, sub, inner) => `<section id="set-${id}" class="card card-border bg-base-100 scroll-mt-4"><div class="card-body p-5 gap-1"><h3 class="card-title text-base">${title}</h3>${sub ? `<p class="text-xs text-base-content/60 -mt-0.5 mb-1">${sub}</p>` : ''}${inner}</div></section>`;
+  const perm = (name, why, state, act) => `<div class="flex flex-wrap sm:flex-nowrap items-center gap-3 py-2.5 border-b border-base-content/10 last:border-0"><span class="font-mono text-xs w-44 shrink-0">${name}</span><span class="text-xs text-base-content/60 flex-1 min-w-40">${why}</span><span class="badge badge-sm ${state === 'granted' ? 'badge-soft badge-success' : state === 'install' ? 'badge-ghost' : 'badge-outline'}">${state === 'install' ? 'required' : state}</span>${act ? `<button class="btn btn-xs ${state === 'granted' ? 'btn-ghost' : ''}" data-toast="${act[1]}">${act[0]}</button>` : '<span class="w-14"></span>'}</div>`;
+  const sh = !SET.shelf;
+  const sem = SET.semantic === 'on' ? `<span class="badge badge-sm badge-soft badge-success gap-1">${icon('check',3)}Model ready · 23 MB</span>` : SET.semantic === 'loading' ? `<div class="w-44"><progress class="progress progress-primary w-full" data-semprog value="0" max="100"></progress><div class="text-xs text-base-content/50 mt-1" data-semtxt>Downloading… 0 / 23 MB</div></div>` : `<button class="btn btn-sm" data-sem>Download model</button>`;
+  return `<div class="p-6 grid lg:grid-cols-[190px_minmax(0,1fr)] gap-6 max-w-6xl">
+  <nav class="hidden lg:block self-start sticky top-20"><ul class="menu menu-sm p-0">${SEC.map(([id, l, ic]) => `<li><a data-setsec="${id}" class="${id === setSec ? 'menu-active' : ''}">${icon(ic)}${l}</a></li>`).join('')}</ul>
+    <div class="text-xs text-base-content/50 mt-4 px-3 space-y-1"><div>${where('sync')} follows your Chrome profile</div><div>${where('local')} this device only</div><div>${where('chrome')} set by Chrome</div></div></nav>
+  <div class="space-y-4 min-w-0">
+    ${sectionHead('Settings', 'Changes save instantly. Settings sync with your Chrome profile (storage.sync, 100 KB); keys and secrets never leave this device.')}
+    ${card('general', 'General', '', [
+      row('Theme', 'Follows the system unless you pick one. Applies to the tab, popup and dialog.', sel('theme', [['system','System'],['dark','Dark (tagged)'],['light','Light (tagged-light)']], 'Theme')),
+      row('Palette opens on', 'What the palette shortcut opens on normal pages. chrome:// and Web Store pages always use the popup.', sel('surface', [['dialog','In-page dialog'],['popup','Toolbar popup']], 'Palette surface')),
+      row('Stash toast', 'After a stash, show “add tag?” for 5 seconds. Tags never block a close.', tog('toast', 'Stash toast')),
+    ].join(''))}
+    ${card('shelf', 'Shelf', 'Idle tabs are saved as bookmarks in Other bookmarks › Tagged › Shelf, then closed. Tagging buys time, not immunity.', [
+      row('Shelf', 'Offered during onboarding. Off means nothing closes automatically.', tog('shelf', 'Shelf')),
+      row('Untagged tabs', 'Shelve after this long without being opened', sel('untagged', [['12h','12 hours'],['24h','24 hours'],['3d','3 days']], 'Untagged idle', sh)),
+      row('Tagged tabs', 'Shelve after this long without being opened', sel('tagged', [['3d','3 days'],['7d','7 days'],['30d','30 days'],['never','Never']], 'Tagged idle', sh)),
+      row('Warn before shelving', 'Rows show ⏳ “shelves in 2h” this far ahead', sel('warn', [['1h','1 hour'],['2h','2 hours'],['6h','6 hours']], 'Warning', sh)),
+      row('Never shelved', 'Pinned and audible tabs. Fixed, not configurable.', `<span class="text-xs text-base-content/50">always on</span>`, ''),
+      row('Sweep interval', 'How often the background checks (chrome.alarms; 30 min minimum keeps the worker idle)', sel('sweep', [['30m','30 minutes'],['60m','1 hour']], 'Sweep', sh)),
+    ].join(''))}
+    ${card('tags', 'Tags', '', [
+      row('Add #tags to bookmark titles', 'Writes “useEffect – React #react #docs” so tags show in Chrome’s own bookmark search and sync. Off by default.', tog('titles', 'Tags in titles')),
+      row('Suggest tags from the domain', 'react.dev suggests #react. Runs on this device.', tog('suggest', 'Domain suggestions'), 'sync'),
+      `<div class="py-3"><div class="text-sm font-medium mb-2 flex items-center gap-2">Manage tags ${where('local')}</div><div class="rounded-box border border-base-content/10 divide-y divide-base-content/10">${ALLTAGS.slice(0, 6).map(([t, n]) => `<div class="flex items-center gap-3 px-3 py-2">${tagChip(t)}<span class="text-xs text-base-content/50">${n} pages</span><span class="ml-auto flex gap-1"><button class="btn btn-xs btn-ghost" data-toast="Rename #${t}: updates every page and bookmark title">Rename</button><button class="btn btn-xs btn-ghost" data-toast="Merge #${t} into…">Merge</button><button class="btn btn-xs btn-ghost" data-toast="Change colour of #${t}">Colour</button></span></div>`).join('')}</div></div>`,
+    ].join(''))}
+    ${card('tabs', 'Tabs & groups', 'Tagged works with Chrome’s tab groups and never keeps its own copy of them.', [
+      row('Opening a workspace', 'Create a tab group in this window, or a new window', sel('groupOpen', [['group','Tab group here'],['window','New window']], 'Workspace opens')),
+      row('Collapse other workspace groups', 'When you open or jump to a workspace', tog('collapse', 'Collapse groups')),
+      row('Link groups to workspaces by title', 'A group titled “ledger-ui” is the @ledger-ui workspace. Renaming the group offers to rename the workspace.', tog('grpLink', 'Link by title')),
+      row('Grouped tabs and Shelf', 'As a unit: the group shelves when its most recent tab goes idle, into a subfolder named after it', sel('grpShelf', [['unit','As one unit'],['tab','Tab by tab'],['never','Never shelve']], 'Grouped tabs and Shelf', sh)),
+      row('Suspend collapsed groups', 'Discard the tabs of a group that has stayed collapsed this long', sel('grpSuspend', [['off','Off'],['10m','After 10 minutes'],['1h','After 1 hour']], 'Suspend collapsed')),
+      row('Saved and shared groups', 'Closed saved groups aren’t visible to extensions. Shared groups are searched, never moved or renamed.', `<span class="text-xs text-base-content/50">fixed</span>`, 'chrome'),
+    ].join(''))}
+    ${card('dups', 'Duplicates', 'What happens when you open a page that’s already open. Per-site rules in Sites override these.', [
+      row('When a duplicate opens', 'Jump to existing closes the new tab and switches to the old one, keeping its scroll and form state', sel('dupDefault', DUPS, 'Duplicate action')),
+      row('Same page means', 'Ignore #hash treats /docs#intro and /docs#api as one page', sel('dupMatch', DUPM, 'Duplicate match')),
+      row('Pages Tagged opens', 'Palette jumps, workspace opens and restores always reuse an open tab, whatever the setting above', `<span class="text-xs text-base-content/50">always on</span>`, ''),
+      row('If No Twins is installed', 'Tagged notices and lets No Twins handle duplicates, so tabs aren’t closed twice', `<span class="badge badge-sm badge-ghost">not installed</span>`, ''),
+    ].join(''))}
+    ${card('memory', 'Performance & low power', 'Chrome doesn’t tell extensions how much memory or CPU a tab uses (that API is Dev channel only). Tagged watches the whole machine, tab counts and idle time instead.', [
+      row('Low power mode', 'Auto turns it on when any trigger below is crossed and off after 10 calm minutes. What it does is in the Performance view.', sel('lpMode', [['off','Off'],['auto','Auto'],['on','Always on']], 'Low power mode')),
+      row('CPU busy above', 'Whole-machine CPU, sampled with system.cpu every 30 s while it’s high', sel('cpuHigh', [['off','Off'],['70','70% for 2 min'],['85','85% for 2 min']], 'CPU trigger')),
+      row('On battery', 'Turn on when unplugged, or only below a charge level', sel('batt', [['off','Off'],['unplugged','When unplugged'],['20','Below 20%']], 'Battery trigger')),
+      row('When free memory drops below', 'Checked on each sweep with system.memory', sel('memLow', [['off','Off'],['25','25%'],['15','15%'],['10','10%']], 'Memory threshold')),
+      row('Then', 'Flag marks idle tabs with is:flagged. Suspend discards them. Shelve bookmarks and closes untagged ones.', sel('memAct', [['flag','Flag idle tabs'],['suspend','Suspend idle tabs'],['shelve','Shelve idle untagged']], 'Memory action', SET.memLow === 'off')),
+      row('Tab budget per window', 'Over budget, the oldest idle tabs are flagged. Nothing closes on its own.', sel('budget', [['off','Off'],['25','25 tabs'],['50','50 tabs'],['100','100 tabs']], 'Tab budget')),
+      row('Order', 'Sites marked “suspend first”, then oldest idle. Pinned, audible and “keep loaded” sites are skipped.', `<span class="text-xs text-base-content/50">fixed</span>`, ''),
+      row('Memory Saver', 'Chrome’s own Memory Saver keeps running; “keep loaded” on a site tells it to leave that site alone', `<span class="text-xs text-base-content/50">Chrome setting</span>`, 'chrome'),
+    ].join(''))}
+    ${card('sites', 'Sites', '', [
+      row('Per-site rules', 'Descriptions, default tags, duplicates, Shelf, memory, routing, home URL, private sites', `<button class="btn btn-sm gap-1" data-goview="sites">${icon('globeAlt')}Open Sites</button>`, 'sync'),
+    ].join(''))}
+    ${card('search', 'Search', 'Keyword search always works. Meaning search is optional and runs on this device.', [
+      row('Search by meaning', 'Downloads all-MiniLM-L6-v2 (23 MB) once into an offscreen document. Page text and embeddings never leave this device.', sem, 'local'),
+      row('Index text of every stashed page', 'Without this, only the active tab’s text is read when you stash it. Turning it on asks Chrome for access to all sites.', tog('indexAll', 'Index all sites'), 'sync'),
+      row('Count retrievals', 'Local counter for “saved pages opened again”. Never sent anywhere.', tog('retrieval', 'Count retrievals'), 'local'),
+      row('Omnibox keyword', 'Type <span class="font-mono">t</span> then Space in the address bar', `<span class="font-mono text-sm">t</span>`, 'chrome'),
+    ].join(''))}
+    ${card('keys', 'Keyboard', 'Chrome allows four default shortcuts; set or change any of them in Chrome. Combos shown are placeholders until §8 is decided.', `
+      <div class="rounded-box border border-base-content/10 divide-y divide-base-content/10 mt-1">${[['Open palette',['⌘','⇧','Space']],['Previous tab',['⌥','Tab']],['Stash this tab',['⌥','S']],['Tag this tab',['⌥','T']],['Open Tagged tab',[]],['Next dev environment',[]],['Toggle last query preset',[]],['Run Shelf now',[]],['Toggle low power',[]],['This window: left / right half',[]],['Tile windows: quarters',[]],['Swap split panes',[]]].map(([n, k]) => `<div class="flex items-center px-4 py-2.5 text-sm">${n}<span class="ml-auto flex gap-1">${k.length ? k.map(x => `<kbd class="kbd kbd-sm">${x}</kbd>`).join('') : '<span class="text-xs text-base-content/40">not set</span>'}</span></div>`).join('')}</div>
+      <div class="flex flex-wrap items-center gap-2 mt-3"><button class="btn btn-sm gap-1" data-toast="Opens chrome://extensions/shortcuts (extensions may open it with tabs.create)">${icon('arrowTopRightOnSquare')}Change in Chrome</button><span class="text-xs text-base-content/50">${where('chrome')}</span></div>
+      <details class="collapse collapse-arrow bg-base-200 rounded-field mt-3"><summary class="collapse-title text-sm py-2.5 min-h-0">Keys inside the palette</summary><div class="collapse-content text-sm grid sm:grid-cols-2 gap-x-6 gap-y-1.5">${[['↵','Jump / open'],['⌘ ↵','Open in new tab'],['↑ ↓ · ⌃N ⌃P','Move'],['⇧ ↑↓ · ⌘-click','Multi-select'],['Space · Tab','Commit #tag / -term chip'],['⌫ on empty','Remove last chip'],['⌘ K','Actions for highlighted'],['⌘ E','Edit tags'],['⌘ ⌫','Stash selected'],['⌥ ↵','Open beside (split view)'],['esc','Clear text → chips → close']].map(([k, d]) => `<div class="flex items-center gap-2"><span class="font-mono text-xs w-32 text-base-content/70">${k}</span>${d}</div>`).join('')}<div class="sm:col-span-2 text-xs text-base-content/50 mt-1">⌘T, ⌘W, ⌘N and ⌘⇧T belong to Chrome and never reach extension pages, so tagging uses ⌘E.</div></div></details>`)}
+    ${card('access', 'Permissions & privacy', 'What Tagged can access, and why. Optional access is asked only when you turn on the feature that needs it, and you can revoke it here.', `
+      <div class="mt-1">${[
+        perm('bookmarks','Your archive lives in Other bookmarks › Tagged','install'),
+        perm('tabs','Titles and URLs for stash, jump, env switching','install'),
+        perm('activeTab · scripting','Show the dialog and read the active tab’s text, only when you press a shortcut','install'),
+        perm('tabGroups','Open workspaces as groups, stash groups','install'),
+        perm('system.memory · system.cpu · system.display','Whole-machine memory and CPU for low power; screen size for tiling windows','install'),
+        perm('management','Pause the extensions you pick while low power is on','not granted',['Allow','Chrome asks: manage your apps, extensions, and themes?']),
+        perm('localhost, 127.0.0.1','Auth profiles on local environments','granted',['Revoke','Removed access to localhost; auth profiles there are paused']),
+        perm('staging.ledger.dev','Auth profiles for Ledger · staging','granted',['Revoke','Removed access to staging.ledger.dev']),
+        perm('cookies','Cookie values in auth profiles','granted',['Revoke','Removed cookies permission']),
+        perm('all sites','Index text of every stashed page','not granted',['Allow','Chrome asks: read and change all your data on all websites?']),
+        perm('identity','Google sign-in for Pro','not granted'),
+      ].join('')}</div>
+      <div class="alert alert-soft alert-info text-xs mt-3"><span>${icon('lockClosed')}</span><span>Free: nothing leaves this device except the one-time model download. Pro: URLs, titles, tags, notes, excerpts and embeddings sync to your account, encrypted at rest.</span></div>`)}
+    ${card('data', 'Data', '', [
+      row('Archive folder', 'Where saved pages are written. Moving it in Chrome’s bookmark manager is fine; Tagged follows the folder.', `<span class="font-mono text-xs">Other bookmarks › Tagged</span>`, 'local'),
+      row('Session snapshots', 'Every 30 minutes, a local copy of every open window and group. Keeps 24 hours plus one a day for a week. Restore a whole window after a crash or a bad close.', `<button class="btn btn-sm" data-toast="12 snapshots · latest 10:30 (3 windows, 41 tabs, 5 groups) · Restore opens a picker">Snapshots…</button>`, 'local'),
+      row('Adopt existing bookmarks', 'Make your other bookmarks searchable in the palette. Nothing is moved or renamed.', `<button class="btn btn-sm" data-toast="Found 214 bookmarks in 12 folders · adopted into search">Adopt…</button>`, ''),
+      row('Export', 'Everything: pages, tags, notes, workspaces, projects (no secrets)', `<button class="btn btn-sm gap-1" data-toast="Exported tagged-export-2026-12-09.json">${icon('arrowDownTray')}Export JSON</button>`, ''),
+      row('Import', 'From a Tagged export', `<button class="btn btn-sm" data-toast="Choose a .json export">Import…</button>`, ''),
+      `<div class="py-3"><div class="flex justify-between text-xs mb-1"><span class="text-base-content/60">Local storage</span><span>41 MB · 1,284 pages · embeddings 2 MB · model 23 MB</span></div><progress class="progress h-1.5" value="41" max="100"></progress></div>`,
+      row('Reset Tagged', 'Deletes tags, notes and settings on this device. Your bookmarks stay.', `<button class="btn btn-sm btn-error btn-outline" data-toast="Reset needs typing RESET to confirm">Reset…</button>`, ''),
+    ].join(''))}
+    ${card('pro', 'Pro', 'Sign-in is only for Pro. Everything above works without an account.', [
+      row('Your own AI key', 'Personal Pro (M4.5): Tidy, tag suggestions and summaries via your own API key. Stored on this device only, never synced or exported.', `<label class="input input-sm w-56"><span class="opacity-50">${icon('key')}</span><input type="password" class="w-auto flex-1" placeholder="sk-…" aria-label="API key" value="${esc(SET.byok)}"></label>`, 'local'),
+      row('Cloud sync', 'Sign in with Google to sync your archive across devices and use it from the web.', `<button class="btn btn-sm btn-primary gap-1" data-toast="Chrome asks to allow the identity permission, then opens Google sign-in">Sign in with Google</button>`, ''),
+    ].join(''))}
+    <div class="text-xs text-base-content/40 text-center py-2">Tagged 0.1.0 · sample data</div>
+  </div></div>`;
+}
+
+const VIEWFN = { shelf:viewShelf, workspaces:viewWorkspaces, groups:viewGroups, sites:viewSites, perf:viewPerf, dev:viewDev, settings:viewSettings };
+let palFull;
+function renderFull() {
+  renderSide();
+  const searching = palFull && (palFull.text.trim() || palFull.chips.length);
+  if (searching || view === 'everything') return palFull && palFull.render();
+  fullBody.innerHTML = VIEWFN[view]();
+}
+palFull = createPalette(document.getElementById('palFull'), {
+  compact:false,
+  bodyEl: () => { const s = palFull ? (palFull.text.trim() || palFull.chips.length) : true; return (s || view === 'everything') ? fullBody : null; },
+  onRender: st => { if (!(st.text.trim() || st.chips.length) && view !== 'everything') fullBody.innerHTML = VIEWFN[view](); },
+});
+sideNav.addEventListener('click', e => { const a = e.target.closest('[data-view]'); if (!a) return; view = a.dataset.view; palFull.reset(); renderFull(); const want = view === 'settings' ? '#settings' : '#full-tab'; if (location.hash !== want && (view === 'settings' || location.hash === '#settings')) location.hash = want; });
+document.getElementById('sideTags').addEventListener('click', e => { const b = e.target.closest('[data-sidetag]'); if (!b) return; palFull.reset(); palFull.setText('#' + b.dataset.sidetag); palFull.inp.dispatchEvent(new KeyboardEvent('keydown', { key:' ' })); palFull.inp.focus(); });
+fullBody.addEventListener('click', e => {
+  const keepY = fn => { const y = scrollY; fn(); scrollTo(0, y); };
+  const sg = e.target.closest('[data-sitego]'); if (sg) { siteSel = sg.dataset.sitego; view = 'sites'; keepY(renderFull); scrollTo(0, 0); return; }
+  const gv = e.target.closest('[data-goview]'); if (gv) { view = gv.dataset.goview; palFull.reset(); renderFull(); if (location.hash === '#settings') location.hash = '#full-tab'; scrollTo(0, 0); return; }
+  const gs = e.target.closest('[data-gosettings]'); if (gs) { setSec = gs.dataset.gosettings; location.hash = '#settings'; setTimeout(() => { const t = document.getElementById('set-' + setSec); if (t) t.scrollIntoView({ block:'start' }); }, 50); return; }
+  const ss = e.target.closest('[data-sitesearch]'); if (ss) { palFull.reset(); palFull.setText(ss.dataset.sitesearch + ' '); palFull.inp.focus(); return; }
+  const lm = e.target.closest('[data-lpmode]'); if (lm) { LP.mode = lm.dataset.lpmode; LP.on = LP.mode === 'on' || LP.mode === 'auto'; LP.why = LP.mode === 'on' ? 'you turned it on' : 'CPU 82% for 3 min'; keepY(renderFull); toast(LP.mode === 'off' ? 'Low power off: suspended tabs stay suspended until you open them' : `Low power ${LP.mode === 'on' ? 'on' : 'on auto'}: suspending 9 background tabs, muting 1`, 'success'); return; }
+  const tl = e.target.closest('[data-tile]'); if (tl) { tileSel = tl.dataset.tile; keepY(renderFull); return; }
+  const sp = e.target.closest('[data-sitepick]'); if (sp) { siteSel = sp.dataset.sitepick; keepY(renderFull); return; }
+  if (e.target.closest('[data-site-new]')) { toast('New rule from the current tab: localhost:3000/* is already covered, so this starts as figma.com/file/*'); return; }
+  const env = e.target.closest('[data-env]'); if (env && env.dataset.env !== devNav.env) { const n = env.dataset.env; keepY(() => devGo(() => { devNav.env = n; }, 'o', `!${n}: same tab, now ${devUrl(n).o.replace(/^https?:\/\//, '')}${devNav.path}`)); return; }
+  const pr = e.target.closest('[data-preset]'); if (pr) { const k = pr.dataset.preset; keepY(() => devGo(() => { devNav.presets[k] = !devNav.presets[k]; }, 'q', `!${k} ${devNav.presets[k] ? 'removed' : 'added'}: other params kept`)); return; }
+  const dp = e.target.closest('[data-devpath]'); if (dp) { const p = dp.dataset.devpath; keepY(() => devGo(() => { devNav.path = p; devNav.base = p === '/invoices/482' ? 'tab=lines' : ''; }, 'p', `Opened ${p} on ${devNav.env}`)); return; }
+  if (e.target.closest('[data-devback]') && devNav.hist.length) { const h = JSON.parse(devNav.hist.pop()); Object.assign(devNav, h); keepY(renderFull); return; }
+  const sn = e.target.closest('[data-setsec]'); if (sn) { setSec = sn.dataset.setsec; fullBody.querySelectorAll('[data-setsec]').forEach(x => x.classList.toggle('menu-active', x === sn)); document.getElementById('set-' + setSec).scrollIntoView({ behavior:'smooth', block:'start' }); }
+  if (e.target.closest('[data-sem]')) { SET.semantic = 'loading'; renderFull(); let v = 0; const t = setInterval(() => { v += 7; const pr = fullBody.querySelector('[data-semprog]'), tx = fullBody.querySelector('[data-semtxt]'); if (!pr) return clearInterval(t); pr.value = Math.min(v, 100); tx.textContent = `Downloading… ${Math.min(23, Math.round(v * 0.23))} / 23 MB`; if (v >= 100) { clearInterval(t); SET.semantic = 'on'; renderFull(); toast('Meaning search ready · backfilling 1,284 pages in the background', 'success'); } }, 120); }
+  const u = e.target.closest('[data-undo]'); if (u) { u.closest('li').remove(); toast('Restored to a new tab · removed from Shelf', 'success'); }
+});
+
+fullBody.addEventListener('change', e => {
+  const si = e.target.closest('[data-site]');
+  if (si) { const st = SITES.find(x => x.id === siteSel); const k = si.dataset.site; st[k] = si.type === 'checkbox' ? (si.checked ? 1 : 0) : si.value; const y = scrollY; renderFull(); scrollTo(0, y); toast(k === 'dup' ? `Duplicates on ${st.pat}: ${optLabel(DUPS, st.dup)}` : k === 'mem' ? `Memory on ${st.pat}: ${optLabel(MEMS, st.mem)}${st.mem === 'keep' ? ' (sets autoDiscardable: false)' : ''}` : 'Saved', 'success'); return; }
+  const lpt = e.target.closest('[data-lp]'); if (lpt) { const k = lpt.dataset.lp; LP[k] = lpt.checked; if ((k === 'anim' || k === 'video') && lpt.checked) toast('Chrome asks: read and change all your data on all websites? (asked once, for page lightening only)', 'warning'); else if (k === 'extOff' && lpt.checked) toast('Chrome asks: manage your apps, extensions, and themes? Then pick which extensions to pause', 'warning'); else toast('Saved', 'success'); return; }
+  const lps = e.target.closest('[data-lpsel]'); if (lps) { LP[lps.dataset.lpsel] = lps.value; toast('Saved', 'success'); return; }
+  const stt = e.target.closest('[data-sitetest]'); if (stt) { siteTest = stt.value; const y = scrollY; renderFull(); scrollTo(0, y); return; }
+  const pt = e.target.closest('[data-presettog]'); if (pt) { const k = pt.dataset.presettog; const y = scrollY; devGo(() => { devNav.presets[k] = pt.checked; }, 'q', `!${k} ${pt.checked ? 'added' : 'removed'}`); scrollTo(0, y); return; }
+  const el = e.target.closest('[data-set]'); if (!el) return;
+  const k = el.dataset.set; SET[k] = el.type === 'checkbox' ? el.checked : el.value;
+  if (k === 'theme') { themePref = SET.theme; applyTheme(); }
+  if (k === 'indexAll' && el.checked) toast('Chrome asks: read and change all your data on all websites?', 'warning');
+  else toast('Saved', 'success');
+  if (k === 'shelf') { const y = fullBody.scrollTop; renderFull(); fullBody.scrollTop = y; }
+});
+/* ---------- popover ---------- */
+const popLayer = document.getElementById('popLayer');
+let palPop = createPalette(document.getElementById('palPop'), { compact:true, onClose: () => { popLayer.hidden = true; }, onRun: () => { popLayer.hidden = true; palPop.reset(); } });
+const openPop = (text = '') => { popLayer.hidden = false; const p = document.getElementById('palPop'); p.classList.remove('pal-enter'); void p.offsetWidth; p.classList.add('pal-enter'); palPop.reset(); if (text) palPop.setText(text); palPop.inp.focus(); };
+document.getElementById('reopenPal').onclick = () => openPop();
+document.getElementById('tagShortcut').onclick = () => openPop('#');
+popLayer.addEventListener('mousedown', e => { if (e.target === popLayer) popLayer.hidden = true; });
+document.getElementById('stashShortcut').onclick = () => {
+  const host = document.getElementById('pageToast'), el = document.createElement('div');
+  el.className = 'rounded-box shadow-xl bg-base-100 border border-base-content/10 text-sm p-3 flex flex-col gap-2 w-80';
+  el.innerHTML = `<div class="flex items-center gap-2">${icon('archiveBox')}<span class="truncate">Stashed “Ledger · Invoice #482”</span><button class="btn btn-xs btn-ghost ml-auto" data-x>Undo</button></div><label class="input input-sm w-full"><span class="opacity-50">#</span><input class="grow" placeholder="add tag? (5 s)" aria-label="Add tag"></label><progress class="progress progress-primary h-1" value="100" max="100"></progress>`;
+  host.appendChild(el); const pr = el.querySelector('progress'); let v = 100; const t = setInterval(() => { v -= 2; pr.value = v; if (v <= 0) { clearInterval(t); el.remove(); } }, 100);
+  el.querySelector('input').addEventListener('focus', () => { clearInterval(t); pr.remove(); });
+  el.querySelector('[data-x]').onclick = () => { clearInterval(t); el.remove(); toast('Restored'); };
+};
+
+/* ---------- popup recent, omnibox, tokens ---------- */
+document.getElementById('popupRecent').innerHTML = SAVED.slice(0, 3).map(x => `<li class="list-row items-center py-2 px-4 gap-3">${fav(dom(x.u))}<div class="min-w-0"><div class="text-sm truncate">${esc(x.t)}</div><div class="flex gap-1 mt-0.5">${x.tags.slice(0, 2).map(t => tagChip(t)).join('')}</div></div><button class="btn btn-xs btn-ghost" data-toast="Reopened ${esc(x.t)}">Open</button></li>`).join('');
+document.getElementById('omniList').innerHTML = [
+  ['Search Tagged for “useEffect cleanup”','', 'magnifyingGlass', true],
+  ['useEffect – React','react.dev/reference/react/useEffect · open tab · #react #docs','tag'],
+  ['AbortController – Web APIs | MDN','developer.mozilla.org/… · open (suspended) · #docs','tag'],
+  ['Synchronizing with Effects – React','react.dev/learn/synchronizing-with-effects · saved 3w · #react','bookmark'],
+].map(([t, d, ic, first]) => `<li class="flex items-center gap-3 px-4 py-2.5 ${first ? 'bg-primary/15' : ''}"><span class="text-base-content/60">${icon(ic)}</span><span>${t.replace(/(useEffect|cleanup)/gi, '<b>$1</b>')}</span><span class="text-base-content/45 truncate text-xs font-mono">${esc(d)}</span></li>`).join('');
+document.getElementById('swatches').innerHTML = ['base-100','base-200','base-300','base-content','primary','secondary','accent','neutral','info','success','warning','error'].map(n => `<div class="flex items-center gap-2"><span class="size-8 rounded-field border border-base-content/15" style="background:var(--color-${n})"></span><span class="text-xs font-mono">${n}</span></div>`).join('');
+document.getElementById('tagSwatches').innerHTML = ['grey','blue','red','yellow','green','pink','purple','cyan','orange'].map(c => `<span class="tg tg-${c}">#${c}</span>`).join('');
+document.getElementById('anatomyRow').innerHTML = `<ul class="p-1.5">${rowHTML({ kind:'tab', x:OPEN[1], key:'a' }, 0, { id:'anat', hi:0, picked:new Set() }, true)}${rowHTML({ kind:'tab', x:OPEN[10], key:'b' }, 1, { id:'anat', hi:-1, picked:new Set() }, true)}${rowHTML({ kind:'saved', x:SAVED[1], key:'c' }, 2, { id:'anat', hi:-1, picked:new Set() }, true)}</ul>`;
+
+/* ---------- global: toasts, surfaces, theme ---------- */
+document.addEventListener('click', e => { const t = e.target.closest('[data-toast]'); if (t) toast(t.dataset.toast, 'success'); });
+document.addEventListener('click', e => { if (e.target.closest('[data-popperf]')) { view = 'perf'; renderFull(); } });
+const SURF = ['full-tab','popover','popup','omnibox','settings','tokens'];
+function currentSurface() { const h = location.hash.slice(1); return SURF.includes(h) ? h : 'full-tab'; }
+function showSurface() {
+  const s = currentSurface();
+  if (s === 'settings' && view !== 'settings') { view = 'settings'; palFull.reset(); renderFull(); }
+  if (s === 'full-tab' && view === 'settings') { view = 'everything'; palFull.reset(); renderFull(); }
+  const shown = s === 'settings' ? 'full-tab' : s;
+  document.querySelectorAll('[data-surface]').forEach(el => el.hidden = el.dataset.surface !== shown);
+  if (s === 'settings') scrollTo(0, 0);
+  document.querySelectorAll('#surfaceTabs .tab').forEach(a => { const on = a.getAttribute('href') === '#' + s; a.classList.toggle('tab-active', on); a.setAttribute('aria-selected', on); });
+  if (s === 'popover') setTimeout(() => popLayer.hidden ? openPop() : palPop.inp.focus(), 0);
+}
+addEventListener('hashchange', showSurface);
+let themePref = 'system';
+function applyTheme() {
+  const v = themePref !== 'system' ? themePref : document.documentElement.dataset.theme;
+  const light = v === 'light' || (!v && matchMedia('(prefers-color-scheme: light)').matches);
+  document.body.dataset.theme = light ? 'tagged-light' : 'tagged';
+}
+new MutationObserver(applyTheme).observe(document.documentElement, { attributes:true, attributeFilter:['data-theme'] });
+matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyTheme);
+applyTheme(); hydrateIcons(); renderFull(); showSurface();
+}
+</script>
+</body>
+</html>

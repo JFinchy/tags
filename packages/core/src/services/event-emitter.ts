@@ -25,7 +25,9 @@ export class EventEmitter {
   emit<T>(event: string, data: T): void {
     const callbacks = this.listeners.get(event);
     if (callbacks) {
-      callbacks.forEach(callback => callback(data));
+      for (const callback of callbacks) {
+        callback(data);
+      }
     }
   }
 

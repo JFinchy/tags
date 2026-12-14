@@ -45,7 +45,7 @@ export default function HomePage() {
 							Full Page Implementations
 						</span>
 					</h3>
-					<div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+					<div className="grid grid-cols-1 md:grid-cols-2 gap-6">
 						<div className="card bg-base-100 shadow-lg hover:shadow-xl transition-shadow cursor-pointer">
 							<Link href="/prototype/website-search" className="block">
 								<div className="card-body">
@@ -83,6 +83,20 @@ export default function HomePage() {
 									</p>
 									<div className="mt-3 text-sm text-blue-600">
 										Gallery view • Tab Mover • Status indicators
+									</div>
+								</div>
+							</Link>
+						</div>
+
+						<div className="card bg-base-100 shadow-lg hover:shadow-xl transition-shadow cursor-pointer">
+							<Link href="/prototype/workspace-manager-new" className="block">
+								<div className="card-body">
+									<h3 className="card-title text-xl font-semibold text-gray-900">🗂️ Workspace Manager (new)</h3>
+									<p className="text-gray-600">
+										Current-first redesign prioritizing active workspace tab management, with quick access to other workspaces and Tab Search.
+									</p>
+									<div className="mt-3 text-sm text-blue-600">
+										Current-first layout • Compare to original
 									</div>
 								</div>
 							</Link>

@@ -1,27 +1,27 @@
 // Core service classes for the tag management system
 
 import {
-  Workspace,
-  WorkspaceSettings,
-  CreateWorkspaceData,
-  UpdateWorkspaceData,
-  Tab,
-  TabState,
-  CreateTabData,
-  UpdateTabData,
-  Tag,
-  CreateTagData,
-  SearchQuery,
-  SearchResult,
-  SearchFacets,
-  StorageProvider,
-  ApiResponse,
   ApiError,
+  type ApiResponse,
+  type CreateTabData,
+  type CreateTagData,
+  type CreateWorkspaceData,
   ERROR_CODES,
+  type SearchFacets,
+  type SearchQuery,
+  type SearchResult,
+  type StorageProvider,
   SystemEvent,
-  WorkspaceEvent,
-  TabEvent,
-  TagEvent,
+  type Tab,
+  type TabEvent,
+  TabState,
+  type Tag,
+  type TagEvent,
+  type UpdateTabData,
+  type UpdateWorkspaceData,
+  type Workspace,
+  type WorkspaceEvent,
+  WorkspaceSettings,
 } from '../types/index.js';
 
 // ============================================================================
@@ -48,15 +48,15 @@ export class WorkspaceService extends EventEmitter {
     try {
       const workspacesData = await this.provider.get<Record<string, Workspace>>('workspaces');
       const activeId = await this.provider.get<string>('activeWorkspaceId');
-      
+
       if (workspacesData) {
-        Object.values(workspacesData).forEach(workspace => {
+        Object.values(workspacesData).forEach((workspace) => {
           this.workspaces.set(workspace.id, workspace);
         });
       }
-      
+
       this.activeWorkspaceId = activeId;
-      
+
       // Create default workspace if none exist
       if (this.workspaces.size === 0) {
         await this.createDefaultWorkspace();
@@ -70,9 +70,10 @@ export class WorkspaceService extends EventEmitter {
   async createWorkspace(data: CreateWorkspaceData): Promise<ApiResponse<Workspace>> {
     try {
       // Check for duplicate names
-      const existingWorkspace = Array.from(this.workspaces.values())
-        .find(w => w.name.toLowerCase() === data.name.toLowerCase());
-      
+      const existingWorkspace = Array.from(this.workspaces.values()).find(
+        (w) => w.name.toLowerCase() === data.name.toLowerCase()
+      );
+
       if (existingWorkspace) {
         return {
           success: false,
@@ -251,12 +252,11 @@ export class WorkspaceService extends EventEmitter {
   }
 
   getAllWorkspaces(): Workspace[] {
-    return Array.from(this.workspaces.values())
-      .sort((a, b) => {
-        if (a.isDefault) return -1;
-        if (b.isDefault) return 1;
-        return b.lastAccessed.getTime() - a.lastAccessed.getTime();
-      });
+    return Array.from(this.workspaces.values()).sort((a, b) => {
+      if (a.isDefault) return -1;
+      if (b.isDefault) return 1;
+      return b.lastAccessed.getTime() - a.lastAccessed.getTime();
+    });
   }
 
   getActiveWorkspace(): Workspace | null {
@@ -264,7 +264,7 @@ export class WorkspaceService extends EventEmitter {
   }
 
   getDefaultWorkspace(): Workspace | null {
-    return Array.from(this.workspaces.values()).find(w => w.isDefault) || null;
+    return Array.from(this.workspaces.values()).find((w) => w.isDefault) || null;
   }
 
   private async createDefaultWorkspace(): Promise<void> {
@@ -304,7 +304,16 @@ export class WorkspaceService extends EventEmitter {
   }
 
   private getRandomColor(): string {
-    const colors = ['#ef4444', '#f97316', '#eab308', '#22c55e', '#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899'];
+    const colors = [
+      '#ef4444',
+      '#f97316',
+      '#eab308',
+      '#22c55e',
+      '#06b6d4',
+      '#3b82f6',
+      '#8b5cf6',
+      '#ec4899',
+    ];
     return colors[Math.floor(Math.random() * colors.length)];
   }
 
@@ -341,7 +350,7 @@ export class TabManager extends EventEmitter {
     try {
       const tabsData = await this.provider.get<Record<string, Tab>>('tabs');
       if (tabsData) {
-        Object.values(tabsData).forEach(tab => {
+        Object.values(tabsData).forEach((tab) => {
           this.tabs.set(tab.id, tab);
           this.setupSuspensionTimer(tab);
         });
@@ -423,7 +432,7 @@ export class TabManager extends EventEmitter {
         ...data,
         metadata: {
           ...tab.metadata,
-          ...data.notes && { notes: data.notes },
+          ...(data.notes && { notes: data.notes }),
         },
       };
 
@@ -434,11 +443,11 @@ export class TabManager extends EventEmitter {
       if (data.workspaceId && data.workspaceId !== fromWorkspace) {
         this.emit<TabEvent>('tab:moved', {
           type: 'tab:moved',
-          payload: { 
-            tabId: id, 
-            tab: updatedTab, 
-            fromWorkspace, 
-            toWorkspace: data.workspaceId 
+          payload: {
+            tabId: id,
+            tab: updatedTab,
+            fromWorkspace,
+            toWorkspace: data.workspaceId,
           },
           timestamp: new Date(),
           source: 'extension',
@@ -496,7 +505,10 @@ export class TabManager extends EventEmitter {
     try {
       const tab = this.tabs.get(id);
       if (!tab || tab.isSuspended) {
-        return { success: false, error: { code: ERROR_CODES.TAB_NOT_FOUND, message: 'Tab not found or already suspended' } };
+        return {
+          success: false,
+          error: { code: ERROR_CODES.TAB_NOT_FOUND, message: 'Tab not found or already suspended' },
+        };
       }
 
       const suspendedTab: Tab = {
@@ -530,7 +542,10 @@ export class TabManager extends EventEmitter {
     try {
       const tab = this.tabs.get(id);
       if (!tab || !tab.isSuspended) {
-        return { success: false, error: { code: ERROR_CODES.TAB_NOT_FOUND, message: 'Tab not found or not suspended' } };
+        return {
+          success: false,
+          error: { code: ERROR_CODES.TAB_NOT_FOUND, message: 'Tab not found or not suspended' },
+        };
       }
 
       const restoredTab: Tab = {
@@ -561,7 +576,7 @@ export class TabManager extends EventEmitter {
 
   getTabsByWorkspace(workspaceId: string): Tab[] {
     return Array.from(this.tabs.values())
-      .filter(tab => tab.workspaceId === workspaceId)
+      .filter((tab) => tab.workspaceId === workspaceId)
       .sort((a, b) => b.lastAccessed.getTime() - a.lastAccessed.getTime());
   }
 
@@ -653,7 +668,7 @@ export class TagService extends EventEmitter {
     try {
       const tagsData = await this.provider.get<Record<string, Tag>>('tags');
       if (tagsData) {
-        Object.values(tagsData).forEach(tag => {
+        Object.values(tagsData).forEach((tag) => {
           this.tags.set(tag.id, tag);
         });
       }
@@ -665,9 +680,10 @@ export class TagService extends EventEmitter {
   async createTag(data: CreateTagData): Promise<ApiResponse<Tag>> {
     try {
       // Check for duplicate names
-      const existingTag = Array.from(this.tags.values())
-        .find(t => t.name.toLowerCase() === data.name.toLowerCase());
-      
+      const existingTag = Array.from(this.tags.values()).find(
+        (t) => t.name.toLowerCase() === data.name.toLowerCase()
+      );
+
       if (existingTag) {
         return {
           success: false,
@@ -772,8 +788,7 @@ export class TagService extends EventEmitter {
   }
 
   getAllTags(): Tag[] {
-    return Array.from(this.tags.values())
-      .sort((a, b) => b.usageCount - a.usageCount);
+    return Array.from(this.tags.values()).sort((a, b) => b.usageCount - a.usageCount);
   }
 
   getPopularTags(limit: number = 10): Tag[] {
@@ -783,9 +798,10 @@ export class TagService extends EventEmitter {
   searchTags(query: string): Tag[] {
     const normalizedQuery = query.toLowerCase();
     return Array.from(this.tags.values())
-      .filter(tag => 
-        tag.name.toLowerCase().includes(normalizedQuery) ||
-        tag.description?.toLowerCase().includes(normalizedQuery)
+      .filter(
+        (tag) =>
+          tag.name.toLowerCase().includes(normalizedQuery) ||
+          tag.description?.toLowerCase().includes(normalizedQuery)
       )
       .sort((a, b) => b.usageCount - a.usageCount);
   }
@@ -800,7 +816,16 @@ export class TagService extends EventEmitter {
   }
 
   private getRandomColor(): string {
-    const colors = ['#ef4444', '#f97316', '#eab308', '#22c55e', '#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899'];
+    const colors = [
+      '#ef4444',
+      '#f97316',
+      '#eab308',
+      '#22c55e',
+      '#06b6d4',
+      '#3b82f6',
+      '#8b5cf6',
+      '#ec4899',
+    ];
     return colors[Math.floor(Math.random() * colors.length)];
   }
 
@@ -817,8 +842,8 @@ export class TagService extends EventEmitter {
   }
 }
 
-export * from './extension-service.js';
 export * from './dedupe-service.js';
+export * from './extension-service.js';
 
 // ============================================================================
 // SEARCH SERVICE
@@ -829,11 +854,7 @@ export class SearchService {
   private tagService: TagService;
   private workspaceService: WorkspaceService;
 
-  constructor(
-    tabManager: TabManager,
-    tagService: TagService,
-    workspaceService: WorkspaceService
-  ) {
+  constructor(tabManager: TabManager, tagService: TagService, workspaceService: WorkspaceService) {
     this.tabManager = tabManager;
     this.tagService = tagService;
     this.workspaceService = workspaceService;
@@ -844,48 +865,44 @@ export class SearchService {
 
     // Filter by workspace
     if (query.workspaceIds?.length) {
-      tabs = tabs.filter(tab => query.workspaceIds!.includes(tab.workspaceId));
+      tabs = tabs.filter((tab) => query.workspaceIds!.includes(tab.workspaceId));
     }
 
     // Filter by tags
     if (query.tagIds?.length) {
-      tabs = tabs.filter(tab => 
-        query.tagIds!.some(tagId => tab.tags.includes(tagId))
-      );
+      tabs = tabs.filter((tab) => query.tagIds!.some((tagId) => tab.tags.includes(tagId)));
     }
 
     // Filter by domains
     if (query.domains?.length) {
-      tabs = tabs.filter(tab => 
-        query.domains!.includes(tab.metadata.domain)
-      );
+      tabs = tabs.filter((tab) => query.domains!.includes(tab.metadata.domain));
     }
 
     // Filter by date range
     if (query.dateRange) {
-      tabs = tabs.filter(tab => 
-        tab.createdAt >= query.dateRange!.start &&
-        tab.createdAt <= query.dateRange!.end
+      tabs = tabs.filter(
+        (tab) => tab.createdAt >= query.dateRange!.start && tab.createdAt <= query.dateRange!.end
       );
     }
 
     // Text search
     if (query.text) {
       const normalizedQuery = query.text.toLowerCase();
-      tabs = tabs.filter(tab => 
-        tab.title.toLowerCase().includes(normalizedQuery) ||
-        tab.url.toLowerCase().includes(normalizedQuery) ||
-        tab.metadata.domain.toLowerCase().includes(normalizedQuery)
+      tabs = tabs.filter(
+        (tab) =>
+          tab.title.toLowerCase().includes(normalizedQuery) ||
+          tab.url.toLowerCase().includes(normalizedQuery) ||
+          tab.metadata.domain.toLowerCase().includes(normalizedQuery)
       );
     }
 
     // Sort results
     const sortBy = query.sortBy || 'relevance';
     const sortOrder = query.sortOrder || 'desc';
-    
+
     tabs.sort((a, b) => {
       let comparison = 0;
-      
+
       switch (sortBy) {
         case 'date':
           comparison = a.lastAccessed.getTime() - b.lastAccessed.getTime();
@@ -897,14 +914,15 @@ export class SearchService {
           comparison = a.metadata.domain.localeCompare(b.metadata.domain);
           break;
         case 'relevance':
-        default:
+        default: {
           // Score based on visit count and recency
           const aScore = a.metadata.visitCount + (Date.now() - a.lastAccessed.getTime()) / 86400000;
           const bScore = b.metadata.visitCount + (Date.now() - b.lastAccessed.getTime()) / 86400000;
           comparison = aScore - bScore;
           break;
+        }
       }
-      
+
       return sortOrder === 'asc' ? comparison : -comparison;
     });
 
@@ -924,15 +942,15 @@ export class SearchService {
     const tagCounts = new Map<string, number>();
     const domainCounts = new Map<string, number>();
 
-    tabs.forEach(tab => {
+    tabs.forEach((tab) => {
       // Workspace facets
       workspaceCounts.set(tab.workspaceId, (workspaceCounts.get(tab.workspaceId) || 0) + 1);
-      
+
       // Tag facets
-      tab.tags.forEach(tagId => {
+      tab.tags.forEach((tagId) => {
         tagCounts.set(tagId, (tagCounts.get(tagId) || 0) + 1);
       });
-      
+
       // Domain facets
       domainCounts.set(tab.metadata.domain, (domainCounts.get(tab.metadata.domain) || 0) + 1);
     });
@@ -952,46 +970,45 @@ export class SearchService {
 
   private generateSuggestions(query: string): string[] {
     if (!query) return [];
-    
+
     const suggestions: string[] = [];
     const normalizedQuery = query.toLowerCase();
-    
+
     // Tag suggestions
     const matchingTags = this.tagService.searchTags(query).slice(0, 3);
-    suggestions.push(...matchingTags.map(tag => tag.name));
-    
+    suggestions.push(...matchingTags.map((tag) => tag.name));
+
     // Domain suggestions based on popular domains
     const allTabs = this.tabManager.getAllTabs();
     const domainCounts = new Map<string, number>();
-    
-    allTabs.forEach(tab => {
+
+    allTabs.forEach((tab) => {
       if (tab.metadata.domain.toLowerCase().includes(normalizedQuery)) {
         domainCounts.set(tab.metadata.domain, (domainCounts.get(tab.metadata.domain) || 0) + 1);
       }
     });
-    
+
     const topDomains = Array.from(domainCounts.entries())
-      .sort(([,a], [,b]) => b - a)
+      .sort(([, a], [, b]) => b - a)
       .slice(0, 2)
       .map(([domain]) => domain);
-    
+
     suggestions.push(...topDomains);
-    
+
     return suggestions.slice(0, 5);
   }
 }
-
 
 // Export additional utilities
 export { EventEmitter };
 
 // Re-export types for convenience
 export type {
-  Workspace,
-  Tab,
-  Tag,
+  ApiResponse,
   SearchQuery,
   SearchResult,
   StorageProvider,
-  ApiResponse,
+  Tab,
+  Tag,
+  Workspace,
 } from '../types/index.js';

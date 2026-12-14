@@ -14,7 +14,7 @@ const getExtensionApi = (): any => {
   return g['browser'] || g['chrome'];
 };
 
-import type { StorageProvider, Tab, CreateTabData, UpdateTabData } from '../types/index.js';
+import type { CreateTabData, StorageProvider, Tab, UpdateTabData } from '../types/index.js';
 
 // ============================================================================
 // BROWSER STORAGE PROVIDER
@@ -34,7 +34,7 @@ export class BrowserStorageProvider implements StorageProvider {
       const s = api['storage'];
       if (!s) return null;
       const result = await s[this.area].get(key);
-      return result[key] as T || null;
+      return (result[key] as T) || null;
     } catch (error) {
       console.error(`Failed to get provider key "${key}":`, error);
       return null;
@@ -93,12 +93,14 @@ export class BrowserStorageProvider implements StorageProvider {
     }
   }
 
-  onChanged(callback: (changes: { key: string; oldValue?: unknown; newValue?: unknown }[]) => void): void {
+  onChanged(
+    callback: (changes: { key: string; oldValue?: unknown; newValue?: unknown }[]) => void
+  ): void {
     const api = getExtensionApi();
     if (!api) return;
     const s = api['storage'];
-    if (!s || !s["onChanged"]) return;
-    s["onChanged"].addListener((changes: any, areaName: string) => {
+    if (!s || !s['onChanged']) return;
+    s['onChanged'].addListener((changes: any, areaName: string) => {
       if (areaName === this.area) {
         const formattedChanges = Object.entries(changes).map(([key, change]: [string, any]) => ({
           key,
@@ -120,54 +122,60 @@ export class BrowserTabManager {
 
   async getAllTabs(): Promise<any[]> {
     const api = getExtensionApi();
-    if (!api || !api["tabs"]) return [];
-    return api["tabs"].query({});
+    if (!api || !api['tabs']) return [];
+    return api['tabs'].query({});
   }
 
   async getActiveTab(): Promise<any | null> {
     const api = getExtensionApi();
-    if (!api || !api["tabs"]) return null;
-    const tabs = await api["tabs"].query({ active: true, currentWindow: true });
+    if (!api || !api['tabs']) return null;
+    const tabs = await api['tabs'].query({ active: true, currentWindow: true });
     return tabs[0] || null;
   }
 
   async createTab(data: { url: string; active?: boolean; pinned?: boolean }): Promise<any> {
     const api = getExtensionApi();
-    if (!api || !api["tabs"]) return null;
-    return api["tabs"].create({
+    if (!api || !api['tabs']) return null;
+    return api['tabs'].create({
       url: data.url,
       active: data.active ?? true,
       pinned: data.pinned ?? false,
     });
   }
 
-  async updateTab(tabId: number, data: { url?: string; pinned?: boolean; muted?: boolean }): Promise<any> {
+  async updateTab(
+    tabId: number,
+    data: { url?: string; pinned?: boolean; muted?: boolean }
+  ): Promise<any> {
     const api = getExtensionApi();
-    if (!api || !api["tabs"]) return null;
-    return api["tabs"].update(tabId, data);
+    if (!api || !api['tabs']) return null;
+    return api['tabs'].update(tabId, data);
   }
 
   async removeTab(tabId: number): Promise<void> {
     const api = getExtensionApi();
-    if (!api || !api["tabs"]) return;
-    await api["tabs"].remove(tabId);
+    if (!api || !api['tabs']) return;
+    await api['tabs'].remove(tabId);
   }
 
-  async moveTabs(tabIds: number[], moveProperties: { windowId?: number; index: number }): Promise<any[]> {
+  async moveTabs(
+    tabIds: number[],
+    moveProperties: { windowId?: number; index: number }
+  ): Promise<any[]> {
     const api = getExtensionApi();
-    if (!api || !api["tabs"]) return [];
-    const result = await api["tabs"].move(tabIds, moveProperties);
+    if (!api || !api['tabs']) return [];
+    const result = await api['tabs'].move(tabIds, moveProperties);
     return Array.isArray(result) ? result : [result];
   }
 
   async groupTabs(tabIds: number[], groupId?: number): Promise<number | undefined> {
     const api = getExtensionApi();
-    if (!api || !api["tabGroups"]) {
+    if (!api || !api['tabGroups']) {
       console.warn('Tab groups not supported in this browser');
       return undefined;
     }
     try {
-      return await api["tabGroups"].group({ tabIds, groupId });
+      return await api['tabGroups'].group({ tabIds, groupId });
     } catch (error) {
       console.warn('Tab groups operation failed:', error);
       return undefined;
@@ -176,9 +184,9 @@ export class BrowserTabManager {
 
   async discardTab(tabId: number): Promise<void> {
     const api = getExtensionApi();
-    if (!api || !api["tabs"] || !api["tabs"]["discard"]) return;
+    if (!api || !api['tabs'] || !api['tabs']['discard']) return;
     try {
-      await api["tabs"].discard(tabId);
+      await api['tabs'].discard(tabId);
     } catch (error) {
       console.warn('Tab discard failed:', error);
     }
@@ -186,74 +194,71 @@ export class BrowserTabManager {
 
   async captureTab(tabId: number): Promise<string> {
     const api = getExtensionApi();
-    if (!api || !api["tabs"]) return '';
-    return api["tabs"].captureVisibleTab(undefined, { format: 'png', quality: 80 });
+    if (!api || !api['tabs']) return '';
+    return api['tabs'].captureVisibleTab(undefined, { format: 'png', quality: 80 });
   }
 
   // Event listeners
   onTabCreated(callback: (tab: any) => void): void {
     const api = getExtensionApi();
-    if (!api || !api["tabs"] || !api["tabs"]["onCreated"]) return;
+    if (!api || !api['tabs'] || !api['tabs']['onCreated']) return;
     const listener = (tab: any) => callback(tab);
-    api["tabs"]["onCreated"].addListener(listener);
+    api['tabs']['onCreated'].addListener(listener);
     this.listeners.set('created', listener);
   }
 
   onTabUpdated(callback: (tabId: number, changeInfo: any, tab: any) => void): void {
     const api = getExtensionApi();
-    if (!api || !api["tabs"] || !api["tabs"]["onUpdated"]) return;
-    const listener = (tabId: number, changeInfo: any, tab: any) => 
-      callback(tabId, changeInfo, tab);
-    api["tabs"]["onUpdated"].addListener(listener);
+    if (!api || !api['tabs'] || !api['tabs']['onUpdated']) return;
+    const listener = (tabId: number, changeInfo: any, tab: any) => callback(tabId, changeInfo, tab);
+    api['tabs']['onUpdated'].addListener(listener);
     this.listeners.set('updated', listener);
   }
 
   onTabRemoved(callback: (tabId: number, removeInfo: any) => void): void {
     const api = getExtensionApi();
-    if (!api || !api["tabs"] || !api["tabs"]["onRemoved"]) return;
-    const listener = (tabId: number, removeInfo: any) => 
-      callback(tabId, removeInfo);
-    api["tabs"]["onRemoved"].addListener(listener);
+    if (!api || !api['tabs'] || !api['tabs']['onRemoved']) return;
+    const listener = (tabId: number, removeInfo: any) => callback(tabId, removeInfo);
+    api['tabs']['onRemoved'].addListener(listener);
     this.listeners.set('removed', listener);
   }
 
   onTabActivated(callback: (activeInfo: any) => void): void {
     const api = getExtensionApi();
-    if (!api || !api["tabs"] || !api["tabs"]["onActivated"]) return;
+    if (!api || !api['tabs'] || !api['tabs']['onActivated']) return;
     const listener = (activeInfo: any) => callback(activeInfo);
-    api["tabs"]["onActivated"].addListener(listener);
+    api['tabs']['onActivated'].addListener(listener);
     this.listeners.set('activated', listener);
   }
 
   onTabMoved(callback: (tabId: number, moveInfo: any) => void): void {
     const api = getExtensionApi();
-    if (!api || !api["tabs"] || !api["tabs"]["onMoved"]) return;
-    const listener = (tabId: number, moveInfo: any) => 
-      callback(tabId, moveInfo);
-    api["tabs"]["onMoved"].addListener(listener);
+    if (!api || !api['tabs'] || !api['tabs']['onMoved']) return;
+    const listener = (tabId: number, moveInfo: any) => callback(tabId, moveInfo);
+    api['tabs']['onMoved'].addListener(listener);
     this.listeners.set('moved', listener);
   }
 
   removeAllListeners(): void {
     const api = getExtensionApi();
-    if (!api || !api["tabs"]) return;
+    if (!api || !api['tabs']) return;
     this.listeners.forEach((listener, event) => {
       try {
         switch (event) {
           case 'created':
-            api["tabs"]["onCreated"].removeListener(listener as any);
+            api['tabs']['onCreated'].removeListener(listener as any);
             break;
           case 'updated':
-            api["tabs"]["onUpdated"].removeListener(listener as any);
+            api['tabs']['onUpdated'].removeListener(listener as any);
             break;
           case 'removed':
-            api["tabs"]["onRemoved"].removeListener(listener as any);
+            api['tabs']['onRemoved'].removeListener(listener as any);
             break;
           case 'activated':
-            api["tabs"]["onActivated"].removeListener(listener as any);
+            api['tabs']['onActivated'].removeListener(listener as any);
             break;
           case 'moved':
-            api["tabs"]["onMoved"].removeListener(listener as any);
+            api['tabs']['onMoved'].removeListener(listener as any);
             break;
         }
       } catch (e) {
@@ -271,44 +276,44 @@ export class BrowserTabManager {
 export class BrowserWindowManager {
   async getAllWindows(): Promise<any[]> {
     const api = getExtensionApi();
-    if (!api || !api["windows"]) return [];
-    return api["windows"].getAll({ populate: true });
+    if (!api || !api['windows']) return [];
+    return api['windows'].getAll({ populate: true });
   }
 
   async getCurrentWindow(): Promise<any> {
     const api = getExtensionApi();
-    if (!api || !api["windows"]) return null;
-    return api["windows"].getCurrent({ populate: true });
+    if (!api || !api['windows']) return null;
+    return api['windows'].getCurrent({ populate: true });
   }
 
   async createWindow(data: { url?: string; type?: any }): Promise<any> {
     const api = getExtensionApi();
-    if (!api || !api["windows"]) return null;
-    return api["windows"].create(data);
+    if (!api || !api['windows']) return null;
+    return api['windows'].create(data);
   }
 
   async focusWindow(windowId: number): Promise<any> {
     const api = getExtensionApi();
-    if (!api || !api["windows"]) return null;
-    return api["windows"].update(windowId, { focused: true });
+    if (!api || !api['windows']) return null;
+    return api['windows'].update(windowId, { focused: true });
   }
 
   onWindowCreated(callback: (window: any) => void): void {
     const api = getExtensionApi();
-    if (!api || !api["windows"] || !api["windows"]["onCreated"]) return;
-    api["windows"]["onCreated"].addListener(callback);
+    if (!api || !api['windows'] || !api['windows']['onCreated']) return;
+    api['windows']['onCreated'].addListener(callback);
   }
 
   onWindowRemoved(callback: (windowId: number) => void): void {
     const api = getExtensionApi();
-    if (!api || !api["windows"] || !api["windows"]["onRemoved"]) return;
-    api["windows"]["onRemoved"].addListener(callback);
+    if (!api || !api['windows'] || !api['windows']['onRemoved']) return;
+    api['windows']['onRemoved'].addListener(callback);
   }
 
   onWindowFocusChanged(callback: (windowId: number) => void): void {
     const api = getExtensionApi();
-    if (!api || !api["windows"] || !api["windows"]["onFocusChanged"]) return;
-    api["windows"]["onFocusChanged"].addListener(callback);
+    if (!api || !api['windows'] || !api['windows']['onFocusChanged']) return;
+    api['windows']['onFocusChanged'].addListener(callback);
   }
 }
 
@@ -319,13 +324,14 @@ export class BrowserWindowManager {
 export class BrowserRuntimeManager {
   async sendMessage<T = any>(message: any): Promise<T> {
     const api = getExtensionApi();
-    if (!api || !api["runtime"] || !api["runtime"]["sendMessage"]) throw new Error('Runtime API not available');
-    return api["runtime"].sendMessage(message);
+    if (!api || !api['runtime'] || !api['runtime']['sendMessage'])
+      throw new Error('Runtime API not available');
+    return api['runtime'].sendMessage(message);
   }
 
   onMessage<T = any>(callback: (message: T, sender: any) => void | Promise<any>): void {
     const api = getExtensionApi();
-    if (!api || !api["runtime"] || !api["runtime"]["onMessage"]) return;
+    if (!api || !api['runtime'] || !api['runtime']['onMessage']) return;
     const listener = (message: any, sender: any, sendResponse: (response: any) => void) => {
       try {
         const result = callback(message as T, sender);
@@ -338,31 +344,31 @@ export class BrowserRuntimeManager {
       }
       return false;
     };
-    api["runtime"]["onMessage"].addListener(listener as any);
+    api['runtime']['onMessage'].addListener(listener as any);
   }
 
   onInstalled(callback: (details: any) => void): void {
     const api = getExtensionApi();
-    if (!api || !api["runtime"] || !api["runtime"]["onInstalled"]) return;
-    api["runtime"]["onInstalled"].addListener(callback);
+    if (!api || !api['runtime'] || !api['runtime']['onInstalled']) return;
+    api['runtime']['onInstalled'].addListener(callback);
   }
 
   onStartup(callback: () => void): void {
     const api = getExtensionApi();
-    if (!api || !api["runtime"] || !api["runtime"]["onStartup"]) return;
-    api["runtime"]["onStartup"].addListener(callback);
+    if (!api || !api['runtime'] || !api['runtime']['onStartup']) return;
+    api['runtime']['onStartup'].addListener(callback);
   }
 
   getManifest(): any {
     const api = getExtensionApi();
-    if (!api || !api["runtime"]) return {};
-    return api["runtime"].getManifest();
+    if (!api || !api['runtime']) return {};
+    return api['runtime'].getManifest();
   }
 
   getURL(path: string): string {
     const api = getExtensionApi();
-    if (!api || !api["runtime"]) return path;
-    return api["runtime"].getURL(path);
+    if (!api || !api['runtime']) return path;
+    return api['runtime'].getURL(path);
   }
 }
 
@@ -373,36 +379,36 @@ export class BrowserRuntimeManager {
 export class BrowserPermissionsManager {
   async request(permissions: any): Promise<boolean> {
     const api = getExtensionApi();
-    if (!api || !api["permissions"]) {
+    if (!api || !api['permissions']) {
       console.warn('Permissions API not available');
       return false;
     }
-    return api["permissions"].request(permissions);
+    return api['permissions'].request(permissions);
   }
 
   async contains(permissions: any): Promise<boolean> {
     const api = getExtensionApi();
-    if (!api || !api["permissions"]) return false;
-    return api["permissions"].contains(permissions);
+    if (!api || !api['permissions']) return false;
+    return api['permissions'].contains(permissions);
   }
 
   async remove(permissions: any): Promise<boolean> {
     const api = getExtensionApi();
-    if (!api || !api["permissions"]) return false;
-    return api["permissions"].remove(permissions);
+    if (!api || !api['permissions']) return false;
+    return api['permissions'].remove(permissions);
   }
 
   onAdded(callback: (permissions: any) => void): void {
     const api = getExtensionApi();
-    if (api && api["permissions"] && api["permissions"]["onAdded"]) {
-      api["permissions"]["onAdded"].addListener(callback);
+    if (api && api['permissions'] && api['permissions']['onAdded']) {
+      api['permissions']['onAdded'].addListener(callback);
     }
   }
 
   onRemoved(callback: (permissions: any) => void): void {
     const api = getExtensionApi();
-    if (api && api["permissions"] && api["permissions"]["onRemoved"]) {
-      api["permissions"]["onRemoved"].addListener(callback);
+    if (api && api['permissions'] && api['permissions']['onRemoved']) {
+      api['permissions']['onRemoved'].addListener(callback);
     }
   }
 }
@@ -429,20 +435,20 @@ export class BrowserAPI {
   // Utility methods
   isExtensionContext(): boolean {
     const api = getExtensionApi();
-    return typeof api !== 'undefined' && !!api["runtime"];
+    return typeof api !== 'undefined' && !!api['runtime'];
   }
 
   async getExtensionInfo() {
     if (!this.isExtensionContext()) {
       return null;
     }
-    
+
     const api = getExtensionApi();
     const manifest = this.runtime.getManifest();
     return {
       name: manifest.name,
       version: manifest.version,
-      id: api["runtime"].id,
+      id: api['runtime'].id,
     };
   }
 

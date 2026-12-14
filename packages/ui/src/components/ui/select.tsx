@@ -1,9 +1,9 @@
-"use client";
+'use client';
 
-import * as React from "react";
-import * as RadixSelect from "@radix-ui/react-select";
-import { CheckIcon, ChevronDownIcon } from "@radix-ui/react-icons";
-import { cn } from "../../lib/utils";
+import { CheckIcon, ChevronDownIcon } from '@radix-ui/react-icons';
+import * as RadixSelect from '@radix-ui/react-select';
+import * as React from 'react';
+import { cn } from '../../lib/utils';
 
 export interface SelectItem {
   value: string;
@@ -19,8 +19,8 @@ export interface SelectProps {
   /** uncontrolled default value */
   defaultValue?: string;
   onValueChange?: (val: string) => void;
-  size?: "xs" | "sm" | "md" | "lg";
-  color?: "primary" | "secondary" | "accent" | "neutral";
+  size?: 'xs' | 'sm' | 'md' | 'lg';
+  color?: 'primary' | 'secondary' | 'accent' | 'neutral';
   className?: string;
 }
 
@@ -32,33 +32,26 @@ export const Select = React.forwardRef<HTMLButtonElement, SelectProps>(
   (
     {
       items,
-      placeholder = "Select…",
+      placeholder = 'Select…',
       value,
       defaultValue,
       onValueChange,
-      size = "md",
-      color = "primary",
+      size = 'md',
+      color = 'primary',
       className,
     },
     ref
   ) => {
     const triggerClasses = cn(
-      "select w-full flex items-center justify-between",
+      'select w-full flex items-center justify-between',
       `select-${size}`,
       color && `select-${color}`,
       className
     );
 
     return (
-      <RadixSelect.Root
-        value={value}
-        defaultValue={defaultValue}
-        onValueChange={onValueChange}
-      >
-        <RadixSelect.Trigger
-          ref={ref}
-          className={triggerClasses}
-        >
+      <RadixSelect.Root value={value} defaultValue={defaultValue} onValueChange={onValueChange}>
+        <RadixSelect.Trigger ref={ref} className={triggerClasses}>
           <RadixSelect.Value placeholder={placeholder} />
           <RadixSelect.Icon>
             <ChevronDownIcon />
@@ -74,9 +67,9 @@ export const Select = React.forwardRef<HTMLButtonElement, SelectProps>(
                   value={item.value}
                   disabled={item.disabled}
                   className={cn(
-                    "select-item px-2 py-1 flex items-center gap-2 rounded-md cursor-pointer",
-                    "data-[disabled]:opacity-50 data-[disabled]:pointer-events-none",
-                    "data-[state=checked]:bg-primary text-primary-content"
+                    'select-item px-2 py-1 flex items-center gap-2 rounded-md cursor-pointer',
+                    'data-[disabled]:opacity-50 data-[disabled]:pointer-events-none',
+                    'data-[state=checked]:bg-primary text-primary-content'
                   )}
                 >
                   <RadixSelect.ItemIndicator>
@@ -92,4 +85,4 @@ export const Select = React.forwardRef<HTMLButtonElement, SelectProps>(
     );
   }
 );
-Select.displayName = "Select";
+Select.displayName = 'Select';

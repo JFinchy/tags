@@ -10,7 +10,8 @@
     "dev:firefox": "wxt -b firefox",
     "type-check": "tsc --noEmit",
     "lint": "biome check .",
-    "zip": "wxt zip"
+    "zip": "wxt zip",
+    "postinstall": "wxt prepare"
   },
   "dependencies": {
     "@heroicons/react": "^2.2.0",

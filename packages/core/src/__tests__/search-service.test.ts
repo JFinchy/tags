@@ -1,13 +1,13 @@
 // Tests for SearchService
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { SearchService, WorkspaceService, TabManager, TagService } from '../services/index.js';
-import type { StorageProvider, Tab, Workspace, Tag, SearchQuery } from '../types/index.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { SearchService, TabManager, TagService, WorkspaceService } from '../services/index.js';
+import type { SearchQuery, StorageProvider, Tab, Tag, Workspace } from '../types/index.js';
 import {
-  createMockTab,
-  createMockWorkspace,
-  createMockTag,
   createMockSearchQuery,
+  createMockTab,
+  createMockTag,
+  createMockWorkspace,
 } from './factories.js';
 
 describe('SearchService', () => {
@@ -52,7 +52,7 @@ describe('SearchService', () => {
         url: 'https://reactjs.org/docs',
         workspaceId: 'ws1',
         tags: ['tag2'],
-        metadata: { 
+        metadata: {
           domain: 'reactjs.org',
           visitCount: 10,
           timeSpent: 30000,
@@ -92,14 +92,14 @@ describe('SearchService', () => {
 
     // Mock the services
     vi.spyOn(mockTabManager, 'getAllTabs').mockReturnValue(mockTabs);
-    vi.spyOn(mockWorkspaceService, 'getWorkspace').mockImplementation((id) => 
-      mockWorkspaces.find(w => w.id === id) || null
+    vi.spyOn(mockWorkspaceService, 'getWorkspace').mockImplementation(
+      (id) => mockWorkspaces.find((w) => w.id === id) || null
     );
-    vi.spyOn(mockTagService, 'getTag').mockImplementation((id) =>
-      mockTags.find(t => t.id === id) || null
+    vi.spyOn(mockTagService, 'getTag').mockImplementation(
+      (id) => mockTags.find((t) => t.id === id) || null
     );
     vi.spyOn(mockTagService, 'searchTags').mockImplementation((query) =>
-      mockTags.filter(t => t.name.toLowerCase().includes(query.toLowerCase()))
+      mockTags.filter((t) => t.name.toLowerCase().includes(query.toLowerCase()))
     );
   });
 
@@ -141,7 +141,7 @@ describe('SearchService', () => {
       const result = await searchService.search(query);
 
       expect(result.tabs).toHaveLength(2);
-      expect(result.tabs.every(tab => tab.workspaceId === 'ws1')).toBe(true);
+      expect(result.tabs.every((tab) => tab.workspaceId === 'ws1')).toBe(true);
     });
 
     it('should filter by tag IDs', async () => {
@@ -209,7 +209,7 @@ describe('SearchService', () => {
       const query: SearchQuery = { sortBy: 'title', sortOrder: 'asc' };
       const result = await searchService.search(query);
 
-      const titles = result.tabs.map(tab => tab.title);
+      const titles = result.tabs.map((tab) => tab.title);
       expect(titles).toEqual([...titles].sort());
     });
 
@@ -217,7 +217,7 @@ describe('SearchService', () => {
       const query: SearchQuery = { sortBy: 'domain', sortOrder: 'asc' };
       const result = await searchService.search(query);
 
-      const domains = result.tabs.map(tab => tab.metadata.domain);
+      const domains = result.tabs.map((tab) => tab.metadata.domain);
       expect(domains).toEqual([...domains].sort());
     });
   });
@@ -228,8 +228,8 @@ describe('SearchService', () => {
       const result = await searchService.search(query);
 
       expect(result.facets.workspaces).toHaveLength(2);
-      
-      const workspaceFacet = result.facets.workspaces.find(f => f.id === 'ws1');
+
+      const workspaceFacet = result.facets.workspaces.find((f) => f.id === 'ws1');
       expect(workspaceFacet?.count).toBe(2);
       expect(workspaceFacet?.name).toBe('Work');
     });
@@ -239,8 +239,8 @@ describe('SearchService', () => {
       const result = await searchService.search(query);
 
       expect(result.facets.tags).toHaveLength(2);
-      
-      const tagFacet = result.facets.tags.find(f => f.id === 'tag1');
+
+      const tagFacet = result.facets.tags.find((f) => f.id === 'tag1');
       expect(tagFacet?.count).toBe(1);
       expect(tagFacet?.name).toBe('javascript');
     });
@@ -250,8 +250,8 @@ describe('SearchService', () => {
       const result = await searchService.search(query);
 
       expect(result.facets.domains).toHaveLength(3);
-      
-      const domainFacet = result.facets.domains.find(f => f.domain === 'github.com');
+
+      const domainFacet = result.facets.domains.find((f) => f.domain === 'github.com');
       expect(domainFacet?.count).toBe(1);
     });
 
@@ -370,8 +370,8 @@ describe('SearchService', () => {
 
       // Should include tabs that match ANY workspace AND have ANY of the tags
       expect(result.tabs).toHaveLength(2);
-      expect(result.tabs.some(tab => tab.tags.includes('tag1'))).toBe(true);
-      expect(result.tabs.some(tab => tab.tags.includes('tag2'))).toBe(true);
+      expect(result.tabs.some((tab) => tab.tags.includes('tag1'))).toBe(true);
+      expect(result.tabs.some((tab) => tab.tags.includes('tag2'))).toBe(true);
     });
 
     it('should handle date range edge cases', async () => {

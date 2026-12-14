@@ -1,13 +1,9 @@
 // Tests for TagService
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TagService } from '../services/index.js';
 import type { StorageProvider, Tag } from '../types/index.js';
-import {
-  createMockTag,
-  createMockCreateTagData,
-  createMockTagArray,
-} from './factories.js';
+import { createMockCreateTagData, createMockTag, createMockTagArray } from './factories.js';
 
 describe('TagService', () => {
   let tagService: TagService;
@@ -16,7 +12,7 @@ describe('TagService', () => {
 
   beforeEach(() => {
     mockTags = createMockTagArray(5);
-    
+
     mockStorage = {
       get: vi.fn(),
       set: vi.fn(),
@@ -31,10 +27,8 @@ describe('TagService', () => {
 
   describe('initialize', () => {
     it('should initialize with existing tags', async () => {
-      const tagsData = Object.fromEntries(
-        mockTags.map(t => [t.id, t])
-      );
-      
+      const tagsData = Object.fromEntries(mockTags.map((t) => [t.id, t]));
+
       vi.mocked(mockStorage.get).mockResolvedValue(tagsData);
 
       await tagService.initialize();
@@ -97,7 +91,7 @@ describe('TagService', () => {
 
     it('should prevent duplicate tag names', async () => {
       const createData = createMockCreateTagData({ name: 'test-tag' });
-      
+
       await tagService.createTag(createData);
       const result = await tagService.createTag(createData);
 
@@ -140,7 +134,7 @@ describe('TagService', () => {
     beforeEach(async () => {
       vi.mocked(mockStorage.get).mockResolvedValue(null);
       await tagService.initialize();
-      
+
       const result = await tagService.createTag(createMockCreateTagData());
       tag = result.data!;
     });
@@ -180,7 +174,7 @@ describe('TagService', () => {
     beforeEach(async () => {
       vi.mocked(mockStorage.get).mockResolvedValue(null);
       await tagService.initialize();
-      
+
       // Create test tags
       await tagService.createTag({ name: 'javascript', description: 'JS programming' });
       await tagService.createTag({ name: 'typescript', description: 'TS programming' });
@@ -191,14 +185,14 @@ describe('TagService', () => {
     it('should search tags by name', () => {
       const results = tagService.searchTags('script');
       expect(results).toHaveLength(2);
-      expect(results.map(r => r.name)).toEqual(['javascript', 'typescript']);
+      expect(results.map((r) => r.name)).toEqual(['javascript', 'typescript']);
     });
 
     it('should search tags by description', () => {
       const results = tagService.searchTags('programming');
       expect(results).toHaveLength(2);
-      expect(results.some(r => r.name === 'javascript')).toBe(true);
-      expect(results.some(r => r.name === 'typescript')).toBe(true);
+      expect(results.some((r) => r.name === 'javascript')).toBe(true);
+      expect(results.some((r) => r.name === 'typescript')).toBe(true);
     });
 
     it('should return all results when no limit in searchTags method', () => {
@@ -225,7 +219,7 @@ describe('TagService', () => {
     beforeEach(async () => {
       vi.mocked(mockStorage.get).mockResolvedValue(null);
       await tagService.initialize();
-      
+
       const result = await tagService.createTag(createMockCreateTagData());
       tag = result.data!;
     });
@@ -234,7 +228,7 @@ describe('TagService', () => {
       const result = await tagService.assignTagToTab(tag.id, tabId);
 
       expect(result.success).toBe(true);
-      
+
       const updatedTag = tagService.getTag(tag.id);
       expect(updatedTag!.usageCount).toBe(1);
       expect(updatedTag!.lastUsed.getTime()).toBeGreaterThanOrEqual(tag.lastUsed.getTime());
@@ -276,7 +270,7 @@ describe('TagService', () => {
     it('should get all tags sorted by usage count', async () => {
       const tag1 = await tagService.createTag({ name: 'tag1' });
       const tag2 = await tagService.createTag({ name: 'tag2' });
-      
+
       // Use tag1 more
       await tagService.assignTagToTab(tag1.data!.id, 'tab1');
       await tagService.assignTagToTab(tag1.data!.id, 'tab2');
@@ -289,7 +283,7 @@ describe('TagService', () => {
     it('should get tag by id', async () => {
       const createResult = await tagService.createTag(createMockCreateTagData());
       const tag = tagService.getTag(createResult.data!.id);
-      
+
       expect(tag).toEqual(createResult.data);
     });
 
@@ -301,12 +295,12 @@ describe('TagService', () => {
     it('should get popular tags', async () => {
       const tag1 = await tagService.createTag({ name: 'popular' });
       const tag2 = await tagService.createTag({ name: 'unpopular' });
-      
+
       // Make tag1 popular
       for (let i = 0; i < 10; i++) {
         await tagService.assignTagToTab(tag1.data!.id, `tab${i}`);
       }
-      
+
       const popularTags = tagService.getPopularTags(5);
       expect(popularTags[0].id).toBe(tag1.data!.id);
     });

@@ -12,13 +12,13 @@
 		"dev:ui": "turbo dev --filter=@tag-manager/ui",
 		"build": "turbo build",
 		"lint": "turbo lint",
+		"lint:root": "biome check tests playwright.config.ts biome.json packages/config/src/biome.json",
 		"type-check": "turbo type-check",
-		"test": "turbo test",
-		"test:e2e": "playwright test",
-		"test:e2e:ui": "playwright test --ui",
-		"test:e2e:web": "playwright test tests/web-app.spec.ts",
-		"test:e2e:ext": "playwright test tests/extension.spec.ts",
-		"test:e2e:no-twins": "pnpm --filter=@tag-manager/no-twins build && playwright test tests/no-twins.spec.ts tests/no-twins-dedupe.spec.ts --workers=1",
+		"test": "DEBUG= turbo test",
+		"test:e2e": "pnpm test:e2e:no-twins",
+		"test:e2e:no-twins": "turbo run build --filter=@tag-manager/no-twins... && DEBUG= playwright test tests/no-twins.spec.ts tests/no-twins-dedupe.spec.ts",
+		"test:e2e:ui": "DEBUG= playwright test --ui",
+		"e2e:install": "playwright install chromium",
 		"clean": "turbo clean && rm -rf node_modules/.cache"
 	},
 	"devDependencies": {
@@ -37,7 +37,7 @@
 	},
 	"packageManager": "pnpm@10.12.1",
 	"engines": {
-		"node": ">=22"
+		"node": ">=24"
 	},
 	"workspaces": [
 		"apps/*",

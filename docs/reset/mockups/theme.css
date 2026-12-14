@@ -1,0 +1,119 @@
+/*
+ * Tagged — app stylesheet (reference).
+ * Intended to be copied to apps/tagged/assets/tailwind.css at M0.
+ * Compiled for the mockup with the repo's own toolchain:
+ *   packages/ui/node_modules/.bin/tailwindcss -i theme.css -o tagged.css --minify
+ * (tailwindcss 4.1.17 + daisyui 5.5.8, the versions already in pnpm-lock.yaml)
+ *
+ * Decisions:
+ * - Two themes only (was 21 in packages/config/shared-styles.css): smaller CSS for the
+ *   in-page popover's <100 ms open budget.
+ * - "tagged" = DaisyUI's built-in forest tokens verbatim (the v1 look), "tagged-light" a
+ *   matching light theme. System font stack (no font download in the popover iframe).
+ * - Tag colours = Chrome's 9 tab-group colours, so a #tag chip matches the group it opens as.
+ */
+@import "tailwindcss";
+@source "./index.html";
+
+@plugin "daisyui" {
+  themes: false;
+  logs: false;
+}
+
+@plugin "daisyui/theme" {
+  name: "tagged";
+  default: true;
+  prefersdark: true;
+  color-scheme: dark;
+  --color-base-100: oklch(20.84% 0.008 17.911);
+  --color-base-200: oklch(18.522% 0.007 17.911);
+  --color-base-300: oklch(16.203% 0.007 17.911);
+  --color-base-content: oklch(83.768% 0.001 17.911);
+  --color-primary: oklch(68.628% 0.185 148.958);
+  --color-primary-content: oklch(0% 0 0);
+  --color-secondary: oklch(69.776% 0.135 168.327);
+  --color-secondary-content: oklch(13.955% 0.027 168.327);
+  --color-accent: oklch(70.628% 0.119 185.713);
+  --color-accent-content: oklch(14.125% 0.023 185.713);
+  --color-neutral: oklch(30.698% 0.039 171.364);
+  --color-neutral-content: oklch(86.139% 0.007 171.364);
+  --color-info: oklch(72.06% 0.191 231.6);
+  --color-info-content: oklch(0% 0 0);
+  --color-success: oklch(64.8% 0.15 160);
+  --color-success-content: oklch(0% 0 0);
+  --color-warning: oklch(84.71% 0.199 83.87);
+  --color-warning-content: oklch(0% 0 0);
+  --color-error: oklch(71.76% 0.221 22.18);
+  --color-error-content: oklch(0% 0 0);
+  --radius-selector: 1rem;
+  --radius-field: 2rem;
+  --radius-box: 1rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@plugin "daisyui/theme" {
+  name: "tagged-light";
+  color-scheme: light;
+  --color-base-100: oklch(99.2% 0.002 17.911);
+  --color-base-200: oklch(96.6% 0.004 17.911);
+  --color-base-300: oklch(92.4% 0.006 17.911);
+  --color-base-content: oklch(25% 0.01 17.911);
+  --color-primary: oklch(54% 0.16 148.958);
+  --color-primary-content: oklch(99% 0 0);
+  --color-secondary: oklch(55% 0.11 168.327);
+  --color-secondary-content: oklch(99% 0 0);
+  --color-accent: oklch(55% 0.1 185.713);
+  --color-accent-content: oklch(99% 0 0);
+  --color-neutral: oklch(30.698% 0.039 171.364);
+  --color-neutral-content: oklch(96% 0.007 171.364);
+  --color-info: oklch(54% 0.17 240);
+  --color-info-content: oklch(99% 0 0);
+  --color-success: oklch(55% 0.14 160);
+  --color-success-content: oklch(99% 0 0);
+  --color-warning: oklch(78% 0.16 75);
+  --color-warning-content: oklch(20% 0.02 75);
+  --color-error: oklch(57% 0.21 22.18);
+  --color-error-content: oklch(99% 0 0);
+  --radius-selector: 1rem;
+  --radius-field: 2rem;
+  --radius-box: 1rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+/* Chrome tab-group colours: dark-UI tints / light-UI text-safe shades */
+[data-theme="tagged"] {
+  --tg-grey: #dadce0; --tg-blue: #8ab4f8; --tg-red: #f28b82; --tg-yellow: #fdd663;
+  --tg-green: #81c995; --tg-pink: #ff8bcb; --tg-purple: #c58af9; --tg-cyan: #78d9ec; --tg-orange: #fcad70;
+}
+[data-theme="tagged-light"] {
+  --tg-grey: #5f6368; --tg-blue: #1967d2; --tg-red: #c5221f; --tg-yellow: #b06000;
+  --tg-green: #188038; --tg-pink: #b80672; --tg-purple: #8430ce; --tg-cyan: #007b83; --tg-orange: #c26401;
+}
+
+@layer components {
+  /* Tag chip: <span class="tg tg-blue">#react</span>; excluded: add .tg-neg */
+  .tg {
+    --tg: var(--tg-grey);
+    display: inline-flex; align-items: center; gap: 0.2rem; height: 1.25rem; padding-inline: 0.45rem;
+    border-radius: var(--radius-selector); font-size: 0.75rem; line-height: 1; font-weight: 500;
+    white-space: nowrap; color: var(--tg); background: color-mix(in oklab, var(--tg) 16%, transparent);
+  }
+  .tg-neg { background: transparent; outline: 1px dashed color-mix(in oklab, var(--tg) 70%, transparent); text-decoration: line-through; }
+  .tg-grey { --tg: var(--tg-grey); } .tg-blue { --tg: var(--tg-blue); } .tg-red { --tg: var(--tg-red); }
+  .tg-yellow { --tg: var(--tg-yellow); } .tg-green { --tg: var(--tg-green); } .tg-pink { --tg: var(--tg-pink); }
+  .tg-purple { --tg: var(--tg-purple); } .tg-cyan { --tg: var(--tg-cyan); } .tg-orange { --tg: var(--tg-orange); }
+  /* Workspace dot uses the same palette */
+  .ws-dot { width: 0.5rem; height: 0.5rem; border-radius: 9999px; background: var(--tg); flex: none; }
+  /* Palette row: highlighted vs. multi-selected */
+  .prow[aria-selected="true"] { background: color-mix(in oklab, var(--color-base-content) 9%, transparent); }
+  .prow[data-picked="true"] { box-shadow: inset 3px 0 0 var(--color-primary); background: color-mix(in oklab, var(--color-primary) 10%, transparent); }
+  .focus-ring:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+}

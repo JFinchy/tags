@@ -272,7 +272,7 @@ export const ERROR_CODES = {
   FEATURE_NOT_AVAILABLE: 'FEATURE_NOT_AVAILABLE', // For premium features
 } as const;
 
-export type ErrorCode = typeof ERROR_CODES[keyof typeof ERROR_CODES];
+export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
 
 // ============================================================================
 // DUPLICATE TAB PREVENTION TYPES (No Twins)

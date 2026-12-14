@@ -2,22 +2,24 @@
 
 import { faker } from '@faker-js/faker';
 import type {
-  Workspace,
-  WorkspaceSettings,
+  CreateTabData,
+  CreateTagData,
   CreateWorkspaceData,
+  SearchQuery,
   Tab,
   TabMetadata,
-  CreateTabData,
   Tag,
-  CreateTagData,
-  SearchQuery,
+  Workspace,
+  WorkspaceSettings,
 } from '../types/index.js';
 
 // ============================================================================
 // WORKSPACE FACTORIES
 // ============================================================================
 
-export function createMockWorkspaceSettings(overrides?: Partial<WorkspaceSettings>): WorkspaceSettings {
+export function createMockWorkspaceSettings(
+  overrides?: Partial<WorkspaceSettings>
+): WorkspaceSettings {
   return {
     autoSuspendTabs: faker.datatype.boolean(),
     suspendAfterMinutes: faker.number.int({ min: 5, max: 120 }),
@@ -47,7 +49,9 @@ export function createMockWorkspace(overrides?: Partial<Workspace>): Workspace {
   };
 }
 
-export function createMockCreateWorkspaceData(overrides?: Partial<CreateWorkspaceData>): CreateWorkspaceData {
+export function createMockCreateWorkspaceData(
+  overrides?: Partial<CreateWorkspaceData>
+): CreateWorkspaceData {
   return {
     name: faker.company.name(),
     description: faker.lorem.sentence(),
@@ -93,11 +97,10 @@ export function createMockTab(overrides?: Partial<Tab>): Tab {
     lastAccessed: faker.date.recent(),
     createdAt: faker.date.past(),
     metadata: createMockTabMetadata(),
-    tags: faker.helpers.arrayElements([
-      faker.string.uuid(),
-      faker.string.uuid(),
-      faker.string.uuid(),
-    ], { min: 0, max: 3 }),
+    tags: faker.helpers.arrayElements(
+      [faker.string.uuid(), faker.string.uuid(), faker.string.uuid()],
+      { min: 0, max: 3 }
+    ),
     ...overrides,
   };
 }
@@ -147,23 +150,24 @@ export function createMockCreateTagData(overrides?: Partial<CreateTagData>): Cre
 export function createMockSearchQuery(overrides?: Partial<SearchQuery>): SearchQuery {
   return {
     text: faker.lorem.words(2),
-    workspaceIds: faker.helpers.arrayElements([
-      faker.string.uuid(),
-      faker.string.uuid(),
-    ], { min: 0, max: 2 }),
-    tagIds: faker.helpers.arrayElements([
-      faker.string.uuid(),
-      faker.string.uuid(),
-    ], { min: 0, max: 2 }),
-    domains: faker.helpers.arrayElements([
-      'github.com',
-      'stackoverflow.com',
-      'google.com',
-    ], { min: 0, max: 2 }),
-    dateRange: faker.datatype.boolean() ? {
-      start: faker.date.past(),
-      end: faker.date.recent(),
-    } : undefined,
+    workspaceIds: faker.helpers.arrayElements([faker.string.uuid(), faker.string.uuid()], {
+      min: 0,
+      max: 2,
+    }),
+    tagIds: faker.helpers.arrayElements([faker.string.uuid(), faker.string.uuid()], {
+      min: 0,
+      max: 2,
+    }),
+    domains: faker.helpers.arrayElements(['github.com', 'stackoverflow.com', 'google.com'], {
+      min: 0,
+      max: 2,
+    }),
+    dateRange: faker.datatype.boolean()
+      ? {
+          start: faker.date.past(),
+          end: faker.date.recent(),
+        }
+      : undefined,
     includeArchived: faker.datatype.boolean(),
     sortBy: faker.helpers.arrayElement(['relevance', 'date', 'title', 'domain']),
     sortOrder: faker.helpers.arrayElement(['asc', 'desc']),
@@ -202,15 +206,8 @@ export function createMockStorageData(): Record<string, any> {
       createMockWorkspace(),
       createMockWorkspace(),
     ]),
-    tabs: faker.helpers.arrayElements([
-      createMockTab(),
-      createMockTab(),
-      createMockTab(),
-    ]),
-    tags: faker.helpers.arrayElements([
-      createMockTag(),
-      createMockTag(),
-    ]),
+    tabs: faker.helpers.arrayElements([createMockTab(), createMockTab(), createMockTab()]),
+    tags: faker.helpers.arrayElements([createMockTag(), createMockTag()]),
     activeWorkspaceId: faker.string.uuid(),
   };
 }

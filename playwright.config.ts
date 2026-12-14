@@ -1,57 +1,38 @@
-import { defineConfig, devices } from '@playwright/test';
-import path from 'path';
+import { defineConfig } from '@playwright/test';
 
 /**
- * @see https://playwright.dev/docs/test-configuration
+ * Extension e2e: real Chromium with the built extension loaded, one test at a
+ * time (each test launches its own persistent context). Headless by default;
+ * set HEADED=1 to watch. See docs/reset/2026-12-reset-proposal.md §7.8.
+ *
+ * Build first: `pnpm test:e2e:no-twins` builds No Twins, then runs this.
+ * The `web` project returns when apps/web builds again (M5).
  */
 export default defineConfig({
   testDir: './tests',
-  /* Run tests in files in parallel */
-  fullyParallel: true,
-  /* Fail the build on CI if you accidentally left test.only in the source code. */
+  testMatch: '**/*.spec.ts',
+  fullyParallel: false,
+  workers: 1,
   forbidOnly: !!process.env.CI,
-  /* Retry on CI only */
+  // The dedupe specs open real example.com/.net/.org pages; network timing
+  // varies on shared runners, so allow retries there.
   retries: process.env.CI ? 2 : 0,
-  /* Opt out of parallel tests on CI. */
-  workers: process.env.CI ? 1 : undefined,
-  /* Reporter to use. See https://playwright.dev/docs/test-reporters */
-  reporter: 'html',
-  /* Shared settings for all the projects below. See https://playwright.dev/docs/api/class-testoptions. */
+  timeout: 60_000,
+  reporter: process.env.CI
+    ? [['github'], ['html', { open: 'never' }]]
+    : [['list'], ['html', { open: 'never' }]],
   use: {
-    /* Base URL to use in actions like `await page.goto('/')`. */
-    baseURL: 'http://localhost:3000',
-    /* Collect trace when retrying the failed test. See https://playwright.dev/docs/trace-viewer */
-    trace: 'on-first-retry',
-    /* Take screenshot on failure */
+    // Tracing is off by default: when No Twins closes a tab mid-navigation,
+    // the tracer still holds that page's response and Playwright fails the
+    // test with "Object with guid response@… was not bound". Set PW_TRACE=1
+    // to record traces while debugging something else.
+    trace: process.env.PW_TRACE ? 'on' : 'off',
     screenshot: 'only-on-failure',
   },
-
-  /* Configure projects for major browsers */
   projects: [
     {
-      name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
-    },
-    {
-      name: 'firefox',
-      use: { ...devices['Desktop Firefox'] },
-    },
-    {
-      name: 'webkit',
-      use: { ...devices['Desktop Safari'] },
-    },
-    /* Extension testing project */
-    {
       name: 'extension',
-      use: { ...devices['Desktop Chrome'] },
+      use: { browserName: 'chromium' },
     },
   ],
-
-  /* Run your local dev server before starting the tests */
-  // webServer: {
-  //   command: 'pnpm dev',
-  //   url: 'http://localhost:3001',
-  //   reuseExistingServer: !process.env.CI,
-  //   timeout: 120_000,
-  // },
-}); 
+});

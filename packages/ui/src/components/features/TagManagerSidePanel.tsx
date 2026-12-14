@@ -1,5 +1,13 @@
+import {
+  ArrowLeftIcon,
+  ChevronDownIcon,
+  Cog6ToothIcon,
+  MagnifyingGlassIcon,
+  PencilIcon,
+  PlusIcon,
+  TrashIcon,
+} from '@heroicons/react/24/outline';
 import * as React from 'react';
-import { ArrowLeftIcon, MagnifyingGlassIcon, PlusIcon, PencilIcon, TrashIcon, ChevronDownIcon, Cog6ToothIcon } from '@heroicons/react/24/outline';
 
 interface Tag {
   id: string;
@@ -18,7 +26,7 @@ const mockTags: Tag[] = [
   { id: '7', name: 'News', color: 'bg-success', websiteCount: 2 },
   { id: '8', name: 'Reference', color: 'bg-neutral', websiteCount: 1 },
   { id: '9', name: 'Shopping', color: 'bg-purple-500', websiteCount: 0 },
-  { id: '10', name: 'Travel', color: 'bg-orange-500', websiteCount: 0 }
+  { id: '10', name: 'Travel', color: 'bg-orange-500', websiteCount: 0 },
 ];
 
 export interface TagManagerSidePanelProps {
@@ -37,7 +45,7 @@ export function TagManagerSidePanel({ isOpen, onClose }: TagManagerSidePanelProp
   const [searchQuery, setSearchQuery] = React.useState('');
   const [expandedTag, setExpandedTag] = React.useState<string | null>(null);
 
-  const filteredTags = mockTags.filter(tag =>
+  const filteredTags = mockTags.filter((tag) =>
     tag.name.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
@@ -78,7 +86,11 @@ export function TagManagerSidePanel({ isOpen, onClose }: TagManagerSidePanelProp
       <header className="p-6 border-b border-base-300">
         <div className="flex items-center justify-between mb-6">
           <div className="flex items-center gap-4">
-            <button className="btn btn-ghost btn-square btn-sm" onClick={onClose} aria-label="Close panel">
+            <button
+              className="btn btn-ghost btn-square btn-sm"
+              onClick={onClose}
+              aria-label="Close panel"
+            >
               <ArrowLeftIcon className="h-4 w-4" />
             </button>
             <h1 className="text-2xl font-bold">Tag Manager</h1>
@@ -86,7 +98,12 @@ export function TagManagerSidePanel({ isOpen, onClose }: TagManagerSidePanelProp
           <div className="flex items-center gap-2">
             <button className="btn btn-ghost btn-square btn-sm" title="Workspace Manager">
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"
+                />
               </svg>
             </button>
             <button className="btn btn-ghost btn-square btn-sm">
@@ -102,7 +119,7 @@ export function TagManagerSidePanel({ isOpen, onClose }: TagManagerSidePanelProp
             </div>
             <input
               type="text"
-              placeholder={searchQuery ? "des" : "Search tags or websites..."}
+              placeholder={searchQuery ? 'des' : 'Search tags or websites...'}
               className="input input-bordered w-full pl-12 pr-4 bg-base-200 border-2 border-primary"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -119,8 +136,18 @@ export function TagManagerSidePanel({ isOpen, onClose }: TagManagerSidePanelProp
         {/* Tags Section */}
         <div className="mb-6">
           <div className="flex items-center gap-2 mb-4">
-            <svg className="w-4 h-4 text-base-content/70" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" />
+            <svg
+              className="w-4 h-4 text-base-content/70"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z"
+              />
             </svg>
             <h2 className="text-lg font-semibold">Tags ({filteredTags.length})</h2>
           </div>
@@ -152,8 +179,8 @@ export function TagManagerSidePanel({ isOpen, onClose }: TagManagerSidePanelProp
                       onClick={() => toggleTagExpanded(tag.id)}
                       className="btn btn-ghost btn-square btn-sm"
                     >
-                      <ChevronDownIcon 
-                        className={`h-4 w-4 transition-transform ${expandedTag === tag.id ? 'rotate-180' : ''}`} 
+                      <ChevronDownIcon
+                        className={`h-4 w-4 transition-transform ${expandedTag === tag.id ? 'rotate-180' : ''}`}
                       />
                     </button>
                   </div>
@@ -162,17 +189,23 @@ export function TagManagerSidePanel({ isOpen, onClose }: TagManagerSidePanelProp
                 {expandedTag === tag.id && (
                   <div className="px-4 pb-4 border-t border-base-300 bg-base-100/50">
                     <div className="pt-3">
-                      <div className="text-sm text-base-content/70 mb-2">Websites using this tag:</div>
+                      <div className="text-sm text-base-content/70 mb-2">
+                        Websites using this tag:
+                      </div>
                       {tag.websiteCount > 0 ? (
                         <div className="space-y-2">
                           {tag.name === 'Productivity' && (
                             <>
                               <div className="flex items-center gap-3 p-2 bg-base-100 rounded">
-                                <div className="w-6 h-6 bg-gray-800 rounded flex items-center justify-center text-white text-xs">N</div>
+                                <div className="w-6 h-6 bg-gray-800 rounded flex items-center justify-center text-white text-xs">
+                                  N
+                                </div>
                                 <span className="text-sm">Notion</span>
                               </div>
                               <div className="flex items-center gap-3 p-2 bg-base-100 rounded">
-                                <div className="w-6 h-6 bg-purple-600 rounded flex items-center justify-center text-white text-xs">🎨</div>
+                                <div className="w-6 h-6 bg-purple-600 rounded flex items-center justify-center text-white text-xs">
+                                  🎨
+                                </div>
                                 <span className="text-sm">Figma</span>
                               </div>
                             </>
@@ -180,26 +213,34 @@ export function TagManagerSidePanel({ isOpen, onClose }: TagManagerSidePanelProp
                           {tag.name === 'News' && (
                             <>
                               <div className="flex items-center gap-3 p-2 bg-base-100 rounded">
-                                <div className="w-6 h-6 bg-blue-500 rounded flex items-center justify-center text-white text-xs">🐦</div>
+                                <div className="w-6 h-6 bg-blue-500 rounded flex items-center justify-center text-white text-xs">
+                                  🐦
+                                </div>
                                 <span className="text-sm">Twitter</span>
                               </div>
                               <div className="flex items-center gap-3 p-2 bg-base-100 rounded">
-                                <div className="w-6 h-6 bg-gray-700 rounded flex items-center justify-center text-white text-xs">N</div>
+                                <div className="w-6 h-6 bg-gray-700 rounded flex items-center justify-center text-white text-xs">
+                                  N
+                                </div>
                                 <span className="text-sm">The New York Times</span>
                               </div>
                             </>
                           )}
-                          {tag.websiteCount === 1 && tag.name !== 'Productivity' && tag.name !== 'News' && (
-                            <div className="flex items-center gap-3 p-2 bg-base-100 rounded">
-                              <div className="w-6 h-6 bg-gray-600 rounded flex items-center justify-center text-white text-xs">
-                                {tag.name[0]}
+                          {tag.websiteCount === 1 &&
+                            tag.name !== 'Productivity' &&
+                            tag.name !== 'News' && (
+                              <div className="flex items-center gap-3 p-2 bg-base-100 rounded">
+                                <div className="w-6 h-6 bg-gray-600 rounded flex items-center justify-center text-white text-xs">
+                                  {tag.name[0]}
+                                </div>
+                                <span className="text-sm">Sample Website</span>
                               </div>
-                              <span className="text-sm">Sample Website</span>
-                            </div>
-                          )}
+                            )}
                         </div>
                       ) : (
-                        <div className="text-sm text-base-content/50 italic">No websites assigned to this tag</div>
+                        <div className="text-sm text-base-content/50 italic">
+                          No websites assigned to this tag
+                        </div>
                       )}
                     </div>
                   </div>
@@ -211,7 +252,9 @@ export function TagManagerSidePanel({ isOpen, onClose }: TagManagerSidePanelProp
           {filteredTags.length === 0 && (
             <div className="text-center py-12">
               <div className="text-base-content/50 text-lg">No tags found</div>
-              <div className="text-base-content/30 text-sm mt-1">Try adjusting your search query</div>
+              <div className="text-base-content/30 text-sm mt-1">
+                Try adjusting your search query
+              </div>
             </div>
           )}
         </div>

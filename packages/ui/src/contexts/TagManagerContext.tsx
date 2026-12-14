@@ -1,19 +1,26 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
-import { 
-  Tab, 
-  Tag, 
-  Workspace, 
-  ExtensionService, 
-  ExtensionTab, 
-  ApiResponse 
+import {
+  ApiResponse,
+  ExtensionService,
+  type ExtensionTab,
+  Tab,
+  Tag,
+  Workspace,
 } from '@tag-manager/core';
+import React, {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+} from 'react';
 
 interface TagManagerContextType {
   isMock: boolean;
   extensionService: typeof ExtensionService;
-  
+
   // Tabs
   tabs: ExtensionTab[];
   isLoadingTabs: boolean;
@@ -22,12 +29,12 @@ interface TagManagerContextType {
   closeTabs: (tabIds: number[]) => Promise<void>;
   suspendTab: (tabId: number) => Promise<void>;
   pinTab: (tabId: number, pinned?: boolean) => Promise<void>;
-  
+
   // Workspaces
   workspaces: any[];
   activeWorkspace: string;
   switchWorkspace: (workspaceId: string) => Promise<void>;
-  
+
   // Tags
   tags: any[];
   addTagToTab: (tabId: number, tagName: string) => Promise<void>;
@@ -43,10 +50,10 @@ interface TagManagerContextType {
 
 const TagManagerContext = createContext<TagManagerContextType | undefined>(undefined);
 
-export function TagManagerProvider({ 
+export function TagManagerProvider({
   children,
-  isMock = false 
-}: { 
+  isMock = false,
+}: {
   children: ReactNode;
   isMock?: boolean;
 }) {
@@ -189,14 +196,10 @@ export function TagManagerProvider({
     archivedTabs,
     archiveTab,
     restoreArchivedTab,
-    deleteArchivedTab
+    deleteArchivedTab,
   };
 
-  return (
-    <TagManagerContext.Provider value={value}>
-      {children}
-    </TagManagerContext.Provider>
-  );
+  return <TagManagerContext.Provider value={value}>{children}</TagManagerContext.Provider>;
 }
 
 export function useTagManager() {

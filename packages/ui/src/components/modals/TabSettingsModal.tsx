@@ -1,15 +1,15 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { 
-  XMarkIcon, 
+import {
+  BookmarkIcon,
+  ClockIcon,
   Cog6ToothIcon,
+  FolderIcon,
   GlobeAltIcon,
   TagIcon,
-  FolderIcon,
-  BookmarkIcon,
-  ClockIcon
+  XMarkIcon,
 } from '@heroicons/react/24/outline';
+import { useEffect, useState } from 'react';
 
 interface Tab {
   id: string;
@@ -45,20 +45,22 @@ interface TabSettingsModalProps {
   onUpdateTab?: (tab: Tab) => void;
 }
 
-export function TabSettingsModal({ 
-  isOpen, 
-  onClose, 
+export function TabSettingsModal({
+  isOpen,
+  onClose,
   tab,
   domainSettings,
   onUpdateDomainSettings,
-  onUpdateTab
+  onUpdateTab,
 }: TabSettingsModalProps) {
-  const [activeTab, setActiveTab] = useState<'general' | 'domain' | 'grouping' | 'bookmarks'>('general');
+  const [activeTab, setActiveTab] = useState<'general' | 'domain' | 'grouping' | 'bookmarks'>(
+    'general'
+  );
   const [customName, setCustomName] = useState('');
   const [description, setDescription] = useState('');
   const [chromeGroupName, setChromeGroupName] = useState('');
   const [chromeGroupColor, setChromeGroupColor] = useState('#6366f1');
-  
+
   // Domain settings
   const [allowMultiple, setAllowMultiple] = useState(true);
   const [domainCustomName, setDomainCustomName] = useState('');
@@ -73,9 +75,9 @@ export function TabSettingsModal({
       setDescription(tab.description || '');
       setChromeGroupName(tab.chromeGroupName || '');
       setChromeGroupColor(tab.chromeGroupColor || '#6366f1');
-      
+
       // Load domain settings
-      const domainSetting = domainSettings.find(d => d.domain === tab.domain);
+      const domainSetting = domainSettings.find((d) => d.domain === tab.domain);
       if (domainSetting) {
         setAllowMultiple(domainSetting.allowMultiple);
         setDomainCustomName(domainSetting.customName || '');
@@ -89,7 +91,7 @@ export function TabSettingsModal({
 
   const handleSave = () => {
     if (!tab) return;
-    
+
     // Update tab
     if (onUpdateTab) {
       onUpdateTab({
@@ -100,11 +102,11 @@ export function TabSettingsModal({
         chromeGroupColor: chromeGroupColor,
       });
     }
-    
+
     // Update domain settings
     const newDomainSettings = [...domainSettings];
-    const existingIndex = newDomainSettings.findIndex(d => d.domain === tab.domain);
-    
+    const existingIndex = newDomainSettings.findIndex((d) => d.domain === tab.domain);
+
     const domainSetting: DomainSettings = {
       domain: tab.domain,
       allowMultiple,
@@ -114,13 +116,13 @@ export function TabSettingsModal({
       groupWithPaths: groupWithPaths.length > 0 ? groupWithPaths : undefined,
       groupWithTags: groupWithTags.length > 0 ? groupWithTags : undefined,
     };
-    
+
     if (existingIndex >= 0) {
       newDomainSettings[existingIndex] = domainSetting;
     } else {
       newDomainSettings.push(domainSetting);
     }
-    
+
     onUpdateDomainSettings(newDomainSettings);
     onClose();
   };
@@ -145,14 +147,9 @@ export function TabSettingsModal({
         <div className="flex items-center justify-between p-6 border-b border-base-300">
           <div>
             <h2 className="text-xl font-bold">Tab Settings</h2>
-            <p className="text-sm text-base-content/70 mt-1">
-              Configure settings for {tab.domain}
-            </p>
+            <p className="text-sm text-base-content/70 mt-1">Configure settings for {tab.domain}</p>
           </div>
-          <button 
-            onClick={onClose}
-            className="btn btn-ghost btn-square btn-sm"
-          >
+          <button onClick={onClose} className="btn btn-ghost btn-square btn-sm">
             <XMarkIcon className="w-5 h-5" />
           </button>
         </div>
@@ -169,8 +166,8 @@ export function TabSettingsModal({
               key={tabItem.id}
               onClick={() => setActiveTab(tabItem.id as any)}
               className={`flex items-center gap-2 px-6 py-3 text-sm font-medium border-b-2 transition-colors ${
-                activeTab === tabItem.id 
-                  ? 'border-primary text-primary' 
+                activeTab === tabItem.id
+                  ? 'border-primary text-primary'
                   : 'border-transparent text-base-content/70 hover:text-base-content'
               }`}
             >
@@ -290,13 +287,13 @@ export function TabSettingsModal({
                   <div>
                     <span className="label-text font-medium">Multiple Tabs Allowed</span>
                     <p className="text-sm text-base-content/70">
-                      When enabled, allows multiple tabs from this domain. When disabled, 
-                      opening a new tab will switch to the existing one.
+                      When enabled, allows multiple tabs from this domain. When disabled, opening a
+                      new tab will switch to the existing one.
                     </p>
                   </div>
-                  <input 
-                    type="checkbox" 
-                    className="toggle toggle-primary" 
+                  <input
+                    type="checkbox"
+                    className="toggle toggle-primary"
                     checked={allowMultiple}
                     onChange={(e) => setAllowMultiple(e.target.checked)}
                   />
@@ -318,9 +315,14 @@ export function TabSettingsModal({
                   placeholder="Enter domains (comma-separated): github.com, gitlab.com"
                   className="input input-bordered w-full"
                   value={groupWithDomains.join(', ')}
-                  onChange={(e) => setGroupWithDomains(
-                    e.target.value.split(',').map(d => d.trim()).filter(Boolean)
-                  )}
+                  onChange={(e) =>
+                    setGroupWithDomains(
+                      e.target.value
+                        .split(',')
+                        .map((d) => d.trim())
+                        .filter(Boolean)
+                    )
+                  }
                 />
               </div>
 
@@ -334,25 +336,33 @@ export function TabSettingsModal({
                   placeholder="Enter paths (comma-separated): /docs, /api, /admin"
                   className="input input-bordered w-full"
                   value={groupWithPaths.join(', ')}
-                  onChange={(e) => setGroupWithPaths(
-                    e.target.value.split(',').map(p => p.trim()).filter(Boolean)
-                  )}
+                  onChange={(e) =>
+                    setGroupWithPaths(
+                      e.target.value
+                        .split(',')
+                        .map((p) => p.trim())
+                        .filter(Boolean)
+                    )
+                  }
                 />
               </div>
 
               <div>
                 <h3 className="font-medium mb-3">Group with Tags</h3>
-                <p className="text-sm text-base-content/70 mb-3">
-                  Group tabs that have these tags
-                </p>
+                <p className="text-sm text-base-content/70 mb-3">Group tabs that have these tags</p>
                 <input
                   type="text"
                   placeholder="Enter tags (comma-separated): work, development, research"
                   className="input input-bordered w-full"
                   value={groupWithTags.join(', ')}
-                  onChange={(e) => setGroupWithTags(
-                    e.target.value.split(',').map(t => t.trim()).filter(Boolean)
-                  )}
+                  onChange={(e) =>
+                    setGroupWithTags(
+                      e.target.value
+                        .split(',')
+                        .map((t) => t.trim())
+                        .filter(Boolean)
+                    )
+                  }
                 />
               </div>
             </div>
@@ -367,8 +377,8 @@ export function TabSettingsModal({
                   <h3 className="font-medium">Tagged Bookmarks</h3>
                 </div>
                 <p className="text-sm text-base-content/70">
-                  Convert this tab to a tagged bookmark. Bookmarks can appear in multiple tag categories 
-                  and provide quick access without keeping tabs open.
+                  Convert this tab to a tagged bookmark. Bookmarks can appear in multiple tag
+                  categories and provide quick access without keeping tabs open.
                 </p>
               </div>
 
@@ -377,7 +387,8 @@ export function TabSettingsModal({
                   <div>
                     <span className="label-text font-medium">Convert to Tagged Bookmark</span>
                     <p className="text-sm text-base-content/70">
-                      This will close the tab and create a bookmark that can be accessed from tag dropdowns
+                      This will close the tab and create a bookmark that can be accessed from tag
+                      dropdowns
                     </p>
                   </div>
                   <input type="checkbox" className="toggle toggle-primary" />
@@ -392,8 +403,8 @@ export function TabSettingsModal({
                     <span className="font-medium">Automatic Archiving</span>
                   </div>
                   <p className="text-sm text-base-content/70">
-                    Non-pinned tagged tabs will be automatically archived after 7 days of inactivity. 
-                    Archived tabs can be restored from the archived section.
+                    Non-pinned tagged tabs will be automatically archived after 7 days of
+                    inactivity. Archived tabs can be restored from the archived section.
                   </p>
                 </div>
               </div>
@@ -403,16 +414,10 @@ export function TabSettingsModal({
 
         {/* Footer */}
         <div className="flex items-center justify-end gap-3 p-6 border-t border-base-300">
-          <button 
-            onClick={onClose}
-            className="btn btn-ghost"
-          >
+          <button onClick={onClose} className="btn btn-ghost">
             Cancel
           </button>
-          <button 
-            onClick={handleSave}
-            className="btn btn-primary"
-          >
+          <button onClick={handleSave} className="btn btn-primary">
             Save Settings
           </button>
         </div>

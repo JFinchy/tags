@@ -1,10 +1,17 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import { ArrowDownTrayIcon, ArrowUpTrayIcon, TrashIcon } from '@heroicons/react/24/outline';
+import type {
+  DedupeAction,
+  DedupeRule,
+  DedupeScope,
+  DedupeScopeMode,
+  UrlMatchStrategy,
+} from '@tag-manager/core';
+import { Button, Card, Input, Switch } from '@tag-manager/ui';
+import type React from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import browser from 'webextension-polyfill';
-import { Button, Input, Card, Switch } from '@tag-manager/ui';
-import type { DedupeAction, DedupeScope, DedupeScopeMode, DedupeRule, UrlMatchStrategy } from '@tag-manager/core';
 import { NoTwinsService, type NoTwinsState } from '@/services/no-twins-messaging';
 import { ThemeToggle } from './theme-toggle';
-import { TrashIcon, ArrowDownTrayIcon, ArrowUpTrayIcon } from '@heroicons/react/24/outline';
 
 const ACTION_LABELS: Record<DedupeAction, string> = {
   'close-new-stay': 'Close the new tab, stay put',
@@ -30,7 +37,7 @@ export function OptionsApp() {
 
   const updateSettings = async (partial: Parameters<typeof NoTwinsService.updateSettings>[0]) => {
     const result = await NoTwinsService.updateSettings(partial);
-    if (result.success && result.data) setState(s => (s ? { ...s, settings: result.data! } : s));
+    if (result.success && result.data) setState((s) => (s ? { ...s, settings: result.data! } : s));
   };
 
   const addRule = async () => {
@@ -121,7 +128,11 @@ export function OptionsApp() {
       <div className="max-w-2xl mx-auto p-6 space-y-6">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-4">
-            <img src={browser.runtime.getURL('icon-128.png')} alt="" className="w-14 h-14 shrink-0" />
+            <img
+              src={browser.runtime.getURL('icon-128.png')}
+              alt=""
+              className="w-14 h-14 shrink-0"
+            />
             <div>
               <h1 className="text-2xl font-bold leading-tight">No Twins</h1>
               <p className="text-sm font-medium text-base-content/80">Prevent duplicate tabs</p>
@@ -148,7 +159,7 @@ export function OptionsApp() {
                 <select
                   className="select select-sm select-bordered"
                   value={settings.scope}
-                  onChange={e => updateSettings({ scope: e.target.value as DedupeScope })}
+                  onChange={(e) => updateSettings({ scope: e.target.value as DedupeScope })}
                 >
                   <option value="all-windows">All windows</option>
                   <option value="current-window">Current window only</option>
@@ -158,7 +169,7 @@ export function OptionsApp() {
                 <select
                   className="select select-sm select-bordered"
                   value={settings.scopeMode}
-                  onChange={e => updateSettings({ scopeMode: e.target.value as DedupeScopeMode })}
+                  onChange={(e) => updateSettings({ scopeMode: e.target.value as DedupeScopeMode })}
                 >
                   <option value="all-sites">All sites (with exceptions)</option>
                   <option value="listed-sites-only">Listed sites only</option>
@@ -168,7 +179,9 @@ export function OptionsApp() {
                 <select
                   className="select select-sm select-bordered"
                   value={settings.defaultAction}
-                  onChange={e => updateSettings({ defaultAction: e.target.value as DedupeAction })}
+                  onChange={(e) =>
+                    updateSettings({ defaultAction: e.target.value as DedupeAction })
+                  }
                 >
                   {Object.entries(ACTION_LABELS).map(([value, label]) => (
                     <option key={value} value={value}>
@@ -180,7 +193,9 @@ export function OptionsApp() {
               <Row label="Respect Chrome's native &quot;Duplicate tab&quot; action">
                 <Switch
                   checked={settings.respectNativeDuplicate}
-                  onChange={() => updateSettings({ respectNativeDuplicate: !settings.respectNativeDuplicate })}
+                  onChange={() =>
+                    updateSettings({ respectNativeDuplicate: !settings.respectNativeDuplicate })
+                  }
                   color="primary"
                 />
               </Row>
@@ -191,11 +206,15 @@ export function OptionsApp() {
         <Card variant="bordered">
           <Card.Body>
             <Card.Title>Default URL matching</Card.Title>
-            <p className="text-xs text-base-content/60 mb-2">Applies globally unless a site below overrides it.</p>
+            <p className="text-xs text-base-content/60 mb-2">
+              Applies globally unless a site below overrides it.
+            </p>
             <MatchStrategyCheckboxes
               strategy={settings.defaultMatchStrategy}
               onChange={(field, value) =>
-                updateSettings({ defaultMatchStrategy: { ...settings.defaultMatchStrategy, [field]: value } })
+                updateSettings({
+                  defaultMatchStrategy: { ...settings.defaultMatchStrategy, [field]: value },
+                })
               }
             />
           </Card.Body>
@@ -209,7 +228,7 @@ export function OptionsApp() {
               <Input
                 placeholder="example.com or docs.google.com/document"
                 value={newPattern}
-                onChange={e => setNewPattern(e.target.value)}
+                onChange={(e) => setNewPattern(e.target.value)}
                 inputSize="sm"
                 className="flex-1"
               />
@@ -222,11 +241,12 @@ export function OptionsApp() {
               <p className="text-sm text-base-content/50 py-4 text-center">No sites added yet.</p>
             ) : (
               <div className="space-y-3">
-                {settings.rules.map(rule => (
+                {settings.rules.map((rule) => (
                   <div key={rule.id} className="border border-base-300 rounded-lg p-3 space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="font-mono text-sm">{rule.pattern}</span>
                       <button
+                        type="button"
                         onClick={() => removeRule(rule.id)}
                         className="btn btn-ghost btn-xs btn-circle"
                         title="Remove"
@@ -248,7 +268,7 @@ export function OptionsApp() {
                       <select
                         className="select select-xs select-bordered flex-1"
                         value={rule.action ?? settings.defaultAction}
-                        onChange={e => updateRuleAction(rule, e.target.value as DedupeAction)}
+                        onChange={(e) => updateRuleAction(rule, e.target.value as DedupeAction)}
                       >
                         {Object.entries(ACTION_LABELS).map(([value, label]) => (
                           <option key={value} value={value}>
@@ -259,7 +279,9 @@ export function OptionsApp() {
                     </div>
                     <MatchStrategyCheckboxes
                       strategy={rule.matchStrategy ?? settings.defaultMatchStrategy}
-                      onChange={(field, value) => updateRuleStrategy(rule, field, value, settings.defaultMatchStrategy)}
+                      onChange={(field, value) =>
+                        updateRuleStrategy(rule, field, value, settings.defaultMatchStrategy)
+                      }
                       compact
                     />
                   </div>
@@ -295,12 +317,14 @@ export function OptionsApp() {
         <Card variant="bordered">
           <Card.Body>
             <Card.Title>Export / import settings</Card.Title>
-            <p className="text-xs text-base-content/60 mb-2">Carry your rules and defaults to another Chrome profile.</p>
+            <p className="text-xs text-base-content/60 mb-2">
+              Carry your rules and defaults to another Chrome profile.
+            </p>
             <div className="flex gap-2">
               <Button size="sm" buttonStyle="outline" onClick={exportSettings}>
                 <ArrowDownTrayIcon className="w-4 h-4" /> Export
               </Button>
-              <Button size="sm" buttonStyle="outline" onClick={() => setImportOpen(v => !v)}>
+              <Button size="sm" buttonStyle="outline" onClick={() => setImportOpen((v) => !v)}>
                 <ArrowUpTrayIcon className="w-4 h-4" /> Import
               </Button>
             </div>
@@ -311,7 +335,7 @@ export function OptionsApp() {
                   rows={6}
                   placeholder="Paste exported settings JSON here"
                   value={importText}
-                  onChange={e => setImportText(e.target.value)}
+                  onChange={(e) => setImportText(e.target.value)}
                 />
                 <Button size="sm" onClick={importSettings}>
                   Apply
@@ -351,7 +375,7 @@ function MatchStrategyCheckboxes({
           type="checkbox"
           className="checkbox checkbox-xs"
           checked={strategy.ignorePath}
-          onChange={e => onChange('ignorePath', e.target.checked)}
+          onChange={(e) => onChange('ignorePath', e.target.checked)}
         />
         Treat different pages (paths) as duplicates
       </label>
@@ -360,7 +384,7 @@ function MatchStrategyCheckboxes({
           type="checkbox"
           className="checkbox checkbox-xs"
           checked={strategy.ignoreQueryString}
-          onChange={e => onChange('ignoreQueryString', e.target.checked)}
+          onChange={(e) => onChange('ignoreQueryString', e.target.checked)}
         />
         Treat different searches (?query) as duplicates
       </label>
@@ -369,7 +393,7 @@ function MatchStrategyCheckboxes({
           type="checkbox"
           className="checkbox checkbox-xs"
           checked={strategy.ignoreHash}
-          onChange={e => onChange('ignoreHash', e.target.checked)}
+          onChange={(e) => onChange('ignoreHash', e.target.checked)}
         />
         Treat different #fragments as duplicates
       </label>

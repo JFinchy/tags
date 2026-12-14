@@ -1,12 +1,12 @@
 // Tests for WorkspaceService
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { faker } from '@faker-js/faker';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceService } from '../services/index.js';
-import type { StorageProvider, Workspace, CreateWorkspaceData } from '../types/index.js';
+import type { CreateWorkspaceData, StorageProvider, Workspace } from '../types/index.js';
 import {
-  createMockWorkspace,
   createMockCreateWorkspaceData,
+  createMockWorkspace,
   createMockWorkspaceArray,
 } from './factories.js';
 
@@ -17,7 +17,7 @@ describe('WorkspaceService', () => {
 
   beforeEach(() => {
     mockWorkspaces = createMockWorkspaceArray(3);
-    
+
     mockStorage = {
       get: vi.fn(),
       set: vi.fn(),
@@ -32,10 +32,8 @@ describe('WorkspaceService', () => {
 
   describe('initialize', () => {
     it('should initialize with existing workspaces', async () => {
-      const workspacesData = Object.fromEntries(
-        mockWorkspaces.map(w => [w.id, w])
-      );
-      
+      const workspacesData = Object.fromEntries(mockWorkspaces.map((w) => [w.id, w]));
+
       vi.mocked(mockStorage.get).mockImplementation(async (key: string) => {
         if (key === 'workspaces') return workspacesData;
         if (key === 'activeWorkspaceId') return mockWorkspaces[0].id;
@@ -105,7 +103,7 @@ describe('WorkspaceService', () => {
 
     it('should prevent duplicate workspace names', async () => {
       const createData = createMockCreateWorkspaceData({ name: 'Test Workspace' });
-      
+
       await workspaceService.createWorkspace(createData);
       const result = await workspaceService.createWorkspace(createData);
 
@@ -148,7 +146,7 @@ describe('WorkspaceService', () => {
     beforeEach(async () => {
       vi.mocked(mockStorage.get).mockResolvedValue(null);
       await workspaceService.initialize();
-      
+
       workspace = createMockWorkspace();
       const result = await workspaceService.createWorkspace({
         name: workspace.name,
@@ -181,7 +179,9 @@ describe('WorkspaceService', () => {
 
       expect(result.success).toBe(true);
       expect(result.data!.settings.autoSuspendTabs).toBe(false);
-      expect(result.data!.settings.suspendAfterMinutes).toBe(workspace.settings.suspendAfterMinutes);
+      expect(result.data!.settings.suspendAfterMinutes).toBe(
+        workspace.settings.suspendAfterMinutes
+      );
     });
 
     it('should handle non-existent workspace', async () => {
@@ -215,9 +215,9 @@ describe('WorkspaceService', () => {
     beforeEach(async () => {
       vi.mocked(mockStorage.get).mockResolvedValue(null);
       await workspaceService.initialize();
-      
+
       defaultWorkspace = workspaceService.getDefaultWorkspace()!;
-      
+
       const result = await workspaceService.createWorkspace({
         name: 'Test Workspace',
       });
@@ -269,7 +269,7 @@ describe('WorkspaceService', () => {
     beforeEach(async () => {
       vi.mocked(mockStorage.get).mockResolvedValue(null);
       await workspaceService.initialize();
-      
+
       const result = await workspaceService.createWorkspace({
         name: 'Test Workspace',
       });
@@ -281,7 +281,7 @@ describe('WorkspaceService', () => {
 
       expect(result.success).toBe(true);
       expect(result.data!.isActive).toBe(true);
-      
+
       const activeWorkspace = workspaceService.getActiveWorkspace();
       expect(activeWorkspace?.id).toBe(workspace.id);
     });
@@ -295,18 +295,18 @@ describe('WorkspaceService', () => {
 
     it('should deactivate previous workspace', async () => {
       const defaultWorkspace = workspaceService.getActiveWorkspace()!;
-      
+
       await workspaceService.switchWorkspace(workspace.id);
-      
+
       const prevWorkspace = workspaceService.getWorkspace(defaultWorkspace.id);
       expect(prevWorkspace?.isActive).toBe(false);
     });
 
     it('should update lastAccessed timestamp', async () => {
       const beforeSwitch = workspace.lastAccessed.getTime();
-      
+
       await workspaceService.switchWorkspace(workspace.id);
-      
+
       const updatedWorkspace = workspaceService.getWorkspace(workspace.id);
       expect(updatedWorkspace!.lastAccessed.getTime()).toBeGreaterThanOrEqual(beforeSwitch);
     });
@@ -342,7 +342,7 @@ describe('WorkspaceService', () => {
       const workspaces = workspaceService.getAllWorkspaces();
 
       expect(workspaces).toHaveLength(3); // Default + 2 created
-      
+
       // Default workspace should be first
       expect(workspaces[0].isDefault).toBe(true);
     });
@@ -355,13 +355,13 @@ describe('WorkspaceService', () => {
       await workspaceService.switchWorkspace(ws2.data!.id);
 
       const workspaces = workspaceService.getAllWorkspaces();
-      
+
       // Find non-default workspaces
-      const nonDefaultWorkspaces = workspaces.filter(w => !w.isDefault);
+      const nonDefaultWorkspaces = workspaces.filter((w) => !w.isDefault);
       // Check that both workspaces exist, order may vary based on timing
       expect(nonDefaultWorkspaces).toHaveLength(2);
-      expect(nonDefaultWorkspaces.some(w => w.id === ws1.data!.id)).toBe(true);
-      expect(nonDefaultWorkspaces.some(w => w.id === ws2.data!.id)).toBe(true);
+      expect(nonDefaultWorkspaces.some((w) => w.id === ws1.data!.id)).toBe(true);
+      expect(nonDefaultWorkspaces.some((w) => w.id === ws2.data!.id)).toBe(true);
     });
   });
 
@@ -371,7 +371,7 @@ describe('WorkspaceService', () => {
     beforeEach(async () => {
       vi.mocked(mockStorage.get).mockResolvedValue(null);
       await workspaceService.initialize();
-      
+
       const result = await workspaceService.createWorkspace({
         name: 'Test Workspace',
       });
@@ -396,7 +396,7 @@ describe('WorkspaceService', () => {
 
     it('should get active workspace', async () => {
       await workspaceService.switchWorkspace(workspace.id);
-      
+
       const activeWorkspace = workspaceService.getActiveWorkspace();
       expect(activeWorkspace?.id).toBe(workspace.id);
     });

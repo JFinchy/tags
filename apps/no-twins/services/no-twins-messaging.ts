@@ -1,12 +1,12 @@
-import browser from 'webextension-polyfill';
 import type {
-  DedupeSettings,
-  DedupeStats,
+  DedupeAction,
   DedupeActivityEntry,
   DedupeRule,
-  DedupeAction,
+  DedupeSettings,
+  DedupeStats,
   UrlMatchStrategy,
 } from '@tag-manager/core';
+import browser from 'webextension-polyfill';
 
 export interface DuplicateTabInfo {
   id: number;
@@ -45,7 +45,9 @@ type OutgoingMessage =
       type: 'UPDATE_RULE';
       payload: {
         id: string;
-        data: Partial<Pick<DedupeRule, 'pattern' | 'preventDuplicates' | 'action' | 'matchStrategy'>>;
+        data: Partial<
+          Pick<DedupeRule, 'pattern' | 'preventDuplicates' | 'action' | 'matchStrategy'>
+        >;
       };
     }
   | { type: 'REMOVE_RULE'; payload: { id: string } }
@@ -91,7 +93,8 @@ export const NoTwinsService = {
   closeTab: (tabId: number) => send<void>({ type: 'CLOSE_TAB', payload: { tabId } }),
   rescan: () => send<void>({ type: 'RESCAN' }),
   exportSettings: () => send<string>({ type: 'EXPORT_SETTINGS' }),
-  importSettings: (json: string) => send<DedupeSettings>({ type: 'IMPORT_SETTINGS', payload: { json } }),
+  importSettings: (json: string) =>
+    send<DedupeSettings>({ type: 'IMPORT_SETTINGS', payload: { json } }),
   resetStats: () => send<void>({ type: 'RESET_STATS' }),
   clearActivity: () => send<void>({ type: 'CLEAR_ACTIVITY' }),
 };

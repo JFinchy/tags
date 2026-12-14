@@ -70,3 +70,9 @@ test-results.json
 # wxt.config.ts sets webExt.keepProfileChanges: true; these have been
 # accidentally committed before (huge, 100MB+). Ignore anywhere in the repo.
 **/.com.google.Chrome.*
+
+# Test and build artefacts (M0a)
+playwright-report/
+blob-report/
+*.tsbuildinfo
+.ruv-swarm/

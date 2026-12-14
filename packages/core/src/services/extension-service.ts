@@ -5,11 +5,11 @@
 const getBrowser = (): any => {
   if (typeof window === 'undefined') return undefined;
   const g = globalThis as any;
-  return g["browser"] || g["chrome"];
+  return g['browser'] || g['chrome'];
 };
 
-import { TagService } from './index.js';
 import { BrowserStorageProvider } from '../browser/index.js';
+import { TagService } from './index.js';
 
 // Tag definitions (registry) are backed by TagService/BrowserStorageProvider rather than
 // raw storage reads, since ExtensionService is called from multiple, memory-isolated
@@ -57,24 +57,23 @@ export interface ApiResponse<T = any> {
  * and the background script without direct browser API calls
  */
 export class ExtensionService {
-  
   /**
    * Send a message to the background script
    */
   static async sendMessage<T = any>(type: string, payload?: any): Promise<ApiResponse<T>> {
     try {
       const b = getBrowser();
-      if (!b || !b["runtime"] || !b["runtime"]["sendMessage"]) {
+      if (!b || !b['runtime'] || !b['runtime']['sendMessage']) {
         throw new Error('Extension runtime not available');
       }
-      const response = await b["runtime"]["sendMessage"]({ type, payload });
+      const response = await b['runtime']['sendMessage']({ type, payload });
       return response as ApiResponse<T>;
     } catch (error) {
       console.error(`Extension service error (${type}):`, error);
       return {
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error',
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       };
     }
   }
@@ -82,20 +81,24 @@ export class ExtensionService {
   /**
    * Send a message to a specific tab (content script)
    */
-  static async sendTabMessage<T = any>(tabId: number, type: string, payload?: any): Promise<ApiResponse<T>> {
+  static async sendTabMessage<T = any>(
+    tabId: number,
+    type: string,
+    payload?: any
+  ): Promise<ApiResponse<T>> {
     try {
       const b = getBrowser();
-      if (!b || !b["tabs"] || !b["tabs"]["sendMessage"]) {
+      if (!b || !b['tabs'] || !b['tabs']['sendMessage']) {
         throw new Error('Extension tabs API not available');
       }
-      const response = await b["tabs"]["sendMessage"](tabId, { type, payload });
+      const response = await b['tabs']['sendMessage'](tabId, { type, payload });
       return { success: true, data: response as T, timestamp: new Date().toISOString() };
     } catch (error) {
       console.error(`Extension service error (sendTabMessage ${type}):`, error);
       return {
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error',
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       };
     }
   }
@@ -106,27 +109,27 @@ export class ExtensionService {
   static async openTagManagerOverlay(): Promise<ApiResponse> {
     try {
       const b = getBrowser();
-      if (!b || !b["tabs"] || !b["tabs"]["query"]) {
-        return { 
-          success: false, 
+      if (!b || !b['tabs'] || !b['tabs']['query']) {
+        return {
+          success: false,
           message: 'Extension tabs API not available',
-          timestamp: new Date().toISOString()
+          timestamp: new Date().toISOString(),
         };
       }
-      const [activeTab] = await b["tabs"]["query"]({ active: true, currentWindow: true });
+      const [activeTab] = await b['tabs']['query']({ active: true, currentWindow: true });
       if (!activeTab?.id) {
-        return { 
-          success: false, 
+        return {
+          success: false,
           message: 'No active tab found',
-          timestamp: new Date().toISOString()
+          timestamp: new Date().toISOString(),
         };
       }
-      return this.sendTabMessage(activeTab.id, 'TOGGLE_TAG_MANAGER');
+      return ExtensionService.sendTabMessage(activeTab.id, 'TOGGLE_TAG_MANAGER');
     } catch (error) {
-      return { 
-        success: false, 
+      return {
+        success: false,
         message: 'Failed to open Tag Manager',
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       };
     }
   }
@@ -135,7 +138,7 @@ export class ExtensionService {
    * Get current extension state from background script
    */
   static async getExtensionState(): Promise<ApiResponse<ExtensionState>> {
-    return this.sendMessage<ExtensionState>('GET_EXTENSION_STATE');
+    return ExtensionService.sendMessage<ExtensionState>('GET_EXTENSION_STATE');
   }
 
   /**
@@ -144,10 +147,10 @@ export class ExtensionService {
   static async getAllTabs(): Promise<ExtensionTab[]> {
     try {
       // Use message passing for content script compatibility
-      const response = await this.sendMessage<any[]>('GET_ALL_TABS');
+      const response = await ExtensionService.sendMessage<any[]>('GET_ALL_TABS');
       const chromeTabs = response.data || []; // data is the array of tabs from background
-      
-      const stateResponse = await this.getExtensionState();
+
+      const stateResponse = await ExtensionService.getExtensionState();
       const tabTags = stateResponse.data?.tabTags || {};
 
       const extensionTabs: ExtensionTab[] = chromeTabs.map((tab: any) => ({
@@ -161,8 +164,8 @@ export class ExtensionService {
         index: tab.index || 0,
         groupId: tab.groupId,
         tags: tabTags[tab.id || 0] || [],
-        status: tab.pinned ? 'pinned' : (tab.discarded ? 'suspended' : 'active'),
-        lastAccessed: new Date().toISOString()
+        status: tab.pinned ? 'pinned' : tab.discarded ? 'suspended' : 'active',
+        lastAccessed: new Date().toISOString(),
       }));
 
       return extensionTabs;
@@ -177,7 +180,7 @@ export class ExtensionService {
    */
   static async getTabGroups(): Promise<any[]> {
     try {
-      const response = await this.sendMessage<any[]>('GET_TAB_GROUPS');
+      const response = await ExtensionService.sendMessage<any[]>('GET_TAB_GROUPS');
       return response.data || [];
     } catch (error) {
       console.error('Error getting tab groups:', error);
@@ -189,29 +192,36 @@ export class ExtensionService {
    * Group tabs
    */
   static async groupTabs(tabIds: number[], groupId?: number): Promise<ApiResponse<number>> {
-    return this.sendMessage('GROUP_TABS', { tabIds, groupId });
+    return ExtensionService.sendMessage('GROUP_TABS', { tabIds, groupId });
   }
 
   /**
    * Update tab group
    */
-  static async updateGroup(groupId: number, updateProperties: { title?: string; color?: string; collapsed?: boolean }): Promise<ApiResponse> {
-    return this.sendMessage('UPDATE_GROUP', { groupId, updateProperties });
+  static async updateGroup(
+    groupId: number,
+    updateProperties: { title?: string; color?: string; collapsed?: boolean }
+  ): Promise<ApiResponse> {
+    return ExtensionService.sendMessage('UPDATE_GROUP', { groupId, updateProperties });
   }
 
   /**
    * Search tabs by query with include/exclude terms
    */
-  static async searchTabs(query: string, includeTerms: string[] = [], excludeTerms: string[] = []): Promise<ExtensionTab[]> {
-    const allTabs = await this.getAllTabs();
-    
+  static async searchTabs(
+    query: string,
+    includeTerms: string[] = [],
+    excludeTerms: string[] = []
+  ): Promise<ExtensionTab[]> {
+    const allTabs = await ExtensionService.getAllTabs();
+
     if (!query && includeTerms.length === 0 && excludeTerms.length === 0) {
       return allTabs;
     }
 
-    return allTabs.filter(tab => {
+    return allTabs.filter((tab) => {
       const searchText = `${tab.title} ${tab.url} ${tab.tags.join(' ')}`.toLowerCase();
-      
+
       // Basic query filter
       if (query && !searchText.includes(query.toLowerCase())) {
         return false;
@@ -219,7 +229,7 @@ export class ExtensionService {
 
       // Include terms (all must match)
       if (includeTerms.length > 0) {
-        const hasAllIncludes = includeTerms.every(term => 
+        const hasAllIncludes = includeTerms.every((term) =>
           searchText.includes(term.toLowerCase())
         );
         if (!hasAllIncludes) return false;
@@ -227,9 +237,7 @@ export class ExtensionService {
 
       // Exclude terms (none should match)
       if (excludeTerms.length > 0) {
-        const hasAnyExclude = excludeTerms.some(term => 
-          searchText.includes(term.toLowerCase())
-        );
+        const hasAnyExclude = excludeTerms.some((term) => searchText.includes(term.toLowerCase()));
         if (hasAnyExclude) return false;
       }
 
@@ -241,54 +249,54 @@ export class ExtensionService {
    * Workspace Management
    */
   static async switchWorkspace(workspaceId: string): Promise<ApiResponse> {
-    return this.sendMessage('UPDATE_WORKSPACE', { workspaceId });
+    return ExtensionService.sendMessage('UPDATE_WORKSPACE', { workspaceId });
   }
 
   /**
    * Tab Management
    */
   static async activateTab(tabId: number): Promise<ApiResponse> {
-    return this.sendMessage('ACTIVATE_TAB', { tabId });
+    return ExtensionService.sendMessage('ACTIVATE_TAB', { tabId });
   }
 
   static async suspendTab(tabId: number): Promise<ApiResponse> {
-    return this.sendMessage('SUSPEND_TAB', { tabId });
+    return ExtensionService.sendMessage('SUSPEND_TAB', { tabId });
   }
 
   static async closeTabs(tabIds: number[]): Promise<ApiResponse> {
-    return this.sendMessage('CLOSE_TABS', { tabIds });
+    return ExtensionService.sendMessage('CLOSE_TABS', { tabIds });
   }
 
   static async pinTab(tabId: number, pinned: boolean = true): Promise<ApiResponse> {
-    return this.sendMessage('PIN_TAB', { tabId, pinned });
+    return ExtensionService.sendMessage('PIN_TAB', { tabId, pinned });
   }
 
   static async duplicateTab(tabId: number): Promise<ApiResponse> {
-    return this.sendMessage('DUPLICATE_TAB', { tabId });
+    return ExtensionService.sendMessage('DUPLICATE_TAB', { tabId });
   }
 
   static async reloadTab(tabId: number): Promise<ApiResponse> {
-    return this.sendMessage('RELOAD_TAB', { tabId });
+    return ExtensionService.sendMessage('RELOAD_TAB', { tabId });
   }
 
   static async reorderTabs(tabId: number, newIndex: number): Promise<ApiResponse> {
-    return this.sendMessage('REORDER_TABS', { tabId, newIndex });
+    return ExtensionService.sendMessage('REORDER_TABS', { tabId, newIndex });
   }
 
   /**
    * Tag Management
    */
   static async addTagToTab(tabId: number, tagName: string): Promise<ApiResponse> {
-    return this.sendMessage('ADD_TAG_TO_TAB', { tabId, tagName });
+    return ExtensionService.sendMessage('ADD_TAG_TO_TAB', { tabId, tagName });
   }
 
   static async removeTagFromTab(tabId: number, tagName: string): Promise<ApiResponse> {
-    return this.sendMessage('REMOVE_TAG_FROM_TAB', { tabId, tagName });
+    return ExtensionService.sendMessage('REMOVE_TAG_FROM_TAB', { tabId, tagName });
   }
 
   static async getTabTags(tabId: number): Promise<string[]> {
     try {
-      const stateResponse = await this.getExtensionState();
+      const stateResponse = await ExtensionService.getExtensionState();
       return stateResponse.data?.tabTags[tabId] || [];
     } catch (error) {
       console.error('Error getting tab tags:', error);
@@ -299,7 +307,7 @@ export class ExtensionService {
   static async createTag(name: string, color?: string): Promise<ApiResponse> {
     try {
       const b = getBrowser();
-      if (!b || !b["storage"] || !b["storage"]["local"]) {
+      if (!b || !b['storage'] || !b['storage']['local']) {
         throw new Error('Storage API not available');
       }
       const tagService = await freshTagService();
@@ -309,7 +317,7 @@ export class ExtensionService {
         return {
           success: false,
           message: result.error?.message || 'Failed to create tag',
-          timestamp: new Date().toISOString()
+          timestamp: new Date().toISOString(),
         };
       }
 
@@ -317,13 +325,13 @@ export class ExtensionService {
         success: true,
         data: result.data,
         message: 'Tag created',
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       };
     } catch (error) {
       return {
         success: false,
         message: error instanceof Error ? error.message : 'Failed to create tag',
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       };
     }
   }
@@ -331,7 +339,7 @@ export class ExtensionService {
   static async getTags(): Promise<any[]> {
     try {
       const b = getBrowser();
-      if (!b || !b["storage"] || !b["storage"]["local"]) return [];
+      if (!b || !b['storage'] || !b['storage']['local']) return [];
       const tagService = await freshTagService();
       return tagService.getAllTags();
     } catch (error) {
@@ -344,13 +352,17 @@ export class ExtensionService {
    * Developer Tools
    */
   static async injectStorageScript(script: string, args: any[] = []): Promise<ApiResponse> {
-    return this.sendMessage('INJECT_STORAGE_SCRIPT', { script, args });
+    return ExtensionService.sendMessage('INJECT_STORAGE_SCRIPT', { script, args });
   }
 
-  static async getPageStorage(): Promise<{ localStorage: any[], sessionStorage: any[], cookies: any[] }> {
+  static async getPageStorage(): Promise<{
+    localStorage: any[];
+    sessionStorage: any[];
+    cookies: any[];
+  }> {
     try {
       // Get LS and SS via background message handler (which will use executeScript)
-      const storageResponse = await this.sendMessage('GET_PAGE_STORAGE');
+      const storageResponse = await ExtensionService.sendMessage('GET_PAGE_STORAGE');
       return storageResponse.data || { localStorage: [], sessionStorage: [], cookies: [] };
     } catch (error) {
       console.error('Error getting page provider:', error);
@@ -358,36 +370,43 @@ export class ExtensionService {
     }
   }
 
-  static async setStorageItem(key: string, value: string, type: 'localStorage' | 'sessionStorage' | 'cookie' = 'localStorage'): Promise<ApiResponse> {
-    return this.sendMessage('SET_STORAGE_ITEM', { key, value, type });
+  static async setStorageItem(
+    key: string,
+    value: string,
+    type: 'localStorage' | 'sessionStorage' | 'cookie' = 'localStorage'
+  ): Promise<ApiResponse> {
+    return ExtensionService.sendMessage('SET_STORAGE_ITEM', { key, value, type });
   }
 
-  static async removeStorageItem(key: string, type: 'localStorage' | 'sessionStorage' | 'cookie' = 'localStorage'): Promise<ApiResponse> {
-    return this.sendMessage('REMOVE_STORAGE_ITEM', { key, type });
+  static async removeStorageItem(
+    key: string,
+    type: 'localStorage' | 'sessionStorage' | 'cookie' = 'localStorage'
+  ): Promise<ApiResponse> {
+    return ExtensionService.sendMessage('REMOVE_STORAGE_ITEM', { key, type });
   }
 
   static async getExtensionStorage(): Promise<Record<string, any>> {
-    const response = await this.sendMessage('GET_EXTENSION_STORAGE');
+    const response = await ExtensionService.sendMessage('GET_EXTENSION_STORAGE');
     return response.data || {};
   }
 
   static async removeExtensionStorageItem(key: string): Promise<ApiResponse> {
-    return this.sendMessage('REMOVE_EXTENSION_STORAGE_ITEM', { key });
+    return ExtensionService.sendMessage('REMOVE_EXTENSION_STORAGE_ITEM', { key });
   }
 
   static async clearExtensionStorage(): Promise<ApiResponse> {
-    return this.sendMessage('CLEAR_EXTENSION_STORAGE');
+    return ExtensionService.sendMessage('CLEAR_EXTENSION_STORAGE');
   }
 
   static async reloadExtension(): Promise<void> {
-    await this.sendMessage('RELOAD_EXTENSION');
+    await ExtensionService.sendMessage('RELOAD_EXTENSION');
   }
 
   /**
    * Development utilities
    */
   static async openDevUrl(url: string): Promise<ApiResponse> {
-    return this.sendMessage('OPEN_URL', { url });
+    return ExtensionService.sendMessage('OPEN_URL', { url });
   }
 
   static async copyToClipboard(text: string): Promise<ApiResponse> {
@@ -396,13 +415,13 @@ export class ExtensionService {
       return {
         success: true,
         message: 'Copied to clipboard',
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       };
     } catch (error) {
       return {
         success: false,
         message: error instanceof Error ? error.message : 'Failed to copy',
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       };
     }
   }
@@ -411,6 +430,6 @@ export class ExtensionService {
    * Test background communication
    */
   static async testBackgroundCommunication(): Promise<ApiResponse> {
-    return this.sendMessage('TEST_MESSAGE', { data: 'Hello from ExtensionService!' });
+    return ExtensionService.sendMessage('TEST_MESSAGE', { data: 'Hello from ExtensionService!' });
   }
 }

@@ -1,11 +1,15 @@
+import { ArrowPathIcon, Cog6ToothIcon, TrashIcon, XMarkIcon } from '@heroicons/react/24/outline';
+import type { UrlMatchStrategy } from '@tag-manager/core';
+import { extractDomain, timeAgo } from '@tag-manager/core';
+import { Button, Card, Switch } from '@tag-manager/ui';
 import React, { useCallback, useEffect, useState } from 'react';
 import browser from 'webextension-polyfill';
-import { Button, Switch, Card } from '@tag-manager/ui';
-import { extractDomain, timeAgo } from '@tag-manager/core';
-import type { UrlMatchStrategy } from '@tag-manager/core';
-import { NoTwinsService, type NoTwinsState, type DuplicateGroup } from '@/services/no-twins-messaging';
+import {
+  type DuplicateGroup,
+  NoTwinsService,
+  type NoTwinsState,
+} from '@/services/no-twins-messaging';
 import { ThemeToggle } from './theme-toggle';
-import { Cog6ToothIcon, ArrowPathIcon, XMarkIcon, TrashIcon } from '@heroicons/react/24/outline';
 
 export function PopupApp() {
   const [state, setState] = useState<NoTwinsState | null>(null);
@@ -33,21 +37,21 @@ export function PopupApp() {
   const toggleEnabled = async () => {
     if (!state) return;
     const result = await NoTwinsService.updateSettings({ enabled: !state.settings.enabled });
-    if (result.success && result.data) setState(s => (s ? { ...s, settings: result.data! } : s));
+    if (result.success && result.data) setState((s) => (s ? { ...s, settings: result.data! } : s));
   };
 
   const toggleScope = async () => {
     if (!state) return;
     const scope = state.settings.scope === 'all-windows' ? 'current-window' : 'all-windows';
     const result = await NoTwinsService.updateSettings({ scope });
-    if (result.success && result.data) setState(s => (s ? { ...s, settings: result.data! } : s));
+    if (result.success && result.data) setState((s) => (s ? { ...s, settings: result.data! } : s));
   };
 
   const toggleAllSitesDefault = async () => {
     if (!state) return;
     const scopeMode = state.settings.scopeMode === 'all-sites' ? 'listed-sites-only' : 'all-sites';
     const result = await NoTwinsService.updateSettings({ scopeMode });
-    if (result.success && result.data) setState(s => (s ? { ...s, settings: result.data! } : s));
+    if (result.success && result.data) setState((s) => (s ? { ...s, settings: result.data! } : s));
   };
 
   /**
@@ -62,7 +66,7 @@ export function PopupApp() {
     matchStrategy?: Partial<UrlMatchStrategy>;
   }) => {
     if (!state || !currentDomain) return;
-    const existing = state.settings.rules.find(r => r.pattern === currentDomain);
+    const existing = state.settings.rules.find((r) => r.pattern === currentDomain);
     const baseStrategy = existing?.matchStrategy ?? state.settings.defaultMatchStrategy;
     const basePrevented = existing
       ? existing.preventDuplicates
@@ -71,13 +75,17 @@ export function PopupApp() {
     if (existing) {
       await NoTwinsService.updateRule(existing.id, {
         preventDuplicates: patch.preventDuplicates ?? basePrevented,
-        matchStrategy: patch.matchStrategy ? { ...baseStrategy, ...patch.matchStrategy } : baseStrategy,
+        matchStrategy: patch.matchStrategy
+          ? { ...baseStrategy, ...patch.matchStrategy }
+          : baseStrategy,
       });
     } else {
       await NoTwinsService.addRule({
         pattern: currentDomain,
         preventDuplicates: patch.preventDuplicates ?? basePrevented,
-        matchStrategy: patch.matchStrategy ? { ...baseStrategy, ...patch.matchStrategy } : undefined,
+        matchStrategy: patch.matchStrategy
+          ? { ...baseStrategy, ...patch.matchStrategy }
+          : undefined,
       });
     }
     await refresh();
@@ -90,9 +98,9 @@ export function PopupApp() {
 
   const clearAllDuplicates = async () => {
     for (const group of duplicates) {
-      const keep = group.tabs.find(t => t.active) ?? group.tabs[0];
-      const toClose = group.tabs.filter(t => t.id !== keep.id);
-      await Promise.all(toClose.map(t => NoTwinsService.closeTab(t.id)));
+      const keep = group.tabs.find((t) => t.active) ?? group.tabs[0];
+      const toClose = group.tabs.filter((t) => t.id !== keep.id);
+      await Promise.all(toClose.map((t) => NoTwinsService.closeTab(t.id)));
     }
     await refresh();
   };
@@ -113,13 +121,20 @@ export function PopupApp() {
   }
 
   const { settings, stats, activity, openTabCount } = state;
-  const domainRule = currentDomain ? settings.rules.find(r => r.pattern === currentDomain) : undefined;
-  const isSitePrevented = domainRule ? domainRule.preventDuplicates : settings.scopeMode === 'all-sites';
+  const domainRule = currentDomain
+    ? settings.rules.find((r) => r.pattern === currentDomain)
+    : undefined;
+  const isSitePrevented = domainRule
+    ? domainRule.preventDuplicates
+    : settings.scopeMode === 'all-sites';
   const effectiveStrategy = domainRule?.matchStrategy ?? settings.defaultMatchStrategy;
   const togglePrevented = () => upsertDomainRule({ preventDuplicates: !isSitePrevented });
-  const toggleIgnorePath = () => upsertDomainRule({ matchStrategy: { ignorePath: !effectiveStrategy.ignorePath } });
+  const toggleIgnorePath = () =>
+    upsertDomainRule({ matchStrategy: { ignorePath: !effectiveStrategy.ignorePath } });
   const toggleIgnoreQueryString = () =>
-    upsertDomainRule({ matchStrategy: { ignoreQueryString: !effectiveStrategy.ignoreQueryString } });
+    upsertDomainRule({
+      matchStrategy: { ignoreQueryString: !effectiveStrategy.ignoreQueryString },
+    });
   const allSitesHelperText =
     settings.scopeMode === 'all-sites'
       ? 'Prevented everywhere, except sites you turn off below.'
@@ -138,7 +153,12 @@ export function PopupApp() {
         </div>
         <div className="flex items-center gap-1">
           <ThemeToggle />
-          <button onClick={openOptions} className="btn btn-ghost btn-circle btn-sm" title="Settings">
+          <button
+            type="button"
+            onClick={openOptions}
+            className="btn btn-ghost btn-circle btn-sm"
+            title="Settings"
+          >
             <Cog6ToothIcon className="w-5 h-5" />
           </button>
         </div>
@@ -176,12 +196,21 @@ export function PopupApp() {
                 <span className="text-sm">
                   Prevent on <span className="font-medium">{currentDomain}</span>
                 </span>
-                <Switch checked={isSitePrevented} onChange={togglePrevented} color="primary" size="sm" />
+                <Switch
+                  checked={isSitePrevented}
+                  onChange={togglePrevented}
+                  color="primary"
+                  size="sm"
+                />
               </div>
 
-              <div className={`space-y-1.5 pl-2 border-l-2 border-base-300 ${isSitePrevented ? '' : 'opacity-40'}`}>
+              <div
+                className={`space-y-1.5 pl-2 border-l-2 border-base-300 ${isSitePrevented ? '' : 'opacity-40'}`}
+              >
                 <div className="flex items-center justify-between">
-                  <span className="text-xs text-base-content/70">Treat different pages here as duplicates</span>
+                  <span className="text-xs text-base-content/70">
+                    Treat different pages here as duplicates
+                  </span>
                   <Switch
                     checked={effectiveStrategy.ignorePath}
                     onChange={toggleIgnorePath}
@@ -191,7 +220,9 @@ export function PopupApp() {
                   />
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-xs text-base-content/70">Treat different searches here as duplicates</span>
+                  <span className="text-xs text-base-content/70">
+                    Treat different searches here as duplicates
+                  </span>
                   <Switch
                     checked={effectiveStrategy.ignoreQueryString}
                     onChange={toggleIgnoreQueryString}
@@ -223,18 +254,25 @@ export function PopupApp() {
                   Clear all
                 </Button>
               )}
-              <button onClick={refresh} className="btn btn-ghost btn-xs btn-circle" title="Rescan">
+              <button
+                type="button"
+                onClick={refresh}
+                className="btn btn-ghost btn-xs btn-circle"
+                title="Rescan"
+              >
                 <ArrowPathIcon className="w-4 h-4" />
               </button>
             </div>
           </div>
 
           {duplicates.length === 0 ? (
-            <p className="text-sm text-base-content/50 py-4 text-center">No duplicates right now 🎉</p>
+            <p className="text-sm text-base-content/50 py-4 text-center">
+              No duplicates right now 🎉
+            </p>
           ) : (
-            duplicates.map(group => (
+            duplicates.map((group) => (
               <Card key={group.key} variant="bordered" className="p-2">
-                {group.tabs.map(tab => (
+                {group.tabs.map((tab) => (
                   <div key={tab.id} className="flex items-center gap-2 py-1">
                     {tab.favIconUrl ? (
                       <img src={tab.favIconUrl} className="w-4 h-4 shrink-0" alt="" />
@@ -245,6 +283,7 @@ export function PopupApp() {
                       {tab.title || tab.url}
                     </span>
                     <button
+                      type="button"
                       onClick={() => closeTab(tab.id)}
                       className="btn btn-ghost btn-xs btn-circle"
                       title="Close tab"
@@ -261,10 +300,18 @@ export function PopupApp() {
         <div className="p-4 border-t border-base-300 space-y-2">
           <div className="flex items-center justify-between mb-1">
             <h2 className="text-sm font-semibold">
-              Recent activity <span className="text-base-content/40 font-normal">· {stats.duplicatesPrevented} total</span>
+              Recent activity{' '}
+              <span className="text-base-content/40 font-normal">
+                · {stats.duplicatesPrevented} total
+              </span>
             </h2>
             {activity.length > 0 && (
-              <button onClick={clearActivity} className="btn btn-ghost btn-xs btn-circle" title="Clear log">
+              <button
+                type="button"
+                onClick={clearActivity}
+                className="btn btn-ghost btn-xs btn-circle"
+                title="Clear log"
+              >
                 <TrashIcon className="w-3.5 h-3.5" />
               </button>
             )}
@@ -274,13 +321,15 @@ export function PopupApp() {
             <p className="text-xs text-base-content/50 py-2 text-center">Nothing closed yet.</p>
           ) : (
             <ul className="space-y-1.5">
-              {activity.map(entry => (
+              {activity.map((entry) => (
                 <li key={entry.id} className="flex items-center gap-2 text-xs">
                   <span className="w-1.5 h-1.5 rounded-full bg-error shrink-0" />
                   <span className="truncate flex-1" title={entry.url}>
                     Closed duplicate on <span className="font-medium">{entry.domain}</span>
                   </span>
-                  <span className="text-base-content/40 shrink-0">{timeAgo(new Date(entry.timestamp))}</span>
+                  <span className="text-base-content/40 shrink-0">
+                    {timeAgo(new Date(entry.timestamp))}
+                  </span>
                 </li>
               ))}
             </ul>

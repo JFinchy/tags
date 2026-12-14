@@ -1,9 +1,9 @@
 /**
  * Domain to Emoji Mapping for Prominent Websites
- * 
+ *
  * This file maps domain names to appropriate emojis for visual representation
  * in the tab manager interface. Organized by category for maintainability.
- * 
+ *
  * File size estimate: ~200 entries = ~6-8KB (very lightweight)
  */
 
@@ -228,7 +228,7 @@ export const domainEmojis: DomainEmojiMapping = {
 };
 
 // Fallback emojis for common patterns
-export const domainPatterns: Array<{pattern: RegExp, emoji: string}> = [
+export const domainPatterns: Array<{ pattern: RegExp; emoji: string }> = [
   { pattern: /\.edu$/, emoji: '🎓' },
   { pattern: /\.gov$/, emoji: '🏛️' },
   { pattern: /\.org$/, emoji: '🌐' },
@@ -263,15 +263,15 @@ export function getDomainEmoji(urlOrDomain: string): string {
     } else {
       domain = urlOrDomain;
     }
-    
+
     // Remove www. prefix
     domain = domain.replace(/^www\./, '');
-    
+
     // Check exact domain match first
     if (domainEmojis[domain]) {
       return domainEmojis[domain];
     }
-    
+
     // Check parent domains (e.g., subdomain.github.com -> github.com)
     const parts = domain.split('.');
     if (parts.length > 2) {
@@ -280,14 +280,14 @@ export function getDomainEmoji(urlOrDomain: string): string {
         return domainEmojis[parentDomain];
       }
     }
-    
+
     // Check patterns (TLD-based, subdomain patterns, etc.)
-    for (const {pattern, emoji} of domainPatterns) {
+    for (const { pattern, emoji } of domainPatterns) {
       if (pattern.test(domain)) {
         return emoji;
       }
     }
-    
+
     return DEFAULT_EMOJI;
   } catch (error) {
     return DEFAULT_EMOJI;
