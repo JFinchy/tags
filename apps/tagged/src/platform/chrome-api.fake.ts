@@ -1,0 +1,1032 @@
+import type { TagColor } from '../domain/db';
+import {
+  type Alarm,
+  type AlarmInfo,
+  BOOKMARKS_ROOT_ID,
+  type BookmarkNode,
+  type BrowserWindow,
+  type ChromeApi,
+  OTHER_BOOKMARKS_FALLBACK_ID,
+  type StorageArea,
+  type StorageAreaName,
+  type Subscribe,
+  TAB_GROUP_ID_NONE,
+  type Tab,
+  type TabChangeInfo,
+  type TabCreateProps,
+  type TabGroup,
+  type TabGroupQuery,
+  type TabGroupUpdateProps,
+  type TabQuery,
+  WINDOW_ID_NONE,
+} from './chrome-api';
+import { matchesMatchPattern } from './match-pattern';
+
+/**
+ * In-memory ChromeApi with Chrome-like semantics, for L1/L2 tests. Behaviour is pinned to the
+ * real thing by the contract suite (`chrome-api.contract.ts`). The `fake` handle adds test-only
+ * controls: an ordered operation log, one-shot failure injection, and seeding helpers.
+ */
+
+export const SYNC_QUOTA_BYTES = 102_400;
+export const SYNC_QUOTA_BYTES_PER_ITEM = 8_192;
+export const SYNC_MAX_ITEMS = 512;
+
+type TabMethod = 'query' | 'get' | 'create' | 'update' | 'remove' | 'move' | 'group' | 'ungroup';
+type TabGroupMethod = 'get' | 'query' | 'update';
+type WindowMethod = 'get' | 'create' | 'update' | 'remove';
+type BookmarkMethod =
+  | 'get'
+  | 'getChildren'
+  | 'create'
+  | 'update'
+  | 'move'
+  | 'remove'
+  | 'removeTree'
+  | 'search';
+type StorageMethod = 'get' | 'set' | 'remove';
+
+/** Names accepted by `failNext`. */
+export type FakeMethod =
+  | `tabs.${TabMethod}`
+  | `tabGroups.${TabGroupMethod}`
+  | `windows.${WindowMethod}`
+  | `bookmarks.${BookmarkMethod}`
+  | 'scripting.executeScript'
+  | 'action.openPopup'
+  | `storage.${StorageAreaName}.${StorageMethod}`
+  | 'alarms.create'
+  | 'alarms.clear';
+
+export interface LogEntry {
+  readonly seq: number;
+  /** An API call (`tabs.remove`), or an event delivery (`event:tabs.onRemoved`). */
+  readonly op: string;
+  outcome: 'ok' | 'failed';
+  readonly detail?: unknown;
+}
+
+export interface FakeControls {
+  /** Everything that happened, in order. Reads are logged too (so tests can see a verify step). */
+  readonly log: readonly LogEntry[];
+  /** Successful operations only, as `op` strings, in order. */
+  ops(): string[];
+  clearLog(): void;
+  /**
+   * Make a call to `method` reject with `error` (one-shot, FIFO per method). `skip` lets that many
+   * calls through first, to hit a later call (e.g. the verify `bookmarks.get` after an earlier one).
+   */
+  failNext(method: FakeMethod, error?: Error | string, options?: { skip?: number }): void;
+  /**
+   * Run `fn` just before a call to `method` executes (after `skip` calls pass), once. Lets a test
+   * change the world mid-operation, e.g. navigate a tab between a stash's bookmark and its close.
+   */
+  beforeCall(method: FakeMethod, fn: () => void | Promise<void>, options?: { skip?: number }): void;
+  /** Finish a tab's pending navigation: `url` becomes the pending URL, status `complete`. */
+  completeLoad(tabId: number): void;
+  /** Create a tab with a known title (the page title is not settable through the real API). */
+  addTab(props?: TabCreateProps & { title?: string; loading?: boolean; favIconUrl?: string }): Tab;
+  addWindow(props?: { focused?: boolean }): BrowserWindow;
+  setTabTitle(tabId: number, title: string): void;
+  /** Emits a same-document SPA history update (`changeInfo.url` without `status: 'loading'`). */
+  pushStateUrl(tabId: number, url: string): void;
+  /** Grant or revoke simulated `activeTab` scripting access for a tab (ungranted by default, matching Chrome). */
+  grantActiveTab(tabId: number): void;
+  revokeActiveTab(tabId: number): void;
+  /** Swap a tab for a new one in the same place (as a prerender swap does); fires `tabs.onReplaced`. */
+  replaceTab(tabId: number): Tab;
+  /** Group `tabIds` directly in tests without logging API calls, optionally setting `shared`. */
+  addGroup(
+    tabIds: number | number[],
+    props?: { title?: string; color?: TagColor; collapsed?: boolean; shared?: boolean }
+  ): TabGroup;
+  /** Toggle `shared` on an existing fake tab group. */
+  setGroupShared(groupId: number, shared: boolean): void;
+  /** Deliver an alarm now (the real clock can't be fast-forwarded). */
+  fireAlarm(name: string): void;
+  /** Fixed injection calls. Arguments are available to assertions but deliberately absent from logs. */
+  readonly scriptingCalls: readonly {
+    tabId: number;
+    func: (...args: never[]) => unknown;
+    args?: readonly unknown[];
+  }[];
+  /** Errors thrown by listeners (swallowed, as Chrome does). */
+  readonly listenerErrors: unknown[];
+}
+
+export type FakeChromeApi = ChromeApi & { fake: FakeControls };
+
+interface FakeBookmark extends BookmarkNode {
+  children?: string[];
+}
+
+class Emitter<A extends unknown[]> {
+  private listeners = new Set<(...args: A) => void>();
+  constructor(
+    private name: string,
+    private onDispatch: (name: string, args: A) => void,
+    private errors: unknown[]
+  ) {}
+  subscribe: Subscribe<A> = (listener) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+  emit(...args: A): void {
+    this.onDispatch(this.name, args);
+    for (const l of [...this.listeners]) {
+      try {
+        l(...args);
+      } catch (e) {
+        this.errors.push(e);
+      }
+    }
+  }
+}
+
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+
+export function createFakeChromeApi(
+  options: { now?: () => number; autoLoad?: boolean; allowScripting?: boolean } = {}
+): FakeChromeApi {
+  const now = options.now ?? Date.now;
+  // New navigations finish on their own (a macrotask later) unless a test takes control.
+  const autoLoad = options.autoLoad ?? true;
+  const allowScripting = options.allowScripting ?? false;
+  const grantedScriptingTabs = new Set<number>();
+  const log: LogEntry[] = [];
+  const scriptingCalls: Array<{
+    tabId: number;
+    func: (...args: never[]) => unknown;
+    args?: readonly unknown[];
+  }> = [];
+  const listenerErrors: unknown[] = [];
+  const failures = new Map<string, Array<{ error: Error; skip: number }>>();
+  const hooks = new Map<string, Array<{ fn: () => void | Promise<void>; skip: number }>>();
+  let seq = 0;
+
+  const emitter = <A extends unknown[]>(name: string) =>
+    new Emitter<A>(
+      name,
+      (n, args) => {
+        log.push({ seq: ++seq, op: `event:${n}`, outcome: 'ok', detail: args });
+      },
+      listenerErrors
+    );
+
+  /**
+   * Wraps a method: injected-failure check, then the body, with logging. Always async. The call is
+   * logged when it starts (so the events it fires follow it in the log); a failure flips its outcome.
+   */
+  function op<A extends unknown[], R>(
+    name: FakeMethod,
+    body: (...args: A) => R,
+    detail?: (...args: A) => unknown
+  ): (...args: A) => Promise<R> {
+    return async (...args: A) => {
+      const entry: LogEntry = { seq: ++seq, op: name, outcome: 'ok', detail: detail?.(...args) };
+      log.push(entry);
+      const hookQueue = hooks.get(name);
+      const hook = hookQueue?.[0];
+      if (hook && hook.skip > 0) {
+        hook.skip -= 1;
+      } else if (hook) {
+        hookQueue?.shift();
+        await hook.fn();
+      }
+      const queue = failures.get(name);
+      const next = queue?.[0];
+      if (next && next.skip > 0) {
+        next.skip -= 1;
+      } else if (next) {
+        queue?.shift();
+        entry.outcome = 'failed';
+        throw next.error;
+      }
+      try {
+        return body(...args);
+      } catch (e) {
+        entry.outcome = 'failed';
+        throw e;
+      }
+    };
+  }
+
+  // ---- windows and tabs ------------------------------------------------------------------
+
+  let nextTabId = 1;
+  let nextWindowId = 1;
+  let nextGroupId = 1;
+  const windows = new Map<number, BrowserWindow>();
+  const tabs = new Map<number, Tab>();
+  const groups = new Map<number, TabGroup>();
+  let focusedWindowId: number | null = null;
+
+  const tabCreated = emitter<[Tab]>('tabs.onCreated');
+  const tabUpdated = emitter<[number, TabChangeInfo, Tab]>('tabs.onUpdated');
+  const tabRemoved =
+    emitter<[number, { windowId: number; isWindowClosing: boolean }]>('tabs.onRemoved');
+  const tabActivated = emitter<[{ tabId: number; windowId: number }]>('tabs.onActivated');
+  const tabReplaced = emitter<[number, number]>('tabs.onReplaced');
+  const focusChanged = emitter<[number]>('windows.onFocusChanged');
+
+  const windowTabs = (windowId: number): Tab[] =>
+    [...tabs.values()].filter((t) => t.windowId === windowId).sort((a, b) => a.index - b.index);
+  const reindex = (windowId: number) => {
+    windowTabs(windowId).forEach((t, i) => {
+      t.index = i;
+    });
+  };
+  const snapshot = (t: Tab): Tab => ({ ...t });
+  const pendingTitles = new Map<number, string>();
+
+  /** Commit a tab's pending navigation. */
+  function finishLoad(tab: Tab) {
+    if (tab.status !== 'loading') return;
+    const url = tab.pendingUrl ?? tab.url ?? '';
+    tab.url = url;
+    tab.title = pendingTitles.get(tab.id) ?? url;
+    pendingTitles.delete(tab.id);
+    tab.pendingUrl = undefined;
+    tab.status = 'complete';
+    tabUpdated.emit(tab.id, { url, title: tab.title, status: 'complete' }, snapshot(tab));
+  }
+  function scheduleLoad(tab: Tab) {
+    if (!autoLoad) return;
+    setTimeout(() => {
+      const live = tabs.get(tab.id);
+      if (live) finishLoad(live);
+    }, 0);
+  }
+
+  function mustTab(id: number): Tab {
+    const t = tabs.get(id);
+    if (!t) throw new Error(`No tab with id: ${id}.`);
+    return t;
+  }
+  function mustWindow(id: number): BrowserWindow {
+    const w = windows.get(id);
+    if (!w) throw new Error(`No window with id: ${id}.`);
+    return w;
+  }
+  function mustGroup(id: number): TabGroup {
+    const g = groups.get(id);
+    if (!g) throw new Error(`No group with id: ${id}.`);
+    return g;
+  }
+  function pruneEmptyGroups() {
+    for (const id of [...groups.keys()]) {
+      if (![...tabs.values()].some((t) => t.groupId === id)) {
+        groups.delete(id);
+      }
+    }
+  }
+  function moveTabToWindow(tab: Tab, targetWindowId: number) {
+    if (tab.windowId === targetWindowId) return;
+    const from = tab.windowId;
+    const wasActive = tab.active;
+    tab.windowId = targetWindowId;
+    tab.active = false;
+    const remaining = windowTabs(from);
+    if (remaining.length === 0) {
+      dropWindow(from);
+    } else {
+      reindex(from);
+      if (wasActive && !remaining[0]?.active) activate(remaining[0] as Tab);
+    }
+    const others = windowTabs(targetWindowId).filter((t) => t.id !== tab.id);
+    others.push(tab);
+    others.forEach((t, i) => {
+      t.index = i;
+    });
+    if (others.length === 1) activate(tab);
+  }
+  function resolveOrCreateGroup(
+    options: {
+      groupId?: number;
+      createProperties?: { windowId?: number };
+      title?: string;
+      color?: TagColor;
+      collapsed?: boolean;
+      shared?: boolean;
+    },
+    defaultWindowId: number
+  ): TabGroup {
+    if (options.groupId !== undefined) return mustGroup(options.groupId);
+    const windowId = options.createProperties?.windowId ?? defaultWindowId;
+    mustWindow(windowId);
+    const id = nextGroupId++;
+    const group: TabGroup = {
+      id,
+      windowId,
+      title: options.title ?? '',
+      color: options.color ?? 'grey',
+      collapsed: options.collapsed ?? false,
+      shared: options.shared ?? false,
+    };
+    groups.set(id, group);
+    return group;
+  }
+  function setTabPinned(tab: Tab, pinned: boolean) {
+    tab.pinned = pinned;
+    if (pinned && tab.groupId !== undefined && tab.groupId !== TAB_GROUP_ID_NONE) {
+      tab.groupId = TAB_GROUP_ID_NONE;
+      pruneEmptyGroups();
+    }
+    const others = windowTabs(tab.windowId).filter((t) => t.id !== tab.id);
+    const pinnedOthers = others.filter((t) => t.pinned).length;
+    others.splice(pinnedOthers, 0, tab);
+    others.forEach((t, i) => {
+      t.index = i;
+    });
+  }
+  function unpinTab(tab: Tab) {
+    if (!tab.pinned) return;
+    setTabPinned(tab, false);
+    tabUpdated.emit(tab.id, { pinned: false }, snapshot(tab));
+  }
+  function groupTabsInternal(
+    tabIds: number | number[],
+    options: {
+      groupId?: number;
+      createProperties?: { windowId?: number };
+      title?: string;
+      color?: TagColor;
+      collapsed?: boolean;
+      shared?: boolean;
+    } = {}
+  ): TabGroup {
+    const ids = [tabIds].flat();
+    if (ids.length === 0) throw new Error('No tabs specified.');
+    if (options.groupId !== undefined && options.createProperties !== undefined) {
+      throw new Error('Cannot specify both groupId and createProperties.');
+    }
+    const resolved = ids.map(mustTab);
+    const group = resolveOrCreateGroup(options, (resolved[0] as Tab).windowId);
+    for (const tab of resolved) {
+      moveTabToWindow(tab, group.windowId);
+      tab.groupId = group.id;
+      unpinTab(tab);
+    }
+    pruneEmptyGroups();
+    return group;
+  }
+  function syncFocusFlags() {
+    for (const w of windows.values()) w.focused = w.id === focusedWindowId;
+  }
+
+  function newWindow(focused: boolean): BrowserWindow {
+    const w: BrowserWindow = { id: nextWindowId++, focused: false };
+    windows.set(w.id, w);
+    const takesFocus = focused || focusedWindowId === null;
+    if (takesFocus) focusedWindowId = w.id;
+    syncFocusFlags();
+    if (takesFocus) focusChanged.emit(w.id);
+    return w;
+  }
+
+  function activate(tab: Tab) {
+    for (const t of windowTabs(tab.windowId)) {
+      if (t.id !== tab.id && t.active) {
+        t.active = false;
+        tabUpdated.emit(t.id, {}, snapshot(t));
+      }
+    }
+    if (!tab.active) tab.active = true;
+    tab.lastAccessed = now();
+    tabActivated.emit({ tabId: tab.id, windowId: tab.windowId });
+  }
+
+  function insertTab(
+    props: TabCreateProps & { title?: string; loading?: boolean; favIconUrl?: string }
+  ): Tab {
+    let windowId = props.windowId;
+    if (windowId === undefined) windowId = focusedWindowId ?? newWindow(true).id;
+    mustWindow(windowId);
+    const siblings = windowTabs(windowId);
+    const pinnedCount = siblings.filter((t) => t.pinned).length;
+    const pinned = props.pinned ?? false;
+    let index = props.index ?? siblings.length;
+    // Chrome keeps pinned tabs first.
+    index = pinned ? Math.min(index, pinnedCount) : Math.max(index, pinnedCount);
+    for (const t of siblings) if (t.index >= index) t.index += 1;
+    // A tab created with a URL is loading it: empty url/title until it commits, as in Chrome.
+    // The browser's own new-tab page is ready at once.
+    const navigates = props.url !== undefined;
+    const tab: Tab = {
+      id: nextTabId++,
+      windowId,
+      index,
+      url: navigates ? '' : 'chrome://newtab/',
+      title: navigates ? '' : 'New Tab',
+      active: false,
+      pinned,
+      groupId: TAB_GROUP_ID_NONE,
+      status: navigates ? 'loading' : 'complete',
+      pendingUrl: props.url,
+      favIconUrl: props.favIconUrl,
+    };
+    if (props.title !== undefined) pendingTitles.set(tab.id, props.title);
+    tabs.set(tab.id, tab);
+    tabCreated.emit(snapshot(tab));
+    if (props.active ?? true) activate(tab);
+    if (navigates) scheduleLoad(tab);
+    return tab;
+  }
+
+  function deleteTab(tab: Tab, isWindowClosing: boolean) {
+    grantedScriptingTabs.delete(tab.id);
+    tabs.delete(tab.id);
+    pruneEmptyGroups();
+    reindex(tab.windowId);
+    if (tab.active) {
+      const next = windowTabs(tab.windowId).at(
+        Math.min(tab.index, windowTabs(tab.windowId).length - 1)
+      );
+      if (next) activate(next);
+    }
+    tabRemoved.emit(tab.id, { windowId: tab.windowId, isWindowClosing });
+  }
+
+  function dropWindow(windowId: number) {
+    windows.delete(windowId);
+    if (focusedWindowId === windowId) {
+      focusedWindowId = [...windows.keys()].at(-1) ?? null;
+      syncFocusFlags();
+      focusChanged.emit(focusedWindowId ?? WINDOW_ID_NONE);
+    }
+  }
+
+  // The browser starts with one window holding a new-tab page.
+  newWindow(true);
+  insertTab({});
+  log.length = 0;
+
+  const tabsApi: ChromeApi['tabs'] = {
+    query: op(
+      'tabs.query',
+      (q: TabQuery) => {
+        const patterns = q.url === undefined ? null : [q.url].flat();
+        return [...tabs.values()]
+          .filter((t) => q.windowId === undefined || t.windowId === q.windowId)
+          .filter((t) => q.active === undefined || t.active === q.active)
+          .filter((t) => q.pinned === undefined || t.pinned === q.pinned)
+          .filter((t) => q.groupId === undefined || (t.groupId ?? TAB_GROUP_ID_NONE) === q.groupId)
+          .filter((t) => !q.lastFocusedWindow || t.windowId === focusedWindowId)
+          .filter(
+            (t) => patterns === null || patterns.some((p) => matchesMatchPattern(p, t.url ?? ''))
+          )
+          .sort((a, b) => a.windowId - b.windowId || a.index - b.index)
+          .map(snapshot);
+      },
+      (q) => q
+    ),
+    get: op(
+      'tabs.get',
+      (id: number) => snapshot(mustTab(id)),
+      (id) => ({ id })
+    ),
+    create: op(
+      'tabs.create',
+      (props: TabCreateProps) => snapshot(insertTab(props)),
+      (p) => p
+    ),
+    update: op(
+      'tabs.update',
+      (id: number, props) => {
+        const tab = mustTab(id);
+        const change: TabChangeInfo = {};
+        if (props.url !== undefined) {
+          // Navigation: the committed url stays until the load completes.
+          tab.pendingUrl = props.url;
+          tab.status = 'loading';
+          change.status = 'loading';
+          scheduleLoad(tab);
+        }
+        if (props.pinned !== undefined && props.pinned !== tab.pinned) {
+          change.pinned = props.pinned;
+          setTabPinned(tab, props.pinned);
+        }
+        if (props.active === true && !tab.active) activate(tab);
+        if (Object.keys(change).length > 0) tabUpdated.emit(tab.id, change, snapshot(tab));
+        return snapshot(tab);
+      },
+      (id, props) => ({ id, ...props })
+    ),
+    remove: op(
+      'tabs.remove',
+      (ids: number | number[]) => {
+        const list = [ids].flat();
+        // Chrome removes in order and stops at the first id that doesn't exist: the tabs before
+        // it are already closed when the call rejects (found against real Chrome in M0b-3).
+        for (const id of list) {
+          const tab = mustTab(id);
+          const closingWindow = windowTabs(tab.windowId).length === 1;
+          deleteTab(tab, closingWindow);
+          if (closingWindow) dropWindow(tab.windowId);
+        }
+      },
+      (ids) => ({ ids: [ids].flat() })
+    ),
+    onCreated: tabCreated.subscribe,
+    onUpdated: tabUpdated.subscribe,
+    onRemoved: tabRemoved.subscribe,
+    onActivated: tabActivated.subscribe,
+    onReplaced: tabReplaced.subscribe,
+    move: op(
+      'tabs.move',
+      (id: number, props: { windowId?: number; index: number }) => {
+        const tab = mustTab(id);
+        const target = props.windowId ?? tab.windowId;
+        mustWindow(target);
+        const from = tab.windowId;
+        const wasActive = tab.active;
+        tab.windowId = target;
+        if (target !== from) {
+          tab.active = false;
+          tab.groupId = TAB_GROUP_ID_NONE;
+          pruneEmptyGroups();
+          reindex(from);
+          if (wasActive) {
+            const next = windowTabs(from).at(0);
+            if (next && !next.active) activate(next);
+          }
+        }
+        const others = windowTabs(target).filter((t) => t.id !== id);
+        others.splice(Math.min(Math.max(props.index, 0), others.length), 0, tab);
+        others.forEach((t, i) => {
+          t.index = i;
+        });
+        if (target !== from && others.length === 1) activate(tab);
+        return snapshot(tab);
+      },
+      (id, props) => ({ id, ...props })
+    ),
+    group: op(
+      'tabs.group',
+      (options) => groupTabsInternal(options.tabIds, options).id,
+      (options) => options
+    ),
+    ungroup: op(
+      'tabs.ungroup',
+      (tabIds) => {
+        const ids = [tabIds].flat();
+        if (ids.length === 0) throw new Error('No tabs specified.');
+        const resolved = ids.map(mustTab);
+        for (const tab of resolved) tab.groupId = TAB_GROUP_ID_NONE;
+        pruneEmptyGroups();
+      },
+      (tabIds) => ({ tabIds: [tabIds].flat() })
+    ),
+  };
+
+  const tabGroupsApi: ChromeApi['tabGroups'] = {
+    get: op(
+      'tabGroups.get',
+      (groupId: number) => ({ ...mustGroup(groupId) }),
+      (groupId) => ({ groupId })
+    ),
+    query: op(
+      'tabGroups.query',
+      (q: TabGroupQuery = {}) =>
+        [...groups.values()]
+          .filter((g) => q.windowId === undefined || g.windowId === q.windowId)
+          .filter((g) => q.title === undefined || (g.title ?? '') === q.title)
+          .filter((g) => q.color === undefined || g.color === q.color)
+          .filter((g) => q.collapsed === undefined || g.collapsed === q.collapsed)
+          .map((g) => ({ ...g })),
+      (q) => q ?? {}
+    ),
+    update: op(
+      'tabGroups.update',
+      (groupId: number, props: TabGroupUpdateProps) => {
+        const g = mustGroup(groupId);
+        if (props.title !== undefined) g.title = props.title;
+        if (props.color !== undefined) g.color = props.color;
+        if (props.collapsed !== undefined) g.collapsed = props.collapsed;
+        return { ...g };
+      },
+      (groupId, props) => ({ groupId, ...props })
+    ),
+  };
+
+  const windowsApi: ChromeApi['windows'] = {
+    get: op(
+      'windows.get',
+      (id: number) => ({ ...mustWindow(id) }),
+      (id) => ({ id })
+    ),
+    create: op(
+      'windows.create',
+      (props?: { url?: string; focused?: boolean }) => {
+        const w = newWindow(props?.focused ?? true);
+        insertTab({ windowId: w.id, url: props?.url });
+        return { ...mustWindow(w.id) };
+      },
+      (p) => p
+    ),
+    update: op(
+      'windows.update',
+      (id: number, props: { focused?: boolean }) => {
+        mustWindow(id);
+        if (props.focused) {
+          const changed = focusedWindowId !== id;
+          focusedWindowId = id;
+          syncFocusFlags();
+          if (changed) focusChanged.emit(id);
+        }
+        return { ...mustWindow(id) };
+      },
+      (id, props) => ({ id, ...props })
+    ),
+    onFocusChanged: focusChanged.subscribe,
+    remove: op(
+      'windows.remove',
+      (id: number) => {
+        mustWindow(id);
+        for (const tab of windowTabs(id)) deleteTab(tab, true);
+        dropWindow(id);
+      },
+      (id) => ({ id })
+    ),
+  };
+
+  // ---- bookmarks -------------------------------------------------------------------------
+
+  const bookmarks = new Map<string, FakeBookmark>();
+  let nextBookmarkId = 3;
+  const bookmarkRemoved =
+    emitter<[string, { parentId: string; index: number }]>('bookmarks.onRemoved');
+  const bookmarkChanged = emitter<[string, { title: string; url?: string }]>('bookmarks.onChanged');
+
+  bookmarks.set(BOOKMARKS_ROOT_ID, { id: BOOKMARKS_ROOT_ID, title: '', children: ['1', '2'] });
+  bookmarks.set('1', {
+    id: '1',
+    parentId: BOOKMARKS_ROOT_ID,
+    index: 0,
+    title: 'Bookmarks bar',
+    folderType: 'bookmarks-bar',
+    children: [],
+  });
+  bookmarks.set(OTHER_BOOKMARKS_FALLBACK_ID, {
+    id: OTHER_BOOKMARKS_FALLBACK_ID,
+    parentId: BOOKMARKS_ROOT_ID,
+    index: 1,
+    title: 'Other bookmarks',
+    folderType: 'other',
+    children: [],
+  });
+
+  const publicNode = (n: FakeBookmark): BookmarkNode => {
+    const { children: _children, ...rest } = n;
+    return { ...rest };
+  };
+  function mustBookmark(id: string): FakeBookmark {
+    const n = bookmarks.get(id);
+    if (!n) throw new Error(`Can't find bookmark for id.`);
+    return n;
+  }
+  const isRootFolder = (id: string) =>
+    id === BOOKMARKS_ROOT_ID || bookmarks.get(id)?.parentId === BOOKMARKS_ROOT_ID;
+  function reindexChildren(parent: FakeBookmark) {
+    parent.children?.forEach((cid, i) => {
+      const c = bookmarks.get(cid);
+      if (c) c.index = i;
+    });
+  }
+  function detach(node: FakeBookmark) {
+    const parent = mustBookmark(node.parentId ?? BOOKMARKS_ROOT_ID);
+    const index = node.index ?? 0;
+    parent.children = (parent.children ?? []).filter((c) => c !== node.id);
+    reindexChildren(parent);
+    return { parentId: parent.id, index };
+  }
+  function dropSubtree(node: FakeBookmark) {
+    for (const cid of node.children ?? []) {
+      const child = bookmarks.get(cid);
+      if (child) dropSubtree(child);
+    }
+    bookmarks.delete(node.id);
+  }
+
+  const bookmarksApi: ChromeApi['bookmarks'] = {
+    get: op(
+      'bookmarks.get',
+      (id: string) => publicNode(mustBookmark(id)),
+      (id) => ({ id })
+    ),
+    getChildren: op(
+      'bookmarks.getChildren',
+      (id: string) => (mustBookmark(id).children ?? []).map((cid) => publicNode(mustBookmark(cid))),
+      (id) => ({ id })
+    ),
+    create: op(
+      'bookmarks.create',
+      (props) => {
+        const parentId = props.parentId ?? OTHER_BOOKMARKS_FALLBACK_ID;
+        const parent = bookmarks.get(parentId);
+        if (!parent) throw new Error(`Can't find parent bookmark for id.`);
+        if (!parent.children) throw new Error('Parent node is not a folder.');
+        if (parentId === BOOKMARKS_ROOT_ID)
+          throw new Error("Can't modify the root bookmark folders.");
+        if (props.url !== undefined) {
+          // Real Chrome rejects what doesn't parse as an absolute URL (relative paths), and
+          // accepts every scheme that does, including javascript: (bookmarklets) and data:.
+          try {
+            new URL(props.url);
+          } catch {
+            throw new Error('Invalid URL.');
+          }
+        }
+        const index = Math.min(props.index ?? parent.children.length, parent.children.length);
+        const node: FakeBookmark = {
+          id: String(nextBookmarkId++),
+          parentId,
+          index,
+          title: props.title ?? '',
+          ...(props.url !== undefined ? { url: props.url } : { children: [] }),
+        };
+        bookmarks.set(node.id, node);
+        parent.children.splice(index, 0, node.id);
+        reindexChildren(parent);
+        return publicNode(node);
+      },
+      (p) => p
+    ),
+    update: op(
+      'bookmarks.update',
+      (id: string, changes) => {
+        const node = mustBookmark(id);
+        if (isRootFolder(id)) throw new Error("Can't modify the root bookmark folders.");
+        if (changes.title !== undefined) node.title = changes.title;
+        if (changes.url !== undefined && node.url !== undefined) node.url = changes.url;
+        bookmarkChanged.emit(id, {
+          title: node.title,
+          ...(node.url !== undefined ? { url: node.url } : {}),
+        });
+        return publicNode(node);
+      },
+      (id, c) => ({ id, ...c })
+    ) as ChromeApi['bookmarks']['update'],
+    move: op(
+      'bookmarks.move',
+      (id: string, destination: { parentId: string; index?: number }) => {
+        const node = mustBookmark(id);
+        if (isRootFolder(id)) throw new Error("Can't modify the root bookmark folders.");
+        const parent = bookmarks.get(destination.parentId);
+        if (!parent?.children) throw new Error(`Can't find parent bookmark for id.`);
+        let cursor: FakeBookmark | undefined = parent;
+        while (cursor) {
+          if (cursor.id === id) throw new Error("Can't move a folder into itself.");
+          cursor = cursor.parentId ? bookmarks.get(cursor.parentId) : undefined;
+        }
+        detach(node);
+        const index = Math.min(destination.index ?? parent.children.length, parent.children.length);
+        parent.children.splice(index, 0, id);
+        node.parentId = parent.id;
+        reindexChildren(parent);
+        return publicNode(node);
+      },
+      (id, d) => ({ id, ...d })
+    ),
+    remove: op(
+      'bookmarks.remove',
+      (id: string) => {
+        const node = mustBookmark(id);
+        if (isRootFolder(id)) throw new Error("Can't modify the root bookmark folders.");
+        if (node.children && node.children.length > 0) {
+          throw new Error("Can't remove non-empty folder (use recursive removal).");
+        }
+        const where = detach(node);
+        bookmarks.delete(id);
+        bookmarkRemoved.emit(id, where);
+      },
+      (id) => ({ id })
+    ),
+    removeTree: op(
+      'bookmarks.removeTree',
+      (id: string) => {
+        const node = mustBookmark(id);
+        if (isRootFolder(id)) throw new Error("Can't modify the root bookmark folders.");
+        const where = detach(node);
+        dropSubtree(node);
+        // One event for the removed folder, as Chrome fires; children get none of their own.
+        bookmarkRemoved.emit(id, where);
+      },
+      (id) => ({ id })
+    ),
+    search: op(
+      'bookmarks.search',
+      (q) => {
+        const all = [...bookmarks.values()].filter((n) => !isRootFolder(n.id));
+        if (typeof q === 'string') {
+          const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+          return all
+            .filter((n) => {
+              const hay = `${n.title} ${n.url ?? ''}`.toLowerCase();
+              return words.every((w) => hay.includes(w));
+            })
+            .map(publicNode);
+        }
+        return all
+          .filter((n) => q.url === undefined || n.url === q.url)
+          .filter((n) => q.title === undefined || n.title === q.title)
+          .map(publicNode);
+      },
+      (q) => ({ q })
+    ),
+    onRemoved: bookmarkRemoved.subscribe,
+    onChanged: bookmarkChanged.subscribe,
+  };
+
+  // ---- storage ---------------------------------------------------------------------------
+
+  const utf8 = new TextEncoder();
+  // Chrome counts the UTF-8 bytes of the key plus the JSON-encoded value.
+  const itemBytes = (key: string, value: unknown) =>
+    utf8.encode(key).length + utf8.encode(JSON.stringify(value)).length;
+
+  function makeArea(name: StorageAreaName): StorageArea {
+    const data = new Map<string, unknown>();
+    return {
+      get: op(
+        `storage.${name}.get`,
+        (keys?: string | string[]) => {
+          const wanted = keys === undefined ? [...data.keys()] : [keys].flat();
+          const out: Record<string, unknown> = {};
+          for (const k of wanted) if (data.has(k)) out[k] = clone(data.get(k));
+          return out;
+        },
+        (keys) => ({ keys })
+      ),
+      set: op(
+        `storage.${name}.set`,
+        (items: Record<string, unknown>) => {
+          const next = new Map(data);
+          for (const [k, v] of Object.entries(items)) {
+            if (v !== undefined) next.set(k, clone(v));
+          }
+          if (name === 'sync') {
+            let total = 0;
+            for (const [k, v] of next) {
+              const bytes = itemBytes(k, v);
+              if (bytes > SYNC_QUOTA_BYTES_PER_ITEM) {
+                throw new Error('Resource::kQuotaBytesPerItem quota exceeded');
+              }
+              total += bytes;
+            }
+            if (next.size > SYNC_MAX_ITEMS) throw new Error('MAX_ITEMS quota exceeded');
+            if (total > SYNC_QUOTA_BYTES) throw new Error('Resource::kQuotaBytes quota exceeded');
+          }
+          // Atomic: only commit once every check passed.
+          data.clear();
+          for (const [k, v] of next) data.set(k, v);
+        },
+        (items) => ({ keys: Object.keys(items) })
+      ),
+      remove: op(
+        `storage.${name}.remove`,
+        (keys: string | string[]) => {
+          for (const k of [keys].flat()) data.delete(k);
+        },
+        (keys) => ({ keys })
+      ),
+    };
+  }
+
+  // ---- alarms ----------------------------------------------------------------------------
+
+  const alarms = new Map<string, Alarm>();
+  const alarmFired = emitter<[Alarm]>('alarms.onAlarm');
+
+  const alarmsApi: ChromeApi['alarms'] = {
+    create: op(
+      'alarms.create',
+      (name: string, info: AlarmInfo) => {
+        const scheduledTime =
+          info.when ?? now() + (info.delayInMinutes ?? info.periodInMinutes ?? 0) * 60_000;
+        alarms.set(name, { name, scheduledTime, periodInMinutes: info.periodInMinutes });
+      },
+      (name, info) => ({ name, ...info })
+    ),
+    clear: op(
+      'alarms.clear',
+      (name: string) => alarms.delete(name),
+      (name) => ({ name })
+    ),
+    onAlarm: alarmFired.subscribe,
+  };
+
+  // ---- controls --------------------------------------------------------------------------
+
+  const fake: FakeControls = {
+    log,
+    scriptingCalls,
+    ops: () => log.filter((e) => e.outcome === 'ok').map((e) => e.op),
+    clearLog: () => {
+      log.length = 0;
+    },
+    failNext(method, error = new Error(`Injected failure: ${method}`), options) {
+      const list = failures.get(method) ?? [];
+      list.push({
+        error: typeof error === 'string' ? new Error(error) : error,
+        skip: options?.skip ?? 0,
+      });
+      failures.set(method, list);
+    },
+    beforeCall(method, fn, options) {
+      const list = hooks.get(method) ?? [];
+      list.push({ fn, skip: options?.skip ?? 0 });
+      hooks.set(method, list);
+    },
+    completeLoad(tabId) {
+      finishLoad(mustTab(tabId));
+    },
+    addTab(props = {}) {
+      const tab = insertTab(props);
+      if (!props.loading) finishLoad(tab);
+      return snapshot(tab);
+    },
+    addWindow(props) {
+      const w = newWindow(props?.focused ?? true);
+      insertTab({ windowId: w.id });
+      return { ...mustWindow(w.id) };
+    },
+    setTabTitle(tabId, title) {
+      const tab = mustTab(tabId);
+      tab.title = title;
+      tabUpdated.emit(tab.id, { title }, snapshot(tab));
+    },
+    pushStateUrl(tabId, url) {
+      const tab = mustTab(tabId);
+      tab.url = url;
+      tabUpdated.emit(tab.id, { status: 'loading', url }, snapshot(tab));
+      tabUpdated.emit(tab.id, { status: 'complete' }, snapshot(tab));
+    },
+    grantActiveTab(tabId) {
+      mustTab(tabId);
+      grantedScriptingTabs.add(tabId);
+    },
+    revokeActiveTab(tabId) {
+      grantedScriptingTabs.delete(tabId);
+    },
+    replaceTab(tabId) {
+      const old = mustTab(tabId);
+      grantedScriptingTabs.delete(old.id);
+      const copy: Tab = { ...old, id: nextTabId++ };
+      tabs.delete(old.id);
+      tabs.set(copy.id, copy);
+      tabReplaced.emit(copy.id, old.id);
+      return snapshot(copy);
+    },
+    addGroup(tabIds, props) {
+      return { ...groupTabsInternal(tabIds, props) };
+    },
+    setGroupShared(groupId, shared) {
+      mustGroup(groupId).shared = shared;
+    },
+    fireAlarm(name) {
+      const alarm = alarms.get(name);
+      if (!alarm) throw new Error(`No alarm named ${name}`);
+      if (alarm.periodInMinutes === undefined) alarms.delete(name);
+      alarmFired.emit({ ...alarm });
+    },
+    listenerErrors,
+  };
+
+  return {
+    scripting: {
+      executeScript: op(
+        'scripting.executeScript',
+        (injection: {
+          target: { tabId: number };
+          func: (...args: never[]) => unknown;
+          args?: readonly unknown[];
+        }) => {
+          mustTab(injection.target.tabId);
+          if (!allowScripting && !grantedScriptingTabs.has(injection.target.tabId)) {
+            throw new Error('Missing host permission for the tab');
+          }
+          scriptingCalls.push({
+            tabId: injection.target.tabId,
+            func: injection.func,
+            args: injection.args,
+          });
+          return [{ result: undefined }];
+        },
+        (injection) => ({ tabId: injection.target.tabId })
+      ) as ChromeApi['scripting']['executeScript'],
+    },
+    action: {
+      openPopup: op('action.openPopup', () => undefined),
+    },
+    tabs: tabsApi,
+    tabGroups: tabGroupsApi,
+    windows: windowsApi,
+    bookmarks: bookmarksApi,
+    storage: { local: makeArea('local'), session: makeArea('session'), sync: makeArea('sync') },
+    alarms: alarmsApi,
+    fake,
+  };
+}

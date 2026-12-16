@@ -1,0 +1,419 @@
+import MiniSearch from 'minisearch';
+import type { PageMeta, Tag } from '../db';
+import { fold } from '../tags/names';
+import { normalisedKey } from '../url-key';
+import type { ParsedQuery } from './parse';
+
+/**
+ * Palette ranking (reset proposal §7.6: "open tabs first (MRU-ranked), then archive, then
+ * workspaces"; §7.1: tag filter, then keyword score blended with recency).
+ *
+ * Decisions:
+ *  - Filtering comes first and is exact: every term must appear (as a substring, case-folded) in
+ *    title, URL, tags or note; no negated term may appear in title or URL; every include tag must
+ *    be on the page and no exclude tag may be (exclude wins, also over an include of the same
+ *    tag); `is:` scopes narrow. The same filter runs on all three groups.
+ *  - Open tabs keep MRU order, whatever the keyword score (that is the "jump" list). Tabs the
+ *    tracker has not seen come after, newest `lastAccessed` first.
+ *  - A page that is open AND archived appears once, as the open tab, with `archived: true`. The
+ *    open tab inherits the page's tags, so tag filters and scopes see one thing.
+ *  - Archive score = 0.7 x keyword (MiniSearch, normalised to the best hit, prefix matching) +
+ *    0.3 x recency (30-day half-ish decay) + a small retrieval bonus. With no terms it is
+ *    recency alone. Ties break on `updatedAt` then key, so the order is deterministic.
+ *  - Positive terms match title, URL, tags and note; negated terms match only title and URL
+ *    (as the mockup does), so `-draft` never hides a page for its tag or note.
+ *  - A tag id that no longer exists (deleted, or from another device) is dropped by
+ *    `resolveArchive`: the page shows up untagged.
+ *  - A trailing `#au` (the parser's partial tag) filters to pages having a tag that starts with it.
+ *  - Scopes `pr`, `issue`, `ticket` and the `repo:` / `key:` filters are accepted and ignored until
+ *    M3 provides the data. `shelved` matches archive items flagged `shelved` (M2).
+ *  - Workspaces are matched by name (terms and negated terms) and by their tags (include tags must
+ *    all be in the workspace definition; exclude tags must not be). A scope or kv filter hides
+ *    them: those describe pages.
+ */
+
+export interface OpenTab {
+  id: number;
+  windowId: number;
+  index?: number;
+  url: string;
+  title: string;
+  pinned?: boolean;
+  /** Discarded / suspended. */
+  suspended?: boolean;
+  lastAccessed?: number;
+  favIconUrl?: string;
+}
+
+export interface WorkspaceStub {
+  id: string;
+  name: string;
+  /** Tag names defining the workspace (stub until M4). */
+  tags: string[];
+}
+
+export interface ArchiveInput {
+  page: PageMeta;
+  /** Resolved tag names (see `resolveArchive`). */
+  tagNames: string[];
+  /** In the Shelf subfolder (M2). */
+  shelved?: boolean;
+}
+
+export type RankedResult =
+  | {
+      kind: 'tab';
+      key: string;
+      tab: OpenTab;
+      /** The page is also in the archive. */
+      archived: boolean;
+      page?: PageMeta;
+      tagNames: string[];
+    }
+  | {
+      kind: 'archive';
+      key: string;
+      page: PageMeta;
+      tagNames: string[];
+      shelved: boolean;
+      score: number;
+    }
+  | { kind: 'workspace'; key: string; workspace: WorkspaceStub };
+
+export interface RankInput {
+  query: ParsedQuery;
+  openTabs: readonly OpenTab[];
+  /** Tab ids, most recently activated first (`MruTracker.order()`). */
+  mruOrder: readonly number[];
+  archive: ArchiveIndex;
+  workspaces?: readonly WorkspaceStub[];
+  now: number;
+  /** Cap per group; default unlimited. */
+  limitPerGroup?: number;
+}
+
+/** Joins pages with their tag names. Unknown tag ids are dropped, and so are ghost records (see below). */
+export function resolveArchive(
+  pages: readonly PageMeta[],
+  tags: readonly Tag[],
+  shelvedKeys: ReadonlySet<string> = new Set()
+): ArchiveInput[] {
+  const byId = new Map(tags.map((t) => [t.id, t.name]));
+  return pages.flatMap((page) => {
+    const tagNames = page.tagIds.flatMap((id) => {
+      const name = byId.get(id);
+      return name === undefined ? [] : [name];
+    });
+    // A record with no bookmark, no (surviving) tag and no note is a ghost: it exists only for
+    // its retrieval counter, and the page is not in the archive. Tagged-but-never-stashed pages
+    // stay findable by their tag.
+    if (page.bookmarkId === undefined && tagNames.length === 0 && !page.note) return [];
+    return [{ page, tagNames, shelved: shelvedKeys.has(page.key) }];
+  });
+}
+
+interface Entry {
+  input: ArchiveInput;
+  sig: string;
+  tagKeys: string[];
+  /** Folded title + url + tags + note, for term filtering. */
+  hay: string;
+  /** Folded title + url, for negated terms. */
+  titleUrl: string;
+}
+
+const SEARCH_FIELDS = ['title', 'url', 'tags', 'note'] as const;
+
+/**
+ * The archive, indexed. Build it once and `sync` it when pages or tags change: `rank` then costs
+ * a filter pass and a MiniSearch query, not an index build.
+ */
+export class ArchiveIndex {
+  private entries = new Map<string, Entry>();
+  /** Work done so far, so a test (or a profiler) can see whether queries reuse the index. */
+  readonly stats = { added: 0, discarded: 0, vacuums: 0 };
+  private search = new MiniSearch<{
+    id: string;
+    title: string;
+    url: string;
+    tags: string;
+    note: string;
+  }>({
+    fields: [...SEARCH_FIELDS],
+    idField: 'id',
+    tokenize: (text) => text.split(/[^\p{L}\p{N}]+/u).filter(Boolean),
+    processTerm: (term) => fold(term),
+  });
+
+  constructor(items: readonly ArchiveInput[] = []) {
+    this.sync(items);
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  /** Brings the index in line with `items`, touching only what changed. */
+  sync(items: readonly ArchiveInput[]): void {
+    const next = new Set<string>();
+    const discardedBefore = this.stats.discarded;
+    for (const input of items) {
+      const key = input.page.key;
+      next.add(key);
+      const sig = `${input.page.updatedAt}|${input.page.title}|${input.tagNames.join('\u0000')}|${input.shelved ? 1 : 0}`;
+      const old = this.entries.get(key);
+      if (old?.sig === sig) {
+        old.input = input;
+        continue;
+      }
+      if (old) {
+        this.search.discard(key);
+        this.stats.discarded += 1;
+      }
+      const { page, tagNames } = input;
+      this.stats.added += 1;
+      this.search.add({
+        id: key,
+        title: page.title,
+        url: page.url,
+        tags: tagNames.join(' '),
+        note: page.note ?? '',
+      });
+      const titleUrl = fold(`${page.title} ${page.url}`);
+      this.entries.set(key, {
+        input,
+        sig,
+        tagKeys: tagNames.map(fold),
+        hay: fold(`${titleUrl} ${tagNames.join(' ')} ${page.note ?? ''}`),
+        titleUrl,
+      });
+    }
+    for (const key of [...this.entries.keys()]) {
+      if (!next.has(key)) {
+        this.entries.delete(key);
+        this.search.discard(key);
+        this.stats.discarded += 1;
+      }
+    }
+    // Discards leave dead entries behind; clean up only when this sync made some.
+    if (this.stats.discarded > discardedBefore) {
+      this.stats.vacuums += 1;
+      this.search.vacuum().catch(() => undefined);
+    }
+  }
+
+  /** @internal */
+  all(): IterableIterator<Entry> {
+    return this.entries.values();
+  }
+
+  /** @internal */
+  get(key: string): Entry | undefined {
+    return this.entries.get(key);
+  }
+
+  /** @internal keyword scores for `terms` (AND, prefix), keyed by page key. */
+  scores(terms: readonly string[], allowed: ReadonlySet<string>): Map<string, number> {
+    const out = new Map<string, number>();
+    if (terms.length === 0 || allowed.size === 0) return out;
+    const hits = this.search.search(terms.join(' '), {
+      combineWith: 'AND',
+      prefix: true,
+      boost: { title: 3, tags: 2, url: 1, note: 1 },
+      filter: (r) => allowed.has(r.id as string),
+    });
+    for (const h of hits) out.set(h.id as string, h.score);
+    return out;
+  }
+}
+
+interface Filterable {
+  tagKeys: string[];
+  hay: string;
+  titleUrl: string;
+  pinned: boolean;
+  suspended: boolean;
+  shelved: boolean;
+  open: boolean;
+}
+
+/** Whether a scope is true of the item; `undefined` for reserved scopes that have no data yet. */
+function scopeHolds(f: Filterable, scope: string): boolean | undefined {
+  switch (scope) {
+    case 'pinned':
+      return f.pinned;
+    case 'untagged':
+      return f.tagKeys.length === 0;
+    case 'suspended':
+      return f.suspended;
+    case 'shelved':
+      return f.shelved;
+    case 'open':
+      return f.open;
+    default:
+      return undefined;
+  }
+}
+
+function matches(f: Filterable, q: ParsedQuery): boolean {
+  const include = q.include;
+  const prefix =
+    q.partialToken?.kind === 'tag' && !q.partialToken.negated && q.completion
+      ? q.completion.prefix
+      : '';
+  // Exclude wins, so test it first.
+  if (q.exclude.some((t) => f.tagKeys.includes(t))) return false;
+  if (include.some((t) => !f.tagKeys.includes(t))) return false;
+  if (prefix && !f.tagKeys.some((t) => t.startsWith(prefix))) return false;
+  if (q.negTerms.some((t) => f.titleUrl.includes(t))) return false;
+  if (q.terms.some((t) => !f.hay.includes(t))) return false;
+  for (const s of q.scopes) if (scopeHolds(f, s) === false) return false;
+  for (const s of q.negScopes) if (scopeHolds(f, s) === true) return false;
+  return true;
+}
+
+const DAY = 86_400_000;
+const recency = (updatedAt: number, now: number) =>
+  1 / (1 + Math.max(0, now - updatedAt) / (30 * DAY));
+const retrievalBonus = (n: number) => 0.05 * Math.min(1, Math.log1p(n) / 3);
+
+function rankOpenTabs(input: RankInput, archived: Map<string, ArchiveInput>): RankedResult[] {
+  const { query: q, mruOrder } = input;
+  const rank = new Map(mruOrder.map((id, i) => [id, i]));
+  const out: Array<{ r: RankedResult; tab: OpenTab }> = [];
+  for (const tab of input.openTabs) {
+    const key = normalisedKey(tab.url);
+    const page = archived.get(key);
+    const tagNames = page?.tagNames ?? [];
+    const titleUrl = fold(`${tab.title} ${tab.url}`);
+    const ok = matches(
+      {
+        tagKeys: tagNames.map(fold),
+        hay: fold(`${titleUrl} ${tagNames.join(' ')} ${page?.page.note ?? ''}`),
+        titleUrl,
+        pinned: tab.pinned ?? false,
+        suspended: tab.suspended ?? false,
+        shelved: false,
+        open: true,
+      },
+      q
+    );
+    if (!ok) continue;
+    out.push({
+      tab,
+      r: {
+        kind: 'tab',
+        key: `tab:${tab.id}`,
+        tab,
+        archived: page !== undefined,
+        page: page?.page,
+        tagNames,
+      },
+    });
+  }
+  const pos = (id: number) => rank.get(id) ?? Number.POSITIVE_INFINITY;
+  out.sort(
+    (a, b) =>
+      pos(a.tab.id) - pos(b.tab.id) ||
+      (b.tab.lastAccessed ?? 0) - (a.tab.lastAccessed ?? 0) ||
+      a.tab.windowId - b.tab.windowId ||
+      (a.tab.index ?? 0) - (b.tab.index ?? 0) ||
+      a.tab.id - b.tab.id
+  );
+  return out.map((o) => o.r);
+}
+
+function rankArchive(input: RankInput, openKeys: ReadonlySet<string>): RankedResult[] {
+  const { query: q, now } = input;
+  const passing: Entry[] = [];
+  for (const e of input.archive.all()) {
+    if (openKeys.has(e.input.page.key)) continue; // shown once, as the open tab
+    const ok = matches(
+      {
+        tagKeys: e.tagKeys,
+        hay: e.hay,
+        titleUrl: e.titleUrl,
+        pinned: false,
+        suspended: false,
+        shelved: e.input.shelved ?? false,
+        open: false,
+      },
+      q
+    );
+    if (ok) passing.push(e);
+  }
+  const keyword = input.archive.scores(q.terms, new Set(passing.map((e) => e.input.page.key)));
+  const best = Math.max(0, ...keyword.values());
+  const scored = passing.map((e) => {
+    const { page } = e.input;
+    const kw = best > 0 ? (keyword.get(page.key) ?? 0) / best : 0;
+    const score =
+      q.terms.length > 0
+        ? 0.7 * kw + 0.3 * recency(page.updatedAt, now) + retrievalBonus(page.retrievals)
+        : recency(page.updatedAt, now) + retrievalBonus(page.retrievals);
+    return { e, score };
+  });
+  scored.sort(
+    (a, b) =>
+      b.score - a.score ||
+      b.e.input.page.updatedAt - a.e.input.page.updatedAt ||
+      (a.e.input.page.key < b.e.input.page.key
+        ? -1
+        : a.e.input.page.key > b.e.input.page.key
+          ? 1
+          : 0)
+  );
+  return scored.map(({ e, score }) => ({
+    kind: 'archive' as const,
+    key: `page:${e.input.page.key}`,
+    page: e.input.page,
+    tagNames: e.input.tagNames,
+    shelved: e.input.shelved ?? false,
+    score,
+  }));
+}
+
+function rankWorkspaces(input: RankInput): RankedResult[] {
+  const q = input.query;
+  const workspaceMode = q.mode === 'workspaces';
+  if (!workspaceMode && (q.scopes.length > 0 || q.negScopes.length > 0 || q.kv.length > 0))
+    return [];
+  const terms = q.terms;
+  const out: Array<{ w: WorkspaceStub; starts: number }> = [];
+  for (const w of input.workspaces ?? []) {
+    const name = fold(w.name);
+    const tagKeys = w.tags.map(fold);
+    if (!workspaceMode) {
+      if (q.exclude.some((t) => tagKeys.includes(t))) continue;
+      if (q.include.some((t) => !tagKeys.includes(t))) continue;
+      if (q.negTerms.some((t) => name.includes(t))) continue;
+    }
+    if (terms.some((t) => !name.includes(t))) continue;
+    out.push({ w, starts: terms.length > 0 && terms.every((t) => name.startsWith(t)) ? 0 : 1 });
+  }
+  out.sort(
+    (a, b) => a.starts - b.starts || a.w.name.localeCompare(b.w.name) || (a.w.id < b.w.id ? -1 : 1)
+  );
+  return out.map(({ w }) => ({ kind: 'workspace' as const, key: `ws:${w.id}`, workspace: w }));
+}
+
+/**
+ * Ranks everything for one parsed query. Commands (`>`) and dev (`!`) modes are not ranked here
+ * (M1c); `@` lists workspaces; everything else returns open tabs, then archive, then workspaces.
+ */
+export function rank(input: RankInput): RankedResult[] {
+  const q = input.query;
+  if (q.mode === 'commands' || q.mode === 'dev') return [];
+  const cap = <T>(list: T[]) =>
+    input.limitPerGroup === undefined ? list : list.slice(0, input.limitPerGroup);
+  if (q.mode === 'workspaces') return cap(rankWorkspaces(input));
+
+  const archivedOpen = new Map<string, ArchiveInput>();
+  for (const tab of input.openTabs) {
+    const entry = input.archive.get(normalisedKey(tab.url));
+    if (entry) archivedOpen.set(entry.input.page.key, entry.input);
+  }
+  const tabs = rankOpenTabs(input, archivedOpen);
+  const openKeys = new Set(archivedOpen.keys());
+  return [...cap(tabs), ...cap(rankArchive(input, openKeys)), ...cap(rankWorkspaces(input))];
+}

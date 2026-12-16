@@ -1,0 +1,393 @@
+import {
+  type BookmarkNode,
+  type ChromeApi,
+  TAB_GROUP_ID_NONE,
+  type Tab,
+} from '../../platform/chrome-api';
+import { type LockManager, STASH_LOCK } from '../../platform/locks';
+import { getOrCreateSessionId } from '../../platform/session';
+import type { PageMeta, PendingClose, TaggedDb } from '../db';
+import { normalisedKey } from '../url-key';
+import { closeIfUnchanged } from './close';
+import { ensureTaggedFolder } from './folder';
+
+/**
+ * Stash = bookmark first, close second (reset proposal §7.16 rule 1).
+ *
+ * For each tab, under a per-db lock:
+ *   1. write a `pendingClose` journal row (keyed by session id + tab id, see db.ts);
+ *   2. `bookmarks.create` (or reuse the bookmark already stashed for that URL), record its id;
+ *   3. verify it with `bookmarks.get`;
+ *   4. re-read the tab, and only if it is still on that page `tabs.remove` it and delete the row.
+ * A tab is never closed unless steps 2 and 3 succeeded. Anything that fails leaves the tab open
+ * and the row behind for `replayJournal`.
+ *
+ * Decisions (see also the M0b-2 report):
+ *  - Duplicates: two tabs with the same normalised URL get one journal row each and share ONE
+ *    bookmark (§7.16 rule 7: same key = one record). The second reports `alreadySaved`.
+ *  - Only http(s) tabs are stashed. `chrome://`, `about:`, `file:`, extension pages and tabs
+ *    with no URL are left open and counted as `skippedUnsupported`.
+ *  - Concurrent calls are serialised across every extension context by a `LockManager`. A tab
+ *    the first call already closed counts as `alreadyClosed` in the second.
+ *  - A tab that navigated or was pinned between the bookmark and the close is left open
+ *    (failed, reason `navigated`).
+ */
+
+export interface StashOptions {
+  /** Injected clock; recorded on journal rows. */
+  now: () => number;
+  /** Cross-context lock (Web Locks in the extension). */
+  locks: LockManager;
+  /** Tabs whose URL is private are left open. Sites rules arrive later; default: none. */
+  isPrivate?: (url: string) => boolean;
+  /** Leave pinned tabs open (set when stashing a whole window). */
+  skipPinned?: boolean;
+  /** Tabs belonging to these group ids (e.g. `shared: true` Chrome groups) are left open. */
+  skipGroupIds?: ReadonlySet<number>;
+}
+
+export interface StashFailure {
+  url: string;
+  reason: string;
+}
+
+export interface StashedPage {
+  key: string;
+  url: string;
+  title: string;
+  bookmarkId: string;
+}
+
+export interface StashResult {
+  /** Tabs bookmarked, verified and closed. */
+  stashed: number;
+  /** Of `stashed`: tabs whose page already had a bookmark in the Tagged folder (no new one made). */
+  alreadySaved: number;
+  skippedPinned: number;
+  /** Tabs left open because they belong to a shared Chrome tab group (§7.11). */
+  skippedShared?: number;
+  leftPrivate: number;
+  /** Not http(s), or no URL. */
+  skippedUnsupported: number;
+  /** The tab was already gone when its turn came (closed by the user or an earlier call). */
+  alreadyClosed: number;
+  /** The tab was left open because something failed. */
+  failed: number;
+  failures: StashFailure[];
+  /** Metadata for each tab that was bookmarked and closed in this call. */
+  stashedPages?: StashedPage[];
+}
+
+export function isStashableUrl(url: string | undefined): url is string {
+  return url !== undefined && /^https?:\/\//i.test(url);
+}
+
+function stripCredentials(url: string): string {
+  try {
+    const u = new URL(url);
+    if (!u.username && !u.password) return url;
+    u.username = '';
+    u.password = '';
+    return u.href;
+  } catch {
+    return url;
+  }
+}
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+async function markFailed(db: TaggedDb, key: string, error: string, now: () => number) {
+  try {
+    await db.pendingClose.update(key, { status: 'failed', error, updatedAt: now() });
+  } catch {
+    // The row stays 'pending'; replay will still not close anything for it.
+  }
+}
+
+export function stashTabs(
+  api: ChromeApi,
+  db: TaggedDb,
+  tabs: Tab[],
+  options: StashOptions
+): Promise<StashResult> {
+  return options.locks.request(STASH_LOCK, () => stashLocked(api, db, tabs, options));
+}
+
+/** Stashes every tab in a window except pinned ones and tabs in shared groups (§7.11). */
+export async function stashWindow(
+  api: ChromeApi,
+  db: TaggedDb,
+  windowId: number,
+  options: Omit<StashOptions, 'skipPinned' | 'skipGroupIds'>
+): Promise<StashResult> {
+  const [tabs, groups] = await Promise.all([
+    api.tabs.query({ windowId }),
+    api.tabGroups.query({ windowId }),
+  ]);
+  const sharedGroupIds = new Set(groups.filter((g) => g.shared === true).map((g) => g.id));
+  return stashTabs(api, db, tabs, {
+    ...options,
+    skipPinned: true,
+    ...(sharedGroupIds.size > 0 ? { skipGroupIds: sharedGroupIds } : {}),
+  });
+}
+
+interface FolderState {
+  id: string;
+  byUrl: Map<string, BookmarkNode>;
+}
+
+type Outcome =
+  | { kind: 'stashed'; reused: boolean; page: StashedPage }
+  | { kind: 'alreadyClosed' }
+  | { kind: 'failed'; error: string };
+
+type GroupCheckResult = 'allowed' | 'shared' | { failed: string };
+
+async function checkTabGroupShared(
+  api: ChromeApi,
+  tab: Tab,
+  skipGroupIds: ReadonlySet<number> | undefined,
+  sharedCache: Map<number, boolean>
+): Promise<GroupCheckResult> {
+  if (tab.groupId === undefined || tab.groupId === TAB_GROUP_ID_NONE) return 'allowed';
+  if (skipGroupIds?.has(tab.groupId)) return 'shared';
+  const cached = sharedCache.get(tab.groupId);
+  if (cached !== undefined) return cached ? 'shared' : 'allowed';
+  try {
+    const group = await api.tabGroups.get(tab.groupId);
+    const shared = group.shared === true;
+    sharedCache.set(tab.groupId, shared);
+    return shared ? 'shared' : 'allowed';
+  } catch (e) {
+    return { failed: `could not verify tab group: ${message(e)}` };
+  }
+}
+
+async function loadFolderState(api: ChromeApi, db: TaggedDb): Promise<FolderState> {
+  const id = await ensureTaggedFolder(api, db);
+  const byUrl = new Map<string, BookmarkNode>();
+  for (const node of await api.bookmarks.getChildren(id)) {
+    if (node.url !== undefined && !byUrl.has(normalisedKey(node.url))) {
+      byUrl.set(normalisedKey(node.url), node);
+    }
+  }
+  return { id, byUrl };
+}
+
+function recordOutcome(result: StashResult, outcome: Outcome, url: string): void {
+  if (outcome.kind === 'stashed') {
+    result.stashed += 1;
+    if (outcome.reused) result.alreadySaved += 1;
+    result.stashedPages?.push(outcome.page);
+  } else if (outcome.kind === 'alreadyClosed') {
+    result.alreadyClosed += 1;
+  } else {
+    result.failed += 1;
+    result.failures.push({ url, reason: outcome.error });
+  }
+}
+
+async function stashLocked(
+  api: ChromeApi,
+  db: TaggedDb,
+  tabs: Tab[],
+  options: StashOptions
+): Promise<StashResult> {
+  const result: StashResult = {
+    stashed: 0,
+    alreadySaved: 0,
+    skippedPinned: 0,
+    skippedShared: 0,
+    leftPrivate: 0,
+    skippedUnsupported: 0,
+    alreadyClosed: 0,
+    failed: 0,
+    failures: [],
+    stashedPages: [],
+  };
+
+  // Shared per-call state, loaded on first use. A rejection is memoised: later tabs fail fast.
+  let session: Promise<string> | undefined;
+  let folder: Promise<FolderState> | undefined;
+  const sharedCache = new Map<number, boolean>();
+  const getSession = () => {
+    session ??= getOrCreateSessionId(api);
+    return session;
+  };
+  const getFolder = () => {
+    folder ??= loadFolderState(api, db);
+    return folder;
+  };
+
+  for (const snapshot of tabs) {
+    // Re-read the tab: it may be gone, or may have navigated since the caller looked.
+    let tab: Tab;
+    try {
+      tab = await api.tabs.get(snapshot.id);
+    } catch {
+      result.alreadyClosed += 1;
+      continue;
+    }
+    const groupCheck = await checkTabGroupShared(api, tab, options.skipGroupIds, sharedCache);
+    if (groupCheck === 'shared') {
+      result.skippedShared = (result.skippedShared ?? 0) + 1;
+      continue;
+    }
+    if (typeof groupCheck === 'object') {
+      result.failed += 1;
+      result.failures.push({ url: tab.url ?? '', reason: groupCheck.failed });
+      continue;
+    }
+    if (options.skipPinned && tab.pinned) {
+      result.skippedPinned += 1;
+      continue;
+    }
+    const url = tab.url;
+    if (!isStashableUrl(url)) {
+      result.skippedUnsupported += 1;
+      continue;
+    }
+    if (options.isPrivate?.(url)) {
+      result.leftPrivate += 1;
+      continue;
+    }
+
+    const outcome = await stashOne(api, db, tab, url, options.now, getSession, getFolder);
+    recordOutcome(result, outcome, url);
+  }
+  return result;
+}
+
+async function stashOne(
+  api: ChromeApi,
+  db: TaggedDb,
+  tab: Tab,
+  url: string,
+  now: () => number,
+  getSession: () => Promise<string>,
+  getFolder: () => Promise<FolderState>
+): Promise<Outcome> {
+  const normalisedUrl = normalisedKey(url);
+  const title = tab.title?.trim() || url;
+  const fail = (error: string): Outcome => ({ kind: 'failed', error });
+  let key: string;
+  let folder: FolderState;
+
+  // 1. Journal row first. If this can't be written, nothing is touched.
+  try {
+    const sessionId = await getSession();
+    folder = await getFolder();
+    key = `${sessionId}|${tab.id}`;
+    const row: PendingClose = {
+      key,
+      sessionId,
+      tabId: tab.id,
+      normalisedUrl,
+      url,
+      title,
+      reason: 'stash',
+      status: 'pending',
+      createdAt: now(),
+      updatedAt: now(),
+    };
+    await db.pendingClose.put(row);
+  } catch (e) {
+    return fail(`could not prepare the stash: ${message(e)}`);
+  }
+
+  // 2. Bookmark: reuse the one already stashed for this URL, else create.
+  let bookmark = folder.byUrl.get(normalisedUrl);
+  const reused = bookmark !== undefined;
+  try {
+    if (!bookmark) {
+      bookmark = await api.bookmarks.create({ parentId: folder.id, title, url });
+      folder.byUrl.set(normalisedUrl, bookmark);
+    }
+  } catch (e) {
+    const error = `bookmark create failed: ${message(e)}`;
+    await markFailed(db, key, error, now);
+    return fail(error);
+  }
+
+  try {
+    await db.pendingClose.update(key, {
+      status: 'bookmarked',
+      bookmarkId: bookmark.id,
+      updatedAt: now(),
+    });
+  } catch (e) {
+    // Bookmark exists but the id isn't recorded: don't close. Replay adopts it by URL.
+    return fail(`could not record the bookmark id: ${message(e)}`);
+  }
+
+  // 3. Verify that the bookmark really resolves, and is for this page.
+  try {
+    const confirmed = await api.bookmarks.get(bookmark.id);
+    if (confirmed.url === undefined || normalisedKey(confirmed.url) !== normalisedUrl) {
+      throw new Error('bookmark does not match the tab');
+    }
+  } catch (e) {
+    const error = `bookmark verify failed: ${message(e)}`;
+    await markFailed(db, key, error, now);
+    folder.byUrl.delete(normalisedUrl);
+    return fail(error);
+  }
+
+  // 4. Close if the tab is still on that page. A failed close keeps the row for replay.
+  const closed = await closeIfUnchanged(api, tab.id, normalisedUrl, { allowPinned: tab.pinned });
+  if (typeof closed === 'object') {
+    const error = `tab close failed: ${closed.error}`;
+    try {
+      await db.pendingClose.update(key, { error, updatedAt: now() });
+    } catch {
+      // ignore: the row is still there
+    }
+    return fail(error);
+  }
+  const cleanUrl = stripCredentials(url);
+  try {
+    await db.pendingClose.delete(key);
+    if (closed === 'closed') {
+      // The page is safely bookmarked now: earlier failed attempts for it are resolved, and the
+      // local archive metadata keeps its bookmark id & title searchable.
+      await db.pendingClose
+        .where('normalisedUrl')
+        .equals(normalisedUrl)
+        .and((r) => r.status === 'failed')
+        .delete();
+      const recordedAt = now();
+      const verifiedId = bookmark.id;
+      await db.transaction('rw', db.pages, async () => {
+        const existing = await db.pages.get(normalisedUrl);
+        const next: PageMeta = existing
+          ? {
+              ...existing,
+              title,
+              bookmarkId: verifiedId,
+              updatedAt: recordedAt,
+            }
+          : {
+              key: normalisedUrl,
+              url: cleanUrl,
+              title,
+              tagIds: [],
+              bookmarkId: verifiedId,
+              createdAt: recordedAt,
+              updatedAt: recordedAt,
+              retrievals: 0,
+            };
+        await db.pages.put(next);
+      });
+    }
+  } catch {
+    // The bookmark exists; replay will find the stale row and remove it.
+  }
+  if (closed === 'gone') return { kind: 'alreadyClosed' };
+  if (closed === 'changed') return fail('navigated');
+  return {
+    kind: 'stashed',
+    reused,
+    page: { key: normalisedUrl, url: cleanUrl, title, bookmarkId: bookmark.id },
+  };
+}

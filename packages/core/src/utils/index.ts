@@ -223,15 +223,6 @@ export function isValidUrl(url: string): boolean {
   }
 }
 
-export function extractDomain(url: string): string {
-  try {
-    const urlObj = new URL(url);
-    return urlObj.hostname;
-  } catch {
-    return '';
-  }
-}
-
 export function isHexColor(color: string): boolean {
   const hexColorRegex = /^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/;
   return hexColorRegex.test(color);
@@ -358,4 +349,4 @@ export * from './domain-emojis.js';
 // URL MATCHING (No Twins duplicate detection)
 // ============================================================================
 
-export * from './url-matching.js';
+export { extractDomain, matchesRulePattern, normalizeUrlForMatch } from '@tag-manager/url';

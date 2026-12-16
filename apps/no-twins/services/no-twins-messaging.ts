@@ -4,8 +4,8 @@ import type {
   DedupeRule,
   DedupeSettings,
   DedupeStats,
-  UrlMatchStrategy,
 } from '@tag-manager/core';
+import type { UrlMatchStrategy } from '@tag-manager/url';
 import browser from 'webextension-polyfill';
 
 export interface DuplicateTabInfo {

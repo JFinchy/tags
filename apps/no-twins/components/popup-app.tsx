@@ -1,7 +1,7 @@
 import { ArrowPathIcon, Cog6ToothIcon, TrashIcon, XMarkIcon } from '@heroicons/react/24/outline';
-import type { UrlMatchStrategy } from '@tag-manager/core';
-import { extractDomain, timeAgo } from '@tag-manager/core';
+import { timeAgo } from '@tag-manager/core';
 import { Button, Card, Switch } from '@tag-manager/ui';
+import type { UrlMatchStrategy } from '@tag-manager/url';
 import React, { useCallback, useEffect, useState } from 'react';
 import browser from 'webextension-polyfill';
 import {
@@ -9,13 +9,16 @@ import {
   NoTwinsService,
   type NoTwinsState,
 } from '@/services/no-twins-messaging';
+import { ruleForUrl, rulePatternForUrl } from '@/services/popup-rule';
 import { ThemeToggle } from './theme-toggle';
 
 export function PopupApp() {
   const [state, setState] = useState<NoTwinsState | null>(null);
   const [duplicates, setDuplicates] = useState<DuplicateGroup[]>([]);
-  const [currentDomain, setCurrentDomain] = useState<string | null>(null);
+  const [currentUrl, setCurrentUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const currentHost = currentUrl ? rulePatternForUrl(currentUrl) : null;
 
   const refresh = useCallback(async () => {
     const [stateResult, duplicatesResult, activeTabs] = await Promise.all([
@@ -26,7 +29,7 @@ export function PopupApp() {
     if (stateResult.success && stateResult.data) setState(stateResult.data);
     if (duplicatesResult.success && duplicatesResult.data) setDuplicates(duplicatesResult.data);
     const activeUrl = activeTabs[0]?.url;
-    setCurrentDomain(activeUrl?.startsWith('http') ? extractDomain(activeUrl) : null);
+    setCurrentUrl(activeUrl?.startsWith('http') ? activeUrl : null);
     setLoading(false);
   }, []);
 
@@ -65,8 +68,10 @@ export function PopupApp() {
     preventDuplicates?: boolean;
     matchStrategy?: Partial<UrlMatchStrategy>;
   }) => {
-    if (!state || !currentDomain) return;
-    const existing = state.settings.rules.find((r) => r.pattern === currentDomain);
+    if (!state || !currentUrl || !currentHost) return;
+    // The rule that actually applies to this tab (longest match), which may
+    // be a broader rule such as "example.com" for a subdomain.
+    const existing = ruleForUrl(state.settings.rules, currentUrl);
     const baseStrategy = existing?.matchStrategy ?? state.settings.defaultMatchStrategy;
     const basePrevented = existing
       ? existing.preventDuplicates
@@ -81,7 +86,7 @@ export function PopupApp() {
       });
     } else {
       await NoTwinsService.addRule({
-        pattern: currentDomain,
+        pattern: currentHost,
         preventDuplicates: patch.preventDuplicates ?? basePrevented,
         matchStrategy: patch.matchStrategy
           ? { ...baseStrategy, ...patch.matchStrategy }
@@ -121,9 +126,7 @@ export function PopupApp() {
   }
 
   const { settings, stats, activity, openTabCount } = state;
-  const domainRule = currentDomain
-    ? settings.rules.find((r) => r.pattern === currentDomain)
-    : undefined;
+  const domainRule = ruleForUrl(settings.rules, currentUrl);
   const isSitePrevented = domainRule
     ? domainRule.preventDuplicates
     : settings.scopeMode === 'all-sites';
@@ -190,11 +193,12 @@ export function PopupApp() {
           </div>
           <p className="text-xs text-base-content/50 leading-snug">{allSitesHelperText}</p>
 
-          {currentDomain && (
+          {currentHost && (
             <>
               <div className="flex items-center justify-between pt-1">
                 <span className="text-sm">
-                  Prevent on <span className="font-medium">{currentDomain}</span>
+                  Prevent on{' '}
+                  <span className="font-medium">{domainRule?.pattern ?? currentHost}</span>
                 </span>
                 <Switch
                   checked={isSitePrevented}

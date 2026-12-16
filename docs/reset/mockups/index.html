@@ -222,7 +222,7 @@ const fav = d => `<span class="fav" style="--h:${hue(d)}">${esc(d.replace(/^www\
 function hydrateIcons(root = document) { root.querySelectorAll('[data-icon]').forEach(el => { if (!el.firstChild) el.innerHTML = icon(el.dataset.icon, +(el.dataset.size || 4)); }); }
 
 /* ---------- sample data ---------- */
-const TAGC = { auth:'purple', api:'cyan', react:'blue', docs:'yellow', infra:'orange', reading:'green', 'bug-1423':'red', old:'grey', ledger:'pink', design:'pink', storage:'cyan', ai:'purple' };
+const TAGC = { auth:'purple', api:'cyan', react:'blue', docs:'yellow', infra:'orange', reading:'green', 'bug-1423':'red', old:'grey', ledger:'pink', design:'pink', storage:'cyan', ai:'purple', pr:'purple', 'repo/tags':'grey', 'ENG-142':'blue' };
 const tagChip = (t, neg) => `<span class="tg tg-${TAGC[t] || 'grey'}${neg ? ' tg-neg' : ''}">${neg ? '−' : ''}#${esc(t)}</span>`;
 const WS = [
   { name:'auth-rewrite', color:'purple', inc:['auth','api'], exc:['old'], pages:11, open:4, bumped:[['Old auth middleware PR #301','old'],['Session cookie notes (2023)','old']] },
@@ -230,12 +230,12 @@ const WS = [
   { name:'reading', color:'green', inc:['reading'], exc:['docs'], pages:23, open:0, bumped:[['MDN — AbortController','docs']] },
 ];
 const OPEN = [
-  { t:'PR #482 · Refresh token rotation', u:'github.com/ledger-app/ledger/pull/482', tags:['auth','api'], ws:'auth-rewrite', age:2, win:1 },
-  { t:'Ledger · Invoice #482', u:'localhost:3000/invoices/482?tab=lines', tags:['ledger'], ws:'ledger-ui', pinned:1, age:0, win:1 },
+  { t:'PR #482 · Refresh token rotation', u:'github.com/ledger-app/ledger/pull/482', tags:['auth','api'], ws:'auth-rewrite', age:2, win:1, wo:{ kind:'pr', label:'PR #482 · ledger', repo:'ledger' } },
+  { t:'Ledger · Invoice #482', u:'localhost:3000/invoices/482?tab=lines', tags:['ledger'], ws:'ledger-ui', pinned:1, age:0, win:1, keys:['ENG-142'] },
   { t:'useEffect – React', u:'react.dev/reference/react/useEffect', tags:['react','docs'], age:14, win:1 },
   { t:'useEffect – React', u:'react.dev/reference/react/useEffect#usage', tags:['react','docs'], age:95, win:2, dup:1, flagged:1 },
   { t:'Staging · Ledger · Invoices', u:'staging.ledger.dev/invoices', tags:['ledger'], ws:'ledger-ui', age:26, win:2 },
-  { t:'BUG-1423 Token refresh loops on 401', u:'linear.app/ledger/issue/BUG-1423', tags:['bug-1423','auth'], ws:'auth-rewrite', age:40, win:1 },
+  { t:'BUG-1423 Token refresh loops on 401', u:'linear.app/ledger/issue/BUG-1423', tags:['bug-1423','auth'], ws:'auth-rewrite', age:40, win:1, keys:['BUG-1423'], wo:{ kind:'ticket', label:'BUG-1423' } },
   { t:'chrome.tabs API reference', u:'developer.chrome.com/docs/extensions/reference/api/tabs', tags:['docs'], age:65, win:2 },
   { t:'Deployments · ledger', u:'vercel.com/ledger/deployments', tags:['infra'], age:130, win:2 },
   { t:'RFC 6749 – The OAuth 2.0 Authorization Framework', u:'datatracker.ietf.org/doc/html/rfc6749', tags:['auth','reading'], ws:'auth-rewrite', age:190, win:1 },
@@ -245,6 +245,11 @@ const OPEN = [
   { t:'Hacker News', u:'news.ycombinator.com', tags:[], age:23*60, win:2, shelf:'1h', flagged:1 },
   { t:'lofi beats to code to', u:'youtube.com/watch?v=lofi', tags:[], age:300, win:2, audible:1 },
   { t:'AbortController – Web APIs | MDN', u:'developer.mozilla.org/docs/Web/API/AbortController', tags:['docs','reading'], age:2*1440, win:1, suspended:1 },
+  { t:'ENG-142: Stash journal loses tabs on restart · Ledger', u:'linear.app/ledger/issue/ENG-142/stash-journal-loses-tabs', tags:['ENG-142'], age:50, win:1, keys:['ENG-142'], wo:{ kind:'ticket', label:'ENG-142', sub:'Stash journal loses tabs on restart' } },
+  { t:'ENG-142: fix stash journal replay by tags-app · Pull Request #482 · tags-app/tags', u:'github.com/tags-app/tags/pull/482', tags:['pr','repo/tags','ENG-142'], age:34, win:1, keys:['ENG-142'], wo:{ kind:'pr', label:'PR #482 · tags', repo:'tags' } },
+  { t:'ENG-142: fix stash journal replay by tags-app · Pull Request #482 · tags-app/tags', u:'github.com/tags-app/tags/pull/482/files', tags:['pr','repo/tags','ENG-142'], age:3, win:1, keys:['ENG-142'], wo:{ kind:'pr', label:'PR #482 · tags', repo:'tags', sub:'files' } },
+  { t:'TypeError: journal entry is null · ledger-web', u:'ledger.sentry.io/issues/5521', tags:['ENG-142'], age:70, win:2, keys:['ENG-142'], wo:{ kind:'issue', label:'Sentry · TypeError: journal entry is null', sub:'sentry:5521' } },
+  { t:'Preview: tags · ENG-142 fix stash', u:'tags-git-eng-142-ledger.vercel.app', tags:['pr','repo/tags'], age:30, win:2, keys:['ENG-142'], wo:{ kind:'preview', label:'Vercel preview', repo:'tags', sub:'PR #482' } },
 ];
 const SAVED = [
   { t:'WXT – Unit testing', u:'wxt.dev/guide/essentials/unit-testing', tags:['docs'], ago:'1d', note:'fakeBrowser + WxtVitest' },
@@ -253,7 +258,7 @@ const SAVED = [
   { t:'Idempotency keys for payment APIs', u:'brandur.org/idempotency-keys', tags:['api','reading'], ago:'1w' },
   { t:'Dexie.js – Compound indexes', u:'dexie.org/docs/Compound-Index', tags:['docs','storage'], ago:'1w' },
   { t:'pgvector', u:'github.com/pgvector/pgvector', tags:['reading','storage'], ago:'2w' },
-  { t:'Old auth middleware PR #301', u:'github.com/ledger-app/ledger/pull/301', tags:['auth','old'], ago:'2mo' },
+  { t:'Old auth middleware PR #301', u:'github.com/ledger-app/ledger/pull/301', tags:['auth','old'], ago:'2mo', wo:{ kind:'pr', label:'PR #301 · ledger', repo:'ledger' } },
   { t:'Grafana – API latency p95', u:'grafana.ledger.dev/d/api-latency', tags:[], ago:'shelved 6h', shelved:1 },
 ];
 const CMDS = [
@@ -272,6 +277,9 @@ const CMDS = [
   ['Copy URL','of the highlighted tab','link',''],
   ['Toggle #tags in bookmark titles','currently off','hashtag',''],
   ['Export JSON','all tags, notes and saved pages','arrowDownTray',''],
+  ['Open ticket context (ENG-142)','the ticket, its PR, Sentry issue, preview and localhost tab as one group','rectangleGroup',''],
+  ['Copy for chat','[tags#482: Fix stash journal](url) for a PR, [ENG-142: Title](url) for a ticket','link',''],
+  ['Review PR (files beside preview)','PR #482 Files next to the preview page, in split view','viewColumns','⌥↵'],
   ['Open Tagged tab','full archive, workspaces, dev tools','arrowTopRightOnSquare',''],
 ];
 const DEV = [
@@ -282,6 +290,7 @@ const DEV = [
   ['!flags','Toggle query preset ?flags=new-nav,bulk-pay','keeps the path','adjustmentsHorizontal'],
   ['!admin','Apply auth profile “admin” (localStorage + cookie)','manual profile · localhost, staging','key'],
   ['!seed-user','Apply auth profile “seed-user”','auto on local','key'],
+  ['!pr <number>','Jump to or open a pull request in the current repo','repo of your last GitHub tab: tags-app/tags','arrowTopRightOnSquare'],
 ];
 const ALLTAGS = (() => { const m = {}; [...OPEN, ...SAVED].forEach(x => x.tags.forEach(t => m[t] = (m[t] || 0) + 1)); return Object.entries(m).sort((a,b) => b[1]-a[1]); })();
 const ageStr = m => m < 1 ? 'now' : m < 60 ? m + 'm' : m < 1440 ? Math.round(m/60) + 'h' : Math.round(m/1440) + 'd';
@@ -299,7 +308,7 @@ function bumpRetrieval() { retrieval++; document.getElementById('retrievalCount'
 
 /* ---------- palette engine ---------- */
 function parse(chips, text) {
-  const f = { inc:[], exc:[], terms:[], nterms:[], scopes:[], partialTag:null };
+  const f = { inc:[], exc:[], terms:[], nterms:[], scopes:[], kv:[], partialTag:null };
   const toks = [...chips.map(c => c.raw), ...text.split(/\s+/).filter(Boolean)];
   const trailingPartial = text && !/\s$/.test(text) ? text.split(/\s+/).pop() : null;
   for (const tk of toks) {
@@ -309,6 +318,7 @@ function parse(chips, text) {
       if (tk === trailingPartial && !ALLTAGS.some(([t]) => t === v)) f.partialTag = v; else f.inc.push(v);
     }
     else if (/^is:/.test(tk)) f.scopes.push(tk.slice(3));
+    else if (/^(repo|key):/i.test(tk)) { const i = tk.indexOf(':'); f.kv.push([tk.slice(0, i).toLowerCase(), tk.slice(i + 1).toLowerCase()]); }
     else if (/^-/.test(tk) && tk.length > 1) f.nterms.push(tk.slice(1).toLowerCase());
     else f.terms.push(tk.toLowerCase());
   }
@@ -324,7 +334,13 @@ function matches(x, f, open) {
   for (const s of f.scopes) {
     if (s === 'pinned' && !x.pinned) return false; if (s === 'untagged' && x.tags.length) return false;
     if (s === 'suspended' && !x.suspended) return false; if (s === 'open' && !open) return false;
+    if (s === 'pr' && !(x.wo && x.wo.kind === 'pr')) return false; if (s === 'issue' && !(x.wo && x.wo.kind === 'issue')) return false; if (s === 'ticket' && !(x.wo && x.wo.kind === 'ticket')) return false;
     if (s === 'shelved' && !x.shelved) return false; if (s === 'flagged' && !x.flagged) return false; if (s === 'dup' && !x.dup) return false;
+  }
+  for (const [k, v] of f.kv) {
+    if (!v) continue;
+    if (k === 'repo' && !(x.wo && x.wo.repo === v)) return false;
+    if (k === 'key' && !(x.keys || []).some(y => y.toLowerCase() === v)) return false;
   }
   return true;
 }
@@ -338,7 +354,7 @@ function rowHTML(item, i, st, compact) {
     const right = item.kind === 'tab'
       ? (x.shelf ? `<span class="badge badge-xs badge-soft badge-warning gap-1">${icon('clock',3)}shelves in ${x.shelf}</span>` : '') + `<span class="text-xs text-base-content/40 w-8 text-right">${ageStr(x.age)}</span>`
       : `<span class="badge badge-xs badge-soft badge-info">${x.shelved ? 'shelf' : 'saved'}</span><span class="text-xs text-base-content/40 ${compact ? 'w-8' : 'w-20'} text-right truncate">${esc(x.ago.replace('shelved ',''))}</span>`;
-    return `<li ${base}>${fav(dom(x.u))}<div class="min-w-0 flex-1 flex items-center gap-2"><span class="truncate text-sm">${esc(x.t)}</span>${glyphs}<span class="hidden sm:inline truncate text-xs font-mono text-base-content/45 shrink-[2]">${esc(compact ? dom(x.u) : x.u)}</span></div><div class="hidden md:flex items-center gap-1">${x.tags.slice(0, compact ? 2 : 3).map(t => tagChip(t)).join('')}${w ? `<span class="ws-dot ml-1 tg-${w.color}" title="@${w.name}"></span>` : ''}</div>${right}</li>`;
+    return `<li ${base}>${fav(dom(x.u))}<div class="min-w-0 flex-1 flex items-center gap-2"><span class="truncate text-sm">${esc(x.wo ? x.wo.label : x.t)}</span>${x.wo && x.wo.sub ? `<span class="badge badge-xs badge-ghost shrink-0" title="${x.wo.sub === 'files' ? 'Same page as PR #482: sub-pages count as one' : ''}">${esc(x.wo.sub)}</span>` : ''}${glyphs}<span class="hidden sm:inline truncate text-xs font-mono text-base-content/45 shrink-[2]">${esc(compact ? dom(x.u) : x.u)}</span></div><div class="hidden md:flex items-center gap-1">${x.tags.slice(0, compact ? 2 : 3).map(t => tagChip(t)).join('')}${w ? `<span class="ws-dot ml-1 tg-${w.color}" title="@${w.name}"></span>` : ''}</div>${right}</li>`;
   }
   if (item.kind === 'ws') { const w = item.x; return `<li ${base}><span class="grid place-items-center size-5 rounded-md tg-${w.color}" style="background:color-mix(in oklab,var(--tg) 25%,transparent);color:var(--tg)">${icon('rectangleStack',3.5)}</span><div class="min-w-0 flex-1 flex items-center gap-2"><span class="text-sm">@${esc(w.name)}</span><span class="flex gap-1">${w.inc.map(t=>tagChip(t)).join('')}${w.exc.map(t=>tagChip(t,1)).join('')}</span></div><span class="text-xs text-base-content/50">${w.open ? `${w.open} open → jump` : `${w.pages} pages`}</span></li>`; }
   if (item.kind === 'cmd') { const [n, d, ic, k] = item.x; return `<li ${base}><span class="text-base-content/60">${icon(ic)}</span><span class="text-sm">${esc(n)}</span><span class="text-xs text-base-content/45 truncate flex-1">${esc(d)}</span>${k ? `<kbd class="kbd kbd-xs">${k}</kbd>` : ''}</li>`; }
@@ -349,9 +365,18 @@ function rowHTML(item, i, st, compact) {
 function results(st) {
   const text = st.text, mode = text[0] === '>' ? 'cmd' : text[0] === '@' ? 'ws' : text[0] === '!' ? 'dev' : 'all';
   const q = (mode === 'all' ? text : text.slice(1)).trim().toLowerCase();
-  const groups = [];
+  const groups = []; let thread = '';
   if (mode === 'cmd') groups.push(['Commands', CMDS.filter(c => (c[0] + c[1]).toLowerCase().includes(q)).map(x => ({ kind:'cmd', x, key:'c'+x[0] }))]);
+  else if (mode === 'ws' && /^[a-z]+-\d+$/.test(q)) {
+    const K = q.toUpperCase(), th = [...OPEN.map(x => ({ kind:'tab', x, key:'o'+x.u })), ...SAVED.map(x => ({ kind:'saved', x, key:'s'+x.u }))].filter(it => (it.x.keys || []).includes(K)).sort((a, b) => (a.x.age || 0) - (b.x.age || 0));
+    thread = K;
+    groups.push([`Ticket thread · ${K}`, th.length ? [{ kind:'cmd', x:[`Open ${K} as a tab group`, `${th.length} pages · a second run jumps to the group`, 'rectangleGroup', '↵'], key:'ct' }] : []], [`Mentions ${K} · ${th.length}`, th]);
+  }
   else if (mode === 'ws') groups.push(['Workspaces', WS.filter(w => w.name.includes(q)).map(x => ({ kind:'ws', x, key:'w'+x.name }))]);
+  else if (mode === 'dev' && /^pr(\s+\d*)?$/.test(q)) {
+    const n = (q.match(/\d+/) || [''])[0];
+    groups.push(['Dev · Pull request', [{ kind:'dev', x: !n ? ['!pr <number>', 'Jump to or open a pull request in the current repo', 'repo of your last GitHub tab: tags-app/tags', 'arrowTopRightOnSquare'] : n === '482' ? ['!pr 482', 'Jump to PR #482 · tags', 'github.com/tags-app/tags/pull/482/files is already open', 'arrowTopRightOnSquare'] : ['!pr ' + n, `Open PR #${n} in tags`, `github.com/tags-app/tags/pull/${n}`, 'arrowTopRightOnSquare'], key:'dpr' }]]);
+  }
   else if (mode === 'dev') groups.push(['Dev · Ledger project', DEV.filter(d => (d[0] + d[1]).toLowerCase().includes(q)).map(x => ({ kind:'dev', x, key:'d'+x[0] }))]);
   else {
     const f = parse(st.chips, text), lim = st.compact ? 6 : 99;
@@ -361,7 +386,7 @@ function results(st) {
     groups.push([`Open tabs · ${open.length}`, open.slice(0, lim)], [`Saved · ${saved.length}`, saved.slice(0, st.compact ? 4 : 99)], ['Workspaces', ws]);
     if (f.partialTag && !ALLTAGS.some(([t]) => t.startsWith(f.partialTag))) groups.unshift(['Tags', [{ kind:'newtag', x:f.partialTag, key:'n' }]]);
   }
-  return { mode, groups: groups.filter(g => g[1].length) };
+  return { mode, thread, groups: groups.filter(g => g[1].length) };
 }
 
 function createPalette(host, opts) {
@@ -384,7 +409,7 @@ function createPalette(host, opts) {
   const body = () => opts.compact ? $('[data-body]') : opts.bodyEl();
   st.render = () => {
     const r = results(st); st.mode = r.mode;
-    const modeLbl = { cmd:['Commands','>'], ws:['Workspaces','@'], dev:['Dev','!'] }[r.mode];
+    const modeLbl = r.thread ? ['Ticket thread', '@'] : { cmd:['Commands','>'], ws:['Workspaces','@'], dev:['Dev','!'] }[r.mode];
     $('[data-mode]').innerHTML = modeLbl ? `<span class="badge badge-sm badge-soft badge-primary font-mono">${modeLbl[1]} ${modeLbl[0]}</span>` : `<span class="text-base-content/50">${icon('magnifyingGlass', 5)}</span>`;
     $('[data-chips]').innerHTML = st.chips.map((c, i) => `<button class="focus-ring" data-chip="${i}" title="Click to flip include/exclude">${c.tag ? tagChip(c.tag, c.neg) : `<span class="tg tg-grey ${c.neg ? 'tg-neg' : ''}">${c.neg ? '−' : ''}${esc(c.term)}</span>`}</button>`).join('');
     inp.placeholder = st.chips.length ? '' : r.mode === 'all' ? 'Search tabs and saved pages…' : '';
@@ -439,7 +464,7 @@ function createPalette(host, opts) {
     const neg = tok.startsWith('-'), core = neg ? tok.slice(1) : tok;
     if (core.startsWith('#') && core.length > 1) { const t = core.slice(1).toLowerCase(); if (!TAGC[t]) { TAGC[t] = 'green'; ALLTAGS.push([t, 0]); } st.chips.push({ raw:tok, tag:t, neg }); }
     else if (neg && core.length) st.chips.push({ raw:tok, term:core, neg:true });
-    else if (/^is:\w+/.test(tok)) st.chips.push({ raw:tok, term:tok });
+    else if (/^(is|repo|key):[\w-]+/i.test(tok)) st.chips.push({ raw:tok, term:tok });
     else return false;
     return true;
   };
@@ -671,11 +696,49 @@ function devUrl(env = devNav.env) {
   const q = [devNav.base, ...PRESETS.filter(([k]) => devNav.presets[k]).map(p => p[1])].filter(Boolean).join('&');
   return { o, p: devNav.path, q: q ? '?' + q : '' };
 }
+let devTab = 'projects';
+const devTabs = () => `<div role="tablist" class="tabs tabs-border mb-4">${[['projects', 'Environments'], ['prs', 'PRs & tickets']].map(([id, l]) => `<a role="tab" class="tab ${devTab === id ? 'tab-active' : ''}" aria-selected="${devTab === id}" data-devtab="${id}">${l}</a>`).join('')}</div>`;
+function viewDevPRs() {
+  const on = SET.ghConn, sx = 'ENG-142';
+  const find = (u) => OPEN.find(x => x.u === u);
+  const thread = [
+    [find('linear.app/ledger/issue/ENG-142/stash-journal-loses-tabs'), 'ticket', '<span class="badge badge-sm badge-ghost">Linear ticket</span>'],
+    [find('github.com/tags-app/tags/pull/482'), 'pull request', on
+      ? `<span class="badge badge-sm badge-soft badge-success gap-1">${icon('check', 3)}checks passing · review requested</span>`
+      : `<span class="badge badge-sm badge-outline gap-1" title="Live state is a Connect GitHub feature">${icon('lockClosed', 3)}state needs GitHub</span>`],
+    [find('ledger.sentry.io/issues/5521'), 'Sentry issue', '<span class="badge badge-sm badge-ghost">Sentry issue</span>'],
+    [find('tags-git-eng-142-ledger.vercel.app'), 'preview', '<span class="badge badge-sm badge-ghost">preview deploy</span>'],
+    [find('localhost:3000/invoices/482?tab=lines'), 'local', '<span class="badge badge-sm badge-ghost">localhost tab</span>'],
+  ];
+  const queue = [['tags #491', 'Restore picker for session snapshots', 'checks passing', 'success', '2h'], ['ledger #612', 'Idempotency keys on invoice POST', 'checks failing', 'error', '5h'], ['tags #477', 'Bump WXT to the latest minor', 'checks running', 'warning', '1d']];
+  const step = (n, t, d) => `<div class="flex gap-3"><span class="grid place-items-center size-6 rounded-full bg-primary text-primary-content text-xs font-bold shrink-0">${n}</span><div><div class="text-sm font-medium">${t}</div><div class="text-xs text-base-content/60">${d}</div></div></div>`;
+  return `<div class="p-6 max-w-5xl">${sectionHead('PRs & tickets', 'Tagged recognises pull requests, issues and tickets from the address and tab title, then groups the ones that belong together. No sign-in needed for that part.', `<label class="flex items-center gap-2 text-xs text-base-content/60 cursor-pointer"><span>Mockup: GitHub connected</span><input type="checkbox" class="toggle toggle-sm toggle-primary" data-ghtog aria-label="Preview GitHub connected" ${on ? 'checked' : ''}></label>`)}${devTabs()}
+  ${SET.dev ? '' : `<div class="alert alert-soft alert-warning text-sm mb-4">${icon('exclamationTriangle')}<span>Developer features are off. Chips, auto-tags, ticket threads and the <span class="font-mono">is:pr</span> scopes are hidden.</span><button class="btn btn-sm" data-gosettings="developer">Turn on in Settings</button></div>`}
+  <div class="card card-border bg-base-100 mb-5"><div class="card-body p-5 gap-4">
+    <div class="flex flex-wrap items-center gap-3"><span class="tg tg-blue">#${sx}</span><h3 class="text-lg font-semibold">Stash journal loses tabs on restart</h3><span class="badge badge-sm badge-ghost">ticket thread · ${thread.length} pages</span>
+      <button class="btn btn-sm btn-primary gap-1 ml-auto" data-toast="Opened ${sx} as a tab group named ${sx} (${thread.length} tabs). Run it again and it jumps to the group instead.">${icon('rectangleGroup')}Open as group</button></div>
+    <ul class="list rounded-box border border-base-content/10">${thread.map(([x, , state]) => `<li class="list-row items-center py-2 cursor-pointer hover:bg-base-200" data-toast="Jumped to ${esc(x.wo ? x.wo.label : x.t)}">${fav(dom(x.u))}<div class="min-w-0"><div class="text-sm truncate flex items-center gap-2">${esc(x.wo ? x.wo.label : x.t)}${x.wo && x.wo.sub ? `<span class="badge badge-xs badge-ghost shrink-0">${esc(x.wo.sub)}</span>` : ''}${x.u.endsWith('/482') ? `<span class="badge badge-xs badge-ghost shrink-0" title="/files and /commits count as the same page">+ files tab</span>` : ''}</div><div class="text-xs font-mono text-base-content/50 truncate">${esc(x.u)}</div></div>${state}</li>`).join('')}</ul>
+    <div class="text-xs text-base-content/55">Found from URLs, tab titles and your tags. In the palette, type <span class="font-mono">@${sx}</span> to see this thread, or <span class="font-mono">key:${sx}</span> to filter by it. A second Open as group jumps to the existing group.</div>
+  </div></div>
+  <div class="card card-border bg-base-100 mb-5"><div class="card-body p-5 gap-3">
+    <div class="flex flex-wrap items-center gap-3"><h3 class="text-lg font-semibold">Waiting on my review</h3><span class="badge badge-sm badge-ghost">${on ? '3 PRs' : 'example'}</span>${on ? `<span class="badge badge-sm badge-soft badge-success gap-1">${icon('check', 3)}GitHub connected</span>` : `<span class="badge badge-sm badge-outline gap-1">${icon('lockClosed', 3)}needs Connect GitHub</span>`}</div>
+    ${on ? '' : `<div class="alert alert-soft alert-info text-sm">${icon('lockClosed')}<span>The review queue asks GitHub which pull requests are waiting on you, so it only works once you connect. The rows below are an example.</span><button class="btn btn-sm btn-primary" data-gosettings="developer">Connect GitHub</button></div>`}
+    <ul class="list rounded-box border border-base-content/10 ${on ? '' : 'opacity-50 pointer-events-none select-none'}" ${on ? '' : 'aria-disabled="true"'} aria-label="Review queue">${queue.map(([r, t, c, k, ago]) => `<li class="list-row items-center py-2">${fav('github.com')}<div class="min-w-0"><div class="text-sm truncate">${esc(t)}</div><div class="text-xs font-mono text-base-content/50 truncate">${r} · review requested ${ago} ago</div></div><span class="badge badge-sm badge-soft badge-${k}">${c}</span><button class="btn btn-xs" ${on ? `data-toast="Opened ${r} · Files tab"` : 'disabled tabindex="-1"'}>Review</button></li>`).join('')}</ul>
+    <div class="text-xs text-base-content/55">One search per sweep (every 30 min), plus a refresh when you open the palette on a PR. It also appears in the palette and can be a list on the Sites home.</div>
+  </div></div>
+  <div class="card card-border bg-base-100"><div class="card-body p-5 gap-4">
+    <h3 class="text-lg font-semibold">How Tagged recognises these</h3>
+    <div class="grid sm:grid-cols-3 gap-4">${step(1, 'It reads the address and the tab title', 'github.com/…/pull/482 is a pull request; linear.app/…/issue/ENG-142 is a ticket. Tagged never reads the page itself.')}${step(2, 'No sign-in for the basics', 'Chips, #pr and #repo tags, one PR as one page, ticket threads, is:pr and key: search, and copy for chat all work with no new permission.')}${step(3, 'Connecting GitHub adds live state', 'Open, draft or merged, checks, review requested, and the review queue. It needs a read-only token kept on this device and one optional permission.')}</div>
+    <div class="text-xs text-base-content/55">Only ticket prefixes you list (ENG, OPS) count in page titles, so UTF-8 and RFC-2616 never turn into tickets.</div>
+    <div class="flex flex-wrap gap-2"><button class="btn btn-sm gap-1" data-gosettings="developer">${icon('cog6Tooth')}Developer settings</button></div>
+  </div></div></div>`;
+}
 function viewDev() {
+  if (devTab === 'prs') return viewDevPRs();
   const u = devUrl(), fl = devNav.flash, title = (DEVPATHS.find(p => p[0] === devNav.path) || ['', 'Ledger'])[1];
   const hl = k => fl === k ? 'bg-warning/30 rounded px-0.5 transition-colors' : '';
   const step = (n, t, d) => `<div class="flex gap-3"><span class="grid place-items-center size-6 rounded-full bg-primary text-primary-content text-xs font-bold shrink-0">${n}</span><div><div class="text-sm font-medium">${t}</div><div class="text-xs text-base-content/60">${d}</div></div></div>`;
-  return `<div class="p-6 max-w-5xl">${sectionHead('Dev projects', 'A project groups the sites that are the same app in different places. Switching environment changes only the origin of the tab you’re on; the path and query stay.', `<button class="btn btn-sm gap-1">${icon('plus')}New project</button>`)}
+  return `<div class="p-6 max-w-5xl">${sectionHead('Dev projects', 'A project groups the sites that are the same app in different places. Switching environment changes only the origin of the tab you’re on; the path and query stay.', `<button class="btn btn-sm gap-1">${icon('plus')}New project</button>`)}${devTabs()}
   <div class="rounded-box border border-base-content/15 overflow-hidden shadow-lg mb-3" aria-label="Simulated browser">
     <div class="bg-base-300 px-3 pt-2 flex items-end gap-1"><span class="flex items-center gap-1.5 mr-2 pb-2.5"><span class="size-2.5 rounded-full bg-error/70"></span><span class="size-2.5 rounded-full bg-warning/70"></span><span class="size-2.5 rounded-full bg-success/70"></span></span>
       <span class="h-8 w-56 rounded-t-lg bg-base-100 flex items-center gap-2 px-3 text-xs"><span class="fav" style="--h:140">L</span><span class="truncate">${esc(title)} · Ledger</span><span class="badge badge-xs ${devNav.env === 'prod' ? 'badge-error' : devNav.env === 'staging' ? 'badge-warning' : 'badge-success'} badge-soft ml-auto">${devNav.env}</span></span>
@@ -794,8 +857,8 @@ function splitSection() {
   </div>`;
 }
 
-const SET = { theme:'system', surface:'dialog', toast:true, shelf:true, untagged:'24h', tagged:'7d', warn:'2h', sweep:'30m', titles:false, suggest:true, singleton:true, groupOpen:'group', collapse:true, grpLink:true, lpMode:'auto', cpuHigh:'70', batt:'20', grpShelf:'unit', grpSuspend:'off', dupDefault:'jump', dupMatch:'noHash', memLow:'15', memAct:'flag', budget:'25', semantic:'off', indexAll:false, retrieval:true, byok:'', syncOn:false };
-const SEC = [['general','General','cog6Tooth'],['shelf','Shelf','clock'],['tags','Tags','hashtag'],['tabs','Tabs & groups','rectangleGroup'],['dups','Duplicates','documentDuplicate'],['memory','Performance & low power','bolt'],['sites','Sites','globeAlt'],['search','Search','magnifyingGlass'],['keys','Keyboard','commandLine'],['access','Permissions & privacy','lockClosed'],['data','Data','archiveBox'],['pro','Pro','sparkles']];
+const SET = { theme:'system', surface:'dialog', toast:true, shelf:true, untagged:'24h', tagged:'7d', warn:'2h', sweep:'30m', titles:false, suggest:true, singleton:true, groupOpen:'group', collapse:true, grpLink:true, lpMode:'auto', cpuHigh:'70', batt:'20', grpShelf:'unit', grpSuspend:'off', dupDefault:'jump', dupMatch:'noHash', memLow:'15', memAct:'flag', budget:'25', semantic:'off', indexAll:false, retrieval:true, byok:'', syncOn:false, dev:true, pvGithub:true, pvGitlab:true, pvBitbucket:true, pvJira:true, pvLinear:true, pvSentry:true, pvVercel:true, pvNetlify:true, devSub:true, devTags:true, devMerge:'flag', devQueue:true, ghConn:false, ghPanel:false, prefixes:[['ENG', 1], ['OPS', 0]] };
+const SEC = [['general','General','cog6Tooth'],['shelf','Shelf','clock'],['tags','Tags','hashtag'],['tabs','Tabs & groups','rectangleGroup'],['dups','Duplicates','documentDuplicate'],['memory','Performance & low power','bolt'],['sites','Sites','globeAlt'],['search','Search','magnifyingGlass'],['keys','Keyboard','commandLine'],['access','Permissions & privacy','lockClosed'],['data','Data','archiveBox'],['developer','Developer','commandLine'],['pro','Pro','sparkles']];
 let setSec = 'general';
 function viewSettings() {
   const where = w => `<span class="badge badge-xs badge-ghost font-mono">${w}</span>`;
@@ -878,6 +941,7 @@ function viewSettings() {
         perm('staging.ledger.dev','Auth profiles for Ledger · staging','granted',['Revoke','Removed access to staging.ledger.dev']),
         perm('cookies','Cookie values in auth profiles','granted',['Revoke','Removed cookies permission']),
         perm('all sites','Index text of every stashed page','not granted',['Allow','Chrome asks: read and change all your data on all websites?']),
+        perm('api.github.com','Connected GitHub: PR state and the review queue (optional)', SET.ghConn ? 'granted' : 'not granted', SET.ghConn ? ['Revoke','Removed api.github.com; GitHub is disconnected'] : ['Allow','Use Connect GitHub in Developer settings: Chrome asks for api.github.com together with your token']),
         perm('identity','Google sign-in for Pro','not granted'),
       ].join('')}</div>
       <div class="alert alert-soft alert-info text-xs mt-3"><span>${icon('lockClosed')}</span><span>Free: nothing leaves this device except the one-time model download. Pro: URLs, titles, tags, notes, excerpts and embeddings sync to your account, encrypted at rest.</span></div>`)}
@@ -890,6 +954,24 @@ function viewSettings() {
       `<div class="py-3"><div class="flex justify-between text-xs mb-1"><span class="text-base-content/60">Local storage</span><span>41 MB · 1,284 pages · embeddings 2 MB · model 23 MB</span></div><progress class="progress h-1.5" value="41" max="100"></progress></div>`,
       row('Reset Tagged', 'Deletes tags, notes and settings on this device. Your bookmarks stay.', `<button class="btn btn-sm btn-error btn-outline" data-toast="Reset needs typing RESET to confirm">Reset…</button>`, ''),
     ].join(''))}
+    ${card('developer', 'Developer', 'Recognise pull requests, issues and tickets from their addresses and titles. Nothing here needs a sign-in; Connect GitHub is the only part that does.', (() => {
+      const dv = !SET.dev, nc = dv || !SET.ghConn;
+      const PV = [['pvGithub', 'GitHub'], ['pvGitlab', 'GitLab'], ['pvBitbucket', 'Bitbucket'], ['pvJira', 'Jira'], ['pvLinear', 'Linear'], ['pvSentry', 'Sentry'], ['pvVercel', 'Vercel'], ['pvNetlify', 'Netlify']];
+      return [
+        row('Developer features', 'Master switch: chips, auto-tags, ticket threads and the is:pr, is:ticket, repo: and key: scopes. Off hides all of it.', tog('dev', 'Developer features'), 'sync'),
+        row('Providers recognised', 'Each one is matched by its address pattern. Switch off any you never use.', `<div class="grid grid-cols-2 gap-x-5 gap-y-1.5 sm:w-72">${PV.map(([k, l]) => `<label class="flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" class="checkbox checkbox-sm checkbox-primary" data-set="${k}" ${SET[k] ? 'checked' : ''} ${dv ? 'disabled' : ''}>${l}</label>`).join('')}</div>`, 'sync'),
+        row('Ticket key prefixes', 'Learned from tickets you open, plus any you add. Only these count in page titles, so UTF-8 and ISO-9001 are not tickets.', `<div class="flex flex-wrap items-center gap-1.5 sm:justify-end sm:w-72">${SET.prefixes.map(([p, l]) => `<span class="badge badge-soft badge-info gap-1 font-mono" title="${l ? 'Learned from tickets you open' : 'Added by you'}">${p}<button class="focus-ring" data-prefixdel="${p}" aria-label="Remove ${p}" ${dv ? 'disabled' : ''}>${icon('xMark', 3)}</button></span>`).join('')}<label class="input input-xs w-24"><input class="w-auto flex-1" data-prefixin placeholder="add" maxlength="8" aria-label="Add a ticket key prefix" ${dv ? 'disabled' : ''}></label><button class="btn btn-xs" data-prefixadd ${dv ? 'disabled' : ''}>Add</button></div>`, 'sync'),
+        row('Treat PR sub-pages as one page', '/pull/482, /files and /commits count as the same page for duplicates, Shelf and jump to open.', tog('devSub', 'PR sub-pages as one page', dv), 'sync'),
+        row('Auto-tags for PRs and tickets', 'Stashing a PR adds #pr and #repo/tags; a ticket adds its key, like #ENG-142. Editable in Sites rules.', tog('devTags', 'Auto-tags', dv), 'sync'),
+        row('Connect GitHub', SET.ghConn ? 'Connected. Live PR state, merged means done and the review queue are on. Disconnect removes the token and the permission.' : 'Optional. Adds live PR state, merged means done and the review queue. Needs a token and the api.github.com permission.', SET.ghConn ? `<div class="flex items-center gap-2"><span class="badge badge-sm badge-soft badge-success gap-1">${icon('check', 3)}Connected</span><button class="btn btn-sm" data-ghdisc ${dv ? 'disabled' : ''}>Disconnect</button></div>` : `<button class="btn btn-sm btn-primary" data-ghopen ${dv ? 'disabled' : ''}>Connect GitHub…</button>`, 'local'),
+        SET.ghPanel && !SET.ghConn && !dv ? `<div class="rounded-box bg-base-200 p-4 my-3 flex flex-col gap-3" aria-label="Connect GitHub"><div class="text-sm font-medium flex items-center gap-2">${icon('key')}Paste a fine-grained personal access token</div>
+          <label class="input input-sm w-full"><input type="password" class="grow" data-ghtoken placeholder="github_pat_…" aria-label="GitHub token" autocomplete="off"></label>
+          <ul class="text-xs text-base-content/65 space-y-1 list-disc pl-4"><li>The token stays on this device, in local storage. It is never synced or exported.</li><li>Give it read-only access to pull requests, issues, checks and deployments, nothing else.</li><li>Chrome will ask to let Tagged talk to <span class="font-mono">api.github.com</span>. Tagged reads the API only; it never gets access to github.com pages.</li></ul>
+          <div class="flex gap-2"><button class="btn btn-sm btn-primary" data-ghsave>Connect</button><button class="btn btn-sm btn-ghost" data-ghcancel>Cancel</button></div></div>` : '',
+        row('When a PR merges', 'Flag marks its tab as done in search. Shelve closes it into the archive. Needs GitHub connected.', sel('devMerge', [['flag', 'Flag it'], ['shelve', 'Shelve it'], ['nothing', 'Do nothing']], 'When a PR merges', nc), 'sync'),
+        row('Review queue', 'Show “Waiting on my review” in the palette and on the Sites home. Needs GitHub connected.', tog('devQueue', 'Review queue', nc), 'sync'),
+      ].join('');
+    })())}
     ${card('pro', 'Pro', 'Sign-in is only for Pro. Everything above works without an account.', [
       row('Your own AI key', 'Personal Pro (M4.5): Tidy, tag suggestions and summaries via your own API key. Stored on this device only, never synced or exported.', `<label class="input input-sm w-56"><span class="opacity-50">${icon('key')}</span><input type="password" class="w-auto flex-1" placeholder="sk-…" aria-label="API key" value="${esc(SET.byok)}"></label>`, 'local'),
       row('Cloud sync', 'Sign in with Google to sync your archive across devices and use it from the web.', `<button class="btn btn-sm btn-primary gap-1" data-toast="Chrome asks to allow the identity permission, then opens Google sign-in">Sign in with Google</button>`, ''),
@@ -927,12 +1009,29 @@ fullBody.addEventListener('click', e => {
   const pr = e.target.closest('[data-preset]'); if (pr) { const k = pr.dataset.preset; keepY(() => devGo(() => { devNav.presets[k] = !devNav.presets[k]; }, 'q', `!${k} ${devNav.presets[k] ? 'removed' : 'added'}: other params kept`)); return; }
   const dp = e.target.closest('[data-devpath]'); if (dp) { const p = dp.dataset.devpath; keepY(() => devGo(() => { devNav.path = p; devNav.base = p === '/invoices/482' ? 'tab=lines' : ''; }, 'p', `Opened ${p} on ${devNav.env}`)); return; }
   if (e.target.closest('[data-devback]') && devNav.hist.length) { const h = JSON.parse(devNav.hist.pop()); Object.assign(devNav, h); keepY(renderFull); return; }
+  const dtab = e.target.closest('[data-devtab]'); if (dtab) { devTab = dtab.dataset.devtab; keepY(renderFull); return; }
+  if (e.target.closest('[data-ghopen]')) { SET.ghPanel = true; keepY(renderFull); const t = fullBody.querySelector('[data-ghtoken]'); if (t) t.focus(); return; }
+  if (e.target.closest('[data-ghcancel]')) { SET.ghPanel = false; keepY(renderFull); return; }
+  if (e.target.closest('[data-ghsave]')) { const t = fullBody.querySelector('[data-ghtoken]'); if (!t.value.trim()) return toast('Paste a token first', 'warning'); SET.ghConn = true; SET.ghPanel = false; keepY(renderFull); toast('Chrome asks: let Tagged read data on api.github.com? Allowed. Token saved on this device only', 'success'); return; }
+  if (e.target.closest('[data-ghdisc]')) { SET.ghConn = false; keepY(renderFull); toast('Removed the token and the api.github.com permission', 'success'); return; }
+  const pd = e.target.closest('[data-prefixdel]'); if (pd) { SET.prefixes = SET.prefixes.filter(([p]) => p !== pd.dataset.prefixdel); keepY(renderFull); toast(`${pd.dataset.prefixdel} no longer counts in page titles`, 'success'); return; }
+  if (e.target.closest('[data-prefixadd]')) { addPrefix(); return; }
   const sn = e.target.closest('[data-setsec]'); if (sn) { setSec = sn.dataset.setsec; fullBody.querySelectorAll('[data-setsec]').forEach(x => x.classList.toggle('menu-active', x === sn)); document.getElementById('set-' + setSec).scrollIntoView({ behavior:'smooth', block:'start' }); }
   if (e.target.closest('[data-sem]')) { SET.semantic = 'loading'; renderFull(); let v = 0; const t = setInterval(() => { v += 7; const pr = fullBody.querySelector('[data-semprog]'), tx = fullBody.querySelector('[data-semtxt]'); if (!pr) return clearInterval(t); pr.value = Math.min(v, 100); tx.textContent = `Downloading… ${Math.min(23, Math.round(v * 0.23))} / 23 MB`; if (v >= 100) { clearInterval(t); SET.semantic = 'on'; renderFull(); toast('Meaning search ready · backfilling 1,284 pages in the background', 'success'); } }, 120); }
   const u = e.target.closest('[data-undo]'); if (u) { u.closest('li').remove(); toast('Restored to a new tab · removed from Shelf', 'success'); }
 });
 
+function addPrefix() {
+  const inp = fullBody.querySelector('[data-prefixin]'); if (!inp) return;
+  const v = inp.value.trim().toUpperCase().replace(/-.*$/, ''), y = scrollY;
+  if (!/^[A-Z][A-Z0-9]{1,7}$/.test(v)) return toast('A prefix is 2 to 8 letters, like ENG', 'warning');
+  if (SET.prefixes.some(([p]) => p === v)) return toast(`${v} is already listed`, 'warning');
+  if (['UTF', 'ISO', 'COVID', 'RFC'].includes(v)) toast(`${v}-1234 appears in many pages that aren’t tickets; added anyway`, 'warning');
+  SET.prefixes.push([v, 0]); renderFull(); scrollTo(0, y); toast(`${v}-123 in a page title now counts as a ticket`, 'success');
+}
+fullBody.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.closest('[data-prefixin]')) { e.preventDefault(); addPrefix(); } });
 fullBody.addEventListener('change', e => {
+  const gt = e.target.closest('[data-ghtog]'); if (gt) { SET.ghConn = gt.checked; const y = scrollY; renderFull(); scrollTo(0, y); toast(gt.checked ? 'Preview: GitHub connected' : 'Preview: GitHub not connected', 'success'); return; }
   const si = e.target.closest('[data-site]');
   if (si) { const st = SITES.find(x => x.id === siteSel); const k = si.dataset.site; st[k] = si.type === 'checkbox' ? (si.checked ? 1 : 0) : si.value; const y = scrollY; renderFull(); scrollTo(0, y); toast(k === 'dup' ? `Duplicates on ${st.pat}: ${optLabel(DUPS, st.dup)}` : k === 'mem' ? `Memory on ${st.pat}: ${optLabel(MEMS, st.mem)}${st.mem === 'keep' ? ' (sets autoDiscardable: false)' : ''}` : 'Saved', 'success'); return; }
   const lpt = e.target.closest('[data-lp]'); if (lpt) { const k = lpt.dataset.lp; LP[k] = lpt.checked; if ((k === 'anim' || k === 'video') && lpt.checked) toast('Chrome asks: read and change all your data on all websites? (asked once, for page lightening only)', 'warning'); else if (k === 'extOff' && lpt.checked) toast('Chrome asks: manage your apps, extensions, and themes? Then pick which extensions to pause', 'warning'); else toast('Saved', 'success'); return; }
@@ -944,6 +1043,7 @@ fullBody.addEventListener('change', e => {
   if (k === 'theme') { themePref = SET.theme; applyTheme(); }
   if (k === 'indexAll' && el.checked) toast('Chrome asks: read and change all your data on all websites?', 'warning');
   else toast('Saved', 'success');
+  if (k === 'dev') { const y = scrollY; renderFull(); scrollTo(0, y); }
   if (k === 'shelf') { const y = fullBody.scrollTop; renderFull(); fullBody.scrollTop = y; }
 });
 /* ---------- popover ---------- */

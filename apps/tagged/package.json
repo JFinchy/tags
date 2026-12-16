@@ -1,0 +1,48 @@
+{
+  "name": "@tag-manager/tagged",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Tagged: tab and bookmark manager (WXT + React 19 + Tailwind 4 + DaisyUI 5)",
+  "type": "module",
+  "scripts": {
+    "build": "NODE_ENV=production wxt build",
+    "build:e2e": "NODE_ENV=production wxt build --mode e2e",
+    "dev": "wxt",
+    "type-check": "tsc --noEmit",
+    "lint": "biome check .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:manifest": "vitest run --config vitest.manifest.config.ts",
+    "postinstall": "wxt prepare"
+  },
+  "dependencies": {
+    "@tag-manager/url": "workspace:*",
+    "cmdk": "^1.1.1",
+    "dexie": "^4.4.7",
+    "minisearch": "^7.2.0",
+    "react": "^19.2.1",
+    "react-dom": "^19.2.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.3.8",
+    "@repo/tailwind-config": "workspace:*",
+    "@tailwindcss/postcss": "^4.1.17",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.0",
+    "@types/chrome": "^0.1.32",
+    "@types/node": "^24.10.1",
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^5.1.1",
+    "@wxt-dev/module-react": "^1.1.5",
+    "daisyui": "^5.5.8",
+    "fake-indexeddb": "^6.2.9",
+    "fast-check": "^4.11.0",
+    "happy-dom": "^20.0.11",
+    "postcss": "^8.5.6",
+    "tailwindcss": "^4.1.17",
+    "typescript": "5.9.3",
+    "vitest": "^4.0.15",
+    "wxt": "^0.20.11"
+  }
+}

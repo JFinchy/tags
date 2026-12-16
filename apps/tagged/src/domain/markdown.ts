@@ -1,0 +1,57 @@
+export interface MarkdownLinkInput {
+  title?: string;
+  url: string;
+}
+
+function sanitizeTitle(raw: string): string {
+  let cleaned = '';
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code === 0x09 || code === 0x0a || code === 0x0d) {
+      cleaned += ' ';
+    } else if (code >= 0x20 && code !== 0x7f) {
+      cleaned += raw[i] as string;
+    }
+  }
+  return cleaned.replace(/\s+/gu, ' ').trim();
+}
+
+function sanitizeUrl(raw: string): string {
+  let cleaned = '';
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code >= 0x20 && code !== 0x7f) {
+      cleaned += raw[i] as string;
+    }
+  }
+  return cleaned.trim();
+}
+
+function escapeLinkText(title: string): string {
+  return title.replaceAll('\\', '\\\\').replaceAll('[', '\\[').replaceAll(']', '\\]');
+}
+
+function formatDestination(url: string): string {
+  const safe = url.replaceAll('\\', '%5C');
+  if (/[\s()<>]/u.test(safe)) {
+    return `<${safe.replaceAll('<', '%3C').replaceAll('>', '%3E')}>`;
+  }
+  return safe;
+}
+
+/** Formats one link as CommonMark `[Title](url)`. Returns `''` when the URL is empty. */
+export function formatMarkdownLink(item: MarkdownLinkInput): string {
+  const cleanUrl = sanitizeUrl(item.url);
+  if (!cleanUrl) return '';
+  const cleanTitle = sanitizeTitle(item.title ?? '');
+  const label = escapeLinkText(cleanTitle || cleanUrl);
+  return `[${label}](${formatDestination(cleanUrl)})`;
+}
+
+/** Formats 0 links as `''`, 1 link as `[Title](url)`, and multiple links as `- [Title](url)` lines. */
+export function formatMarkdownLinks(items: readonly MarkdownLinkInput[]): string {
+  const formatted = items.map(formatMarkdownLink).filter((line) => line.length > 0);
+  if (formatted.length === 0) return '';
+  if (formatted.length === 1) return formatted[0] as string;
+  return formatted.map((line) => `- ${line}`).join('\n');
+}

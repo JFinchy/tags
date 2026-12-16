@@ -1,16 +1,12 @@
 import { ArrowDownTrayIcon, ArrowUpTrayIcon, TrashIcon } from '@heroicons/react/24/outline';
-import type {
-  DedupeAction,
-  DedupeRule,
-  DedupeScope,
-  DedupeScopeMode,
-  UrlMatchStrategy,
-} from '@tag-manager/core';
+import type { DedupeAction, DedupeRule, DedupeScope, DedupeScopeMode } from '@tag-manager/core';
 import { Button, Card, Input, Switch } from '@tag-manager/ui';
+import type { UrlMatchStrategy } from '@tag-manager/url';
 import type React from 'react';
 import { useCallback, useEffect, useState } from 'react';
 import browser from 'webextension-polyfill';
 import { NoTwinsService, type NoTwinsState } from '@/services/no-twins-messaging';
+import { cleanRulePattern } from '@/services/popup-rule';
 import { ThemeToggle } from './theme-toggle';
 
 const ACTION_LABELS: Record<DedupeAction, string> = {
@@ -41,12 +37,13 @@ export function OptionsApp() {
   };
 
   const addRule = async () => {
-    if (!newPattern.trim() || !state) return;
+    const pattern = cleanRulePattern(newPattern);
+    if (!pattern || !state) return;
     // Matches the section title's meaning: in all-sites mode, adding to the
     // list creates an exception (allow); in listed-sites-only mode, it
     // creates a monitored site (prevent).
     await NoTwinsService.addRule({
-      pattern: newPattern.trim(),
+      pattern,
       preventDuplicates: state.settings.scopeMode === 'listed-sites-only',
     });
     setNewPattern('');

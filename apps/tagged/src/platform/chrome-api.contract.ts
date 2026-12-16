@@ -1,0 +1,930 @@
+import {
+  type BookmarkNode,
+  type ChromeApi,
+  getOtherBookmarksId,
+  TAB_GROUP_ID_NONE,
+  type Tab,
+  WINDOW_ID_NONE,
+} from './chrome-api';
+
+/**
+ * The ChromeApi contract suite (reset proposal §7.8, rule 5): behaviours domain code relies on,
+ * written once and run against the in-memory fake in Vitest (`chrome-api.fake.test.ts`) and,
+ * in M0b-3, against the real adapter in Playwright.
+ *
+ * This file imports NO test framework, so Playwright can load it. A case is
+ * `{ name, run(api, assert, ctx) }`. `runChromeApiContract` takes the framework's
+ * `describe`/`it` as a harness argument. Cases create everything they use and clean up through
+ * `ctx.cleanup`, so they can run in a real, non-empty browser profile.
+ *
+ * Event timing: Chrome delivers events asynchronously, so cases never assert the relative order of
+ * an event and a promise resolution. They `waitFor` the event and assert FINAL STATE.
+ *
+ * Every case here also passes against real Chrome (tests/tagged-chrome-api-contract.spec.ts, M0b-3).
+ * Divergences that run found, all fixed in the fake: `tabs.remove([live, missing])` closes the
+ * live tab then rejects; `bookmarks.create` accepts `javascript:` and `data:` and rejects only
+ * what is not an absolute URL; `storage.sync` quota errors say `Resource::kQuotaBytes(PerItem)`.
+ * One case (alarms) can't run in the extension yet because the manifest has no `alarms`
+ * permission; see NOT_RUNNABLE in the spec. `storage.sync` also has write-rate limits
+ * (120/min, 1800/h) that these cases can brush.
+ */
+
+export interface ContractAssert {
+  ok(value: unknown, message?: string): void;
+  equal<T>(actual: T, expected: T, message?: string): void;
+  deepEqual(actual: unknown, expected: unknown, message?: string): void;
+  /** The promise must reject; if `match` is given the message must contain/match it. */
+  rejects(promise: Promise<unknown>, match?: string | RegExp, message?: string): Promise<void>;
+}
+
+export interface ContractContext {
+  /** Register teardown (runs in reverse order, errors ignored, even if the case failed). */
+  cleanup(fn: () => Promise<unknown> | unknown): void;
+  /** Poll until `predicate` is truthy (real Chrome delivers events asynchronously). */
+  waitFor(
+    predicate: () => boolean | Promise<boolean>,
+    message?: string,
+    timeoutMs?: number
+  ): Promise<void>;
+  /** A unique token for URLs/keys, so cases don't collide with each other or a real profile. */
+  unique(prefix: string): string;
+  /**
+   * A URL on site `a` or `b` (two different hosts) for tabs and windows to open. The fake uses
+   * example.com / example.org; the real-Chrome run serves them from a local server so no case
+   * needs external network. `slow: true` asks for a response that takes a moment, so a tab stays
+   * `loading` long enough to observe.
+   */
+  pageUrl(path: string, site?: ContractSite, options?: { slow?: boolean }): string;
+  /** A match pattern for `path` on a site (scheme + host, no port: patterns ignore ports). */
+  pattern(path: string, site?: ContractSite): string;
+  /** `*://*.host/path`, matching the site and its subdomains. */
+  subdomainPattern(path: string, site?: ContractSite): string;
+}
+
+export type ContractSite = 'a' | 'b';
+
+/** Origins the tab-opening cases navigate to (`https://example.com` style, with a port if needed). */
+export type ContractSites = Record<ContractSite, string>;
+
+export const FAKE_CONTRACT_SITES: ContractSites = {
+  a: 'https://example.com',
+  b: 'https://example.org',
+};
+
+export interface ContractCase {
+  name: string;
+  run(api: ChromeApi, assert: ContractAssert, ctx: ContractContext): Promise<void>;
+}
+
+export interface TestHarness {
+  describe(name: string, fn: () => void): void;
+  it(name: string, fn: () => Promise<void>): void;
+}
+
+// ---- small framework-free helpers ----------------------------------------------------------
+
+function deepEq(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  return ka.every((k) =>
+    deepEq((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k])
+  );
+}
+
+export function createAssert(): ContractAssert {
+  const fail = (msg: string, extra?: string): never => {
+    throw new Error(extra ? `${msg}: ${extra}` : msg);
+  };
+  const show = (v: unknown) => JSON.stringify(v);
+  return {
+    ok: (v, m) => {
+      if (!v) fail(m ?? 'expected a truthy value', show(v));
+    },
+    equal: (a, b, m) => {
+      if (!Object.is(a, b)) fail(m ?? 'values differ', `${show(a)} !== ${show(b)}`);
+    },
+    deepEqual: (a, b, m) => {
+      if (!deepEq(a, b)) fail(m ?? 'values differ', `${show(a)} vs ${show(b)}`);
+    },
+    rejects: async (p, match, m) => {
+      try {
+        await p;
+      } catch (e) {
+        const text = e instanceof Error ? e.message : String(e);
+        const matched =
+          match === undefined ||
+          (typeof match === 'string' ? text.includes(match) : match.test(text));
+        if (!matched)
+          fail(m ?? 'rejected with an unexpected error', `"${text}" vs ${String(match)}`);
+        return;
+      }
+      fail(m ?? 'expected the promise to reject');
+    },
+  };
+}
+
+let uniqueCounter = 0;
+export function createContext(sites: ContractSites = FAKE_CONTRACT_SITES): {
+  ctx: ContractContext;
+  teardown(): Promise<void>;
+} {
+  const cleanups: Array<() => Promise<unknown> | unknown> = [];
+  const runId = Date.now().toString(36);
+  const ctx: ContractContext = {
+    cleanup: (fn) => {
+      cleanups.push(fn);
+    },
+    waitFor: async (predicate, message, timeoutMs = 2000) => {
+      const start = Date.now();
+      while (!(await predicate())) {
+        if (Date.now() - start > timeoutMs) throw new Error(message ?? 'timed out waiting');
+        await new Promise((r) => setTimeout(r, 5));
+      }
+    },
+    unique: (prefix) => `${prefix}-${runId}-${++uniqueCounter}`,
+    pageUrl: (path, site = 'a', options) =>
+      `${sites[site]}/${path}${options?.slow ? '?slow=1' : ''}`,
+    pattern: (path, site = 'a') => {
+      const u = new URL(sites[site]);
+      return `${u.protocol}//${u.hostname}/${path}`;
+    },
+    subdomainPattern: (path, site = 'a') => `*://*.${new URL(sites[site]).hostname}/${path}`,
+  };
+  return {
+    ctx,
+    teardown: async () => {
+      for (const fn of cleanups.reverse()) {
+        try {
+          await fn();
+        } catch {
+          // best effort
+        }
+      }
+    },
+  };
+}
+
+// ---- helpers shared by cases ---------------------------------------------------------------
+
+async function newFolder(
+  api: ChromeApi,
+  ctx: ContractContext,
+  name = 'contract'
+): Promise<BookmarkNode> {
+  const other = await getOtherBookmarksId(api);
+  const folder = await api.bookmarks.create({ parentId: other, title: ctx.unique(name) });
+  ctx.cleanup(() => api.bookmarks.removeTree(folder.id));
+  return folder;
+}
+
+async function newTab(
+  api: ChromeApi,
+  ctx: ContractContext,
+  props: Parameters<ChromeApi['tabs']['create']>[0]
+): Promise<Tab> {
+  const created = await api.tabs.create(props);
+  ctx.cleanup(() => api.tabs.remove(created.id));
+  // Queries match committed URLs only, so wait for the navigation to finish.
+  await loaded(api, ctx, created.id);
+  return api.tabs.get(created.id);
+}
+
+async function loaded(api: ChromeApi, ctx: ContractContext, tabId: number): Promise<void> {
+  await ctx.waitFor(
+    async () => (await api.tabs.get(tabId)).status === 'complete',
+    `tab ${tabId} never finished loading`,
+    10_000
+  );
+}
+
+const MISSING_TAB_ID = 2_000_000_000;
+
+// ---- the cases -----------------------------------------------------------------------------
+
+export const chromeApiContractCases: ContractCase[] = [
+  {
+    name: 'tabs.create returns distinct ids and tabs.get finds them',
+    async run(api, assert, ctx) {
+      const a = await newTab(api, ctx, {
+        url: ctx.pageUrl(ctx.unique('a')),
+        active: false,
+      });
+      const b = await newTab(api, ctx, {
+        url: ctx.pageUrl(ctx.unique('b')),
+        active: false,
+      });
+      assert.ok(a.id !== b.id, 'ids are distinct');
+      assert.equal((await api.tabs.get(a.id)).id, a.id);
+      assert.equal((await api.tabs.get(b.id)).windowId, b.windowId);
+      assert.ok(
+        a.favIconUrl === undefined || typeof a.favIconUrl === 'string',
+        'favIconUrl is optional string'
+      );
+    },
+  },
+  {
+    name: 'tabs.get on a missing id rejects',
+    async run(api, assert) {
+      await assert.rejects(api.tabs.get(MISSING_TAB_ID), /No tab with id/);
+    },
+  },
+  {
+    name: 'tabs.remove on a missing id rejects',
+    async run(api, assert) {
+      await assert.rejects(api.tabs.remove(MISSING_TAB_ID), /No tab with id/);
+    },
+  },
+  {
+    name: 'tabs.remove fires onRemoved with the tab and window id, and the tab is gone',
+    async run(api, assert, ctx) {
+      const tab = await newTab(api, ctx, {
+        url: ctx.pageUrl(ctx.unique('r')),
+        active: false,
+      });
+      const seen: Array<{ tabId: number; windowId: number }> = [];
+      ctx.cleanup(
+        api.tabs.onRemoved((tabId, info) => seen.push({ tabId, windowId: info.windowId }))
+      );
+      await api.tabs.remove(tab.id);
+      await ctx.waitFor(() => seen.some((s) => s.tabId === tab.id), 'onRemoved never fired');
+      assert.equal(seen.find((s) => s.tabId === tab.id)?.windowId, tab.windowId);
+      assert.equal(seen.filter((s) => s.tabId === tab.id).length, 1, 'fired once');
+      await assert.rejects(api.tabs.get(tab.id), /No tab with id/);
+    },
+  },
+  {
+    name: 'tabs.remove removes ids in order and stops at the first missing one, rejecting',
+    async run(api, assert, ctx) {
+      const first = await newTab(api, ctx, { url: ctx.pageUrl(ctx.unique('lm1')), active: false });
+      const second = await newTab(api, ctx, { url: ctx.pageUrl(ctx.unique('lm2')), active: false });
+      // Verified against real Chrome: the live tab BEFORE the missing id is closed, and the call rejects.
+      await assert.rejects(api.tabs.remove([first.id, MISSING_TAB_ID]), /No tab with id/);
+      await assert.rejects(api.tabs.get(first.id), /No tab with id/);
+      // A live tab AFTER the missing id is not reached.
+      await assert.rejects(api.tabs.remove([MISSING_TAB_ID, second.id]), /No tab with id/);
+      assert.equal((await api.tabs.get(second.id)).id, second.id, 'the later tab survived');
+    },
+  },
+  {
+    name: 'a new tab is loading, with a pendingUrl and no URL-as-title, until its navigation completes',
+    async run(api, assert, ctx) {
+      const url = ctx.pageUrl(ctx.unique('load'), 'a', { slow: true });
+      const created = await api.tabs.create({ url, active: false });
+      ctx.cleanup(() => api.tabs.remove(created.id));
+      assert.equal(created.status, 'loading');
+      assert.equal(created.pendingUrl, url);
+      assert.ok(created.title !== url, 'the title is not the URL while loading');
+      await loaded(api, ctx, created.id);
+      const done = await api.tabs.get(created.id);
+      assert.equal(done.url, url);
+      assert.equal(done.pendingUrl, undefined);
+    },
+  },
+  {
+    name: 'closing the last tab of a window closes the window',
+    async run(api, assert, ctx) {
+      const win = await api.windows.create({
+        url: ctx.pageUrl(ctx.unique('last')),
+        focused: false,
+      });
+      ctx.cleanup(() => api.windows.remove(win.id));
+      const [only] = await api.tabs.query({ windowId: win.id });
+      assert.ok(only, 'the new window has a tab');
+      await api.tabs.remove(only?.id as number);
+      await ctx.waitFor(
+        () =>
+          api.windows.get(win.id).then(
+            () => false,
+            () => true
+          ),
+        'the window did not close with its last tab'
+      );
+    },
+  },
+  {
+    name: 'an unsubscribed listener stops receiving events',
+    async run(api, assert, ctx) {
+      let count = 0;
+      const unsubscribe = api.tabs.onCreated(() => {
+        count += 1;
+      });
+      await newTab(api, ctx, { url: ctx.pageUrl(ctx.unique('u1')), active: false });
+      await ctx.waitFor(() => count >= 1, 'onCreated never fired');
+      unsubscribe();
+      const before = count;
+      await newTab(api, ctx, { url: ctx.pageUrl(ctx.unique('u2')), active: false });
+      await new Promise((r) => setTimeout(r, 50));
+      assert.equal(count, before, 'no events after unsubscribe');
+    },
+  },
+  {
+    name: 'tabs.query filters by url match pattern',
+    async run(api, assert, ctx) {
+      const token = ctx.unique('q');
+      const com = await newTab(api, ctx, { url: ctx.pageUrl(`${token}/a`), active: false });
+      const org = await newTab(api, ctx, { url: ctx.pageUrl(`${token}/b`, 'b'), active: false });
+      const ids = async (url: string | string[]) =>
+        (await api.tabs.query({ url })).map((t) => t.id);
+
+      const exact = await ids(ctx.pattern(`${token}/*`));
+      assert.ok(exact.includes(com.id) && !exact.includes(org.id), 'host + path pattern');
+
+      const sub = await ids(ctx.subdomainPattern(`${token}/*`, 'b'));
+      assert.ok(
+        sub.includes(org.id) && !sub.includes(com.id),
+        'wildcard scheme and subdomain host'
+      );
+
+      const both = await ids([ctx.pattern(`${token}/*`), ctx.pattern(`${token}/*`, 'b')]);
+      assert.ok(both.includes(com.id) && both.includes(org.id), 'array of patterns is a union');
+
+      const all = await ids('<all_urls>');
+      assert.ok(all.includes(com.id) && all.includes(org.id), '<all_urls>');
+
+      await assert.rejects(api.tabs.query({ url: 'not a pattern' }), /Invalid url pattern/);
+    },
+  },
+  {
+    name: 'tabs.query filters by windowId and active',
+    async run(api, assert, ctx) {
+      const win = await api.windows.create({
+        url: ctx.pageUrl(ctx.unique('w')),
+        focused: false,
+      });
+      ctx.cleanup(() => api.windows.remove(win.id));
+      const [first] = await api.tabs.query({ windowId: win.id });
+      await loaded(api, ctx, first?.id as number);
+      const extra = await newTab(api, ctx, {
+        windowId: win.id,
+        url: ctx.pageUrl(ctx.unique('w2')),
+        active: false,
+      });
+      const inWindow = await api.tabs.query({ windowId: win.id });
+      assert.equal(inWindow.length, 2, 'two tabs in the new window');
+      assert.ok(inWindow.every((t) => t.windowId === win.id));
+      const active = await api.tabs.query({ windowId: win.id, active: true });
+      assert.equal(active.length, 1, 'exactly one active tab per window');
+      assert.ok(active[0]?.id !== extra.id, 'the background tab is not active');
+      const inactive = await api.tabs.query({ windowId: win.id, active: false });
+      assert.deepEqual(
+        inactive.map((t) => t.id),
+        [extra.id]
+      );
+    },
+  },
+  {
+    name: 'tabs.update activating a tab deactivates its siblings and fires onActivated',
+    async run(api, assert, ctx) {
+      const a = await newTab(api, ctx, {
+        url: ctx.pageUrl(ctx.unique('x')),
+        active: true,
+      });
+      const b = await newTab(api, ctx, {
+        windowId: a.windowId,
+        url: ctx.pageUrl(ctx.unique('y')),
+        active: false,
+      });
+      const activated: number[] = [];
+      ctx.cleanup(api.tabs.onActivated((info) => activated.push(info.tabId)));
+      await api.tabs.update(b.id, { active: true });
+      await ctx.waitFor(() => activated.includes(b.id), 'onActivated never fired');
+      assert.equal((await api.tabs.get(b.id)).active, true);
+      assert.equal((await api.tabs.get(a.id)).active, false);
+    },
+  },
+  {
+    name: 'tabs.onActivated reports the window, and an activated tab gets a lastAccessed time',
+    async run(api, assert, ctx) {
+      const a = await newTab(api, ctx, { url: ctx.pageUrl(ctx.unique('x')), active: true });
+      const b = await newTab(api, ctx, {
+        windowId: a.windowId,
+        url: ctx.pageUrl(ctx.unique('y')),
+        active: false,
+      });
+      const seen: Array<{ tabId: number; windowId: number }> = [];
+      ctx.cleanup(api.tabs.onActivated((info) => seen.push(info)));
+      const before = Date.now() - 5000;
+      await api.tabs.update(b.id, { active: true });
+      await ctx.waitFor(() => seen.some((s) => s.tabId === b.id), 'onActivated never fired');
+      assert.equal(seen.find((s) => s.tabId === b.id)?.windowId, a.windowId);
+      const last = (await api.tabs.get(b.id)).lastAccessed;
+      assert.ok(typeof last === 'number' && last >= before, 'lastAccessed is a recent time');
+    },
+  },
+  {
+    name: 'windows.update focused fires onFocusChanged with the window id; WINDOW_ID_NONE is -1',
+    async run(api, assert, ctx) {
+      assert.equal(WINDOW_ID_NONE, -1);
+      const win = await api.windows.create({ url: ctx.pageUrl(ctx.unique('f')), focused: false });
+      ctx.cleanup(() => api.windows.remove(win.id));
+      const other = await api.windows.create({ url: ctx.pageUrl(ctx.unique('g')), focused: true });
+      ctx.cleanup(() => api.windows.remove(other.id));
+      const seen: number[] = [];
+      ctx.cleanup(api.windows.onFocusChanged((id) => seen.push(id)));
+      await api.windows.update(win.id, { focused: true });
+      await ctx.waitFor(() => seen.includes(win.id), 'onFocusChanged never reported the window');
+    },
+  },
+  {
+    name: 'action.openPopup resolves from an extension page, matching real Chrome',
+    async run(api) {
+      // Real Chrome permits this call from an extension page without a separate gesture; the
+      // toolbar-popup self-probe relies on it. This is deliberately different from activeTab,
+      // which an extension page still cannot grant to itself for scripting.
+      await api.action.openPopup();
+    },
+  },
+  {
+    name: 'scripting.executeScript without an activeTab grant rejects without running the function',
+    async run(api, assert, ctx) {
+      const tab = await newTab(api, ctx, { url: ctx.pageUrl(ctx.unique('no-grant')) });
+      await assert.rejects(
+        api.scripting.executeScript({
+          target: { tabId: tab.id },
+          func: () => 'must-not-run',
+        })
+      );
+    },
+  },
+  {
+    name: 'tabs.move keeps the tab id and changes its window; the source window keeps its other tabs',
+    async run(api, assert, ctx) {
+      const w1 = await api.windows.create({ url: ctx.pageUrl(ctx.unique('m1')), focused: false });
+      ctx.cleanup(() => api.windows.remove(w1.id));
+      const w2 = await api.windows.create({ url: ctx.pageUrl(ctx.unique('m2')), focused: false });
+      ctx.cleanup(() => api.windows.remove(w2.id));
+      const tab = await newTab(api, ctx, {
+        windowId: w1.id,
+        url: ctx.pageUrl(ctx.unique('mv')),
+        active: false,
+      });
+      const moved = await api.tabs.move(tab.id, { windowId: w2.id, index: -1 });
+      assert.equal(moved.id, tab.id);
+      assert.equal((await api.tabs.get(tab.id)).windowId, w2.id);
+      assert.equal((await api.tabs.query({ windowId: w1.id })).length, 1);
+      await assert.rejects(api.tabs.move(MISSING_TAB_ID, { index: 0 }), /No tab with id/);
+    },
+  },
+  {
+    // Chrome swaps a tab's id only for prerender and similar, which a case cannot trigger. This
+    // checks the adapter wiring: the event exists, subscribes and unsubscribes cleanly.
+    name: 'tabs.onReplaced can be subscribed to and unsubscribed from',
+    async run(api, assert) {
+      const off = api.tabs.onReplaced(() => undefined);
+      assert.equal(typeof off, 'function');
+      off();
+    },
+  },
+  {
+    name: 'windows.get on a missing id rejects; windows.create then get and remove',
+    async run(api, assert, ctx) {
+      await assert.rejects(api.windows.get(MISSING_TAB_ID), /No window with id/);
+      const win = await api.windows.create({
+        url: ctx.pageUrl(ctx.unique('win')),
+        focused: false,
+      });
+      assert.equal((await api.windows.get(win.id)).id, win.id);
+      await api.windows.remove(win.id);
+      await assert.rejects(api.windows.get(win.id), /No window with id/);
+    },
+  },
+  {
+    name: 'bookmarks: create, get, getChildren order, search and update',
+    async run(api, assert, ctx) {
+      const folder = await newFolder(api, ctx);
+      const url1 = `https://example.com/${ctx.unique('b1')}`;
+      const url2 = `https://example.com/${ctx.unique('b2')}`;
+      const b1 = await api.bookmarks.create({ parentId: folder.id, title: 'One', url: url1 });
+      const b2 = await api.bookmarks.create({ parentId: folder.id, title: 'Two', url: url2 });
+
+      const got = await api.bookmarks.get(b1.id);
+      assert.equal(got.url, url1);
+      assert.equal(got.title, 'One');
+      assert.equal(got.parentId, folder.id);
+
+      const children = await api.bookmarks.getChildren(folder.id);
+      assert.deepEqual(
+        children.map((c) => c.id),
+        [b1.id, b2.id],
+        'children keep creation order'
+      );
+      assert.equal(folder.url, undefined, 'a folder has no url');
+
+      const found = await api.bookmarks.search({ url: url2 });
+      assert.deepEqual(
+        found.map((n) => n.id),
+        [b2.id]
+      );
+
+      const changed: Array<{ id: string; title: string }> = [];
+      ctx.cleanup(api.bookmarks.onChanged((id, info) => changed.push({ id, title: info.title })));
+      await api.bookmarks.update(b1.id, { title: 'Renamed' });
+      await ctx.waitFor(() => changed.some((c) => c.id === b1.id), 'onChanged never fired');
+      assert.equal(changed.find((c) => c.id === b1.id)?.title, 'Renamed');
+      assert.equal((await api.bookmarks.get(b1.id)).title, 'Renamed');
+    },
+  },
+  {
+    name: 'bookmarks.get on a missing id rejects',
+    async run(api, assert) {
+      await assert.rejects(api.bookmarks.get('999999999'));
+    },
+  },
+  {
+    name: 'bookmarks.remove rejects on a non-empty folder; removeTree cascades and fires onRemoved once',
+    async run(api, assert, ctx) {
+      const parent = await newFolder(api, ctx);
+      const folder = await api.bookmarks.create({ parentId: parent.id, title: 'Sub' });
+      const inner = await api.bookmarks.create({
+        parentId: folder.id,
+        title: 'inner',
+        url: `https://example.com/${ctx.unique('in')}`,
+      });
+      const nested = await api.bookmarks.create({ parentId: folder.id, title: 'nested' });
+      const deep = await api.bookmarks.create({
+        parentId: nested.id,
+        title: 'deep',
+        url: `https://example.com/${ctx.unique('deep')}`,
+      });
+
+      await assert.rejects(api.bookmarks.remove(folder.id), /non-empty/i);
+      assert.equal(
+        (await api.bookmarks.get(inner.id)).id,
+        inner.id,
+        'children survive the rejected remove'
+      );
+
+      const removed: Array<{ id: string; parentId: string }> = [];
+      ctx.cleanup(
+        api.bookmarks.onRemoved((id, info) => removed.push({ id, parentId: info.parentId }))
+      );
+      await api.bookmarks.removeTree(folder.id);
+      await ctx.waitFor(() => removed.some((r) => r.id === folder.id), 'onRemoved never fired');
+      // Give any (unexpected) extra events for the children a moment to arrive.
+      await new Promise((r) => setTimeout(r, 50));
+
+      assert.deepEqual(
+        removed.filter((r) => r.id === folder.id).map((r) => r.parentId),
+        [parent.id],
+        'one onRemoved for the folder, naming its old parent'
+      );
+      await assert.rejects(api.bookmarks.get(inner.id));
+      await assert.rejects(api.bookmarks.get(deep.id));
+      await assert.rejects(api.bookmarks.get(folder.id));
+      assert.deepEqual(await api.bookmarks.getChildren(parent.id), [], 'parent no longer lists it');
+    },
+  },
+  {
+    name: 'bookmarks.onRemoved fires for each removed bookmark, and they are gone',
+    async run(api, assert, ctx) {
+      const folder = await newFolder(api, ctx);
+      const mk = (n: string) =>
+        api.bookmarks.create({
+          parentId: folder.id,
+          title: n,
+          url: `https://example.com/${ctx.unique(n)}`,
+        });
+      const [a, b, c] = [await mk('a'), await mk('b'), await mk('c')] as [
+        BookmarkNode,
+        BookmarkNode,
+        BookmarkNode,
+      ];
+      const removed = new Set<string>();
+      ctx.cleanup(api.bookmarks.onRemoved((id) => removed.add(id)));
+      await api.bookmarks.remove(b.id);
+      await api.bookmarks.remove(c.id);
+      await api.bookmarks.remove(a.id);
+      await ctx.waitFor(() => removed.size >= 3, 'expected three onRemoved events');
+      assert.deepEqual([...removed].sort(), [a.id, b.id, c.id].sort());
+      assert.deepEqual(await api.bookmarks.getChildren(folder.id), []);
+    },
+  },
+  {
+    name: 'bookmarks.create without a parent lands in Other bookmarks',
+    async run(api, assert, ctx) {
+      const other = await getOtherBookmarksId(api);
+      const node = await api.bookmarks.create({
+        title: ctx.unique('noparent'),
+        url: `https://example.com/${ctx.unique('np')}`,
+      });
+      ctx.cleanup(() => api.bookmarks.remove(node.id));
+      assert.equal(node.parentId, other);
+    },
+  },
+  {
+    name: 'bookmarks.create rejects relative URLs, and accepts javascript: and data: (as real Chrome does)',
+    async run(api, assert, ctx) {
+      const folder = await newFolder(api, ctx);
+      await assert.rejects(
+        api.bookmarks.create({ parentId: folder.id, title: 'x', url: '/relative/path' }),
+        /Invalid URL/
+      );
+      assert.deepEqual(await api.bookmarks.getChildren(folder.id), [], 'nothing was created');
+      for (const url of ['javascript:alert(1)', 'data:text/plain,hi']) {
+        const node = await api.bookmarks.create({ parentId: folder.id, title: 'x', url });
+        assert.equal(node.url, url);
+      }
+    },
+  },
+  {
+    name: 'bookmarks.getChildren on a URL bookmark resolves to an empty list',
+    async run(api, assert, ctx) {
+      const folder = await newFolder(api, ctx);
+      const node = await api.bookmarks.create({
+        parentId: folder.id,
+        title: 'leaf',
+        url: `https://example.com/${ctx.unique('leaf')}`,
+      });
+      assert.deepEqual(await api.bookmarks.getChildren(node.id), []);
+    },
+  },
+  {
+    name: 'storage areas are isolated from each other',
+    async run(api, assert, ctx) {
+      const key = ctx.unique('iso');
+      ctx.cleanup(() => api.storage.local.remove(key));
+      ctx.cleanup(() => api.storage.session.remove(key));
+      ctx.cleanup(() => api.storage.sync.remove(key));
+      await api.storage.local.set({ [key]: 'local-value' });
+      assert.deepEqual(await api.storage.session.get(key), {}, 'session does not see local');
+      assert.deepEqual(await api.storage.sync.get(key), {}, 'sync does not see local');
+      await api.storage.session.set({ [key]: { n: 1 } });
+      await api.storage.sync.set({ [key]: ['s'] });
+      assert.deepEqual(await api.storage.local.get(key), { [key]: 'local-value' });
+      assert.deepEqual(await api.storage.session.get(key), { [key]: { n: 1 } });
+      assert.deepEqual(await api.storage.sync.get(key), { [key]: ['s'] });
+      await api.storage.local.remove(key);
+      assert.deepEqual(await api.storage.local.get(key), {});
+      assert.deepEqual(
+        await api.storage.sync.get(key),
+        { [key]: ['s'] },
+        'remove affects one area'
+      );
+    },
+  },
+  {
+    name: 'storage.get returns only the keys that exist',
+    async run(api, assert, ctx) {
+      const a = ctx.unique('present');
+      const b = ctx.unique('absent');
+      ctx.cleanup(() => api.storage.local.remove(a));
+      await api.storage.local.set({ [a]: 1 });
+      assert.deepEqual(await api.storage.local.get([a, b]), { [a]: 1 });
+    },
+  },
+  {
+    name: 'storage.sync rejects an item over 8 KB and writes nothing',
+    async run(api, assert, ctx) {
+      const key = ctx.unique('big');
+      ctx.cleanup(() => api.storage.sync.remove(key));
+      await assert.rejects(api.storage.sync.set({ [key]: 'x'.repeat(9000) }), /kQuotaBytesPerItem/);
+      assert.deepEqual(
+        await api.storage.sync.get(key),
+        {},
+        'rejected write is not partially applied'
+      );
+      await api.storage.sync.set({ [key]: 'x'.repeat(8000) });
+      assert.equal(
+        ((await api.storage.sync.get(key))[key] as string).length,
+        8000,
+        'under the limit is fine'
+      );
+    },
+  },
+  {
+    name: 'storage.sync counts UTF-8 bytes of key plus JSON value, not characters',
+    async run(api, assert, ctx) {
+      const key = ctx.unique('utf8');
+      ctx.cleanup(() => api.storage.sync.remove(key));
+      const keyBytes = new TextEncoder().encode(key).length;
+      // '€' is 3 bytes in UTF-8; the JSON string adds 2 quote bytes.
+      const fits = Math.floor((8192 - keyBytes - 2) / 3);
+      const justUnder = '€'.repeat(fits);
+      const justOver = '€'.repeat(fits + 1);
+      assert.ok(justOver.length < 8192, 'by character count both would fit');
+      await api.storage.sync.set({ [key]: justUnder });
+      assert.equal(((await api.storage.sync.get(key))[key] as string).length, fits);
+      await assert.rejects(api.storage.sync.set({ [key]: justOver }), /kQuotaBytesPerItem/);
+      assert.equal(
+        ((await api.storage.sync.get(key))[key] as string).length,
+        fits,
+        'the rejected write left the old value'
+      );
+    },
+  },
+  {
+    name: 'storage.sync rejects once the 100 KB total is exceeded',
+    async run(api, assert, ctx) {
+      const prefix = ctx.unique('fill');
+      const keys: string[] = [];
+      ctx.cleanup(() => api.storage.sync.remove(keys));
+      // 8000-byte values: 12 of them are 96 KB (fits), the 13th pushes past 102 400 bytes.
+      for (let i = 0; i < 12; i += 1) {
+        const key = `${prefix}-${i}`;
+        keys.push(key);
+        await api.storage.sync.set({ [key]: 'x'.repeat(8000) });
+      }
+      const overflow = `${prefix}-over`;
+      keys.push(overflow);
+      await assert.rejects(
+        api.storage.sync.set({ [overflow]: 'x'.repeat(8000) }),
+        /kQuotaBytes(?!PerItem)/
+      );
+      assert.deepEqual(await api.storage.sync.get(overflow), {});
+    },
+  },
+  {
+    name: 'alarms: create then clear resolves true; clearing an unknown alarm resolves false',
+    async run(api, assert, ctx) {
+      const name = ctx.unique('alarm');
+      await api.alarms.create(name, { delayInMinutes: 60 });
+      ctx.cleanup(() => api.alarms.clear(name));
+      assert.equal(await api.alarms.clear(name), true);
+      assert.equal(await api.alarms.clear(name), false);
+    },
+  },
+  {
+    name: 'tabGroups: tabs.group, tabGroups.get, update, query, and tabs.ungroup',
+    async run(api, assert, ctx) {
+      const a = await newTab(api, ctx, { url: ctx.pageUrl(ctx.unique('tg-a')), active: false });
+      const b = await newTab(api, ctx, {
+        windowId: a.windowId,
+        url: ctx.pageUrl(ctx.unique('tg-b')),
+        active: false,
+      });
+      assert.equal(a.groupId, TAB_GROUP_ID_NONE);
+
+      const groupId = await api.tabs.group({ tabIds: [a.id, b.id] });
+      assert.ok(groupId !== TAB_GROUP_ID_NONE, 'group id is assigned');
+      assert.equal((await api.tabs.get(a.id)).groupId, groupId);
+      assert.equal((await api.tabs.get(b.id)).groupId, groupId);
+
+      const initial = await api.tabGroups.get(groupId);
+      assert.equal(initial.id, groupId);
+      assert.equal(initial.windowId, a.windowId);
+      assert.equal(initial.collapsed, false);
+
+      const title = ctx.unique('Group');
+      const updated = await api.tabGroups.update(groupId, {
+        title,
+        color: 'purple',
+        collapsed: true,
+      });
+      assert.equal(updated.title, title);
+      assert.equal(updated.color, 'purple');
+      assert.equal(updated.collapsed, true);
+
+      const matched = await api.tabGroups.query({
+        windowId: a.windowId,
+        title,
+        color: 'purple',
+        collapsed: true,
+      });
+      assert.equal(matched.length, 1);
+      assert.equal(matched[0]?.id, groupId);
+
+      const mismatched = await api.tabGroups.query({ windowId: a.windowId, color: 'red' });
+      assert.ok(!mismatched.some((g) => g.id === groupId));
+
+      await api.tabs.ungroup(a.id);
+      assert.equal((await api.tabs.get(a.id)).groupId, TAB_GROUP_ID_NONE);
+      assert.equal((await api.tabs.get(b.id)).groupId, groupId);
+      assert.equal((await api.tabGroups.get(groupId)).id, groupId);
+
+      await api.tabs.ungroup([b.id]);
+      assert.equal((await api.tabs.get(b.id)).groupId, TAB_GROUP_ID_NONE);
+      await assert.rejects(api.tabGroups.get(groupId), /No group with id/i);
+    },
+  },
+  {
+    name: 'tabGroups.get on a missing id rejects',
+    async run(api, assert) {
+      await assert.rejects(api.tabGroups.get(MISSING_TAB_ID), /No group with id/i);
+    },
+  },
+  {
+    name: 'tabGroups: adding a tab to an existing group keeps metadata and closing the last tab removes the group',
+    async run(api, assert, ctx) {
+      const a = await newTab(api, ctx, { url: ctx.pageUrl(ctx.unique('tg-k1')), active: false });
+      const b = await newTab(api, ctx, {
+        windowId: a.windowId,
+        url: ctx.pageUrl(ctx.unique('tg-k2')),
+        active: false,
+      });
+      const groupId = await api.tabs.group({ tabIds: [a.id] });
+      const title = ctx.unique('Keep');
+      await api.tabGroups.update(groupId, { title, color: 'cyan' });
+
+      const joinedId = await api.tabs.group({ tabIds: b.id, groupId });
+      assert.equal(joinedId, groupId);
+      const group = await api.tabGroups.get(groupId);
+      assert.equal(group.title, title);
+      assert.equal(group.color, 'cyan');
+      assert.equal((await api.tabs.get(b.id)).groupId, groupId);
+
+      await api.tabs.remove([a.id, b.id]);
+      await ctx.waitFor(
+        () =>
+          api.tabGroups.get(groupId).then(
+            () => false,
+            () => true
+          ),
+        'empty group was not removed after closing its tabs'
+      );
+    },
+  },
+  {
+    name: 'tabGroups: pinning a grouped tab ungroups it, empty group is removed, and tabs.group unpins a pinned tab',
+    async run(api, assert, ctx) {
+      const a = await newTab(api, ctx, { url: ctx.pageUrl(ctx.unique('tg-pin')), active: false });
+      const groupId = await api.tabs.group({ tabIds: [a.id] });
+      assert.equal((await api.tabs.get(a.id)).groupId, groupId);
+
+      await api.tabs.update(a.id, { pinned: true });
+      await ctx.waitFor(
+        async () => (await api.tabs.get(a.id)).groupId === TAB_GROUP_ID_NONE,
+        'pinning did not ungroup the tab'
+      );
+      await ctx.waitFor(
+        () =>
+          api.tabGroups.get(groupId).then(
+            () => false,
+            () => true
+          ),
+        'empty group remained after pinning its only tab'
+      );
+
+      const regroupedId = await api.tabs.group({ tabIds: [a.id] });
+      assert.ok(regroupedId !== TAB_GROUP_ID_NONE, 'regrouped pinned tab gets a group id');
+      await ctx.waitFor(async () => {
+        const tab = await api.tabs.get(a.id);
+        return tab.pinned === false && tab.groupId === regroupedId;
+      }, 'grouping a pinned tab did not unpin and group it');
+    },
+  },
+  {
+    name: 'tabGroups: grouping the sole tab of another window into an existing group closes the emptied window',
+    async run(api, assert, ctx) {
+      const hostTab = await newTab(api, ctx, {
+        url: ctx.pageUrl(ctx.unique('tg-host')),
+        active: false,
+      });
+      const groupId = await api.tabs.group({ tabIds: [hostTab.id] });
+
+      const soloWin = await api.windows.create({
+        url: ctx.pageUrl(ctx.unique('tg-solo')),
+        focused: false,
+      });
+      ctx.cleanup(() => api.windows.remove(soloWin.id));
+      const [soloTab] = await api.tabs.query({ windowId: soloWin.id });
+      assert.ok(soloTab, 'new window has a tab');
+      await loaded(api, ctx, (soloTab as Tab).id);
+
+      const movedGroupId = await api.tabs.group({ tabIds: [(soloTab as Tab).id], groupId });
+      assert.equal(movedGroupId, groupId);
+      ctx.cleanup(() => api.tabs.remove((soloTab as Tab).id));
+
+      const moved = await api.tabs.get((soloTab as Tab).id);
+      assert.equal(moved.windowId, hostTab.windowId);
+      assert.equal(moved.groupId, groupId);
+      await ctx.waitFor(
+        () =>
+          api.windows.get(soloWin.id).then(
+            () => false,
+            () => true
+          ),
+        'emptied window did not close after moving its sole tab into another window group'
+      );
+    },
+  },
+];
+
+/**
+ * Registers the contract under `describe(name)` in whichever framework `harness` wraps.
+ * `makeApi` is called per case, so each case starts from the state `makeApi` gives it (a fresh
+ * fake, or the real adapter).
+ */
+export function runChromeApiContract(
+  name: string,
+  makeApi: () => ChromeApi | Promise<ChromeApi>,
+  harness: TestHarness,
+  sites?: ContractSites
+): void {
+  harness.describe(`ChromeApi contract: ${name}`, () => {
+    for (const c of chromeApiContractCases) {
+      harness.it(c.name, async () => {
+        const api = await makeApi();
+        const { ctx, teardown } = createContext(sites);
+        try {
+          await c.run(api, createAssert(), ctx);
+        } finally {
+          await teardown();
+        }
+      });
+    }
+  });
+}

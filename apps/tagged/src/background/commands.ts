@@ -1,0 +1,136 @@
+import type { TaggedDb } from '../domain/db';
+import { focusTab, type MruTracker } from '../domain/mru';
+import { type StashResult, stashTabs } from '../domain/stash';
+import type { ChromeApi } from '../platform/chrome-api';
+import type { LockManager } from '../platform/locks';
+import {
+  canInjectPopover,
+  mintPopoverUrl,
+  mountPopoverFrame,
+  type PopoverMode,
+  revokePopoverCapability,
+} from './popover';
+
+export interface BackgroundDeps {
+  api: ChromeApi;
+  db: TaggedDb;
+  mru: MruTracker;
+  now: () => number;
+  locks: LockManager;
+  /** browser.runtime.getURL, injected so command tests never need a global Chrome object. */
+  runtimeUrl: (path: string) => string;
+  /** Where results go until M1 adds a toast. */
+  report?: (message: string) => void;
+}
+
+/** Detail clauses appended after `Stashed N` for both `stashTabs` and `stashGroup` summaries. */
+export function stashSummaryDetails(r: StashResult): string[] {
+  const parts: string[] = [];
+  if (r.alreadySaved) parts.push(`${r.alreadySaved} already stashed`);
+  if (r.skippedPinned) parts.push(`skipped ${r.skippedPinned} pinned`);
+  if (r.skippedShared) {
+    parts.push(`skipped ${r.skippedShared} in shared group${r.skippedShared > 1 ? 's' : ''}`);
+  }
+  if (r.leftPrivate)
+    parts.push(`left ${r.leftPrivate} private tab${r.leftPrivate > 1 ? 's' : ''} open`);
+  if (r.skippedUnsupported) parts.push(`${r.skippedUnsupported} not stashable`);
+  if (r.failed) parts.push(`${r.failed} failed (left open)`);
+  return parts;
+}
+
+/** "Stashed 11 · left 1 private tab open" style summary (the M1 toast text). */
+export function summariseStash(r: StashResult): string {
+  return [`Stashed ${r.stashed}`, ...stashSummaryDetails(r)].join(' · ');
+}
+
+/** What a command did. Typed so the e2e harness (and later the palette) can tell outcomes apart. */
+export type CommandResult =
+  | { status: 'stashed'; summary: string; result: StashResult }
+  | { status: 'jumped'; tabId: number; windowId: number }
+  | { status: 'no-previous-tab' }
+  | { status: 'no-active-tab' }
+  | { status: 'popover-opened'; tabId: number }
+  | { status: 'popup-opened'; reason: 'no-active-tab' | 'unsupported-page' | 'injection-failed' }
+  | { status: 'failed'; error: string }
+  | { status: 'unknown-command'; command: string };
+
+async function openPalette(deps: BackgroundDeps, mode: PopoverMode): Promise<CommandResult> {
+  const [tab] = await deps.api.tabs.query({ active: true, lastFocusedWindow: true });
+  const fallback = async (
+    reason: 'no-active-tab' | 'unsupported-page' | 'injection-failed'
+  ): Promise<CommandResult> => {
+    try {
+      await deps.api.action.openPopup();
+      return { status: 'popup-opened', reason };
+    } catch {
+      return {
+        status: 'failed',
+        error: `Could not inject the palette (${reason}) or open the toolbar popup`,
+      };
+    }
+  };
+  if (!tab || tab.id === undefined) return fallback('no-active-tab');
+  if (!canInjectPopover(tab)) return fallback('unsupported-page');
+  let minted = false;
+  try {
+    const src = await mintPopoverUrl(deps.api, tab.id, mode, deps.runtimeUrl, tab.url);
+    minted = true;
+    await deps.api.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: mountPopoverFrame,
+      args: [src],
+    });
+    return { status: 'popover-opened', tabId: tab.id };
+  } catch {
+    if (minted) await revokePopoverCapability(deps.api, tab.id).catch(() => undefined);
+    return fallback('injection-failed');
+  }
+}
+
+/**
+ * Activates and focuses the previous MRU tab relative to `currentTabId`.
+ * Falls back cleanly if the candidate tab disappears between MRU lookup and activation.
+ */
+export async function jumpToPreviousTab(
+  api: ChromeApi,
+  mru: Pick<MruTracker, 'previousTab'>,
+  currentTabId: number
+): Promise<{ status: 'jumped'; tabId: number; windowId: number } | { status: 'no-previous-tab' }> {
+  const tried = new Set<number>();
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const prev = await mru.previousTab(currentTabId);
+    if (!prev || tried.has(prev.id)) return { status: 'no-previous-tab' };
+    tried.add(prev.id);
+    try {
+      const tab = await focusTab(api, prev.id);
+      return { status: 'jumped', tabId: tab.id, windowId: tab.windowId };
+    } catch {
+      // Tab or window vanished mid-call; retry with the next live MRU candidate.
+    }
+  }
+  return { status: 'no-previous-tab' };
+}
+
+/** Handles a `chrome.commands` command. */
+export async function handleCommand(command: string, deps: BackgroundDeps): Promise<CommandResult> {
+  if (command === 'open-palette' || command === 'tag-tab') {
+    return openPalette(deps, command === 'tag-tab' ? 'tag' : 'palette');
+  }
+  if (command === 'previous-tab') {
+    const [current] = await deps.api.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!current) return { status: 'no-active-tab' };
+    return jumpToPreviousTab(deps.api, deps.mru, current.id);
+  }
+  if (command !== 'stash-tab') {
+    return { status: 'unknown-command', command };
+  }
+  const [current] = await deps.api.tabs.query({ active: true, lastFocusedWindow: true });
+  if (!current) return { status: 'no-active-tab' };
+  const result = await stashTabs(deps.api, deps.db, [current], {
+    now: deps.now,
+    locks: deps.locks,
+  });
+  const summary = summariseStash(result);
+  deps.report?.(summary);
+  return { status: 'stashed', summary, result };
+}

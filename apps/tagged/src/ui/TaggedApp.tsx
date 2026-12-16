@@ -1,0 +1,1364 @@
+import { Command } from 'cmdk';
+import {
+  type ChangeEvent,
+  type KeyboardEvent,
+  type SetStateAction,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import type { PopoverTagTarget } from '../background/messages';
+import type { PaletteCommandItem } from '../domain/commands';
+import type { TagColor } from '../domain/db';
+import { formatMarkdownLinks } from '../domain/markdown';
+import type { RankedResult } from '../domain/palette';
+import { backspaceTarget, type CommitResult, commit, commitOnKey } from '../domain/palette/parse';
+import { colorForName, normaliseTagName } from '../domain/tags/names';
+import { ResultRow, resultDomId, resultTarget, resultTitle, resultUrl } from './palette-results';
+import { getDefaultExtensionTransport, type PaletteTransport } from './runtime-client';
+import { TagEditor } from './tag-editor';
+import { completionAtCursor, usePaletteQuery } from './usePaletteQuery';
+import '../../assets/tailwind.css';
+import './palette.css';
+
+export type PaletteSurface = 'full-tab' | 'popup' | 'popover';
+export interface TextClipboard {
+  writeText(text: string): Promise<void>;
+}
+
+function execCommandCopy(text: string): boolean {
+  if (typeof document === 'undefined' || typeof document.execCommand !== 'function') return false;
+  const host = document.body ?? document.documentElement;
+  if (!host) return false;
+  const previousFocus =
+    document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.readOnly = true;
+  textarea.setAttribute('aria-hidden', 'true');
+  textarea.tabIndex = -1;
+  textarea.style.cssText =
+    'position:fixed;top:-9999px;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none';
+  host.append(textarea);
+  try {
+    textarea.focus({ preventScroll: true });
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    textarea.remove();
+    if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
+  }
+}
+
+export const defaultClipboard: TextClipboard = {
+  async writeText(text) {
+    let primaryError: unknown;
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return;
+      } catch (error) {
+        primaryError = error;
+      }
+    }
+    if (execCommandCopy(text)) return;
+    throw primaryError instanceof Error
+      ? primaryError
+      : new Error('Clipboard access is unavailable');
+  },
+};
+
+interface TaggedAppProps {
+  title?: string;
+  surface?: PaletteSurface;
+  transport?: PaletteTransport;
+  clipboard?: TextClipboard;
+}
+
+type Panel = 'results' | 'actions' | 'tags';
+type ActionId = 'open' | 'new-tab' | 'copy' | 'copy-markdown' | 'stash' | 'tags';
+type PaletteMode = 'all' | 'commands' | 'workspaces' | 'dev';
+type ActionItem = { id: ActionId; label: string; hint?: string };
+type ResultGroup = { kind: 'tab' | 'archive' | 'workspace'; label: string; items: RankedResult[] };
+
+const modeOf = (input: string): PaletteMode => {
+  if (input.startsWith('>')) return 'commands';
+  if (input.startsWith('@')) return 'workspaces';
+  if (input.startsWith('!')) return 'dev';
+  return 'all';
+};
+
+const isCopyableLink = (result: RankedResult): boolean =>
+  result.kind !== 'workspace' && Boolean(resultUrl(result)?.trim());
+
+function computeEmptyMessage(opts: {
+  loading: boolean;
+  error?: string;
+  mode: PaletteMode;
+  hasChips: boolean;
+}): string {
+  if (opts.loading) {
+    return opts.mode === 'commands' ? 'Loading commands…' : 'Searching open tabs and saved pages…';
+  }
+  if (opts.error) return opts.error;
+  if (opts.mode === 'commands') return 'No matching commands';
+  if (opts.mode === 'dev') return 'Developer commands are not available yet. No command was run.';
+  if (opts.mode === 'workspaces') {
+    return 'No saved workspaces yet. Workspace execution arrives in a later milestone.';
+  }
+  return opts.hasChips
+    ? 'Nothing matches. Backspace removes the last chip.'
+    : 'Nothing matches. Try fewer words, or -term to exclude.';
+}
+
+function computeEscHint(opts: {
+  panel: Panel;
+  selectedSize: number;
+  mode: PaletteMode;
+  input: string;
+  chipsCount: number;
+  surface: PaletteSurface;
+}): string {
+  if (opts.panel !== 'results') return 'back';
+  const idleHint = opts.surface === 'full-tab' ? 'ready' : 'close';
+  if (opts.mode === 'commands') return opts.input ? 'clear text' : idleHint;
+  if (opts.selectedSize > 0) return 'clear selection';
+  if (opts.input) return 'clear text';
+  if (opts.chipsCount > 0) return 'clear chips';
+  return idleHint;
+}
+
+function buildActions(
+  activeResult: RankedResult | undefined,
+  results: readonly RankedResult[],
+  selected: ReadonlySet<string>
+): ActionItem[] {
+  if (!activeResult || activeResult.kind === 'workspace') return [];
+  const picked = results.filter((result) => selected.has(result.key));
+  const targets = picked.length > 0 ? picked : [activeResult];
+  const count = Math.max(1, selected.size);
+  const copyableCount = targets.filter(isCopyableLink).length;
+  const list: ActionItem[] = [
+    {
+      id: 'open',
+      label: activeResult.kind === 'archive' ? 'Reopen saved page' : 'Jump to tab',
+      hint: '↵',
+    },
+    { id: 'new-tab', label: 'Open in new tab', hint: '⌘/Ctrl ↵' },
+    { id: 'copy', label: 'Copy URL', hint: '' },
+    {
+      id: 'copy-markdown',
+      label: copyableCount > 1 ? `Copy ${copyableCount} as Markdown` : 'Copy as Markdown',
+      hint: '',
+    },
+    {
+      id: 'tags',
+      label: count > 1 ? `Add tags to ${count} selected` : 'Add tags',
+      hint: '⌘/Ctrl E',
+    },
+  ];
+  const pickedTabs = picked.filter((result) => result.kind === 'tab');
+  if (activeResult.kind === 'tab' || pickedTabs.length > 0) {
+    list.splice(4, 0, {
+      id: 'stash',
+      label: pickedTabs.length > 0 ? `Stash ${pickedTabs.length} selected open tabs` : 'Stash tab',
+      hint: '⌘/Ctrl ⌫',
+    });
+  }
+  return list;
+}
+
+function ChipList({
+  chips,
+  tagColors,
+  onFlip,
+  onRemove,
+}: {
+  chips: readonly string[];
+  tagColors: Record<string, TagColor> | undefined;
+  onFlip: (index: number, chip: string) => void;
+  onRemove: (index: number) => void;
+}) {
+  return (
+    <>
+      {chips.map((chip, index) => {
+        const excluded = chip.startsWith('-');
+        const body = excluded ? chip.slice(1) : chip;
+        const tagName = body.startsWith('#') ? body.slice(1) : undefined;
+        const color = tagName ? (tagColors?.[tagName] ?? colorForName(tagName)) : 'grey';
+        const flippable = canFlipChip(chip);
+        return (
+          <span
+            key={chip}
+            className={`tg tg-${color} ${excluded ? 'tg-neg tagged-chip-exclude' : ''} tagged-chip`}
+          >
+            {flippable ? (
+              <button
+                type="button"
+                className="tagged-chip-toggle"
+                aria-label={`Flip ${chip}`}
+                title="Click to flip include/exclude"
+                onClick={() => onFlip(index, chip)}
+              >
+                {chip}
+              </button>
+            ) : (
+              <span className="tagged-chip-label">{chip}</span>
+            )}
+            <button
+              type="button"
+              className="tagged-chip-remove"
+              aria-label={`Remove ${chip}`}
+              onClick={() => onRemove(index)}
+            >
+              ×
+            </button>
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
+function CommandPaletteList({
+  commands,
+  activeCommand,
+  loading,
+  error,
+  emptyMessage,
+  onRefresh,
+  onSelectIndex,
+  onRun,
+}: {
+  commands: readonly PaletteCommandItem[];
+  activeCommand: PaletteCommandItem | undefined;
+  loading: boolean;
+  error?: string;
+  emptyMessage: string;
+  onRefresh: () => void;
+  onSelectIndex: (index: number) => void;
+  onRun: (cmd: PaletteCommandItem) => void;
+}) {
+  if (commands.length === 0) {
+    return (
+      <div
+        id="tagged-results-list"
+        role="listbox"
+        aria-label="Commands"
+        aria-busy={loading}
+        className="tagged-results"
+      >
+        <output className="tagged-empty">
+          {emptyMessage}
+          {error ? (
+            <button type="button" className="btn btn-xs" onClick={onRefresh}>
+              Retry
+            </button>
+          ) : null}
+        </output>
+      </div>
+    );
+  }
+  return (
+    <Command
+      shouldFilter={false}
+      vimBindings={false}
+      disablePointerSelection
+      value={activeCommand?.id ?? ''}
+      onValueChange={(value) => {
+        const idx = commands.findIndex((item) => item.id === value);
+        if (idx >= 0) onSelectIndex(idx);
+      }}
+      label="Tagged commands"
+      className="tagged-command"
+    >
+      <div
+        id="tagged-results-list"
+        role="listbox"
+        aria-label="Commands"
+        aria-busy={loading}
+        className="tagged-results"
+      >
+        <Command.Group heading="Commands" className="tagged-result-group">
+          {commands.map((cmd, index) => {
+            const isActive = activeCommand?.id === cmd.id;
+            return (
+              <div
+                key={cmd.id}
+                className="prow tagged-result-row"
+                data-active={isActive}
+                data-command-id={cmd.id}
+              >
+                <Command.Item asChild value={cmd.id} onSelect={() => onRun(cmd)}>
+                  <div
+                    id={resultDomId(`cmd:${cmd.id}`)}
+                    role="option"
+                    tabIndex={-1}
+                    aria-selected={isActive}
+                    className="tagged-result-main tagged-cmd-main"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onPointerMove={() => onSelectIndex(index)}
+                  >
+                    {cmd.color ? (
+                      <span
+                        className={`ws-dot tg-${cmd.color} tagged-cmd-dot`}
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <span className="tagged-cmd-icon" aria-hidden="true">
+                        ›
+                      </span>
+                    )}
+                    <span className="tagged-result-copy">
+                      <span className="tagged-result-title">{cmd.title}</span>
+                      <span className="tagged-result-meta">{cmd.subtitle}</span>
+                    </span>
+                    {cmd.hint ? <kbd className="tagged-cmd-hint">{cmd.hint}</kbd> : null}
+                  </div>
+                </Command.Item>
+              </div>
+            );
+          })}
+        </Command.Group>
+      </div>
+    </Command>
+  );
+}
+
+function ResultsPaletteList({
+  results,
+  groups,
+  activeResult,
+  selected,
+  tagColors,
+  loading,
+  error,
+  emptyMessage,
+  onRefresh,
+  onSelectIndex,
+  onOpen,
+  onToggle,
+  onActions,
+}: {
+  results: readonly RankedResult[];
+  groups: readonly ResultGroup[];
+  activeResult: RankedResult | undefined;
+  selected: ReadonlySet<string>;
+  tagColors: Record<string, TagColor>;
+  loading: boolean;
+  error?: string;
+  emptyMessage: string;
+  onRefresh: () => void;
+  onSelectIndex: (index: number) => void;
+  onOpen: (result: RankedResult, newTab: boolean) => void;
+  onToggle: (key: string) => void;
+  onActions: (index: number) => void;
+}) {
+  if (results.length === 0) {
+    return (
+      <div
+        id="tagged-results-list"
+        role="listbox"
+        aria-label="Tagged results"
+        aria-multiselectable="true"
+        aria-busy={loading}
+        className="tagged-results"
+      >
+        <output className="tagged-empty">
+          {emptyMessage}
+          {error ? (
+            <button type="button" className="btn btn-xs" onClick={onRefresh}>
+              Retry
+            </button>
+          ) : null}
+        </output>
+      </div>
+    );
+  }
+  return (
+    <Command
+      shouldFilter={false}
+      vimBindings={false}
+      disablePointerSelection
+      value={activeResult?.key ?? ''}
+      onValueChange={(value) => {
+        const idx = results.findIndex((item) => item.key === value);
+        if (idx >= 0) onSelectIndex(idx);
+      }}
+      label="Tagged palette"
+      className="tagged-command"
+    >
+      <div
+        id="tagged-results-list"
+        role="listbox"
+        aria-label="Tagged results"
+        aria-multiselectable="true"
+        aria-busy={loading}
+        className="tagged-results"
+      >
+        {groups.map((group) => (
+          <Command.Group key={group.kind} heading={group.label} className="tagged-result-group">
+            {group.items.map((result) => (
+              <ResultRow
+                key={result.key}
+                result={result}
+                active={activeResult?.key === result.key}
+                picked={selected.has(result.key)}
+                tagColors={tagColors}
+                onActivate={() =>
+                  onSelectIndex(results.findIndex((item) => item.key === result.key))
+                }
+                onOpen={(newTab) => onOpen(result, newTab)}
+                onToggle={() => onToggle(result.key)}
+                onActions={() => {
+                  if (result.kind === 'workspace') return;
+                  onActions(results.findIndex((item) => item.key === result.key));
+                }}
+              />
+            ))}
+          </Command.Group>
+        ))}
+      </div>
+    </Command>
+  );
+}
+
+const MODE_PLACEHOLDERS: Record<PaletteMode, string> = {
+  all: 'Search tabs and saved pages…',
+  commands: 'Run a command…',
+  dev: 'Developer commands (not available yet)',
+  workspaces: 'Workspaces',
+};
+
+function computeActiveDomId(
+  panel: Panel,
+  mode: PaletteMode,
+  activeCommand: PaletteCommandItem | undefined,
+  activeResult: RankedResult | undefined
+): string | undefined {
+  if (panel !== 'results') return undefined;
+  if (mode === 'commands')
+    return activeCommand ? resultDomId(`cmd:${activeCommand.id}`) : undefined;
+  return activeResult ? resultDomId(activeResult.key) : undefined;
+}
+
+function recordPaletteRowMeasures(): void {
+  try {
+    performance.mark('tagged:palette:rows');
+    performance.measure(
+      'tagged:palette:input-to-results',
+      'tagged:palette:input',
+      'tagged:palette:results'
+    );
+    performance.measure(
+      'tagged:palette:input-to-rows',
+      'tagged:palette:input',
+      'tagged:palette:rows'
+    );
+  } catch {
+    // Performance marks are diagnostic only, not a functional or CI timing gate.
+  }
+}
+
+function recordPopoverFocusMarks(): void {
+  try {
+    performance.mark('tagged:popover:navigation-start', { startTime: 0 });
+    performance.mark('tagged:popover:input-focusable');
+    performance.measure(
+      'tagged:popover:navigation-to-input',
+      'tagged:popover:navigation-start',
+      'tagged:popover:input-focusable'
+    );
+  } catch {
+    // Navigation/focus timing is diagnostic only and must never prevent the palette mounting.
+  }
+}
+
+const isHttpUrl = (url: string | undefined): url is string => {
+  if (!url) return false;
+  try {
+    return ['http:', 'https:'].includes(new URL(url).protocol);
+  } catch {
+    return false;
+  }
+};
+
+const toTagTarget = (result: RankedResult): PopoverTagTarget | undefined => {
+  const url = resultUrl(result);
+  if (!isHttpUrl(url) || result.kind === 'workspace') return undefined;
+  return { key: result.key, url, title: resultTitle(result), tagNames: result.tagNames };
+};
+
+const canFlipChip = (chip: string): boolean => {
+  const body = chip.startsWith('-') ? chip.slice(1) : chip;
+  return body.startsWith('#') || body.startsWith('is:');
+};
+
+const flipChip = (chip: string) => (chip.startsWith('-') ? chip.slice(1) : `-${chip}`);
+
+const formatTagBatchSummary = (
+  name: string,
+  succeeded: number,
+  skipped: number,
+  failed: number
+): string => {
+  const notes: string[] = [];
+  if (skipped > 0) notes.push(`skipped ${skipped} non-http(s)`);
+  if (failed > 0) notes.push(`${failed} failed`);
+  const base = `Added #${name} to ${succeeded} page${succeeded === 1 ? '' : 's'}`;
+  return notes.length > 0 ? `${base} (${notes.join(', ')})` : base;
+};
+
+async function sendTagBatch(
+  transport: PaletteTransport,
+  taggable: PopoverTagTarget[],
+  name: string
+): Promise<{ succeeded: number; failed: number; lastError?: string }> {
+  let succeeded = 0;
+  let failed = 0;
+  let lastError: string | undefined;
+  for (const page of taggable) {
+    try {
+      await transport.send('tags.tagPage', {
+        url: page.url,
+        title: page.title,
+        tags: [...new Set([...page.tagNames, name])],
+      });
+      succeeded += 1;
+    } catch (error) {
+      failed += 1;
+      lastError = error instanceof Error ? error.message : 'The action failed.';
+    }
+  }
+  return { succeeded, failed, lastError };
+}
+
+export function TaggedApp({
+  title = 'Tagged',
+  surface = 'full-tab',
+  transport = getDefaultExtensionTransport(),
+  clipboard = defaultClipboard,
+}: TaggedAppProps) {
+  const [input, setInput] = useState('');
+  const [chips, setChips] = useState<string[]>([]);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [panel, setPanel] = useState<Panel>('results');
+  const [panelTargets, setPanelTargets] = useState<PopoverTagTarget[]>([]);
+  const [panelSkipped, setPanelSkipped] = useState(0);
+  const [tagEditorError, setTagEditorError] = useState('');
+  const [actionIndex, setActionIndex] = useState(0);
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [cursor, setCursor] = useState<number | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const mounted = useRef(true);
+  const busyRef = useRef(false);
+  const pendingCursorRef = useRef<number | null>(null);
+  const tagModeInitialized = useRef(false);
+  const prevPanelRef = useRef<Panel>('results');
+
+  const updateInput = (next: SetStateAction<string>, nextCursor: number | null = null) => {
+    setActiveIndex(0);
+    setPanel('results');
+    setCursor(nextCursor);
+    setInput(next);
+  };
+  const updateChips = (next: SetStateAction<string[]>) => {
+    setActiveIndex(0);
+    setPanel('results');
+    setChips(next);
+  };
+
+  const cursorForSuggest =
+    pendingCursorRef.current ?? inputRef.current?.selectionStart ?? cursor ?? input.length;
+  const palette = usePaletteQuery(transport, input, chips, cursorForSuggest);
+  const groups = useMemo(() => {
+    const raw = palette.results ?? [];
+    const labels = { tab: 'Open tabs', archive: 'Saved pages', workspace: 'Workspaces' } as const;
+    return (['tab', 'archive', 'workspace'] as const)
+      .map((kind) => ({ kind, label: labels[kind], items: raw.filter((r) => r.kind === kind) }))
+      .filter((group) => group.items.length > 0);
+  }, [palette.results]);
+  const results = useMemo(() => groups.flatMap((group) => group.items), [groups]);
+  const mode = modeOf(input);
+  const commands = useMemo(
+    () => (mode === 'commands' ? (palette.commands ?? []) : []),
+    [mode, palette.commands]
+  );
+
+  const actionableRef = useRef<RankedResult[]>([]);
+  actionableRef.current = palette.current ? results : [];
+  const activeResult = results[Math.min(activeIndex, Math.max(0, results.length - 1))] as
+    | RankedResult
+    | undefined;
+  const activeCommand =
+    mode === 'commands'
+      ? (commands[Math.min(activeIndex, Math.max(0, commands.length - 1))] as
+          | PaletteCommandItem
+          | undefined)
+      : undefined;
+  const activeDomId = computeActiveDomId(panel, mode, activeCommand, activeResult);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (pendingCursorRef.current === null) return;
+    const pos = pendingCursorRef.current;
+    pendingCursorRef.current = null;
+    inputRef.current?.setSelectionRange(pos, pos);
+  });
+
+  useEffect(() => {
+    if (!palette.current) return;
+    const count = mode === 'commands' ? commands.length : results.length;
+    if (activeIndex >= count) setActiveIndex(Math.max(0, count - 1));
+    const keys = new Set(results.map((result) => result.key));
+    setSelected((old) => {
+      const next = new Set([...old].filter((key) => keys.has(key)));
+      return next.size === old.size ? old : next;
+    });
+  }, [results, commands.length, mode, activeIndex, palette.current]);
+
+  useEffect(() => {
+    if (tagModeInitialized.current || surface !== 'popover' || !palette.current) return;
+    const ctx = palette.popoverContext;
+    if (!ctx) return;
+    tagModeInitialized.current = true;
+    if (ctx.mode !== 'tag') return;
+    if (ctx.target) {
+      setTagEditorError('');
+      setPanelSkipped(0);
+      setPanelTargets([ctx.target]);
+      setPanel('tags');
+    } else {
+      setStatus('This page cannot be tagged.');
+    }
+  }, [surface, palette.current, palette.popoverContext]);
+
+  useEffect(() => {
+    if (surface === 'full-tab') return;
+    inputRef.current?.focus();
+    if (surface === 'popover') recordPopoverFocusMarks();
+  }, [surface]);
+
+  useEffect(() => {
+    const prev = prevPanelRef.current;
+    prevPanelRef.current = panel;
+    if (panel === 'actions' || (panel === 'results' && prev !== 'results')) {
+      inputRef.current?.focus();
+    }
+  }, [panel]);
+
+  useEffect(() => {
+    if (!activeDomId || panel !== 'results') return;
+    const row = document.getElementById(activeDomId);
+    if (row && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest' });
+    recordPaletteRowMeasures();
+  }, [activeDomId, panel]);
+
+  const closeSurface = async () => {
+    if (surface === 'popover') {
+      try {
+        await transport.send('popover.close', {});
+      } catch {
+        if (mounted.current) setStatus('Could not close the popover. Press Esc again to retry.');
+      }
+    } else if (surface === 'popup') {
+      window.close();
+    }
+  };
+
+  const perform = async (work: () => Promise<void>) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await work();
+    } catch (error) {
+      if (mounted.current) setStatus(error instanceof Error ? error.message : 'The action failed.');
+    } finally {
+      if (mounted.current) {
+        busyRef.current = false;
+        setBusy(false);
+      }
+    }
+  };
+
+  const openResult = async (result: RankedResult | undefined, newTab = false) => {
+    if (!result || !actionableRef.current.some((item) => item.key === result.key)) return;
+    const target = resultTarget(result);
+    if (!target) {
+      setStatus('Workspace opening is not available yet.');
+      return;
+    }
+    await perform(async () => {
+      const opened = await transport.send('results.open', { target, newTab });
+      if (!mounted.current) return;
+      setStatus(
+        result.kind === 'tab' && !newTab
+          ? `Jumped to ${resultTitle(result)}`
+          : `Opened ${resultTitle(result)} in tab ${opened.tabId}`
+      );
+      if (surface !== 'full-tab') await closeSurface();
+    });
+  };
+
+  const selectedResults = () => {
+    const current = actionableRef.current;
+    return current.filter((result) => selected.has(result.key));
+  };
+  const targetResults = () => {
+    const picked = selectedResults();
+    return picked.length > 0 ? picked : activeResult && palette.current ? [activeResult] : [];
+  };
+
+  const stashResults = async (candidates: RankedResult[]) => {
+    const current = actionableRef.current;
+    const allowed = candidates.filter((candidate) => current.some((r) => r.key === candidate.key));
+    const tabIds = allowed.flatMap((result) => (result.kind === 'tab' ? [result.tab.id] : []));
+    if (tabIds.length === 0) {
+      setStatus('Only open tabs can be stashed; saved pages are already safe.');
+      return;
+    }
+    await perform(async () => {
+      const reply = await transport.send('stash.tabs', { tabIds });
+      if (!mounted.current) return;
+      setStatus(reply.summary);
+      setSelected(new Set());
+      setPanel('results');
+      palette.refresh();
+    });
+  };
+
+  const addTagToTargets = async (targets: PopoverTagTarget[], rawName: string, preSkipped = 0) => {
+    setTagEditorError('');
+    const name = normaliseTagName(rawName);
+    if (!name) {
+      const msg = 'Type a tag name first.';
+      setTagEditorError(msg);
+      setStatus(msg);
+      return;
+    }
+    const taggable = targets.filter((page) => isHttpUrl(page.url));
+    const skipped = preSkipped + (targets.length - taggable.length);
+    if (taggable.length === 0) {
+      const msg =
+        targets.length > 0
+          ? 'Only http(s) pages can be tagged.'
+          : 'Select a tab or saved page before creating a tag.';
+      setTagEditorError(msg);
+      setStatus(msg);
+      return;
+    }
+    await perform(async () => {
+      const { succeeded, failed, lastError } = await sendTagBatch(transport, taggable, name);
+      if (!mounted.current) return;
+      if (succeeded === 0) {
+        const msg = lastError ?? 'Could not add tag.';
+        setTagEditorError(msg);
+        setStatus(msg);
+        return;
+      }
+      const summary = formatTagBatchSummary(name, succeeded, skipped, failed);
+      setStatus(summary);
+      palette.refresh();
+      if (failed > 0) {
+        setTagEditorError(summary);
+        return;
+      }
+      setTagEditorError('');
+      setPanelSkipped(0);
+      setPanel('results');
+    });
+  };
+
+  const openTagEditor = () => {
+    const candidates = targetResults();
+    if (candidates.length === 0) {
+      setStatus('Select a tab or saved page to edit tags.');
+      return;
+    }
+    const targets = candidates.flatMap((result) => {
+      const target = toTagTarget(result);
+      return target ? [target] : [];
+    });
+    if (targets.length === 0) {
+      setStatus(
+        candidates.every((result) => result.kind === 'workspace')
+          ? 'Select a tab or saved page to edit tags.'
+          : 'Only http(s) pages can be tagged.'
+      );
+      return;
+    }
+    setTagEditorError('');
+    setPanelSkipped(candidates.length - targets.length);
+    setPanelTargets(targets);
+    setPanel('tags');
+  };
+
+  const copyResult = async (result: RankedResult | undefined) => {
+    const url = result && resultUrl(result);
+    if (!url) {
+      setStatus('This result has no URL to copy.');
+      return;
+    }
+    await perform(async () => {
+      await clipboard.writeText(url);
+      if (mounted.current) setStatus('URL copied');
+    });
+  };
+
+  const copyMarkdownResults = async (candidates: RankedResult[]) => {
+    const links = candidates.flatMap((result) => {
+      const url = resultUrl(result)?.trim();
+      return url && result.kind !== 'workspace' ? [{ title: resultTitle(result), url }] : [];
+    });
+    const markdown = formatMarkdownLinks(links);
+    if (!markdown) {
+      setStatus('Only tabs and saved pages can be copied as Markdown.');
+      return;
+    }
+    await perform(async () => {
+      await clipboard.writeText(markdown);
+      if (mounted.current) {
+        setStatus(
+          links.length === 1 ? 'Copied Markdown link' : `Copied ${links.length} Markdown links`
+        );
+      }
+    });
+  };
+
+  const applyCommandReply = async (reply: {
+    summary: string;
+    clipboardText?: string;
+    closeSurface?: boolean;
+  }): Promise<boolean> => {
+    if (reply.clipboardText !== undefined) {
+      await clipboard.writeText(reply.clipboardText);
+    }
+    if (!mounted.current) return false;
+    setStatus(reply.summary);
+    if (reply.closeSurface && surface !== 'full-tab') {
+      await closeSurface();
+      return true;
+    }
+    if (reply.clipboardText === undefined) {
+      palette.refresh();
+    }
+    return false;
+  };
+
+  const runCommand = async (cmd: PaletteCommandItem | undefined) => {
+    if (!cmd || !palette.current) return;
+    let closing = false;
+    await perform(async () => {
+      const reply = await transport.send('commands.run', { id: cmd.id });
+      if (!mounted.current) return;
+      closing = await applyCommandReply(reply);
+    });
+    if (!closing && mounted.current) {
+      inputRef.current?.focus();
+    }
+  };
+
+  const toggleSelected = (key: string) => {
+    setSelected((old) => {
+      const next = new Set(old);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const applyCommitResult = (res: CommitResult): boolean => {
+    if (!res.committed) return false;
+    pendingCursorRef.current = res.cursor;
+    updateChips((old) => (old.includes(res.chip.raw) ? old : [...old, res.chip.raw]));
+    updateInput(res.input, res.cursor);
+    return true;
+  };
+
+  const commitWithSuggestion = (suggestion?: string): boolean => {
+    const cursor = inputRef.current?.selectionStart ?? input.length;
+    const ok = applyCommitResult(commit(input, cursor, { completeTag: suggestion }));
+    inputRef.current?.focus();
+    return ok;
+  };
+
+  const actions = useMemo(
+    () => buildActions(activeResult, results, selected),
+    [activeResult, results, selected]
+  );
+
+  useEffect(() => {
+    if (panel === 'actions' && actions.length === 0) setPanel('results');
+  }, [panel, actions.length]);
+
+  const runAction = async (id: ActionId | undefined) => {
+    if (!id || !activeResult) return;
+    setPanel('results');
+    if (id === 'open') await openResult(activeResult);
+    else if (id === 'new-tab') await openResult(activeResult, true);
+    else if (id === 'copy') await copyResult(activeResult);
+    else if (id === 'copy-markdown') await copyMarkdownResults(targetResults());
+    else if (id === 'stash') await stashResults(targetResults());
+    else if (id === 'tags') openTagEditor();
+  };
+
+  const onInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+    if (panel !== 'results') return;
+    updateInput(event.target.value, event.target.selectionStart);
+    setStatus('');
+  };
+
+  const handleActionsKeyDown = async (event: KeyboardEvent<HTMLInputElement>, mod: boolean) => {
+    if (event.key === 'Escape' || (mod && event.key.toLowerCase() === 'k')) {
+      event.preventDefault();
+      setPanel('results');
+      return;
+    }
+    const down = event.key === 'ArrowDown' || (event.ctrlKey && event.key.toLowerCase() === 'n');
+    const up = event.key === 'ArrowUp' || (event.ctrlKey && event.key.toLowerCase() === 'p');
+    if (down || up || event.key === 'Home' || event.key === 'End') {
+      event.preventDefault();
+      if (actions.length === 0) return;
+      const delta = down ? 1 : -1;
+      const next =
+        event.key === 'Home'
+          ? 0
+          : event.key === 'End'
+            ? actions.length - 1
+            : (actionIndex + delta + actions.length) % actions.length;
+      setActionIndex(next);
+      return;
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      await runAction(actions[actionIndex]?.id);
+      return;
+    }
+    const editsInput =
+      event.key === 'Tab' ||
+      event.key === ' ' ||
+      event.key === 'Backspace' ||
+      event.key === 'Delete' ||
+      (!mod && event.key.length === 1);
+    if (editsInput) event.preventDefault();
+  };
+
+  const handleCommandModeKeyDown = async (
+    event: KeyboardEvent<HTMLInputElement>,
+    mod: boolean,
+    down: boolean,
+    up: boolean
+  ) => {
+    const keyLower = event.key.toLowerCase();
+    if (mod && (keyLower === 'k' || keyLower === 'e')) {
+      event.preventDefault();
+      return;
+    }
+    if (down || up) {
+      event.preventDefault();
+      if (commands.length === 0 || !palette.current) return;
+      setActiveIndex((activeIndex + (down ? 1 : -1) + commands.length) % commands.length);
+      return;
+    }
+    if (event.key === 'Home' || event.key === 'End') {
+      if (commands.length > 0) {
+        event.preventDefault();
+        setActiveIndex(event.key === 'Home' ? 0 : commands.length - 1);
+      }
+      return;
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      if (palette.current) await runCommand(activeCommand);
+      return;
+    }
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (input) updateInput('', 0);
+      else await closeSurface();
+    }
+  };
+
+  const handleResultsNavigationKey = (
+    event: KeyboardEvent<HTMLInputElement>,
+    down: boolean,
+    up: boolean
+  ): boolean => {
+    if (down || up) {
+      event.preventDefault();
+      if (results.length === 0 || !palette.current) return true;
+      const direction = down ? 1 : -1;
+      const next = event.shiftKey
+        ? Math.max(0, Math.min(results.length - 1, activeIndex + direction))
+        : (activeIndex + direction + results.length) % results.length;
+      if (event.shiftKey) {
+        const currentKey = activeResult?.key;
+        const nextKey = results[next]?.key;
+        setSelected((old) => {
+          const nextSet = new Set(old);
+          if (currentKey) nextSet.add(currentKey);
+          if (nextKey) nextSet.add(nextKey);
+          return nextSet;
+        });
+      }
+      setActiveIndex(next);
+      return true;
+    }
+    if (event.key === 'Home' || event.key === 'End') {
+      if (results.length > 0) {
+        event.preventDefault();
+        setActiveIndex(event.key === 'Home' ? 0 : results.length - 1);
+      }
+      return true;
+    }
+    return false;
+  };
+
+  const handleSearchKeyDown = async (
+    event: KeyboardEvent<HTMLInputElement>,
+    mod: boolean,
+    down: boolean,
+    up: boolean
+  ) => {
+    const keyLower = event.key.toLowerCase();
+    if (mod && keyLower === 'k') {
+      event.preventDefault();
+      if (activeResult && palette.current && actions.length > 0) {
+        setActionIndex(0);
+        setPanel('actions');
+      }
+      return;
+    }
+    if (mod && keyLower === 'e') {
+      event.preventDefault();
+      openTagEditor();
+      return;
+    }
+    if (mod && event.key === 'Backspace' && selected.size > 0) {
+      event.preventDefault();
+      await stashResults(selectedResults());
+      return;
+    }
+    if (handleResultsNavigationKey(event, down, up)) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      if (palette.current) await openResult(activeResult, mod);
+      return;
+    }
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      const at = event.currentTarget.selectionStart ?? input.length;
+      const completion = completionAtCursor(input, at, chips);
+      const commitOptions =
+        completion?.kind === 'tag' && palette.suggestions[0]
+          ? { completeTag: palette.suggestions[0].name }
+          : completion?.kind === 'scope' && completion.candidates[0]
+            ? { completeScope: completion.candidates[0] }
+            : {};
+      applyCommitResult(commitOnKey('Tab', input, at, commitOptions));
+      return;
+    }
+    if (event.key === ' ') {
+      const pos = event.currentTarget.selectionStart ?? input.length;
+      if (applyCommitResult(commitOnKey(' ', input, pos))) event.preventDefault();
+      return;
+    }
+    if (event.key === 'Backspace' && !mod && backspaceTarget(input, chips)) {
+      event.preventDefault();
+      updateChips((old) => old.slice(0, -1));
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (selected.size > 0) setSelected(new Set());
+      else if (input) updateInput('', 0);
+      else if (chips.length > 0) updateChips([]);
+      else await closeSurface();
+    }
+  };
+
+  const onKeyDown = async (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (panel === 'tags') return;
+    const mod = event.metaKey || event.ctrlKey;
+    if (panel === 'actions') {
+      await handleActionsKeyDown(event, mod);
+      return;
+    }
+    const down = event.key === 'ArrowDown' || (event.ctrlKey && event.key.toLowerCase() === 'n');
+    const up = event.key === 'ArrowUp' || (event.ctrlKey && event.key.toLowerCase() === 'p');
+    if (mode === 'commands') {
+      await handleCommandModeKeyDown(event, mod, down, up);
+      return;
+    }
+    await handleSearchKeyDown(event, mod, down, up);
+  };
+
+  const emptyMessage = computeEmptyMessage({
+    loading: palette.loading,
+    error: palette.error,
+    mode,
+    hasChips: chips.length > 0,
+  });
+  const escHint = computeEscHint({
+    panel,
+    selectedSize: selected.size,
+    mode,
+    input,
+    chipsCount: chips.length,
+    surface,
+  });
+  const activeDescendant =
+    panel === 'actions'
+      ? actions[actionIndex]
+        ? `tagged-action-${actions[actionIndex].id}`
+        : undefined
+      : palette.current
+        ? activeDomId
+        : undefined;
+  const showTagSuggestions =
+    mode === 'all' &&
+    completionAtCursor(input, cursorForSuggest, chips)?.kind === 'tag' &&
+    palette.current;
+
+  return (
+    <main className={`tagged-app tagged-${surface}`} data-testid="tagged-root">
+      {surface === 'popover' ? (
+        <button
+          type="button"
+          className="tagged-backdrop"
+          aria-label="Close Tagged palette"
+          onClick={() => void closeSurface()}
+        />
+      ) : null}
+      <section className="tagged-palette" aria-label={title}>
+        <div
+          className="tagged-palette-body"
+          aria-hidden={panel === 'tags' ? true : undefined}
+          inert={panel === 'tags'}
+        >
+          <h1 className={surface === 'full-tab' ? 'tagged-heading' : 'sr-only'}>{title}</h1>
+          <div className="tagged-input-wrap">
+            <span className="tagged-search-icon" aria-hidden="true">
+              ⌕
+            </span>
+            {mode !== 'commands' ? (
+              <ChipList
+                chips={chips}
+                tagColors={palette.tagColors}
+                onFlip={(index, chip) => {
+                  const flipped = flipChip(chip);
+                  updateChips((old) => [
+                    ...new Set(old.map((item, i) => (i === index ? flipped : item))),
+                  ]);
+                  inputRef.current?.focus();
+                }}
+                onRemove={(index) => {
+                  updateChips((old) => old.filter((_, i) => i !== index));
+                  inputRef.current?.focus();
+                }}
+              />
+            ) : null}
+            <input
+              ref={inputRef}
+              {...{ 'cmdk-input': '' }}
+              role="combobox"
+              aria-label="Search tabs and saved pages"
+              aria-expanded="true"
+              aria-controls="tagged-results-list"
+              aria-autocomplete="list"
+              aria-activedescendant={activeDescendant}
+              aria-busy={palette.loading}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={MODE_PLACEHOLDERS[mode]}
+              value={input}
+              onChange={onInputChange}
+              onSelect={(event) => setCursor(event.currentTarget.selectionStart)}
+              onKeyUp={(event) => setCursor(event.currentTarget.selectionStart)}
+              onClick={(event) => setCursor(event.currentTarget.selectionStart)}
+              onKeyDown={(event) => void onKeyDown(event)}
+            />
+          </div>
+          {showTagSuggestions ? (
+            <section className="tagged-suggestions" aria-label="Tag suggestions">
+              <span>Tags</span>
+              {palette.suggestions.length > 0 ? (
+                palette.suggestions.map((suggestion) => (
+                  <button
+                    type="button"
+                    key={suggestion.name}
+                    className={`tg tg-${suggestion.color} tagged-tag`}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => commitWithSuggestion(suggestion.name)}
+                  >
+                    #{suggestion.name} <span>{suggestion.count}</span>
+                  </button>
+                ))
+              ) : (
+                <span className="tagged-muted">No existing tag; Space creates a filter chip.</span>
+              )}
+              <span className="tagged-suggestion-hint">Tab complete · Space add chip</span>
+            </section>
+          ) : null}
+          {mode !== 'commands' && selected.size > 0 ? (
+            <div className="tagged-bulk" role="toolbar" aria-label={`${selected.size} selected`}>
+              <strong>{selected.size} selected</strong>
+              <button
+                type="button"
+                className="btn btn-xs btn-primary"
+                disabled={busy || !selectedResults().some((result) => result.kind === 'tab')}
+                title="Only selected open tabs are stashed; saved pages are never treated as open tabs"
+                onClick={() => void stashResults(selectedResults())}
+              >
+                Stash {selectedResults().filter((result) => result.kind === 'tab').length || ''}{' '}
+                open
+              </button>
+              <button type="button" className="btn btn-xs" disabled={busy} onClick={openTagEditor}>
+                Add tags
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs"
+                disabled={busy || !selectedResults().some(isCopyableLink)}
+                onClick={() => void copyMarkdownResults(selectedResults())}
+              >
+                Copy as Markdown
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs btn-ghost"
+                onClick={() => setSelected(new Set())}
+              >
+                Clear
+              </button>
+            </div>
+          ) : null}
+          {mode === 'commands' ? (
+            <CommandPaletteList
+              commands={commands}
+              activeCommand={activeCommand}
+              loading={palette.loading}
+              error={palette.error}
+              emptyMessage={emptyMessage}
+              onRefresh={palette.refresh}
+              onSelectIndex={setActiveIndex}
+              onRun={(cmd) => void runCommand(cmd)}
+            />
+          ) : (
+            <ResultsPaletteList
+              results={results}
+              groups={groups}
+              activeResult={activeResult}
+              selected={selected}
+              tagColors={palette.tagColors ?? {}}
+              loading={palette.loading}
+              error={palette.error}
+              emptyMessage={emptyMessage}
+              onRefresh={palette.refresh}
+              onSelectIndex={setActiveIndex}
+              onOpen={(result, newTab) => void openResult(result, newTab)}
+              onToggle={toggleSelected}
+              onActions={(idx) => {
+                setActiveIndex(idx);
+                setActionIndex(0);
+                setPanel('actions');
+              }}
+            />
+          )}
+          {panel === 'actions' && actions.length > 0 ? (
+            <div
+              className="tagged-action-panel"
+              role="menu"
+              aria-label={`Actions for ${activeResult ? resultTitle(activeResult) : 'result'}`}
+            >
+              <div className="tagged-action-title">
+                Actions · {activeResult ? resultTitle(activeResult) : ''}
+              </div>
+              {actions.map((action, index) => (
+                <button
+                  type="button"
+                  id={`tagged-action-${action.id}`}
+                  key={action.id}
+                  role="menuitemradio"
+                  aria-checked={index === actionIndex}
+                  className={index === actionIndex ? 'tagged-action-active' : ''}
+                  disabled={busy}
+                  onPointerMove={() => setActionIndex(index)}
+                  onClick={() => void runAction(action.id)}
+                >
+                  <span>{action.label}</span>
+                  <kbd>{action.hint}</kbd>
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <footer className="tagged-footer">
+            <span>
+              <kbd>↑↓</kbd> move
+            </span>
+            <span>
+              <kbd>↵</kbd> {mode === 'commands' ? 'run' : 'jump / reopen'}
+            </span>
+            {mode !== 'commands' ? (
+              <>
+                <span>
+                  <kbd>⌘/Ctrl ↵</kbd> new tab
+                </span>
+                <span>
+                  <kbd>⇧ ↑↓</kbd> select
+                </span>
+                <span>
+                  <kbd>⌘/Ctrl K</kbd> actions
+                </span>
+              </>
+            ) : null}
+            <span>
+              <kbd>esc</kbd> {escHint}
+            </span>
+            <span className="tagged-mode-hints">
+              # tag &nbsp; &gt; command &nbsp; @ workspace &nbsp; ! dev
+            </span>
+          </footer>
+          <output className="tagged-status" aria-live="polite">
+            {busy ? 'Working…' : status}
+          </output>
+        </div>
+        {panel === 'tags' ? (
+          <TagEditor
+            targets={panelTargets}
+            skippedCount={panelSkipped}
+            transport={transport}
+            busy={busy}
+            error={tagEditorError}
+            onClearError={() => setTagEditorError('')}
+            onAdd={(name) => addTagToTargets(panelTargets, name, panelSkipped)}
+            onClose={() => {
+              setTagEditorError('');
+              setPanelSkipped(0);
+              setPanel('results');
+            }}
+          />
+        ) : null}
+      </section>
+    </main>
+  );
+}

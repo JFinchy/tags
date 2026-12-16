@@ -1,0 +1,826 @@
+import {
+  type ActiveGroupContext,
+  isValidCommandId,
+  listCommands,
+  MAX_RESTORE_GROUPS_IN_PALETTE,
+  type PaletteCommandId,
+  type PaletteCommandItem,
+  parseRestoreGroupId,
+} from '../domain/commands';
+import type { TagColor, TaggedDb } from '../domain/db';
+import { formatMarkdownLink, formatMarkdownLinks } from '../domain/markdown';
+import { focusTab, type MruTracker } from '../domain/mru';
+import {
+  ArchiveIndex,
+  type ParsedQuery,
+  parse,
+  type RankedResult,
+  rank,
+  resolveArchive,
+} from '../domain/palette';
+import { restoreStashedGroup, stashGroup, stashTabs, stashWindow } from '../domain/stash';
+import { suggestTags, tagPage } from '../domain/tags';
+import { normalisedKey } from '../domain/url-key';
+import { type ChromeApi, TAB_GROUP_ID_NONE, type Tab } from '../platform/chrome-api';
+import { createInMemoryLockManager, type LockManager } from '../platform/locks';
+import { jumpToPreviousTab, stashSummaryDetails, summariseStash } from './commands';
+import {
+  getPopoverCapability,
+  POPOVER_PORT_NAME,
+  type PopoverMode,
+  removePopoverFrame,
+  revokePopoverCapability,
+  revokePopoverCapabilityIfHashMatches,
+} from './popover';
+
+/**
+ * The only runtime-message API used by Tagged's extension pages. The popover's shape checks are
+ * necessary but not sufficient (a web page can embed a web-accessible iframe), so every popover
+ * call additionally proves the per-tab, per-injection capability minted by `open-palette`.
+ * Errors are short codes, never exception messages or capability-bearing URLs.
+ */
+export const MESSAGE_TYPE = 'tagged';
+
+export type ResultTarget = { kind: 'tab'; tabId: number } | { kind: 'archive'; key: string };
+
+export interface PopoverTagTarget {
+  key: string;
+  url: string;
+  title: string;
+  tagNames: string[];
+}
+
+export interface PopoverContext {
+  mode: PopoverMode;
+  tabId: number;
+  target?: PopoverTagTarget;
+}
+
+export interface MessageMap {
+  'palette.query': {
+    args: { input: string; chips?: string[] };
+    result: {
+      query: ParsedQuery;
+      results: RankedResult[];
+      tagColors: Record<string, TagColor>;
+      popoverContext?: PopoverContext;
+    };
+  };
+  'results.open': {
+    args: { target: ResultTarget; newTab?: boolean };
+    result: { tabId: number; url: string; kind: 'tab' | 'archive' };
+  };
+  'stash.tabs': {
+    args: { tabIds: number[] };
+    result: { summary: string; stashed: number };
+  };
+  'popover.close': { args: Record<string, never>; result: { closed: true } };
+  'tags.tagPage': {
+    args: { url: string; title?: string; tags: string[] };
+    result: { key: string; tags: string[] };
+  };
+  'tags.suggest': {
+    args: { prefix: string; limit?: number };
+    result: Array<{ name: string; color: TagColor; count: number }>;
+  };
+  'commands.list': {
+    args: { filter: string };
+    result: { commands: PaletteCommandItem[] };
+  };
+  'commands.run': {
+    args: { id: PaletteCommandId };
+    result: { summary: string; clipboardText?: string; closeSurface?: boolean };
+  };
+}
+export type MessageOp = keyof MessageMap;
+
+export interface MessageRequest<K extends MessageOp = MessageOp> {
+  type: typeof MESSAGE_TYPE;
+  op: K;
+  args: MessageMap[K]['args'];
+}
+
+export type MessageResponse<K extends MessageOp = MessageOp> =
+  | { ok: true; value: MessageMap[K]['result'] }
+  | { ok: false; error: 'rejected' | 'unknown-op' | 'bad-request' | 'failed' | 'not-found' };
+
+export const DEFAULT_ALLOWED_PAGES = ['/tagged.html', '/popup.html', '/popover.html'] as const;
+
+export interface SenderPolicy {
+  extensionId: string;
+  origin: string;
+  allowedPages?: readonly string[];
+}
+
+/** URL.origin is "null" for chrome-extension: in some runtimes, so compare scheme and host. */
+export function originOf(url: string): string | undefined {
+  try {
+    const u = new URL(url);
+    return u.host ? `${u.protocol}//${u.host}` : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export interface SenderLike {
+  id?: string;
+  url?: string;
+  origin?: string;
+  frameId?: number;
+  tab?: unknown;
+}
+
+/**
+ * `/popup.html` must be the toolbar popup (no tab); `/tagged.html` a top-level tab; the popover a
+ * child frame in a tab. Extra pages (only the e2e harness) are top-level. A dynamic WAR origin is
+ * accepted only for popover.html when Chrome separately reports our real extension origin.
+ */
+const PAGE_RULES: Record<
+  string,
+  { frame: 'top' | 'child'; tab: 'forbidden' | 'required' | 'any' }
+> = {
+  '/popup.html': { frame: 'top', tab: 'forbidden' },
+  '/tagged.html': { frame: 'top', tab: 'required' },
+  '/popover.html': { frame: 'child', tab: 'required' },
+};
+const DEFAULT_RULE = { frame: 'top', tab: 'any' } as const;
+
+export function isTrustedSender(sender: SenderLike | undefined, policy: SenderPolicy): boolean {
+  if (!sender || sender.id !== policy.extensionId || typeof sender.url !== 'string') return false;
+  let url: URL;
+  try {
+    url = new URL(sender.url);
+  } catch {
+    return false;
+  }
+  const origin = originOf(sender.url);
+  const dynamicPopover =
+    url.pathname === '/popover.html' &&
+    url.protocol === 'chrome-extension:' &&
+    sender.origin !== undefined &&
+    originOf(sender.origin) === policy.origin;
+  if (origin === undefined || (origin !== policy.origin && !dynamicPopover)) return false;
+  if (sender.origin !== undefined && originOf(sender.origin) !== policy.origin) return false;
+  if (!(policy.allowedPages ?? DEFAULT_ALLOWED_PAGES).includes(url.pathname)) return false;
+  const rule = PAGE_RULES[url.pathname] ?? DEFAULT_RULE;
+  if (sender.frameId === undefined) {
+    if (url.pathname !== '/popup.html') return false;
+  } else if (typeof sender.frameId !== 'number') return false;
+  else if (rule.frame === 'top' ? sender.frameId !== 0 : sender.frameId <= 0) return false;
+  const hasTab = sender.tab !== undefined && sender.tab !== null;
+  if (rule.tab === 'forbidden' && hasTab) return false;
+  if (rule.tab === 'required' && !hasTab) return false;
+  return true;
+}
+
+export interface MessageDeps {
+  api: ChromeApi;
+  db: TaggedDb;
+  mru: Pick<MruTracker, 'order' | 'previousTab'>;
+  /** Production supplies Web Locks; isolated router tests get an equivalent in-memory manager. */
+  locks?: LockManager;
+  now: () => number;
+  archive?: ArchiveIndex;
+}
+
+const MAX_INPUT = 10_000;
+const MAX_COMMAND_FILTER = 200;
+const MAX_TAGS = 50;
+const MAX_TAG_LENGTH = 200;
+const isString = (v: unknown): v is string => typeof v === 'string';
+const isPlainObject = (v: unknown): v is Record<string, unknown> => {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+};
+const isStringArray = (v: unknown, max: number, maxLength: number): v is string[] =>
+  Array.isArray(v) && v.length <= max && v.every((s) => isString(s) && s.length <= maxLength);
+const isTabId = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
+const isPlainEmptyObject = (v: unknown): boolean => isPlainObject(v) && Object.keys(v).length === 0;
+
+function isHttpUrl(v: unknown): v is string {
+  if (!isString(v) || v.length > 8192) return false;
+  try {
+    return ['http:', 'https:'].includes(new URL(v).protocol);
+  } catch {
+    return false;
+  }
+}
+
+class BadRequest extends Error {}
+class NotFound extends Error {}
+
+async function syncArchive(deps: Required<MessageDeps>) {
+  const [tags, pages] = await Promise.all([deps.db.tags.toArray(), deps.db.pages.toArray()]);
+  deps.archive.sync(resolveArchive(pages, tags));
+  return { tags, pages };
+}
+
+type HandlerContext = {
+  pathname: string;
+  senderTabId?: number;
+  policyOrigin: string;
+  popover?: { tabId: number; mode: PopoverMode };
+};
+
+interface ResolvedCommandTarget {
+  /** Tab operated on by tab/group/copy commands. */
+  targetTab?: Tab;
+  /** Window targeted by `stash-window`. */
+  windowId?: number;
+  /** Tab id passed to `mru.previousTab` when toggling away from the current view. */
+  previousOriginTabId?: number;
+}
+
+async function latestNonExtensionTab(
+  deps: Required<MessageDeps>,
+  policyOrigin: string
+): Promise<Tab | undefined> {
+  const [tabs, order] = await Promise.all([deps.api.tabs.query({}), deps.mru.order()]);
+  const byId = new Map(tabs.map((t) => [t.id, t]));
+  const isOwnExtensionPage = (t: Tab) => {
+    const url = t.url || t.pendingUrl;
+    return url !== undefined && originOf(url) === policyOrigin;
+  };
+  for (const id of order) {
+    const tab = byId.get(id);
+    if (tab && !isOwnExtensionPage(tab)) return tab;
+  }
+  return tabs
+    .filter((t) => !isOwnExtensionPage(t))
+    .sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0) || b.id - a.id)[0];
+}
+
+/**
+ * Resolves the target tab, window, and MRU origin tab for each surface:
+ *  - `popover`: bound to `ctx.popover.tabId` (the page hosting the capability iframe).
+ *  - `popup`: bound to the active tab of the last-focused window (falling back to the latest
+ *    non-extension MRU tab if the user opened the popup while viewing Tagged itself).
+ *  - `full-tab` (`tagged.html`): `stash-window` targets `tagged.html`'s own window and
+ *    `previous-tab` toggles away from `tagged.html`, while tab/group/copy commands target the
+ *    most recent live non-extension MRU tab so they act on the user's web work instead of Tagged.
+ */
+async function resolveCommandTarget(
+  deps: Required<MessageDeps>,
+  ctx?: HandlerContext
+): Promise<ResolvedCommandTarget> {
+  if (ctx?.popover) {
+    const hostTab = await deps.api.tabs.get(ctx.popover.tabId).catch(() => undefined);
+    return {
+      targetTab: hostTab,
+      windowId: hostTab?.windowId,
+      previousOriginTabId: ctx.popover.tabId,
+    };
+  }
+  const isOwnExtension = (tab: Tab | undefined) => {
+    const url = tab?.url || tab?.pendingUrl;
+    return (
+      url !== undefined && ctx?.policyOrigin !== undefined && originOf(url) === ctx.policyOrigin
+    );
+  };
+
+  if (ctx?.pathname === '/popup.html') {
+    const [active] = await deps.api.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!active) return {};
+    const targetTab = isOwnExtension(active)
+      ? await latestNonExtensionTab(deps, ctx.policyOrigin)
+      : active;
+    return { targetTab, windowId: active.windowId, previousOriginTabId: active.id };
+  }
+
+  const senderTab =
+    ctx?.senderTabId !== undefined
+      ? await deps.api.tabs.get(ctx.senderTabId).catch(() => undefined)
+      : undefined;
+  const fallbackFocused = senderTab
+    ? undefined
+    : (await deps.api.tabs.query({ active: true, lastFocusedWindow: true }))[0];
+  const windowId = senderTab?.windowId ?? fallbackFocused?.windowId;
+  const previousOriginTabId = senderTab?.id ?? fallbackFocused?.id;
+  const targetTab =
+    senderTab && !isOwnExtension(senderTab)
+      ? senderTab
+      : ctx?.policyOrigin
+        ? await latestNonExtensionTab(deps, ctx.policyOrigin)
+        : fallbackFocused;
+  return { targetTab, windowId, previousOriginTabId };
+}
+
+async function resolveActiveGroupContext(
+  api: ChromeApi,
+  tab: Tab | undefined
+): Promise<ActiveGroupContext | undefined> {
+  if (!tab || tab.groupId === undefined || tab.groupId === TAB_GROUP_ID_NONE) return undefined;
+  try {
+    const [group, windowTabs] = await Promise.all([
+      api.tabGroups.get(tab.groupId),
+      api.tabs.query({ windowId: tab.windowId, groupId: tab.groupId }),
+    ]);
+    return {
+      id: group.id,
+      title: group.title ?? '',
+      color: group.color,
+      tabCount: windowTabs.length,
+      shared: group.shared === true,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+const groupLabel = (title: string) => title.trim() || 'Untitled group';
+
+async function runRestoreGroupCommand(
+  deps: Required<MessageDeps>,
+  restoreGroupUuid: string,
+  windowId: number | undefined
+): Promise<MessageMap['commands.run']['result']> {
+  const res = await restoreStashedGroup(deps.api, deps.db, restoreGroupUuid, { windowId });
+  if (res.status === 'not-found') throw new NotFound();
+  if (res.status === 'no-valid-pages') {
+    return { summary: `No restorable http(s) pages in "${groupLabel(res.title)}"` };
+  }
+  const suffix = res.restoredCount === 1 ? '' : 's';
+  return {
+    summary: `Restored group "${groupLabel(res.title)}" (${res.restoredCount} tab${suffix})`,
+    closeSurface: true,
+  };
+}
+
+async function runStashGroupCommand(
+  deps: Required<MessageDeps>,
+  tab: Tab | undefined
+): Promise<MessageMap['commands.run']['result']> {
+  if (!tab || tab.groupId === undefined || tab.groupId === TAB_GROUP_ID_NONE) {
+    return { summary: 'Active tab is not in a tab group.' };
+  }
+  const result = await stashGroup(deps.api, deps.db, tab.groupId, deps);
+  if (result.status === 'not-found') throw new NotFound();
+  if (result.status === 'skipped-shared') {
+    return { summary: `Left shared group "${groupLabel(result.title)}" open` };
+  }
+  if (result.status === 'empty') return { summary: summariseStash(result.stash) };
+  const n = result.stash.stashed;
+  const base = `Stashed group "${groupLabel(result.group.title)}" (${n} tab${n === 1 ? '' : 's'})`;
+  const details = stashSummaryDetails(result.stash);
+  return { summary: details.length > 0 ? `${base} · ${details.join(' · ')}` : base };
+}
+
+async function runCopyGroupMarkdownCommand(
+  deps: Required<MessageDeps>,
+  tab: Tab | undefined
+): Promise<MessageMap['commands.run']['result']> {
+  if (!tab || tab.groupId === undefined || tab.groupId === TAB_GROUP_ID_NONE) {
+    return { summary: 'Active tab is not in a tab group.' };
+  }
+  const groupTabs = await deps.api.tabs.query({
+    windowId: tab.windowId,
+    groupId: tab.groupId,
+  });
+  const links = groupTabs
+    .filter((t): t is Tab & { url: string } => isHttpUrl(t.url))
+    .map((t) => ({ title: t.title, url: t.url }));
+  if (links.length === 0) return { summary: 'No http(s) tabs in this group to copy.' };
+  return {
+    summary: links.length === 1 ? 'Copied Markdown link' : `Copied ${links.length} Markdown links`,
+    clipboardText: formatMarkdownLinks(links),
+  };
+}
+
+async function runOpenTaggedTabCommand(
+  deps: Required<MessageDeps>,
+  origin: string | undefined
+): Promise<MessageMap['commands.run']['result']> {
+  const tabs = await deps.api.tabs.query({});
+  const existing = origin
+    ? tabs.find((t) => {
+        const candidateUrl = t.url || t.pendingUrl;
+        if (!candidateUrl || originOf(candidateUrl) !== origin) return false;
+        try {
+          return new URL(candidateUrl).pathname === '/tagged.html';
+        } catch {
+          return false;
+        }
+      })
+    : undefined;
+  if (existing) {
+    await focusTab(deps.api, existing.id);
+    return { summary: 'Focused Tagged tab', closeSurface: true };
+  }
+  if (!origin) throw new BadRequest();
+  await deps.api.tabs.create({ url: `${origin}/tagged.html`, active: true });
+  return { summary: 'Opened Tagged tab', closeSurface: true };
+}
+
+async function runStaticCommand(
+  id: PaletteCommandId,
+  deps: Required<MessageDeps>,
+  resolved: ResolvedCommandTarget,
+  ctx?: HandlerContext
+): Promise<MessageMap['commands.run']['result']> {
+  switch (id) {
+    case 'stash-tab': {
+      if (!resolved.targetTab) return { summary: 'No active tab to stash.' };
+      const result = await stashTabs(deps.api, deps.db, [resolved.targetTab], deps);
+      return { summary: summariseStash(result) };
+    }
+    case 'stash-window': {
+      if (resolved.windowId === undefined) return { summary: 'No active window to stash.' };
+      const result = await stashWindow(deps.api, deps.db, resolved.windowId, deps);
+      return { summary: summariseStash(result) };
+    }
+    case 'stash-group':
+      return runStashGroupCommand(deps, resolved.targetTab);
+    case 'previous-tab': {
+      if (resolved.previousOriginTabId === undefined) {
+        return { summary: 'No previous tab to switch to.' };
+      }
+      const jumped = await jumpToPreviousTab(deps.api, deps.mru, resolved.previousOriginTabId);
+      if (jumped.status === 'no-previous-tab') {
+        return { summary: 'No previous tab to switch to.' };
+      }
+      return { summary: 'Switched to previous tab', closeSurface: true };
+    }
+    case 'copy-url': {
+      const url = resolved.targetTab?.url;
+      if (!url) return { summary: 'No URL to copy.' };
+      return { summary: 'Copied URL', clipboardText: url };
+    }
+    case 'copy-markdown': {
+      const tab = resolved.targetTab;
+      if (!tab?.url) return { summary: 'No URL to copy.' };
+      return {
+        summary: 'Copied Markdown link',
+        clipboardText: formatMarkdownLink({ title: tab.title, url: tab.url }),
+      };
+    }
+    case 'copy-group-markdown':
+      return runCopyGroupMarkdownCommand(deps, resolved.targetTab);
+    case 'open-tagged-tab':
+      return runOpenTaggedTabCommand(deps, ctx?.policyOrigin);
+    default:
+      throw new BadRequest();
+  }
+}
+
+type Handlers = {
+  [K in MessageOp]: (
+    args: unknown,
+    deps: Required<MessageDeps>,
+    ctx?: HandlerContext
+  ) => Promise<MessageMap[K]['result']>;
+};
+
+function parseTarget(raw: unknown): ResultTarget {
+  if (!raw || typeof raw !== 'object') throw new BadRequest();
+  const target = raw as Partial<ResultTarget>;
+  if (target.kind === 'tab' && isTabId((target as { tabId?: unknown }).tabId)) {
+    return { kind: 'tab', tabId: (target as { tabId: number }).tabId };
+  }
+  const key = (target as { key?: unknown }).key;
+  if (target.kind === 'archive' && isString(key) && key.length > 0 && key.length <= 8192) {
+    return { kind: 'archive', key };
+  }
+  throw new BadRequest();
+}
+
+const handlers: Handlers = {
+  async 'palette.query'(raw, deps, ctx) {
+    const args = raw as Partial<MessageMap['palette.query']['args']> | null;
+    if (!args || !isString(args.input) || args.input.length > MAX_INPUT) throw new BadRequest();
+    if (args.chips !== undefined && !isStringArray(args.chips, 20, 200)) throw new BadRequest();
+    const [{ tags }, tabs, mruOrder] = await Promise.all([
+      syncArchive(deps),
+      deps.api.tabs.query({}),
+      deps.mru.order(),
+    ]);
+    const query = parse(args.input, {
+      committedChips: args.chips,
+      knownTags: new Set(tags.map((t) => t.key)),
+    });
+    const results = rank({
+      query,
+      openTabs: tabs.map((t) => ({
+        id: t.id,
+        windowId: t.windowId,
+        index: t.index,
+        url: t.url ?? '',
+        title: t.title ?? '',
+        pinned: t.pinned,
+        suspended: t.status === 'unloaded',
+        lastAccessed: t.lastAccessed,
+        favIconUrl: t.favIconUrl,
+      })),
+      mruOrder,
+      archive: deps.archive,
+      now: deps.now(),
+      limitPerGroup: 50,
+    });
+    const tagColors = Object.fromEntries(tags.map((tag) => [tag.name, tag.color]));
+    if (!ctx?.popover) return { query, results, tagColors };
+    const hostTab = tabs.find((t) => t.id === ctx.popover?.tabId);
+    const popoverContext: PopoverContext =
+      hostTab && isHttpUrl(hostTab.url)
+        ? {
+            mode: ctx.popover.mode,
+            tabId: ctx.popover.tabId,
+            target: {
+              key: `tab:${hostTab.id}`,
+              url: hostTab.url,
+              title: hostTab.title || hostTab.url,
+              tagNames: deps.archive.get(normalisedKey(hostTab.url))?.input.tagNames ?? [],
+            },
+          }
+        : {
+            mode: ctx.popover.mode,
+            tabId: ctx.popover.tabId,
+          };
+    return { query, results, tagColors, popoverContext };
+  },
+
+  async 'results.open'(raw, deps) {
+    const args = raw as { target?: unknown; newTab?: unknown } | null;
+    if (!args || (args.newTab !== undefined && typeof args.newTab !== 'boolean')) {
+      throw new BadRequest();
+    }
+    const target = parseTarget(args.target);
+    if (target.kind === 'tab') {
+      let tab: Tab;
+      try {
+        tab = await deps.api.tabs.get(target.tabId);
+      } catch {
+        throw new NotFound();
+      }
+      if (args.newTab) {
+        if (!isHttpUrl(tab.url)) throw new BadRequest();
+        const opened = await deps.api.tabs.create({ url: tab.url, active: true });
+        return { tabId: opened.id, url: tab.url, kind: 'tab' };
+      }
+      await focusTab(deps.api, tab.id);
+      return { tabId: tab.id, url: tab.url ?? '', kind: 'tab' };
+    }
+    // The client sends an opaque archive key. Only the worker may resolve it to a URL.
+    const page = await deps.db.pages.get(target.key);
+    if (!page) throw new NotFound();
+    if (!isHttpUrl(page.url)) throw new BadRequest();
+    const opened = await deps.api.tabs.create({ url: page.url, active: true });
+    await deps.db.transaction('rw', deps.db.pages, async () => {
+      const current = await deps.db.pages.get(page.key);
+      if (current) await deps.db.pages.update(page.key, { retrievals: current.retrievals + 1 });
+    });
+    return { tabId: opened.id, url: page.url, kind: 'archive' };
+  },
+
+  async 'stash.tabs'(raw, deps) {
+    const args = raw as { tabIds?: unknown } | null;
+    if (
+      !Array.isArray(args?.tabIds) ||
+      args.tabIds.length === 0 ||
+      args.tabIds.length > 100 ||
+      !args.tabIds.every(isTabId) ||
+      new Set(args.tabIds).size !== args.tabIds.length
+    ) {
+      throw new BadRequest();
+    }
+    const settled = await Promise.allSettled(args.tabIds.map((id) => deps.api.tabs.get(id)));
+    const tabs: Tab[] = [];
+    let missingBeforeLock = 0;
+    for (const entry of settled) {
+      if (entry.status === 'fulfilled') tabs.push(entry.value);
+      else missingBeforeLock += 1;
+    }
+    const result = await stashTabs(deps.api, deps.db, tabs, deps);
+    const combined = { ...result, alreadyClosed: result.alreadyClosed + missingBeforeLock };
+    return { summary: summariseStash(combined), stashed: combined.stashed };
+  },
+
+  async 'popover.close'(_raw, _deps) {
+    // Replaced below: this operation alone needs the authorized sender's tab id.
+    throw new BadRequest();
+  },
+
+  async 'tags.tagPage'(raw, deps) {
+    const args = raw as Partial<MessageMap['tags.tagPage']['args']> | null;
+    if (!isHttpUrl(args?.url)) throw new BadRequest();
+    if (args.title !== undefined && (!isString(args.title) || args.title.length > 2000)) {
+      throw new BadRequest();
+    }
+    if (!isStringArray(args.tags, MAX_TAGS, MAX_TAG_LENGTH) || args.tags.length === 0) {
+      throw new BadRequest();
+    }
+    try {
+      const page = await tagPage(deps.db, { url: args.url, title: args.title }, args.tags, deps);
+      const tags = await deps.db.tags.bulkGet(page.tagIds);
+      return { key: page.key, tags: tags.flatMap((t) => (t ? [t.name] : [])) };
+    } catch (e) {
+      if (e instanceof Error && e.name === 'InvalidTagNameError') throw new BadRequest();
+      throw e;
+    }
+  },
+
+  async 'tags.suggest'(raw, deps) {
+    const args = raw as Partial<MessageMap['tags.suggest']['args']> | null;
+    if (!isString(args?.prefix) || args.prefix.length > MAX_TAG_LENGTH) throw new BadRequest();
+    const limit = args.limit ?? 8;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new BadRequest();
+    const found = await suggestTags(deps.db, args.prefix, limit);
+    return found.map(({ tag, count }) => ({ name: tag.name, color: tag.color, count }));
+  },
+
+  async 'commands.list'(raw, deps, ctx) {
+    if (
+      !isPlainObject(raw) ||
+      !Object.hasOwn(raw, 'filter') ||
+      !isString(raw.filter) ||
+      raw.filter.length > MAX_COMMAND_FILTER
+    ) {
+      throw new BadRequest();
+    }
+    const [{ targetTab }, stashedGroups] = await Promise.all([
+      resolveCommandTarget(deps, ctx),
+      deps.db.stashedGroups
+        .orderBy('stashedAt')
+        .reverse()
+        .limit(MAX_RESTORE_GROUPS_IN_PALETTE)
+        .toArray(),
+    ]);
+    const activeGroup = await resolveActiveGroupContext(deps.api, targetTab);
+    return { commands: listCommands({ activeGroup, stashedGroups }, raw.filter) };
+  },
+
+  async 'commands.run'(raw, deps, ctx) {
+    if (!isPlainObject(raw) || !Object.hasOwn(raw, 'id') || !isValidCommandId(raw.id)) {
+      throw new BadRequest();
+    }
+    const resolved = await resolveCommandTarget(deps, ctx);
+    const restoreGroupUuid = parseRestoreGroupId(raw.id);
+    if (restoreGroupUuid !== null) {
+      return runRestoreGroupCommand(deps, restoreGroupUuid, resolved.windowId);
+    }
+    return runStaticCommand(raw.id, deps, resolved, ctx);
+  },
+};
+
+export interface MessageRouter {
+  warm(): Promise<void>;
+  handle(message: unknown, sender: SenderLike | undefined): Promise<MessageResponse> | undefined;
+}
+
+const senderTabId = (sender: SenderLike): number | undefined => {
+  const id = (sender.tab as { id?: unknown } | null | undefined)?.id;
+  return isTabId(id) ? id : undefined;
+};
+
+export interface PopoverPortLike {
+  name: string;
+  sender?: SenderLike;
+  postMessage(message: unknown): void;
+  disconnect(): void;
+  onDisconnect: { addListener(listener: () => void): void };
+}
+
+/**
+ * Tracks a live `/popover.html` iframe across SPA history updates and revokes its capability as
+ * soon as a real document navigation or DOM removal unloads the iframe.
+ */
+export async function handlePopoverConnect(
+  port: PopoverPortLike,
+  api: ChromeApi,
+  policy: SenderPolicy
+): Promise<boolean> {
+  if (port.name !== POPOVER_PORT_NAME) return false;
+  if (!isTrustedSender(port.sender, policy)) {
+    port.disconnect();
+    return false;
+  }
+  const trusted = port.sender as SenderLike;
+  const senderUrl = trusted.url as string;
+  const tabId = senderTabId(trusted);
+  if (new URL(senderUrl).pathname !== '/popover.html' || tabId === undefined) {
+    port.disconnect();
+    return false;
+  }
+  let disconnected = false;
+  let activeHash: string | undefined;
+  const revokeActive = () => {
+    if (!activeHash) return;
+    const hash = activeHash;
+    activeHash = undefined;
+    void revokePopoverCapabilityIfHashMatches(api, tabId, hash).catch(() => undefined);
+  };
+  port.onDisconnect.addListener(() => {
+    disconnected = true;
+    revokeActive();
+  });
+  const grant = await getPopoverCapability(api, tabId, senderUrl);
+  if (!grant) {
+    port.disconnect();
+    return false;
+  }
+  activeHash = grant.hash;
+  if (disconnected) {
+    revokeActive();
+    return false;
+  }
+  try {
+    port.postMessage({ ok: true });
+  } catch {
+    revokeActive();
+    return false;
+  }
+  return true;
+}
+
+export function createMessageRouter(deps: MessageDeps, policy: SenderPolicy): MessageRouter {
+  const full: Required<MessageDeps> = {
+    ...deps,
+    locks: deps.locks ?? createInMemoryLockManager(),
+    archive: deps.archive ?? new ArchiveIndex(),
+  };
+  return {
+    async warm() {
+      try {
+        await syncArchive(full);
+      } catch (e) {
+        console.error('[tagged] archive warm-up failed', e);
+      }
+    },
+    handle(message, sender) {
+      const request = message as Partial<MessageRequest> | null | undefined;
+      if (typeof request !== 'object' || request === null || request.type !== MESSAGE_TYPE) {
+        return undefined;
+      }
+      if (!isTrustedSender(sender, policy))
+        return Promise.resolve({ ok: false, error: 'rejected' });
+      const trusted = sender as SenderLike;
+      const pathname = new URL(trusted.url as string).pathname;
+      const authorize = async (): Promise<MessageResponse> => {
+        const sTabId = senderTabId(trusted);
+        let handlerCtx: HandlerContext = {
+          pathname,
+          senderTabId: sTabId,
+          policyOrigin: policy.origin,
+        };
+        if (pathname === '/popover.html') {
+          const grant =
+            sTabId === undefined
+              ? null
+              : await getPopoverCapability(full.api, sTabId, trusted.url as string);
+          if (!grant) {
+            return { ok: false, error: 'rejected' };
+          }
+          handlerCtx = {
+            ...handlerCtx,
+            popover: { tabId: sTabId as number, mode: grant.mode },
+          };
+        }
+        const op = request.op;
+        if (!isString(op) || !Object.hasOwn(handlers, op))
+          return { ok: false, error: 'unknown-op' };
+        if (op === 'popover.close') {
+          if (pathname !== '/popover.html' || !isPlainEmptyObject(request.args)) {
+            return { ok: false, error: 'bad-request' };
+          }
+          const tabId = senderTabId(trusted) as number;
+          await full.api.scripting.executeScript({
+            target: { tabId },
+            func: removePopoverFrame,
+          });
+          await revokePopoverCapability(full.api, tabId);
+          return { ok: true, value: { closed: true } };
+        }
+        try {
+          const value = await (
+            handlers[op as MessageOp] as (
+              args: unknown,
+              d: Required<MessageDeps>,
+              ctx?: HandlerContext
+            ) => Promise<unknown>
+          )(request.args, full, handlerCtx);
+          return { ok: true, value } as MessageResponse;
+        } catch (e) {
+          if (e instanceof BadRequest) return { ok: false, error: 'bad-request' };
+          if (e instanceof NotFound) return { ok: false, error: 'not-found' };
+          console.error('[tagged] message failed', op, e);
+          return { ok: false, error: 'failed' };
+        }
+      };
+      return authorize().catch((e: unknown) => {
+        console.error('[tagged] authorization or popover close failed', e);
+        return { ok: false, error: 'failed' };
+      });
+    },
+  };
+}
+
+export async function sendMessage<K extends MessageOp>(
+  send: (message: unknown) => Promise<unknown>,
+  op: K,
+  args: MessageMap[K]['args']
+): Promise<MessageMap[K]['result']> {
+  const reply = (await send({ type: MESSAGE_TYPE, op, args } satisfies MessageRequest<K>)) as
+    | MessageResponse<K>
+    | undefined;
+  if (!reply?.ok) throw new Error(`Tagged message ${op} failed: ${reply?.error ?? 'no reply'}`);
+  return reply.value;
+}

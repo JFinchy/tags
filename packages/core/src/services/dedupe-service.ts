@@ -1,5 +1,6 @@
 // Settings/rules/stats persistence for duplicate-tab prevention (No Twins).
 
+import { findRuleForUrl } from '@tag-manager/url';
 import type {
   DedupeAction,
   DedupeActivityEntry,
@@ -9,8 +10,9 @@ import type {
   StorageProvider,
   UrlMatchStrategy,
 } from '../types/index.js';
-import { matchesRulePattern } from '../utils/url-matching.js';
 import { EventEmitter } from './event-emitter.js';
+
+export { findRuleForUrl };
 
 const SETTINGS_KEY = 'dedupeSettings';
 const STATS_KEY = 'dedupeStats';
@@ -164,9 +166,7 @@ export class DedupeService extends EventEmitter {
 
   /** Finds the most specific rule (longest pattern) matching a URL, if any. */
   findRuleForUrl(url: string): DedupeRule | undefined {
-    return this.settings.rules
-      .filter((rule) => matchesRulePattern(url, rule.pattern))
-      .sort((a, b) => b.pattern.length - a.pattern.length)[0];
+    return findRuleForUrl(this.settings.rules, url);
   }
 
   resolveMatchStrategyFor(url: string): UrlMatchStrategy {

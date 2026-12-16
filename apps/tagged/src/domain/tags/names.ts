@@ -1,0 +1,49 @@
+import { TAG_COLORS, type TagColor } from '../db';
+
+/** Longest tag name the domain accepts (after normalisation). */
+export const MAX_TAG_NAME_LENGTH = 200;
+
+/**
+ * Tag names: trimmed, leading `#` removed, runs of whitespace become one `-`, NFC-normalised.
+ * Case is kept for display; `tagKey` folds it for identity. Returns '' for a name with nothing
+ * left (callers treat that as invalid). Any other character is allowed, including `:`, unicode
+ * and emoji, so `#a:b` is the tag "a:b".
+ */
+export function normaliseTagName(raw: string): string {
+  return (
+    raw
+      .normalize('NFC')
+      // Invisible format characters (zero-width space/joiner, BOM, bidi marks) and control
+      // characters would make two identical-looking tags different, or an "empty" tag non-empty.
+      // Whitespace controls (tab, newline) survive to the whitespace rule below.
+      .replace(/[\p{Cf}\p{Cc}]/gu, (c) => (/\s/u.test(c) ? c : ''))
+      .trim()
+      .replace(/^#+/, '')
+      .trim()
+      .replace(/\s+/gu, '-')
+  );
+}
+
+/** Case-folds text for matching: NFC, lower case, NFC again (lower-casing can leave a string un-composed). */
+export function fold(text: string): string {
+  return text.normalize('NFC').toLowerCase().normalize('NFC');
+}
+
+/** The case-insensitive identity of a (normalised) tag name. Idempotent. */
+export function tagKey(name: string): string {
+  return fold(normaliseTagName(name));
+}
+
+/**
+ * Deterministic colour for a tag name: FNV-1a over the case-folded name, modulo nine. Depends on
+ * nothing but the name, so every device picks the same colour for the same tag.
+ */
+export function colorForName(name: string): TagColor {
+  const bytes = new TextEncoder().encode(tagKey(name));
+  let h = 0x811c9dc5;
+  for (const b of bytes) {
+    h ^= b;
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return TAG_COLORS[h % TAG_COLORS.length] as TagColor;
+}

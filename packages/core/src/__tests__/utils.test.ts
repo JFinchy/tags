@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   debounce,
   delay,
-  extractDomain,
   formatTime,
   fuzzyMatch,
   generateId,
@@ -254,17 +253,6 @@ describe('Validation Utilities', () => {
       expect(isValidUrl('not a url')).toBe(false);
       expect(isValidUrl('http://')).toBe(false);
       expect(isValidUrl('')).toBe(false);
-    });
-  });
-
-  describe('extractDomain', () => {
-    it('should extract domain from URLs', () => {
-      expect(extractDomain('https://github.com/user/repo')).toBe('github.com');
-      expect(extractDomain('http://localhost:3000/path')).toBe('localhost');
-    });
-
-    it('should return empty string for invalid URLs', () => {
-      expect(extractDomain('not a url')).toBe('');
     });
   });
 

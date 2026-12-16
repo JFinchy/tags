@@ -1,0 +1,164 @@
+import type { ChromeApi } from '../../platform/chrome-api';
+import { type LockManager, STASH_LOCK } from '../../platform/locks';
+import { getOrCreateSessionId } from '../../platform/session';
+import type { PendingClose, TaggedDb } from '../db';
+import { normalisedKey } from '../url-key';
+import { closeIfUnchanged } from './close';
+import { getStoredTaggedFolderId } from './folder';
+
+/**
+ * Worker-start replay of the close journal (§7.16 rule 1). It closes a tab only when it can PROVE
+ * the tab is the one that was stashed:
+ *   the row's session id is the current session, AND `tabs.get(row.tabId)` succeeds, AND that
+ *   tab's URL (strict) equals the row's, AND it is not pinned, AND the bookmark verifies.
+ * Anything short of that leaves every tab open:
+ *   - bookmark verified, tab can't be proven (old session, navigated, pinned): `completedUnproven`,
+ *     the row is deleted (the page is safe in the bookmark);
+ *   - bookmark verified, tab gone: `completed`, row deleted;
+ *   - no bookmark id (the worker died before recording it): look for a bookmark for that URL in the
+ *     Tagged folder and adopt it, else needs-attention;
+ *   - the bookmark can't be verified, or the row already failed: `needsAttention`. Never auto-close.
+ */
+
+export interface ReplayResult {
+  /** The tab was already closed: finished, row deleted. */
+  completed: number;
+  /** The tab was proven to be the stashed one, and has now been closed. */
+  retried: number;
+  /** The bookmark is safe but the tab was left open (old session, navigated, or pinned). */
+  completedUnproven: number;
+  /** Rows that had no bookmark id and were matched to an existing bookmark. */
+  adopted: number;
+  /** Rows whose close failed again; they stay for the next replay. */
+  stillFailing: number;
+  /** Rows the user must look at (shown in the undo list). */
+  needsAttention: PendingClose[];
+}
+
+/** After this many failed replay attempts a row stops retrying and is shown to the user. */
+export const MAX_REPLAY_ATTEMPTS = 5;
+/** A same-session close is only retried while the row is younger than this. */
+export const MAX_RETRY_AGE_MS = 2 * 60_000;
+
+/** Chrome's wording when a bookmark id doesn't exist (not a transient failure). */
+const isNotFound = (e: unknown) =>
+  /can't find bookmark|no node with id|not found/i.test(message(e));
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+export async function listNeedsAttention(db: TaggedDb): Promise<PendingClose[]> {
+  return db.pendingClose.where('status').equals('failed').sortBy('createdAt');
+}
+
+export function replayJournal(
+  api: ChromeApi,
+  db: TaggedDb,
+  options: { now: () => number; locks: LockManager }
+): Promise<ReplayResult> {
+  return options.locks.request(STASH_LOCK, () => replayLocked(api, db, options.now));
+}
+
+async function replayLocked(
+  api: ChromeApi,
+  db: TaggedDb,
+  now: () => number
+): Promise<ReplayResult> {
+  const result: ReplayResult = {
+    completed: 0,
+    retried: 0,
+    completedUnproven: 0,
+    adopted: 0,
+    stillFailing: 0,
+    needsAttention: [],
+  };
+  const rows = (await db.pendingClose.toArray()).sort((a, b) => a.createdAt - b.createdAt);
+  if (rows.length === 0) return result;
+  const sessionId = await getOrCreateSessionId(api);
+
+  const attention = async (row: PendingClose, error: string) => {
+    const failed: PendingClose = { ...row, status: 'failed', error, updatedAt: now() };
+    await db.pendingClose.put(failed);
+    result.needsAttention.push(failed);
+  };
+
+  // A failed attempt counts toward the cap; at the cap the row is surfaced instead of retried forever.
+  const retryLater = async (row: PendingClose, error: string) => {
+    const attempts = (row.attempts ?? 0) + 1;
+    if (attempts >= MAX_REPLAY_ATTEMPTS) {
+      await attention({ ...row, attempts }, `gave up after ${attempts} attempts: ${error}`);
+      return;
+    }
+    await db.pendingClose.update(row.key, { error, attempts, updatedAt: now() });
+    result.stillFailing += 1;
+  };
+
+  for (const row of rows) {
+    if (row.status === 'failed') {
+      result.needsAttention.push(row);
+      continue;
+    }
+
+    let bookmarkId = row.bookmarkId;
+    if (bookmarkId === undefined) {
+      const found = await findStashedBookmark(api, db, row.normalisedUrl);
+      if (!found) {
+        await attention(row, 'interrupted before a bookmark was recorded, and none was found');
+        continue;
+      }
+      // Adopting a user-created bookmark in the Tagged folder is intentional: the page is saved
+      // either way, and closing a tab still requires the tab-identity proof below.
+      bookmarkId = found;
+      await db.pendingClose.update(row.key, { status: 'bookmarked', bookmarkId, updatedAt: now() });
+      result.adopted += 1;
+    }
+
+    try {
+      const node = await api.bookmarks.get(bookmarkId);
+      if (node.url === undefined || normalisedKey(node.url) !== row.normalisedUrl) {
+        await attention(row, 'bookmark does not match the journal row');
+        continue;
+      }
+    } catch (e) {
+      if (isNotFound(e)) await attention(row, `bookmark is missing: ${message(e)}`);
+      else await retryLater(row, `bookmark verify failed: ${message(e)}`);
+      continue;
+    }
+
+    // Tab ids from another session mean nothing, and a late retry must not surprise the user:
+    // only a young row is retried. Anything else just finishes, with the tab left open.
+    if (row.sessionId !== sessionId || now() - row.createdAt >= MAX_RETRY_AGE_MS) {
+      await db.pendingClose.delete(row.key);
+      result.completedUnproven += 1;
+      continue;
+    }
+
+    const closed = await closeIfUnchanged(api, row.tabId, row.normalisedUrl, {
+      allowPinned: false,
+      requireInactive: true,
+    });
+    if (typeof closed === 'object') {
+      await retryLater(row, `tab close failed: ${closed.error}`);
+      continue;
+    }
+    await db.pendingClose.delete(row.key);
+    if (closed === 'closed') result.retried += 1;
+    else if (closed === 'gone') result.completed += 1;
+    else result.completedUnproven += 1;
+  }
+  return result;
+}
+
+async function findStashedBookmark(
+  api: ChromeApi,
+  db: TaggedDb,
+  normalisedUrl: string
+): Promise<string | undefined> {
+  const folderId = await getStoredTaggedFolderId(db);
+  if (folderId === undefined) return undefined;
+  try {
+    const children = await api.bookmarks.getChildren(folderId);
+    return children.find((n) => n.url !== undefined && normalisedKey(n.url) === normalisedUrl)?.id;
+  } catch {
+    return undefined;
+  }
+}

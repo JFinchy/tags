@@ -4,7 +4,11 @@
 	"tasks": {
 		"build": {
 			"dependsOn": ["^build"],
-			"outputs": ["dist/**", ".next/**", ".output/**"]
+			"outputs": ["dist/**", ".next/**", ".output/**", "!.output/*-e2e/**"]
+		},
+		"build:e2e": {
+			"dependsOn": ["^build", "build"],
+			"outputs": [".output/*-e2e/**"]
 		},
 		"dev": {
 			"cache": false,
@@ -19,7 +23,10 @@
 			"outputs": []
 		},
 		"test": {
-			"dependsOn": ["^build"],
+			"outputs": []
+		},
+		"test:manifest": {
+			"dependsOn": ["build", "build:e2e"],
 			"outputs": []
 		},
 		"clean": {

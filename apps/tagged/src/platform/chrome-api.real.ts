@@ -1,0 +1,248 @@
+import { browser } from 'wxt/browser';
+import type { TagColor } from '../domain/db';
+import type {
+  Alarm,
+  BookmarkNode,
+  BrowserWindow,
+  ChromeApi,
+  StorageArea,
+  StorageAreaName,
+  Subscribe,
+  Tab,
+  TabGroup,
+} from './chrome-api';
+
+/** The real adapter over WXT's `browser`. The only module besides the entrypoints that imports it. */
+
+type Listenable<A extends unknown[]> = {
+  addListener(cb: (...args: A) => void): void;
+  removeListener(cb: (...args: A) => void): void;
+};
+
+/** Adapts a browser event, optionally mapping its arguments, into a `Subscribe`. */
+function subscribe<A extends unknown[], B extends unknown[] = A>(
+  getEvent: () => Listenable<A>,
+  map?: (...args: A) => B
+): Subscribe<B> {
+  return (listener) => {
+    // Resolved on subscribe, not when the adapter is built: an API whose permission the manifest
+    // doesn't hold (`browser.alarms` today) is undefined, and building the adapter must not throw.
+    const event = getEvent();
+    const wrapped = (...args: A) => {
+      const mapped = map ? map(...args) : (args as unknown as B);
+      listener(...mapped);
+    };
+    event.addListener(wrapped);
+    return () => event.removeListener(wrapped);
+  };
+}
+
+function toTab(t: {
+  id?: number;
+  windowId: number;
+  index: number;
+  url?: string;
+  title?: string;
+  active: boolean;
+  pinned: boolean;
+  groupId?: number;
+  status?: string;
+  pendingUrl?: string;
+  favIconUrl?: string;
+  lastAccessed?: number;
+}): Tab {
+  if (t.id === undefined) throw new Error('Tab has no id');
+  return {
+    id: t.id,
+    windowId: t.windowId,
+    index: t.index,
+    url: t.url,
+    title: t.title,
+    active: t.active,
+    pinned: t.pinned,
+    groupId: t.groupId,
+    status: t.status as Tab['status'],
+    pendingUrl: t.pendingUrl,
+    favIconUrl: t.favIconUrl,
+    lastAccessed: t.lastAccessed,
+  };
+}
+
+function toTabGroup(g: {
+  id: number;
+  windowId: number;
+  title?: string;
+  color: string;
+  collapsed: boolean;
+  shared?: boolean;
+}): TabGroup {
+  return {
+    id: g.id,
+    windowId: g.windowId,
+    title: g.title,
+    color: g.color as TagColor,
+    collapsed: g.collapsed,
+    shared: g.shared,
+  };
+}
+
+function toWindow(w: { id?: number; focused: boolean }): BrowserWindow {
+  if (w.id === undefined) throw new Error('Window has no id');
+  return { id: w.id, focused: w.focused };
+}
+
+function toNode(n: {
+  id: string;
+  parentId?: string;
+  index?: number;
+  url?: string;
+  title: string;
+  folderType?: string;
+}): BookmarkNode {
+  return {
+    id: n.id,
+    parentId: n.parentId,
+    index: n.index,
+    url: n.url,
+    title: n.title,
+    folderType: n.folderType as BookmarkNode['folderType'],
+  };
+}
+
+function area(a: {
+  get(keys?: string | string[] | null): Promise<Record<string, unknown>>;
+  set(items: Record<string, unknown>): Promise<void>;
+  remove(keys: string | string[]): Promise<void>;
+}): StorageArea {
+  return {
+    get: (keys) => a.get(keys ?? null),
+    set: (items) => a.set(items),
+    remove: (keys) => a.remove(keys),
+  };
+}
+
+export function createRealChromeApi(): ChromeApi {
+  const storage = {} as Record<StorageAreaName, StorageArea>;
+  for (const name of ['local', 'session', 'sync'] as const) {
+    storage[name] = area(browser.storage[name]);
+  }
+
+  return {
+    scripting: {
+      executeScript: async (injection) => {
+        const frames = await browser.scripting.executeScript(injection);
+        // Chrome has already awaited the page function; the port exposes that value as Result.
+        return frames.map((frame) => ({ result: frame.result as never }));
+      },
+    },
+    action: {
+      openPopup: () => browser.action.openPopup(),
+    },
+    tabs: {
+      query: async (q) => (await browser.tabs.query(q)).map(toTab),
+      get: async (id) => toTab(await browser.tabs.get(id)),
+      create: async (props) => toTab(await browser.tabs.create(props)),
+      update: async (id, props) => {
+        const tab = await browser.tabs.update(id, props);
+        if (!tab) throw new Error(`No tab with id: ${id}.`);
+        return toTab(tab);
+      },
+      remove: (ids) => browser.tabs.remove([ids].flat()),
+      onCreated: subscribe(
+        () => browser.tabs.onCreated,
+        (t) => [toTab(t)]
+      ),
+      onUpdated: subscribe(
+        () => browser.tabs.onUpdated,
+        (id, info, t) => [id, info, toTab(t)]
+      ),
+      onRemoved: subscribe(() => browser.tabs.onRemoved),
+      onActivated: subscribe(
+        () => browser.tabs.onActivated,
+        ({ tabId, windowId }) => [{ tabId, windowId }]
+      ),
+      onReplaced: subscribe(() => browser.tabs.onReplaced),
+      move: async (tabId, props) => {
+        const moved = await browser.tabs.move(tabId, props);
+        const tab = Array.isArray(moved) ? moved[0] : moved;
+        if (!tab) throw new Error(`No tab with id: ${tabId}.`);
+        return toTab(tab);
+      },
+      group: async (options) => {
+        const ids = [options.tabIds].flat();
+        if (ids.length === 0) throw new Error('No tabs specified.');
+        const tabIds = ids.length === 1 ? (ids[0] as number) : (ids as [number, ...number[]]);
+        return browser.tabs.group({
+          tabIds,
+          ...(options.groupId !== undefined ? { groupId: options.groupId } : {}),
+          ...(options.createProperties !== undefined
+            ? { createProperties: options.createProperties }
+            : {}),
+        });
+      },
+      ungroup: async (tabIds) => {
+        const ids = [tabIds].flat();
+        if (ids.length === 0) throw new Error('No tabs specified.');
+        const arg = ids.length === 1 ? (ids[0] as number) : (ids as [number, ...number[]]);
+        await browser.tabs.ungroup(arg);
+      },
+    },
+    tabGroups: {
+      get: async (groupId) => toTabGroup(await browser.tabGroups.get(groupId)),
+      query: async (query = {}) => (await browser.tabGroups.query(query)).map(toTabGroup),
+      update: async (groupId, props) => {
+        const updated = await browser.tabGroups.update(groupId, props);
+        if (!updated) throw new Error(`No group with id: ${groupId}.`);
+        return toTabGroup(updated);
+      },
+    },
+    windows: {
+      get: async (id) => toWindow(await browser.windows.get(id)),
+      create: async (props) => {
+        const w = await browser.windows.create(props);
+        if (!w) throw new Error('windows.create returned no window');
+        return toWindow(w);
+      },
+      update: async (id, props) => toWindow(await browser.windows.update(id, props)),
+      remove: async (id) => {
+        await browser.windows.remove(id);
+      },
+      onFocusChanged: subscribe(() => browser.windows.onFocusChanged),
+    },
+    bookmarks: {
+      get: async (id) => {
+        const [node] = await browser.bookmarks.get(id);
+        if (!node) throw new Error(`Can't find bookmark for id.`);
+        return toNode(node);
+      },
+      getChildren: async (id) => (await browser.bookmarks.getChildren(id)).map(toNode),
+      create: async (props) => toNode(await browser.bookmarks.create(props)),
+      update: async (id, changes) => toNode(await browser.bookmarks.update(id, changes)),
+      move: async (id, destination) => toNode(await browser.bookmarks.move(id, destination)),
+      remove: (id) => browser.bookmarks.remove(id),
+      removeTree: (id) => browser.bookmarks.removeTree(id),
+      search: async (q) => (await browser.bookmarks.search(q)).map(toNode),
+      onRemoved: subscribe(
+        () => browser.bookmarks.onRemoved,
+        (id, info) => [id, { parentId: info.parentId, index: info.index }]
+      ),
+      onChanged: subscribe(
+        () => browser.bookmarks.onChanged,
+        (id, info) => [id, { title: info.title, url: info.url }]
+      ),
+    },
+    storage,
+    alarms: {
+      create: async (name, info) => {
+        await browser.alarms.create(name, info);
+      },
+      clear: (name) => browser.alarms.clear(name),
+      onAlarm: subscribe(
+        () => browser.alarms.onAlarm,
+        (a): [Alarm] => [
+          { name: a.name, scheduledTime: a.scheduledTime, periodInMinutes: a.periodInMinutes },
+        ]
+      ),
+    },
+  };
+}

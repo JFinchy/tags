@@ -1,11 +1,8 @@
 import type { DedupeAction } from '@tag-manager/core';
-import {
-  BrowserStorageProvider,
-  DedupeService,
-  extractDomain,
-  normalizeUrlForMatch,
-} from '@tag-manager/core';
+import { BrowserStorageProvider, DedupeService } from '@tag-manager/core';
+import { extractDomain, normalizeUrlForMatch } from '@tag-manager/url';
 import browser, { type Tabs } from 'webextension-polyfill';
+import { findDuplicateTab, isHttpUrl } from '../services/find-duplicate';
 
 const ALLOW_LINK_MENU_ID = 'no-twins-allow-link';
 const DUPLICATE_TAB_MENU_ID = 'no-twins-duplicate-tab';
@@ -130,10 +127,6 @@ export default defineBackground(() => {
     }
   });
 
-  function isHttpUrl(url: string | undefined): url is string {
-    return !!url && (url.startsWith('http://') || url.startsWith('https://'));
-  }
-
   // Fixed ID so back-to-back duplicates replace the previous toast instead of stacking.
   const NOTIFICATION_ID = 'no-twins-duplicate';
 
@@ -227,18 +220,12 @@ export default defineBackground(() => {
   async function findDuplicateFor(tab: Tabs.Tab): Promise<Tabs.Tab | undefined> {
     const settings = dedupeService.getSettings();
     const matchStrategy = dedupeService.resolveMatchStrategyFor(tab.url!);
-    const key = normalizeUrlForMatch(tab.url!, matchStrategy);
 
     const candidates = await browser.tabs.query(
       settings.scope === 'current-window' ? { windowId: tab.windowId } : {}
     );
 
-    return candidates.find(
-      (candidate) =>
-        candidate.id !== tab.id &&
-        isHttpUrl(candidate.url) &&
-        normalizeUrlForMatch(candidate.url, matchStrategy) === key
-    );
+    return findDuplicateTab({ id: tab.id, url: tab.url! }, candidates, matchStrategy);
   }
 
   /**

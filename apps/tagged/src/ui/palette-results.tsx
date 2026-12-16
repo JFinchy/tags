@@ -1,0 +1,195 @@
+import { Command } from 'cmdk';
+import { useState } from 'react';
+import type { ResultTarget } from '../background/messages';
+import type { TagColor } from '../domain/db';
+import type { RankedResult } from '../domain/palette';
+import { colorForName } from '../domain/tags/names';
+
+export function resultTitle(result: RankedResult): string {
+  if (result.kind === 'tab') return result.tab.title || result.tab.url || 'Untitled tab';
+  if (result.kind === 'archive') return result.page.title || result.page.url;
+  return result.workspace.name;
+}
+
+export function resultUrl(result: RankedResult): string | undefined {
+  if (result.kind === 'tab') return result.tab.url;
+  if (result.kind === 'archive') return result.page.url;
+  return undefined;
+}
+
+export function resultTarget(result: RankedResult): ResultTarget | undefined {
+  if (result.kind === 'tab') return { kind: 'tab', tabId: result.tab.id };
+  if (result.kind === 'archive') return { kind: 'archive', key: result.page.key };
+  return undefined;
+}
+
+export function resultAge(result: RankedResult, now = Date.now()): string {
+  const at =
+    result.kind === 'tab'
+      ? result.tab.lastAccessed
+      : result.kind === 'archive'
+        ? result.page.updatedAt
+        : undefined;
+  if (!at) return '';
+  const minutes = Math.max(0, Math.floor((now - at) / 60_000));
+  if (minutes < 1) return 'now';
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  return `${Math.floor(hours / 24)}d`;
+}
+
+export function resultDomId(key: string): string {
+  let hash = 2166136261;
+  for (const char of key) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+  return `tagged-result-${(hash >>> 0).toString(36)}`;
+}
+
+function domainOf(url: string | undefined): string {
+  if (!url) return '';
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+export function Favicon({ result }: { result: RankedResult }) {
+  const src = result.kind === 'tab' ? result.tab.favIconUrl : undefined;
+  const [failedSrc, setFailedSrc] = useState<string | undefined>(undefined);
+  const failed = src !== undefined && failedSrc === src;
+  const letter = (resultTitle(result).trim()[0] || 'T').toUpperCase();
+  if (!src || failed)
+    return (
+      <span className="tagged-favicon-fallback" aria-hidden="true">
+        {letter}
+      </span>
+    );
+  return (
+    <img
+      className="tagged-favicon"
+      src={src}
+      alt=""
+      width={18}
+      height={18}
+      onError={() => setFailedSrc(src)}
+    />
+  );
+}
+
+interface ResultRowProps {
+  result: RankedResult;
+  active: boolean;
+  picked: boolean;
+  tagColors: Record<string, TagColor>;
+  onActivate(): void;
+  onOpen(newTab: boolean): void;
+  onToggle(): void;
+  onActions(): void;
+}
+
+export function ResultRow({
+  result,
+  active,
+  picked,
+  tagColors,
+  onActivate,
+  onOpen,
+  onToggle,
+  onActions,
+}: ResultRowProps) {
+  const title = resultTitle(result);
+  const url = resultUrl(result);
+  const domain = domainOf(url);
+  const showDomain = domain.length > 0 && !title.toLowerCase().includes(domain.toLowerCase());
+  const tags = result.kind === 'workspace' ? result.workspace.tags : result.tagNames;
+  const unavailable = result.kind === 'workspace';
+  return (
+    <div
+      className="prow tagged-result-row"
+      data-active={active}
+      data-picked={picked}
+      data-result-key={result.key}
+    >
+      <Command.Item
+        asChild
+        value={result.key}
+        disabled={unavailable}
+        onSelect={() => {
+          if (!unavailable) onOpen(false);
+        }}
+      >
+        <div
+          id={resultDomId(result.key)}
+          role="option"
+          tabIndex={-1}
+          aria-label={`${title}${unavailable ? ' — workspace opening is not available yet' : ''}`}
+          aria-disabled={unavailable}
+          aria-selected={picked}
+          className="tagged-result-main"
+          onMouseDown={(event) => event.preventDefault()}
+          onPointerMove={onActivate}
+          onClickCapture={(event) => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey) {
+              event.preventDefault();
+              event.stopPropagation();
+              onActivate();
+              onToggle();
+            }
+          }}
+        >
+          <span className={`tagged-pick ${picked ? 'tagged-picked' : ''}`} aria-hidden="true">
+            {picked ? '✓' : ''}
+          </span>
+          <Favicon result={result} />
+          <span className="tagged-result-copy">
+            <span className="tagged-result-title">
+              {result.kind === 'tab' && result.tab.pinned ? <span title="Pinned">📌</span> : null}
+              {result.kind === 'tab' && result.tab.suspended ? (
+                <span title="Suspended">◌</span>
+              ) : null}
+              {title}
+            </span>
+            <span className="tagged-result-meta">
+              {result.kind === 'tab'
+                ? `Window ${result.tab.windowId}`
+                : result.kind === 'archive'
+                  ? 'Saved'
+                  : 'Workspace'}
+              {showDomain ? ` · ${domain}` : ''}
+              {result.kind === 'tab' && result.archived ? ' · also saved' : ''}
+              {result.kind === 'archive' && result.shelved ? ' · Shelved' : ''}
+            </span>
+          </span>
+          <span className="tagged-result-tags">
+            {tags.slice(0, 3).map((tag) => (
+              <span key={tag} className={`tg tg-${tagColors[tag] ?? colorForName(tag)} tagged-tag`}>
+                #{tag}
+              </span>
+            ))}
+            {tags.length > 3 ? <span className="tagged-more-tags">+{tags.length - 3}</span> : null}
+          </span>
+          <span className="tagged-result-age">{resultAge(result)}</span>
+        </div>
+      </Command.Item>
+      {!unavailable ? (
+        <button
+          type="button"
+          className="tagged-row-action"
+          aria-label={`Actions for ${title}`}
+          title="Actions (⌘K)"
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+          }}
+          onClick={(event) => {
+            event.stopPropagation();
+            onActivate();
+            onActions();
+          }}
+        >
+          ⋯
+        </button>
+      ) : null}
+    </div>
+  );
+}

@@ -288,17 +288,9 @@ export type DedupeAction =
 
 export type DedupeScopeMode = 'all-sites' | 'listed-sites-only';
 
-/**
- * Which URL pieces factor into duplicate comparison. Each flag independently
- * "ignores" (drops) that piece before comparing — e.g. ignorePath treats
- * every path on a domain as the same page; ignoreQueryString treats
- * ?a=1 and ?a=2 as the same page. Hostname is always compared.
- */
-export interface UrlMatchStrategy {
-  ignorePath: boolean;
-  ignoreQueryString: boolean;
-  ignoreHash: boolean;
-}
+import type { UrlMatchStrategy } from '@tag-manager/url';
+
+export type { UrlMatchStrategy };
 
 export interface DedupeRule {
   id: string;

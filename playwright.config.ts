@@ -32,6 +32,15 @@ export default defineConfig({
   projects: [
     {
       name: 'extension',
+      testIgnore: '**/tagged-*.spec.ts',
+      use: { browserName: 'chromium' },
+    },
+    {
+      // Tagged uses a local server and no external network, so a failure is a real failure:
+      // never retried, so a flake surfaces instead of being masked.
+      name: 'tagged',
+      testMatch: '**/tagged-*.spec.ts',
+      retries: 0,
       use: { browserName: 'chromium' },
     },
   ],

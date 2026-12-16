@@ -1,64 +1,19 @@
 import path from 'node:path';
-import { type BrowserContext, test as base, chromium, expect, type Worker } from '@playwright/test';
+import type { BrowserContext, Page, Worker } from '@playwright/test';
+import { createExtensionTest, expect } from './extension-fixture';
 
 export const NO_TWINS_EXTENSION_PATH = path.join(
   __dirname,
   '../../apps/no-twins/.output/chrome-mv3'
 );
 
-type NoTwinsFixtures = {
-  context: BrowserContext;
-  extensionId: string;
-  background: Worker;
-};
-
 /**
- * Loads the built extension into Playwright's own Chromium. Each test gets a
- * throwaway profile (launchPersistentContext('', ...)) so dedupe settings and
- * rules never leak between tests.
- *
- * Headless by default, which MV3 extensions support in Chromium's new
- * headless mode; set HEADED=1 to watch. `channel: 'chromium'` selects the
- * full Chromium build: the default headless shell can't load extensions.
- * Google-branded Chrome ignores --load-extension, so don't point this at it.
+ * No Twins' fixture is the shared one (`extension-fixture.ts`) bound to its build, so the specs
+ * keep importing `test`, `expect` and the helpers below from here. Each test gets a throwaway
+ * profile, so dedupe settings and rules never leak between tests. The launch details (headless,
+ * `channel: 'chromium'`, polling for the worker's listener) live in the shared fixture.
  */
-export const test = base.extend<NoTwinsFixtures>({
-  // biome-ignore lint/correctness/noEmptyPattern: Playwright fixtures must destructure their dependencies, and this one has none
-  context: async ({}, use) => {
-    const context = await chromium.launchPersistentContext('', {
-      channel: 'chromium',
-      headless: !process.env.HEADED,
-      args: [
-        `--disable-extensions-except=${NO_TWINS_EXTENSION_PATH}`,
-        `--load-extension=${NO_TWINS_EXTENSION_PATH}`,
-        '--no-first-run',
-        '--no-default-browser-check',
-      ],
-    });
-    await use(context);
-    await context.close();
-  },
-
-  background: async ({ context }, use) => {
-    let [worker] = context.serviceWorkers();
-    if (!worker) worker = await context.waitForEvent('serviceworker');
-    // The 'serviceworker' event fires as the worker is created, not once its
-    // top-level script (which registers the onMessage listener) has finished
-    // running — sending a message immediately can race that registration
-    // and fail with "Could not establish connection". Wait for the listener
-    // to actually exist before handing the worker to a test.
-    await expect
-      .poll(() => worker.evaluate(() => chrome.runtime.onMessage.hasListeners()), {
-        timeout: 10000,
-      })
-      .toBe(true);
-    await use(worker);
-  },
-
-  extensionId: async ({ background }, use) => {
-    await use(new URL(background.url()).host);
-  },
-});
+export const test = createExtensionTest({ extensionPath: NO_TWINS_EXTENSION_PATH });
 
 export { expect };
 
@@ -133,9 +88,11 @@ export async function createGroupedTab(
 ): Promise<{ id: number; groupId: number }> {
   return background.evaluate(async (targetUrl) => {
     const created = await chrome.tabs.create({ url: 'about:blank', active: false });
-    const groupId = await chrome.tabs.group({ tabIds: [created.id!] });
-    await chrome.tabs.update(created.id!, { url: targetUrl });
-    return { id: created.id!, groupId };
+    const id = created.id;
+    if (id === undefined) throw new Error('chrome.tabs.create returned a tab without an id');
+    const groupId = await chrome.tabs.group({ tabIds: [id] });
+    await chrome.tabs.update(id, { url: targetUrl });
+    return { id, groupId };
   }, url);
 }
 
@@ -160,4 +117,23 @@ export async function sendMessage<T = unknown>(
   } finally {
     await page.close();
   }
+}
+
+/**
+ * Navigates a page that No Twins is expected to close as a duplicate. The
+ * close can land while goto() is still waiting for the response, and
+ * Playwright then rejects goto() (for example "Object with guid response@…
+ * was not bound in the connection"). That rejection is the expected outcome,
+ * so the test waits for the close and ignores a goto() failure only once
+ * the page has actually closed.
+ */
+export async function expectClosedDuringNavigation(page: Page, url: string): Promise<void> {
+  const closed = page.waitForEvent('close', { timeout: 10000 });
+  const navigation = page.goto(url).then(
+    () => undefined,
+    (error: unknown) => error
+  );
+  await closed;
+  const navError = await navigation;
+  if (navError && !page.isClosed()) throw navError;
 }

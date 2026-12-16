@@ -1,0 +1,32 @@
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import App from './App';
+import './style.css';
+
+const root = document.getElementById('root');
+if (!root) throw new Error('Tagged popup root is missing');
+createRoot(root).render(
+  <StrictMode>
+    <App />
+  </StrictMode>
+);
+
+if (import.meta.env.MODE === 'e2e') {
+  // Playwright cannot obtain a Page for Chrome's toolbar popup. Let the real surface call the
+  // router itself and record the reply in session storage, which the harness page can read.
+  const key = 'tagged.e2e.toolbarPopupReply';
+  const probe = async () => {
+    let reply: unknown;
+    try {
+      reply = await chrome.runtime.sendMessage({
+        type: 'tagged',
+        op: 'tags.suggest',
+        args: { prefix: '' },
+      });
+    } catch (error) {
+      reply = { ok: false, error: String(error) };
+    }
+    await chrome.storage.session.set({ [key]: reply });
+  };
+  void probe().catch(() => undefined);
+}

@@ -12,12 +12,13 @@
 		"dev:ui": "turbo dev --filter=@tag-manager/ui",
 		"build": "turbo build",
 		"lint": "turbo lint",
-		"lint:root": "biome check tests playwright.config.ts biome.json packages/config/src/biome.json",
+		"lint:root": "biome check tests playwright.config.ts vitest.config.ts biome.json packages/config/src/biome.json",
 		"type-check": "turbo type-check",
 		"test": "DEBUG= turbo test",
-		"test:e2e": "pnpm test:e2e:no-twins",
-		"test:e2e:no-twins": "turbo run build --filter=@tag-manager/no-twins... && DEBUG= playwright test tests/no-twins.spec.ts tests/no-twins-dedupe.spec.ts",
-		"test:e2e:ui": "DEBUG= playwright test --ui",
+		"test:e2e": "turbo run build build:e2e --filter=@tag-manager/no-twins... --filter=@tag-manager/tagged && DEBUG= playwright test",
+		"test:e2e:no-twins": "turbo run build --filter=@tag-manager/no-twins... && DEBUG= playwright test tests/no-twins.spec.ts tests/no-twins-dedupe.spec.ts tests/no-twins-ports.spec.ts",
+		"test:e2e:tagged": "turbo run build:e2e --filter=@tag-manager/tagged && DEBUG= playwright test tests/tagged-smoke.spec.ts tests/tagged-chrome-api-contract.spec.ts",
+    "test:e2e:ui": "DEBUG= playwright test --ui",
 		"e2e:install": "playwright install chromium",
 		"clean": "turbo clean && rm -rf node_modules/.cache"
 	},
@@ -33,7 +34,8 @@
 		"prettier": "^3.7.4",
 		"tailwindcss": "^4.1.17",
 		"turbo": "^2.6.3",
-		"typescript": "5.9.3"
+		"typescript": "5.9.3",
+		"vitest": "^4.0.15"
 	},
 	"packageManager": "pnpm@10.12.1",
 	"engines": {

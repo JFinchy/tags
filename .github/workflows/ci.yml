@@ -15,7 +15,7 @@ env:
   TURBO_TELEMETRY_DISABLED: '1'
   # Packages that are green and gated. apps/extension and apps/web are legacy
   # (see docs/reset/2026-12-reset-proposal.md §7.8) and join when rebuilt.
-  GATED: --filter=@tag-manager/core --filter=@tag-manager/ui --filter=@tag-manager/no-twins
+  GATED: --filter=@tag-manager/core --filter=@tag-manager/ui --filter=@tag-manager/no-twins --filter=@tag-manager/url --filter=@tag-manager/tagged
 
 jobs:
   check:
@@ -33,6 +33,9 @@ jobs:
         run: pnpm lint:root
       - name: Typecheck, lint, test, build (gated packages)
         run: pnpm turbo run type-check lint test build $GATED
+      # L0: the built manifest's permissions equal the allowlist (also the guard that production has no test hooks; builds both outputs, reusing the cache from the step above).
+      - name: Tagged manifest permission snapshot
+        run: pnpm turbo run test:manifest --filter=@tag-manager/tagged
 
   e2e:
     name: E2E (real Chromium, headless)
@@ -48,8 +51,10 @@ jobs:
       # Full Chromium build: the headless shell can't load extensions.
       - name: Install Playwright's pinned Chromium
         run: pnpm exec playwright install --with-deps chromium
-      - name: No Twins e2e
-        run: pnpm test:e2e:no-twins
+      # One Playwright run for both extensions, so there is one report. Builds No Twins, and
+      # Tagged in `--mode e2e` (the build that carries the test harness).
+      - name: E2E (No Twins and Tagged)
+        run: pnpm test:e2e
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v4

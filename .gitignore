@@ -63,6 +63,8 @@ apps/extension/.output/
 apps/extension/.wxt/
 apps/no-twins/.output/
 apps/no-twins/.wxt/
+apps/tagged/.output/
+apps/tagged/.wxt/
 test-results/
 test-results.json
 

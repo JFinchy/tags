@@ -1,8 +1,7 @@
-import type { Page } from '@playwright/test';
 import {
   createGroupedTab,
   expect,
-  queryTabs,
+  expectClosedDuringNavigation,
   sendMessage,
   test,
   waitForTabCount,
@@ -15,25 +14,6 @@ import {
 // arrives later) that background.ts's native-duplicate heuristic depends
 // on — using chrome.tabs.create({url}) would give the new tab its URL at
 // birth and could be mistaken for Chrome's own "Duplicate tab" command.
-
-/**
- * Navigates a page that No Twins is expected to close as a duplicate. The
- * close can land while goto() is still waiting for the response, and
- * Playwright then rejects goto() (for example "Object with guid response@…
- * was not bound in the connection"). That rejection is the expected outcome,
- * so the test waits for the close and ignores a goto() failure only once
- * the page has actually closed.
- */
-async function expectClosedDuringNavigation(page: Page, url: string): Promise<void> {
-  const closed = page.waitForEvent('close', { timeout: 10000 });
-  const navigation = page.goto(url).then(
-    () => undefined,
-    (error: unknown) => error
-  );
-  await closed;
-  const navError = await navigation;
-  if (navError && !page.isClosed()) throw navError;
-}
 
 test.describe('No Twins — duplicate resolution', () => {
   test('same-window duplicate: new tab closes, original survives and gains focus', async ({
@@ -76,7 +56,8 @@ test.describe('No Twins — duplicate resolution', () => {
     const created = await background.evaluate(async (url) => {
       const win = await chrome.windows.create({ url });
       const [tab] = await chrome.tabs.query({ windowId: win.id });
-      return tab.id!;
+      if (tab?.id === undefined) throw new Error('new window has no tab');
+      return tab.id;
     }, 'https://example.net/');
 
     const survivors = await waitForTabCount(background, 'example.net', 1);

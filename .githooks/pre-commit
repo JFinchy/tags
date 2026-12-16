@@ -27,4 +27,55 @@ if [ -n "$over_limit" ]; then
   exit 1
 fi
 
+# ---- Biome and type-check on what is staged (fast: skipped when nothing relevant is staged) ----
+# GUI git clients often lack the mise shims on PATH, so add them when they exist. DEBUG= keeps
+# Playwright and Tailwind quiet. Checks run on the working tree files; stage what you test.
+mise_shims="$HOME/.local/share/mise/shims"
+[ -d "$mise_shims" ] && PATH="$mise_shims:$PATH"
+export PATH
+DEBUG=
+export DEBUG
+
+root=$(git rev-parse --show-toplevel)
+cd "$root" || exit 1
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+
+# Legacy prototypes are not gated (see CLAUDE.md).
+relevant=$(printf '%s\n' "$staged" | grep -E '\.(ts|tsx|js|json)$' | grep -vE '^apps/(extension|web)/')
+
+if [ -n "$relevant" ]; then
+  echo "pre-commit: biome check"
+  # shellcheck disable=SC2086
+  printf '%s\n' "$relevant" | tr '\n' '\0' | xargs -0 node_modules/.bin/biome check --no-errors-on-unmatched || {
+    echo "pre-commit: Biome found errors. Fix them, or git commit --no-verify"
+    exit 1
+  }
+
+  filters=""
+  add_filter() {
+    printf '%s\n' "$staged" | grep -qE "^$1/" && filters="$filters --filter=$2"
+  }
+  add_filter packages/core @tag-manager/core
+  add_filter packages/ui @tag-manager/ui
+  add_filter packages/url @tag-manager/url
+  add_filter apps/no-twins @tag-manager/no-twins
+  add_filter apps/tagged @tag-manager/tagged
+  if [ -n "$filters" ]; then
+    echo "pre-commit: type-check ($filters )"
+    # shellcheck disable=SC2086
+    pnpm turbo run type-check --ui=stream $filters || {
+      echo "pre-commit: type errors. Fix them, or git commit --no-verify"
+      exit 1
+    }
+  fi
+
+  if printf '%s\n' "$staged" | grep -qE '^(tests/|playwright\.config\.ts$|vitest\.config\.ts$|biome\.json$|packages/config/src/biome\.json$)'; then
+    echo "pre-commit: lint:root"
+    pnpm lint:root || {
+      echo "pre-commit: root lint errors. Fix them, or git commit --no-verify"
+      exit 1
+    }
+  fi
+fi
+
 exit 0

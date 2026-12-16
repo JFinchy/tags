@@ -6,6 +6,11 @@
 
 ## Important
 
+- [ ] Tagged scaffold and stash with close journal - see `tagged-scaffold-stash.md`
+- [ ] Tagged M1b palette, popup and popover - see `tagged-m1b-palette-popover.md`
+- [ ] Tagged M1c commands, tab groups, previous-tab and Copy as Markdown - see `tagged-m1c-commands-groups.md`
+- [ ] No Twins port-aware matching and canonical rule hosts - see `no-twins-port-aware-matching.md`
+
 ## Minor
 
 ## Backlog (passed)

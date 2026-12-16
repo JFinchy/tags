@@ -1,6 +1,6 @@
 // Test setup file for Vitest
 
-import { vi } from 'vitest';
+import { afterEach, beforeEach, vi } from 'vitest';
 
 // Mock webextension-polyfill for tests
 vi.mock('webextension-polyfill', () => ({

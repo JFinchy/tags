@@ -1,0 +1,1254 @@
+// @vitest-environment happy-dom
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { StrictMode } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MessageMap, MessageOp, PopoverContext } from '../background/messages';
+import {
+  type ActiveGroupContext,
+  buildCommandCatalog,
+  filterCommands,
+  type PaletteCommandId,
+  parseRestoreGroupId,
+} from '../domain/commands';
+import type { PageMeta, StashedGroup, Tag, TagColor } from '../domain/db';
+import { formatMarkdownLink } from '../domain/markdown';
+import {
+  ArchiveIndex,
+  type OpenTab,
+  parse,
+  rank,
+  resolveArchive,
+  type WorkspaceStub,
+} from '../domain/palette';
+import { normaliseTagName, tagKey } from '../domain/tags/names';
+import type { PaletteTransport } from './runtime-client';
+import { defaultClipboard, type PaletteSurface, TaggedApp, type TextClipboard } from './TaggedApp';
+
+const { mockBrowserSendMessage } = vi.hoisted(() => ({
+  mockBrowserSendMessage: vi.fn(),
+}));
+
+vi.mock('wxt/browser', () => ({
+  browser: {
+    runtime: {
+      sendMessage: mockBrowserSendMessage,
+    },
+  },
+}));
+
+type QueryArgs = MessageMap['palette.query']['args'];
+type QueryResult = MessageMap['palette.query']['result'];
+
+class FakeTransport implements PaletteTransport {
+  calls: Array<{ op: MessageOp; args: unknown }> = [];
+  openTabs: OpenTab[] = [
+    {
+      id: 1,
+      windowId: 1,
+      index: 0,
+      url: 'https://example.com/1',
+      title: 'Alpha',
+      pinned: false,
+      suspended: false,
+      lastAccessed: 20_000,
+    },
+    {
+      id: 2,
+      windowId: 1,
+      index: 1,
+      url: 'https://example.com/2',
+      title: 'Beta',
+      pinned: false,
+      suspended: false,
+      lastAccessed: 10_000,
+    },
+  ];
+  tags: Tag[] = [
+    { id: 't-work', key: 'work', name: 'work', color: 'purple', createdAt: 1 },
+    { id: 't-alpha', key: 'alpha', name: 'alpha', color: 'blue', createdAt: 1 },
+  ];
+  pages: PageMeta[] = [
+    {
+      key: 'https://example.com/1',
+      url: 'https://example.com/1',
+      title: 'Alpha',
+      tagIds: ['t-work'],
+      createdAt: 1,
+      updatedAt: 1,
+      retrievals: 0,
+    },
+    {
+      key: 'https://saved.example/a',
+      url: 'https://saved.example/a',
+      title: 'Saved page',
+      tagIds: ['t-alpha'],
+      bookmarkId: 'bm-a',
+      createdAt: 1,
+      updatedAt: 1,
+      retrievals: 0,
+    },
+  ];
+  workspaces: WorkspaceStub[] = [];
+  stashedGroups: StashedGroup[] = [];
+  activeGroup?: ActiveGroupContext;
+  popoverContext?: PopoverContext;
+  lastResults: QueryResult['results'] = [];
+  queryHandler?: (args: QueryArgs) => QueryResult | Promise<QueryResult>;
+  commandRunHandler?: (args: {
+    id: PaletteCommandId;
+  }) => MessageMap['commands.run']['result'] | Promise<MessageMap['commands.run']['result']>;
+
+  async send<K extends MessageOp>(
+    op: K,
+    args: MessageMap[K]['args']
+  ): Promise<MessageMap[K]['result']> {
+    this.calls.push({ op, args });
+    let value: unknown;
+    if (op === 'palette.query') {
+      const queryArgs = args as QueryArgs;
+      value = this.queryHandler ? await this.queryHandler(queryArgs) : this.query(queryArgs);
+    } else if (op === 'results.open') {
+      const open = args as MessageMap['results.open']['args'];
+      const found = this.lastResults.find((result) =>
+        open.target.kind === 'tab'
+          ? result.kind === 'tab' && result.tab.id === open.target.tabId
+          : result.kind === 'archive' && result.page.key === open.target.key
+      );
+      value = {
+        tabId: open.target.kind === 'tab' && !open.newTab ? open.target.tabId : 99,
+        kind: open.target.kind,
+        url:
+          found?.kind === 'tab' ? found.tab.url : found?.kind === 'archive' ? found.page.url : '',
+      };
+    } else if (op === 'stash.tabs') {
+      const ids = (args as { tabIds: number[] }).tabIds;
+      this.openTabs = this.openTabs.filter((t) => !ids.includes(t.id));
+      value = { summary: `Stashed ${ids.length}`, stashed: ids.length };
+    } else if (op === 'tags.tagPage') {
+      const req = args as MessageMap['tags.tagPage']['args'];
+      const tagIds: string[] = [];
+      const tagNames: string[] = [];
+      for (const raw of req.tags) {
+        const clean = normaliseTagName(raw);
+        if (!clean) continue;
+        const key = tagKey(clean);
+        let existing = this.tags.find((t) => t.key === key);
+        if (!existing) {
+          existing = {
+            id: `t-${key}`,
+            key,
+            name: clean,
+            color: 'green',
+            createdAt: Date.now(),
+          };
+          this.tags.push(existing);
+        }
+        if (!tagIds.includes(existing.id)) {
+          tagIds.push(existing.id);
+          tagNames.push(existing.name);
+        }
+      }
+      const existingPage = this.pages.find((p) => p.key === req.url);
+      if (existingPage) {
+        existingPage.tagIds = [...new Set([...existingPage.tagIds, ...tagIds])];
+        existingPage.updatedAt += 1;
+      } else {
+        this.pages.push({
+          key: req.url,
+          url: req.url,
+          title: req.title ?? req.url,
+          tagIds,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          retrievals: 0,
+        });
+      }
+      value = { key: req.url, tags: tagNames };
+    } else if (op === 'tags.suggest') {
+      const suggest = args as MessageMap['tags.suggest']['args'];
+      const prefix = suggest.prefix.toLowerCase();
+      value = this.tags
+        .filter((t) => t.key.startsWith(prefix))
+        .map((t) => ({
+          name: t.name,
+          color: t.color,
+          count: this.pages.filter((p) => p.tagIds.includes(t.id)).length,
+        }))
+        .slice(0, suggest.limit ?? 8);
+    } else if (op === 'popover.close') {
+      value = { closed: true };
+    } else if (op === 'commands.list') {
+      const { filter } = args as MessageMap['commands.list']['args'];
+      value = {
+        commands: filterCommands(
+          buildCommandCatalog({ activeGroup: this.activeGroup, stashedGroups: this.stashedGroups }),
+          filter
+        ),
+      };
+    } else if (op === 'commands.run') {
+      const req = args as MessageMap['commands.run']['args'];
+      if (this.commandRunHandler) {
+        value = await this.commandRunHandler(req);
+      } else if (req.id === 'copy-markdown') {
+        const first = this.openTabs[0];
+        value = first
+          ? {
+              summary: 'Copied Markdown link',
+              clipboardText: formatMarkdownLink({ title: first.title, url: first.url }),
+            }
+          : { summary: 'No URL to copy.' };
+      } else if (req.id === 'copy-url') {
+        const first = this.openTabs[0];
+        value = first
+          ? { summary: 'Copied URL', clipboardText: first.url }
+          : { summary: 'No URL to copy.' };
+      } else if (req.id === 'previous-tab') {
+        value = { summary: 'Switched to previous tab', closeSurface: true };
+      } else if (req.id === 'open-tagged-tab') {
+        value = { summary: 'Opened Tagged tab', closeSurface: true };
+      } else if (parseRestoreGroupId(req.id) !== null) {
+        const gid = parseRestoreGroupId(req.id);
+        const found = this.stashedGroups.find((g) => g.id === gid);
+        value = {
+          summary: `Restored group "${found?.title || 'Untitled group'}" (${found?.pageKeys.length ?? 0} pages)`,
+          closeSurface: true,
+        };
+      } else {
+        value = { summary: `Ran ${req.id}` };
+      }
+    }
+    return value as MessageMap[K]['result'];
+  }
+
+  query(args: QueryArgs): QueryResult {
+    const query = parse(args.input, {
+      committedChips: args.chips,
+      knownTags: new Set(this.tags.map((t) => t.key)),
+    });
+    const archiveIndex = new ArchiveIndex(resolveArchive(this.pages, this.tags));
+    this.lastResults = rank({
+      query,
+      openTabs: this.openTabs,
+      mruOrder: this.openTabs.map((t) => t.id),
+      archive: archiveIndex,
+      workspaces: this.workspaces,
+      now: 30_000,
+      limitPerGroup: 50,
+    });
+    const tagColors = Object.fromEntries(this.tags.map((t) => [t.name, t.color]));
+    return this.popoverContext
+      ? { query, results: this.lastResults, tagColors, popoverContext: this.popoverContext }
+      : { query, results: this.lastResults, tagColors };
+  }
+
+  callsFor<K extends MessageOp>(op: K): Array<MessageMap[K]['args']> {
+    return this.calls
+      .filter((call) => call.op === op)
+      .map((call) => call.args as MessageMap[K]['args']);
+  }
+}
+
+const renderPalette = (
+  transport: FakeTransport,
+  surface: PaletteSurface = 'full-tab',
+  strict = false,
+  clipboard?: TextClipboard
+) => {
+  const app = <TaggedApp transport={transport} surface={surface} clipboard={clipboard} />;
+  return render(strict ? <StrictMode>{app}</StrictMode> : app);
+};
+
+const ready = async () => {
+  const input = await screen.findByRole('combobox');
+  await waitFor(() => expect(input.getAttribute('aria-busy')).toBe('false'));
+  return input;
+};
+
+describe('TaggedApp palette', () => {
+  beforeEach(() => {
+    window.history.replaceState(null, '', '/');
+    mockBrowserSendMessage.mockReset();
+  });
+
+  it('stabilizes without looping when rendered with the default extension transport (B1)', async () => {
+    const fake = new FakeTransport();
+    mockBrowserSendMessage.mockImplementation(
+      async (msg: { op: MessageOp; args: MessageMap[MessageOp]['args'] }) => ({
+        ok: true,
+        value: await fake.send(msg.op, msg.args as never),
+      })
+    );
+    render(<TaggedApp />);
+    const input = await ready();
+    await screen.findByText('Alpha');
+    await new Promise((r) => setTimeout(r, 80));
+    expect(input.getAttribute('aria-busy')).toBe('false');
+    expect(fake.callsFor('palette.query')).toHaveLength(1);
+    expect(mockBrowserSendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    'full-tab',
+    'popup',
+    'popover',
+  ] as const)('mounts the %s surface with real cmdk ARIA', async (surface) => {
+    const transport = new FakeTransport();
+    renderPalette(transport, surface);
+    const input = await ready();
+    const list = screen.getByRole('listbox', { name: 'Tagged results' });
+    expect(screen.getByTestId('tagged-root').className).toContain(`tagged-${surface}`);
+    if (surface === 'full-tab') expect(document.activeElement).not.toBe(input);
+    else expect(document.activeElement).toBe(input);
+    expect(input.getAttribute('aria-controls')).toBe(list.id);
+    expect(list.getAttribute('aria-multiselectable')).toBe('true');
+    const active = input.getAttribute('aria-activedescendant');
+    expect(active).toBeTruthy();
+    expect(document.getElementById(active as string)).not.toBeNull();
+  });
+
+  it('coalesces StrictMode setup into one query', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport, 'full-tab', true);
+    await ready();
+    await screen.findByText('Alpha');
+    expect(transport.callsFor('palette.query')).toHaveLength(1);
+  });
+
+  it('lets only the latest deferred response win and blocks Enter while a newer query is pending', async () => {
+    const transport = new FakeTransport();
+    const pending: Array<{ resolve(value: QueryResult): void; args: QueryArgs }> = [];
+    transport.queryHandler = (args) =>
+      new Promise<QueryResult>((resolve) => pending.push({ resolve, args }));
+    renderPalette(transport);
+    await waitFor(() => expect(pending).toHaveLength(1));
+    const input = screen.getByRole('combobox');
+    fireEvent.change(input, { target: { value: 'new' } });
+    await waitFor(() => expect(pending).toHaveLength(2));
+    const newest: OpenTab = {
+      id: 2,
+      windowId: 1,
+      index: 1,
+      url: 'https://example.com/2',
+      title: 'Newest',
+      pinned: false,
+      suspended: false,
+    };
+    await act(async () => {
+      pending[1]?.resolve({
+        query: parse('new'),
+        results: [{ kind: 'tab', key: 'tab:2', tab: newest, archived: false, tagNames: [] }],
+        tagColors: {},
+      });
+      await Promise.resolve();
+    });
+    await screen.findByText('Newest');
+    await act(async () => {
+      pending[0]?.resolve({
+        query: parse(''),
+        results: [
+          {
+            kind: 'tab',
+            key: 'tab:1',
+            tab: { id: 1, windowId: 1, url: 'https://example.com/1', title: 'Stale' },
+            archived: false,
+            tagNames: [],
+          },
+        ],
+        tagColors: {},
+      });
+      await Promise.resolve();
+    });
+    expect(screen.queryByText('Stale')).toBeNull();
+    expect(screen.getByText('Newest')).toBeTruthy();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(transport.callsFor('results.open')).toHaveLength(1));
+    expect(transport.callsFor('results.open')[0]?.target).toEqual({ kind: 'tab', tabId: 2 });
+
+    fireEvent.change(input, { target: { value: 'pending' } });
+    await waitFor(() => expect(pending).toHaveLength(3));
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(transport.callsFor('results.open')).toHaveLength(1);
+  });
+
+  it('wraps arrows, honours Home/End, moves highlight on pointer hover (M8), and opens ⌘/Ctrl Enter in a new tab', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport);
+    const input = await ready();
+    const descendant = () => input.getAttribute('aria-activedescendant');
+    const first = descendant();
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    const last = descendant();
+    expect(last).not.toBe(first);
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(descendant()).toBe(first);
+    fireEvent.keyDown(input, { key: 'End' });
+    expect(descendant()).toBe(last);
+    fireEvent.keyDown(input, { key: 'Home' });
+    expect(descendant()).toBe(first);
+    fireEvent.keyDown(input, { key: 'ArrowDown', ctrlKey: true });
+    fireEvent.keyDown(input, { key: 'ArrowUp', ctrlKey: true });
+    expect(descendant()).toBe(first);
+    // Actual Ctrl+N and Ctrl+P navigation (kills M36).
+    fireEvent.keyDown(input, { key: 'n', ctrlKey: true });
+    const betaOption = screen.getByRole('option', { name: /Beta/ });
+    expect(descendant()).toBe(betaOption.id);
+    fireEvent.keyDown(input, { key: 'p', ctrlKey: true });
+    expect(descendant()).toBe(first);
+    fireEvent.keyDown(input, { key: 'p', ctrlKey: true });
+    expect(descendant()).toBe(last);
+    fireEvent.keyDown(input, { key: 'Home' });
+    expect(descendant()).toBe(first);
+
+    // Pointer hover must move activeIndex without cmdk overwriting it (M8).
+    fireEvent.pointerMove(betaOption);
+    await waitFor(() => expect(descendant()).toBe(betaOption.id));
+    expect(betaOption.closest('[data-result-key]')?.getAttribute('data-active')).toBe('true');
+
+    fireEvent.keyDown(input, { key: 'Enter', metaKey: true });
+    await waitFor(() => expect(transport.callsFor('results.open')).toHaveLength(1));
+    expect(transport.callsFor('results.open')[0]).toMatchObject({
+      newTab: true,
+      target: { tabId: 2 },
+    });
+  });
+
+  it('does not action Enter during IME composition', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport);
+    const input = await ready();
+    fireEvent.compositionStart(input);
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229, isComposing: true });
+    fireEvent.compositionEnd(input);
+    expect(transport.callsFor('results.open')).toHaveLength(0);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(transport.callsFor('results.open')).toHaveLength(1));
+  });
+
+  it('uses M1a commit rules on Space/Tab, keeps focus inside palette on Tab, and flips chips on click (B3, M8)', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport);
+    const input = (await ready()) as HTMLInputElement;
+
+    // Plain terms & malformed tokens stay plain text on Space.
+    for (const raw of ['react', 'repo:', 'is:foo']) {
+      fireEvent.change(input, { target: { value: raw } });
+      const spaceEvt = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+      const dispatchOk = input.dispatchEvent(spaceEvt);
+      expect(dispatchOk).toBe(true);
+      expect(spaceEvt.defaultPrevented).toBe(false);
+    }
+
+    // Space on #al does NOT auto-complete to #alpha.
+    fireEvent.change(input, { target: { value: '#al' } });
+    await screen.findByRole('button', { name: '#alpha 1' });
+    fireEvent.keyDown(input, { key: ' ' });
+    expect(input.value).toBe('');
+    expect(screen.getByRole('button', { name: 'Flip #al' })).toBeTruthy();
+    fireEvent.keyDown(input, { key: 'Backspace' });
+
+    // Tab completes #al -> #alpha and preserves negation -#al -> -#alpha.
+    fireEvent.change(input, { target: { value: '-#al' } });
+    await screen.findByRole('button', { name: '#alpha 1' });
+    fireEvent.keyDown(input, { key: 'Tab' });
+    expect(input.value).toBe('');
+    expect(screen.getByRole('button', { name: 'Flip -#alpha' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove -#alpha' }));
+
+    fireEvent.change(input, { target: { value: '#al' } });
+    await screen.findByRole('button', { name: '#alpha 1' });
+    fireEvent.keyDown(input, { key: 'Tab' });
+    expect(input.value).toBe('');
+    expect(screen.getByRole('button', { name: 'Flip #alpha' })).toBeTruthy();
+    await waitFor(() => {
+      expect(transport.callsFor('palette.query').at(-1)?.chips).toEqual(['#alpha']);
+    });
+
+    // Clicking a chip flips +/− without removing it.
+    fireEvent.click(screen.getByRole('button', { name: 'Flip #alpha' }));
+    expect(screen.getByRole('button', { name: 'Flip -#alpha' })).toBeTruthy();
+    await waitFor(() => {
+      expect(transport.callsFor('palette.query').at(-1)?.chips).toEqual(['-#alpha']);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Flip -#alpha' }));
+    expect(screen.getByRole('button', { name: 'Flip #alpha' })).toBeTruthy();
+
+    // Tab completes scopes is:pi -> is:pinned and -is:pi -> -is:pinned.
+    fireEvent.change(input, { target: { value: '-is:pi' } });
+    fireEvent.keyDown(input, { key: 'Tab' });
+    expect(screen.getByRole('button', { name: 'Flip -is:pinned' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove -is:pinned' }));
+
+    // Mid-input cursor commit leaves trailing tokens intact.
+    fireEvent.change(input, { target: { value: 'is:pi foo' } });
+    input.setSelectionRange(5, 5);
+    fireEvent.keyDown(input, { key: 'Tab' });
+    expect(input.value).toBe('foo');
+    expect(screen.getByRole('button', { name: 'Flip is:pinned' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove is:pinned' }));
+    fireEvent.change(input, { target: { value: '' } });
+
+    // Tab NEVER escapes focus on empty, plain, #, -#, or >cmd.
+    for (const val of ['', 'plain ', '#', '-#', '>cmd']) {
+      fireEvent.change(input, { target: { value: val } });
+      const tabEvt = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+      input.dispatchEvent(tabEvt);
+      expect(tabEvt.defaultPrevented, `Tab must preventDefault on ${JSON.stringify(val)}`).toBe(
+        true
+      );
+    }
+
+    // -draft + Space commits non-flippable chip, Backspace removes it.
+    fireEvent.change(input, { target: { value: '-draft' } });
+    fireEvent.keyDown(input, { key: ' ' });
+    expect(screen.queryByRole('button', { name: 'Flip -draft' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Remove -draft' })).toBeTruthy();
+    await waitFor(() => {
+      expect(transport.callsFor('palette.query').at(-1)?.chips).toEqual(['#alpha', '-draft']);
+    });
+    fireEvent.keyDown(input, { key: 'Backspace' });
+    await waitFor(() => {
+      expect(transport.callsFor('palette.query').at(-1)?.chips).toEqual(['#alpha']);
+    });
+  });
+
+  it('shows mid-input #tag suggestions at cursor and commits completion on Tab (Minor #1)', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport);
+    const input = (await ready()) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '#al foo' } });
+    input.setSelectionRange(3, 3);
+    fireEvent.select(input);
+    await screen.findByRole('button', { name: '#alpha 1' });
+    fireEvent.keyDown(input, { key: 'Tab' });
+    expect(input.value).toBe('foo');
+    expect(screen.getByRole('button', { name: 'Flip #alpha' })).toBeTruthy();
+  });
+
+  it('keeps kv chips (repo:, key:) non-flippable while allowing removal (Minor #2)', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport);
+    const input = (await ready()) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'repo:tags' } });
+    fireEvent.keyDown(input, { key: ' ' });
+    expect(screen.queryByRole('button', { name: 'Flip repo:tags' })).toBeNull();
+    const label = screen.getByText('repo:tags');
+    fireEvent.click(label);
+    await waitFor(() => {
+      expect(transport.callsFor('palette.query').at(-1)?.chips).toEqual(['repo:tags']);
+    });
+    fireEvent.change(input, { target: { value: 'key:ENG-142' } });
+    fireEvent.keyDown(input, { key: ' ' });
+    expect(screen.queryByRole('button', { name: 'Flip key:ENG-142' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Flip key:eng-142' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove repo:tags' }));
+    await waitFor(() => {
+      expect(transport.callsFor('palette.query').at(-1)?.chips).toEqual(['key:eng-142']);
+    });
+  });
+
+  it('does not let cmdk swallow Enter on focused chips, bulk buttons, or Retry (Major #1)', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport);
+    const input = (await ready()) as HTMLInputElement;
+    fireEvent.keyDown(input, { key: 'ArrowDown', shiftKey: true });
+    await screen.findByText('2 selected');
+
+    for (const name of ['Stash 2 open', 'Add tags', 'Copy as Markdown', 'Clear']) {
+      const btn = screen.getByRole('button', { name });
+      btn.focus();
+      const evt = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      btn.dispatchEvent(evt);
+      expect(evt.defaultPrevented, `Enter on ${name} must not be prevented`).toBe(false);
+    }
+
+    fireEvent.change(input, { target: { value: '#alpha' } });
+    fireEvent.keyDown(input, { key: ' ' });
+    await ready();
+    for (const name of ['Flip #alpha', 'Remove #alpha']) {
+      const btn = screen.getByRole('button', { name });
+      btn.focus();
+      const evt = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      btn.dispatchEvent(evt);
+      expect(evt.defaultPrevented, `Enter on ${name} must not be prevented`).toBe(false);
+    }
+
+    const errTransport = new FakeTransport();
+    errTransport.queryHandler = () => Promise.reject(new Error('offline'));
+    const errMount = renderPalette(errTransport);
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    retry.focus();
+    const retryEvt = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      bubbles: true,
+      cancelable: true,
+    });
+    retry.dispatchEvent(retryEvt);
+    expect(retryEvt.defaultPrevented).toBe(false);
+    errMount.unmount();
+  });
+
+  it('Enter in search jumps instead of adding tags (even on -#work); tag-tab opens Add tags via worker context (B4, M21)', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport);
+    const input = await ready();
+    fireEvent.change(input, { target: { value: '-#work' } });
+    await waitFor(() => expect(input.getAttribute('aria-busy')).toBe('false'));
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(transport.callsFor('results.open')).toHaveLength(1));
+    expect(transport.callsFor('tags.tagPage')).toHaveLength(0);
+
+    // Unknown tag filters results down to empty under real rank(), so Enter does nothing and aria-activedescendant is omitted (m13).
+    fireEvent.change(input, { target: { value: '#nonexistent' } });
+    await screen.findByText(/Nothing matches/);
+    expect(input.getAttribute('aria-activedescendant')).toBeNull();
+    expect(document.getElementById('tagged-empty-option')).toBeNull();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(transport.callsFor('tags.tagPage')).toHaveLength(0);
+
+    // Untrusted ?mode=tag query param without worker-verified mode must NOT open Add tags.
+    window.history.replaceState(null, '', '/popover.html?mode=tag');
+    const paletteOnlyTransport = new FakeTransport();
+    paletteOnlyTransport.popoverContext = {
+      mode: 'palette',
+      tabId: 1,
+      target: {
+        key: 'tab:1',
+        url: 'https://example.com/1',
+        title: 'Alpha',
+        tagNames: ['work'],
+      },
+    };
+    const firstMount = renderPalette(paletteOnlyTransport, 'popover');
+    await waitFor(() =>
+      expect(firstMount.container.querySelector('[aria-busy="false"]')).toBeTruthy()
+    );
+    expect(screen.queryByRole('dialog', { name: 'Add tags' })).toBeNull();
+    firstMount.unmount();
+
+    // Worker-verified mode === 'tag' opens Add tags immediately and creates brandnew tag even under real rank() (B4, M21).
+    const tagModeTransport = new FakeTransport();
+    tagModeTransport.popoverContext = {
+      mode: 'tag',
+      tabId: 1,
+      target: {
+        key: 'tab:1',
+        url: 'https://example.com/1',
+        title: 'Alpha',
+        tagNames: ['work'],
+      },
+    };
+    renderPalette(tagModeTransport, 'popover');
+    const tagInput = await screen.findByRole('combobox', { name: 'New tag name' });
+    fireEvent.change(tagInput, { target: { value: 'brandnew' } });
+    fireEvent.keyDown(tagInput, { key: 'Enter' });
+    await waitFor(() => expect(tagModeTransport.callsFor('tags.tagPage')).toHaveLength(1));
+    expect(tagModeTransport.callsFor('tags.tagPage')[0]).toMatchObject({
+      url: 'https://example.com/1',
+      tags: ['work', 'brandnew'],
+    });
+  });
+
+  it('does not stash on Cmd/Ctrl+Backspace with 0 selection, and stashes selected open tabs when selected (B2)', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport);
+    const input = (await ready()) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'hello' } });
+    await waitFor(() => expect(input.getAttribute('aria-busy')).toBe('false'));
+    const noSelMeta = new KeyboardEvent('keydown', {
+      key: 'Backspace',
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    input.dispatchEvent(noSelMeta);
+    expect(noSelMeta.defaultPrevented).toBe(false);
+    expect(transport.callsFor('stash.tabs')).toHaveLength(0);
+
+    fireEvent.change(input, { target: { value: '' } });
+    await waitFor(() => expect(input.getAttribute('aria-busy')).toBe('false'));
+    fireEvent.keyDown(input, { key: 'ArrowDown', shiftKey: true });
+    await screen.findByText('2 selected');
+    const withSelMeta = new KeyboardEvent('keydown', {
+      key: 'Backspace',
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    input.dispatchEvent(withSelMeta);
+    expect(withSelMeta.defaultPrevented).toBe(true);
+    await waitFor(() => expect(transport.callsFor('stash.tabs')).toEqual([{ tabIds: [1, 2] }]));
+  });
+
+  it('extends selection additively across multiple Shift+ArrowDown steps and prunes disappeared rows while keeping visible ones (M8, M20)', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport);
+    const input = await ready();
+    fireEvent.keyDown(input, { key: 'ArrowDown', shiftKey: true });
+    fireEvent.keyDown(input, { key: 'ArrowDown', shiftKey: true });
+    await screen.findByText('3 selected');
+    for (const title of [/Alpha/, /Beta/, /Saved page/]) {
+      expect(screen.getByRole('option', { name: title }).getAttribute('aria-selected')).toBe(
+        'true'
+      );
+    }
+
+    // Typing "#work" hides Beta and Saved page while Alpha stays visible and selected (M20).
+    fireEvent.change(input, { target: { value: '#work' } });
+    await screen.findByText('1 selected');
+    expect(screen.getByRole('option', { name: /Alpha/ }).getAttribute('aria-selected')).toBe(
+      'true'
+    );
+
+    // Escape clears active selection FIRST before clearing text or closing (M19).
+    fireEvent.keyDown(input, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByText('1 selected')).toBeNull());
+    expect((input as HTMLInputElement).value).toBe('#work');
+  });
+
+  it('bulk-stashes only selected open tabs, never archive ids', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport);
+    const input = await ready();
+    fireEvent.keyDown(input, { key: 'ArrowDown', shiftKey: true });
+    fireEvent.keyDown(input, { key: 'ArrowDown', shiftKey: true });
+    await screen.findByText('3 selected');
+    const stash = screen.getByRole('button', { name: 'Stash 2 open' });
+    expect((stash as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(stash);
+    await waitFor(() => expect(transport.callsFor('stash.tabs')).toEqual([{ tabIds: [1, 2] }]));
+  });
+
+  it('selects only an archive safely and disables stash instead of inventing a tab id', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport);
+    await ready();
+    const saved = screen.getByRole('option', { name: /Saved page/ });
+    fireEvent.click(saved, { metaKey: true });
+    await screen.findByText('1 selected');
+    const stash = screen.getByRole('button', { name: /Stash open/ });
+    expect((stash as HTMLButtonElement).disabled).toBe(true);
+    expect(transport.callsFor('stash.tabs')).toHaveLength(0);
+  });
+
+  it('opens Cmd/Ctrl+E tag editor with suggestions and restores input focus on submit and close (M8, M22)', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport);
+    const input = await ready();
+    fireEvent.keyDown(input, { key: 'e', metaKey: true });
+    const tagInput = await screen.findByRole('combobox', { name: 'New tag name' });
+    expect(document.activeElement).toBe(tagInput);
+    fireEvent.change(tagInput, { target: { value: 'al' } });
+    await screen.findByRole('option', { name: /#alpha/ });
+    fireEvent.keyDown(tagInput, { key: 'Enter' });
+    await waitFor(() => expect(transport.callsFor('tags.tagPage')).toHaveLength(1));
+    expect(transport.callsFor('tags.tagPage')[0]).toMatchObject({
+      url: 'https://example.com/1',
+      tags: ['work', 'alpha'],
+    });
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    await ready();
+
+    fireEvent.keyDown(input, { key: 'e', ctrlKey: true });
+    const tagInput2 = await screen.findByRole('combobox', { name: 'New tag name' });
+    fireEvent.keyDown(tagInput2, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add tags' })).toBeNull());
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('handles non-HTTP targets, mixed batches, per-page failures, visible errors, #  prefix, button parity, navigation, IME, and inert background in TagEditor (Major #2, M38-M40)', async () => {
+    // 1. Non-HTTP-only target refuses to open TagEditor and shows honest status.
+    const nonHttpTransport = new FakeTransport();
+    nonHttpTransport.openTabs = [
+      { id: 10, windowId: 1, index: 0, url: 'chrome://settings', title: 'Settings' },
+      { id: 2, windowId: 1, index: 1, url: 'https://example.com/2', title: 'Beta' },
+    ];
+    nonHttpTransport.pages = [];
+    nonHttpTransport.tags = [];
+    const nonHttpMount = renderPalette(nonHttpTransport);
+    const input1 = await ready();
+    fireEvent.keyDown(input1, { key: 'e', metaKey: true });
+    expect(screen.queryByRole('dialog', { name: 'Add tags' })).toBeNull();
+    await screen.findByText('Only http(s) pages can be tagged.');
+
+    // 2. Mixed batch skips non-HTTP tab, reports skipped count, and guards underlying palette with inert/aria-hidden.
+    fireEvent.keyDown(input1, { key: 'ArrowDown', shiftKey: true });
+    await screen.findByText('2 selected');
+    fireEvent.keyDown(input1, { key: 'e', metaKey: true });
+    const dialog = await screen.findByRole('dialog', { name: 'Add tags' });
+    expect(dialog.textContent).toContain('1 page (1 non-http(s) skipped)');
+    const paletteBody = nonHttpMount.container.querySelector('.tagged-palette-body') as HTMLElement;
+    expect(paletteBody.getAttribute('aria-hidden')).toBe('true');
+    expect(paletteBody.hasAttribute('inert')).toBe(true);
+    fireEvent.change(input1, { target: { value: 'changed-while-inert' } });
+    expect(screen.getByRole('dialog', { name: 'Add tags' })).toBeTruthy();
+
+    // Empty submission with 0 existing tags shows visible error inside TagEditor; typing clears it.
+    const addBtn = screen.getByRole('button', { name: 'Add tags' });
+    fireEvent.click(addBtn);
+    const emptyErr = await screen.findByRole('alert');
+    expect(dialog.contains(emptyErr)).toBe(true);
+    expect(emptyErr.textContent).toBe('Type a tag name first.');
+
+    const tagInput1 = screen.getByRole('combobox', { name: 'New tag name' });
+    fireEvent.change(tagInput1, { target: { value: 'alpha' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    // IME Enter is ignored (M39).
+    fireEvent.keyDown(tagInput1, { key: 'Enter', keyCode: 229, isComposing: true });
+    expect(nonHttpTransport.callsFor('tags.tagPage')).toHaveLength(0);
+
+    // Clicking "Add tags" button submits ONLY the HTTP tab and reports skipped count (M40).
+    fireEvent.click(addBtn);
+    await waitFor(() => expect(nonHttpTransport.callsFor('tags.tagPage')).toHaveLength(1));
+    expect(nonHttpTransport.callsFor('tags.tagPage')).toEqual([
+      { url: 'https://example.com/2', title: 'Beta', tags: ['alpha'] },
+    ]);
+    await screen.findByText('Added #alpha to 1 page (skipped 1 non-http(s))');
+    nonHttpMount.unmount();
+
+    // 3. Leading whitespace after '#' matches suggestions, Arrow/Ctrl-N/P cycles options (M38),
+    // and "Add tags" button matches Enter on the active option.
+    const transport = new FakeTransport();
+    const m3 = renderPalette(transport);
+    const input2 = await ready();
+    fireEvent.keyDown(input2, { key: 'e', metaKey: true });
+    const tagInput2 = await screen.findByRole('combobox', { name: 'New tag name' });
+    fireEvent.change(tagInput2, { target: { value: '#  al' } });
+    const alphaOpt = await screen.findByRole('option', { name: /#alpha/ });
+    const createOpt = screen.getByRole('option', { name: /Create #al/ });
+    expect(alphaOpt.getAttribute('data-active')).toBe('true');
+
+    // Cycle down/up with Arrow and Ctrl+N / Ctrl+P (M38).
+    fireEvent.keyDown(tagInput2, { key: 'ArrowDown' });
+    expect(createOpt.getAttribute('data-active')).toBe('true');
+    fireEvent.keyDown(tagInput2, { key: 'ArrowUp' });
+    expect(alphaOpt.getAttribute('data-active')).toBe('true');
+    fireEvent.keyDown(tagInput2, { key: 'n', ctrlKey: true });
+    expect(createOpt.getAttribute('data-active')).toBe('true');
+    fireEvent.keyDown(tagInput2, { key: 'p', ctrlKey: true });
+    expect(alphaOpt.getAttribute('data-active')).toBe('true');
+
+    // Clicking "Add tags" while #alpha is active sends 'alpha', NOT 'al'.
+    fireEvent.click(screen.getByRole('button', { name: 'Add tags' }));
+    await waitFor(() => expect(transport.callsFor('tags.tagPage')).toHaveLength(1));
+    expect(transport.callsFor('tags.tagPage')[0]?.tags).toEqual(['work', 'alpha']);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add tags' })).toBeNull());
+    m3.unmount();
+
+    // 4. Per-page failure in a multi-HTTP batch still tags remaining pages and keeps error visible inside dialog.
+    const partialTransport = new FakeTransport();
+    const origSend = partialTransport.send.bind(partialTransport);
+    partialTransport.send = (async (op, args) => {
+      if (op === 'tags.tagPage' && (args as { url: string }).url === 'https://example.com/1') {
+        partialTransport.calls.push({ op, args });
+        throw new Error('Tagged message tags.tagPage failed: bad-request');
+      }
+      return origSend(op, args);
+    }) as FakeTransport['send'];
+    const m4 = renderPalette(partialTransport);
+    const input3 = await ready();
+    // Single-page failure keeps TagEditor open with error alert (succeeded === 0).
+    fireEvent.keyDown(input3, { key: 'e', metaKey: true });
+    const singleFailInput = await screen.findByRole('combobox', { name: 'New tag name' });
+    fireEvent.change(singleFailInput, { target: { value: 'onlyfail' } });
+    fireEvent.keyDown(singleFailInput, { key: 'Enter' });
+    const singleAlert = await screen.findByRole('alert');
+    expect(screen.getByRole('dialog', { name: 'Add tags' }).contains(singleAlert)).toBe(true);
+    expect(singleAlert.textContent).toContain('bad-request');
+    fireEvent.keyDown(singleFailInput, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add tags' })).toBeNull());
+
+    fireEvent.keyDown(input3, { key: 'ArrowDown', shiftKey: true });
+    fireEvent.keyDown(input3, { key: 'e', metaKey: true });
+    const tagInput3 = await screen.findByRole('combobox', { name: 'New tag name' });
+    fireEvent.change(tagInput3, { target: { value: 'batch' } });
+    fireEvent.keyDown(tagInput3, { key: 'Enter' });
+    await waitFor(() => expect(partialTransport.callsFor('tags.tagPage')).toHaveLength(2));
+    const dialog3 = screen.getByRole('dialog', { name: 'Add tags' });
+    const partialAlert = await screen.findByRole('alert');
+    expect(dialog3.contains(partialAlert)).toBe(true);
+    expect(partialAlert.textContent).toBe('Added #batch to 1 page (1 failed)');
+    // Closing and reopening clears the previous alert.
+    fireEvent.keyDown(tagInput3, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add tags' })).toBeNull());
+    await ready();
+    fireEvent.keyDown(input3, { key: 'e', metaKey: true });
+    await screen.findByRole('dialog', { name: 'Add tags' });
+    expect(screen.queryByRole('alert')).toBeNull();
+    m4.unmount();
+  });
+
+  it('opens actions panel, blocks input mutation while open, copies URL (M23), and skips workspace rows (M8)', async () => {
+    const transport = new FakeTransport();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    renderPalette(transport, 'full-tab', false, { writeText });
+    const input = (await ready()) as HTMLInputElement;
+    fireEvent.keyDown(input, { key: 'k', metaKey: true });
+    await screen.findByRole('menu');
+    expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-open');
+
+    // Printable character while actions menu is open must be blocked from mutating search input.
+    const charEvt = new KeyboardEvent('keydown', { key: 'x', bubbles: true, cancelable: true });
+    input.dispatchEvent(charEvt);
+    expect(charEvt.defaultPrevented).toBe(true);
+    expect(input.value).toBe('');
+
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-tags');
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-stash');
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-copy-markdown');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('[Alpha](https://example.com/1)'));
+    await screen.findByText('Copied Markdown link');
+
+    // Copy URL from actions panel still works.
+    fireEvent.keyDown(input, { key: 'k', metaKey: true });
+    await screen.findByRole('menu');
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-copy');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('https://example.com/1'));
+    await screen.findByText('URL copied');
+
+    // Multi-selected Copy as Markdown via bulk bar formats a bullet list and handles clipboard failures honestly.
+    fireEvent.keyDown(input, { key: 'ArrowDown', shiftKey: true });
+    await screen.findByText('2 selected');
+    fireEvent.click(screen.getByRole('button', { name: 'Copy as Markdown' }));
+    await waitFor(() =>
+      expect(writeText).toHaveBeenLastCalledWith(
+        '- [Alpha](https://example.com/1)\n- [Beta](https://example.com/2)'
+      )
+    );
+    await screen.findByText('Copied 2 Markdown links');
+
+    writeText.mockRejectedValueOnce(new Error('Clipboard denied'));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy as Markdown' }));
+    await screen.findByText('Clipboard denied');
+    expect(screen.queryByText('Copied 2 Markdown links')).toBeNull();
+
+    // Workspace row must NOT open an empty actions panel on Cmd/Ctrl+K.
+    const wsTransport = new FakeTransport();
+    wsTransport.workspaces = [{ id: 'ws1', name: 'auth-rewrite', tags: ['work'] }];
+    renderPalette(wsTransport);
+    const wsInputs = screen.getAllByRole('combobox');
+    const wsInput = wsInputs.at(-1) as HTMLInputElement;
+    await waitFor(() => expect(wsInput.getAttribute('aria-busy')).toBe('false'));
+    fireEvent.change(wsInput, { target: { value: '@auth' } });
+    await screen.findByRole('option', { name: /auth-rewrite/ });
+    fireEvent.keyDown(wsInput, { key: 'k', metaKey: true });
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('resets Favicon error state when favIconUrl changes (m13)', async () => {
+    const transport = new FakeTransport();
+    transport.openTabs = [
+      {
+        id: 1,
+        windowId: 1,
+        index: 0,
+        url: 'https://example.com/1',
+        title: 'FavTest',
+        favIconUrl: 'https://example.com/bad.ico',
+      },
+    ];
+    const { container } = renderPalette(transport);
+    await ready();
+    const img1 = container.querySelector('img.tagged-favicon') as HTMLImageElement;
+    expect(img1.getAttribute('src')).toBe('https://example.com/bad.ico');
+    fireEvent.error(img1);
+    expect(container.querySelector('.tagged-favicon-fallback')).toBeTruthy();
+
+    transport.openTabs = [
+      {
+        id: 1,
+        windowId: 1,
+        index: 0,
+        url: 'https://example.com/1',
+        title: 'FavTest',
+        favIconUrl: 'https://example.com/good.ico',
+      },
+    ];
+    const input = screen.getByRole('combobox');
+    fireEvent.change(input, { target: { value: 'FavTest' } });
+    await waitFor(() => {
+      const img2 = container.querySelector('img.tagged-favicon');
+      expect(img2?.getAttribute('src')).toBe('https://example.com/good.ico');
+    });
+  });
+
+  it.each([
+    ['!danger', 'Developer commands are not available yet. No command was run.'],
+    ['@work', 'No saved workspaces yet. Workspace execution arrives in a later milestone.'],
+  ])('keeps unavailable mode %s honest', async (value, message) => {
+    const transport = new FakeTransport();
+    renderPalette(transport);
+    const input = await ready();
+    fireEvent.change(input, { target: { value } });
+    await screen.findByText(message);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(transport.callsFor('results.open')).toHaveLength(0);
+    expect(transport.callsFor('stash.tabs')).toHaveLength(0);
+  });
+
+  it('lists, filters, navigates, and executes commands in > mode with clipboard and surface close handling', async () => {
+    const groupUuid = '123e4567-e89b-12d3-a456-426614174000';
+    const transport = new FakeTransport();
+    transport.stashedGroups = [
+      {
+        id: groupUuid,
+        title: 'Auth work',
+        color: 'purple' satisfies TagColor,
+        pageKeys: ['https://example.com/1'],
+        stashedAt: 100,
+      },
+    ];
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    renderPalette(transport, 'popover', false, { writeText });
+    const input = (await ready()) as HTMLInputElement;
+
+    fireEvent.change(input, { target: { value: '>' } });
+    await screen.findByRole('option', { name: /Stash current tab/ });
+    const restoreOpt = screen.getByRole('option', { name: /Restore stashed group: Auth work/ });
+    expect(restoreOpt.querySelector('.tg-purple')).toBeTruthy();
+
+    // Cmd/Ctrl+K and Cmd/Ctrl+E do not open result panels while in command mode.
+    fireEvent.keyDown(input, { key: 'k', metaKey: true });
+    expect(screen.queryByRole('menu')).toBeNull();
+    fireEvent.keyDown(input, { key: 'e', metaKey: true });
+    expect(screen.queryByRole('dialog', { name: 'Add tags' })).toBeNull();
+
+    // Filter down to empty -> honest empty state.
+    fireEvent.change(input, { target: { value: '>nonexistent-cmd' } });
+    await screen.findByText('No matching commands');
+
+    // Filter to copy commands, navigate with keyboard, run Copy as Markdown.
+    fireEvent.change(input, { target: { value: '>copy' } });
+    const copyUrlOpt = await screen.findByRole('option', { name: /Copy URL/ });
+    const copyMdOpt = screen.getByRole('option', { name: /Copy as Markdown link/ });
+    expect(input.getAttribute('aria-activedescendant')).toBe(copyUrlOpt.id);
+
+    fireEvent.keyDown(input, { key: 'n', ctrlKey: true });
+    expect(input.getAttribute('aria-activedescendant')).toBe(copyMdOpt.id);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('[Alpha](https://example.com/1)'));
+    await screen.findByText('Copied Markdown link');
+    expect(transport.callsFor('popover.close')).toHaveLength(0);
+
+    // Clipboard failure shows error and does NOT report success.
+    writeText.mockRejectedValueOnce(new Error('Clipboard unavailable'));
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await screen.findByText('Clipboard unavailable');
+    expect(screen.queryByText('Copied Markdown link')).toBeNull();
+
+    // Restore group closes popover on closeSurface: true.
+    fireEvent.change(input, { target: { value: '>restore' } });
+    await screen.findByRole('option', { name: /Restore stashed group: Auth work/ });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(transport.callsFor('popover.close')).toEqual([{}]));
+
+    // Layered Esc clears >filter text before closing surface.
+    fireEvent.change(input, { target: { value: '>stash' } });
+    await screen.findByRole('option', { name: /Stash current tab/ });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(input.value).toBe('');
+    expect(transport.callsFor('popover.close')).toHaveLength(1);
+
+    // Popup closes via window.close() when closeSurface is true.
+    const closeSpy = vi.spyOn(window, 'close').mockImplementation(() => undefined);
+    const popupTransport = new FakeTransport();
+    renderPalette(popupTransport, 'popup');
+    const popInput = screen.getAllByRole('combobox').at(-1) as HTMLInputElement;
+    await waitFor(() => expect(popInput.getAttribute('aria-busy')).toBe('false'));
+    fireEvent.change(popInput, { target: { value: '>previous' } });
+    await screen.findByRole('option', { name: /Previous tab/ });
+    fireEvent.keyDown(popInput, { key: 'Enter' });
+    await waitFor(() => expect(closeSpy).toHaveBeenCalledTimes(1));
+    closeSpy.mockRestore();
+  });
+
+  it('does not bind Cmd/Ctrl+T to tag editing (only Cmd/Ctrl+E)', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport);
+    const input = await ready();
+    fireEvent.keyDown(input, { key: 't', metaKey: true });
+    fireEvent.keyDown(input, { key: 't', ctrlKey: true });
+    expect(screen.queryByRole('dialog', { name: 'Add tags' })).toBeNull();
+    fireEvent.keyDown(input, { key: 'e', ctrlKey: true });
+    await screen.findByRole('dialog', { name: 'Add tags' });
+  });
+
+  it('closes a popover through the authorized runtime operation', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport, 'popover');
+    const input = await ready();
+    fireEvent.keyDown(input, { key: 'Escape' });
+    await waitFor(() => expect(transport.callsFor('popover.close')).toEqual([{}]));
+  });
+
+  it('clears text and chips before Escape closes', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport, 'popup');
+    const input = await ready();
+    fireEvent.change(input, { target: { value: '-draft' } });
+    fireEvent.keyDown(input, { key: ' ' });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByText('-draft')).toBeNull());
+    expect(transport.callsFor('popover.close')).toHaveLength(0);
+  });
+
+  it('prevents focus steal on > row clicks, restores focus after command, handles Home/End and Cmd+K/E preventDefault, hides chips, and avoids trailing-space flicker (Major #3, Minor #2, kills M26, M27)', async () => {
+    const transport = new FakeTransport();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    renderPalette(transport, 'full-tab', false, { writeText });
+    const input = (await ready()) as HTMLInputElement;
+
+    // Commit #work chip, then enter > mode: committed chip must stay hidden in > mode.
+    input.focus();
+    fireEvent.change(input, { target: { value: '#work' } });
+    fireEvent.keyDown(input, { key: ' ' });
+    await screen.findByRole('button', { name: 'Flip #work' });
+
+    fireEvent.change(input, { target: { value: '>' } });
+    const firstCmd = await screen.findByRole('option', { name: /Stash current tab/ });
+    const lastCmd = screen.getByRole('option', { name: /Open Tagged tab/ });
+    expect(screen.queryByRole('button', { name: 'Flip #work' })).toBeNull();
+
+    // Kill M27: End / Home navigate to last and first command options.
+    fireEvent.keyDown(input, { key: 'End' });
+    expect(input.getAttribute('aria-activedescendant')).toBe(lastCmd.id);
+    fireEvent.keyDown(input, { key: 'Home' });
+    expect(input.getAttribute('aria-activedescendant')).toBe(firstCmd.id);
+
+    // Kill M26: Cmd+K and Ctrl+E must be defaultPrevented in > mode.
+    const cmdK = new KeyboardEvent('keydown', {
+      key: 'k',
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    const ctrlE = new KeyboardEvent('keydown', {
+      key: 'e',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    input.dispatchEvent(cmdK);
+    input.dispatchEvent(ctrlE);
+    expect(cmdK.defaultPrevented).toBe(true);
+    expect(ctrlE.defaultPrevented).toBe(true);
+
+    // Minor #2: trailing spaces in > mode do not flicker aria-busy or trigger duplicate commands.list RPCs.
+    fireEvent.change(input, { target: { value: '>copy' } });
+    const copyUrlOpt = await screen.findByRole('option', { name: /Copy URL/ });
+    const copyMdOpt = screen.getByRole('option', { name: /Copy as Markdown link/ });
+    const listCountAtCopy = transport.callsFor('commands.list').length;
+    fireEvent.change(input, { target: { value: '>copy ' } });
+    fireEvent.change(input, { target: { value: '>copy  ' } });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(transport.callsFor('commands.list')).toHaveLength(listCountAtCopy);
+    expect(input.getAttribute('aria-busy')).toBe('false');
+
+    // Major #3: mouseDown on command option prevents focus steal, and click restores input focus.
+    const mdEvent = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    copyUrlOpt.dispatchEvent(mdEvent);
+    expect(mdEvent.defaultPrevented).toBe(true);
+
+    // Even if focus wandered before click, runCommand restores focus to the combobox input.
+    input.blur();
+    fireEvent.click(copyUrlOpt);
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('https://example.com/1'));
+    await screen.findByText('Copied URL');
+    expect(document.activeElement).toBe(input);
+
+    // ArrowDown updates aria-activedescendant and Escape clears > text cleanly, revealing the saved #work chip again.
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(input.getAttribute('aria-activedescendant')).toBe(copyMdOpt.id);
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(input.value).toBe('');
+    await screen.findByRole('button', { name: 'Flip #work' });
+  });
+
+  it('counts only copyable non-workspace items in Copy N as Markdown label (Minor #2)', async () => {
+    const transport = new FakeTransport();
+    transport.openTabs = transport.openTabs.slice(0, 1);
+    transport.pages = [];
+    transport.workspaces = [{ id: 'ws1', name: 'Mixed', tags: ['work'] }];
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    renderPalette(transport, 'full-tab', false, { writeText });
+    const input = await ready();
+
+    await screen.findByRole('option', { name: /Mixed/ });
+    fireEvent.keyDown(input, { key: 'ArrowDown', shiftKey: true });
+    await screen.findByText('2 selected');
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+
+    fireEvent.keyDown(input, { key: 'k', metaKey: true });
+    await screen.findByRole('menu');
+    expect(screen.getByRole('menuitemradio', { name: 'Copy as Markdown' })).toBeTruthy();
+    expect(screen.queryByRole('menuitemradio', { name: /Copy 2 as Markdown/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Copy as Markdown' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('[Alpha](https://example.com/1)'));
+    await screen.findByText('Copied Markdown link');
+  });
+
+  it('defaultClipboard falls back to execCommand copy and restores focus cleanly (Blocker #1)', async () => {
+    const originalClipboard = navigator.clipboard;
+    const originalExecCommand = document.execCommand;
+    const prevBtn = document.createElement('button');
+    document.body.append(prevBtn);
+    prevBtn.focus();
+
+    try {
+      // 1. Primary navigator.clipboard.writeText succeeds when allowed.
+      const primaryOk = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: primaryOk },
+      });
+      await defaultClipboard.writeText('primary');
+      expect(primaryOk).toHaveBeenCalledWith('primary');
+
+      // 2. Falls back to execCommand('copy') when writeText rejects, cleaning up temporary textarea & restoring focus.
+      const execSpy = vi.fn(() => true);
+      document.execCommand = execSpy;
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: vi.fn().mockRejectedValue(new DOMException('blocked', 'NotAllowedError')),
+        },
+      });
+      await defaultClipboard.writeText('fallback-rejected');
+      expect(execSpy).toHaveBeenCalledWith('copy');
+      expect(document.querySelectorAll('textarea')).toHaveLength(0);
+      expect(document.activeElement).toBe(prevBtn);
+
+      // 3. Falls back when navigator.clipboard is undefined.
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+      await defaultClipboard.writeText('fallback-missing');
+      expect(execSpy).toHaveBeenCalledTimes(2);
+      expect(document.querySelectorAll('textarea')).toHaveLength(0);
+
+      // 4. Throws when both primary and fallback fail, still cleaning up textarea.
+      document.execCommand = vi.fn(() => false);
+      await expect(defaultClipboard.writeText('fail-both')).rejects.toThrow(
+        'Clipboard access is unavailable'
+      );
+      expect(document.querySelectorAll('textarea')).toHaveLength(0);
+    } finally {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: originalClipboard,
+      });
+      document.execCommand = originalExecCommand;
+      prevBtn.remove();
+    }
+  });
+});

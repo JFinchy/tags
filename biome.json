@@ -25,6 +25,42 @@
   },
   "overrides": [
     {
+      "includes": ["apps/tagged/src/domain/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**/chrome-api.real*"],
+                    "message": "Domain code must not import the real adapter; take a ChromeApi."
+                  }
+                ],
+                "paths": {
+                  "wxt/browser": "Domain code takes a ChromeApi (src/platform/chrome-api.ts); only the adapter and entrypoints import `browser`.",
+                  "wxt/testing": "Domain code must not import WXT test helpers.",
+                  "wxt/testing/fake-browser": "Use the in-memory ChromeApi fake instead (src/platform/chrome-api.fake.ts).",
+                  "webextension-polyfill": "Domain code takes a ChromeApi; it never imports `browser`.",
+                  "#imports": "Domain code takes a ChromeApi; it never imports WXT's virtual module."
+                }
+              }
+            },
+            "noRestrictedGlobals": {
+              "level": "error",
+              "options": {
+                "deniedGlobals": {
+                  "chrome": "Domain code takes a ChromeApi; it never touches `chrome` directly.",
+                  "browser": "Domain code takes a ChromeApi; it never touches `browser` directly."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["packages/ui/**"],
       "linter": {
         "rules": {

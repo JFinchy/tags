@@ -1,0 +1,237 @@
+import type { TagColor } from '../domain/db';
+
+/**
+ * The ChromeApi port (reset proposal §7.8, testability rule 1).
+ *
+ * Domain code depends on this interface and never imports `browser`/`chrome`. There are two
+ * implementations: the real adapter over WXT's `browser` (`chrome-api.real.ts`) and an in-memory
+ * fake (`chrome-api.fake.ts`). Both are held to the same behaviour by the contract suite
+ * (`chrome-api.contract.ts`). Keep this small: only what M0b and M1 use.
+ */
+
+export const TAB_GROUP_ID_NONE = -1;
+
+/** Subscribe to an event; the returned function unsubscribes. */
+export type Subscribe<A extends unknown[]> = (listener: (...args: A) => void) => () => void;
+
+export interface Tab {
+  id: number;
+  windowId: number;
+  index: number;
+  url?: string;
+  title?: string;
+  active: boolean;
+  pinned: boolean;
+  /** Group id, or `TAB_GROUP_ID_NONE` (-1) when ungrouped. */
+  groupId?: number;
+  /** `loading` while a navigation is in flight; `url` is the committed URL, `pendingUrl` the target. */
+  status?: 'loading' | 'complete' | 'unloaded';
+  pendingUrl?: string;
+  favIconUrl?: string;
+  /** Last time the tab was active, ms since epoch (Chrome 121+). Unreliable for discarded tabs. */
+  lastAccessed?: number;
+}
+
+export interface TabQuery {
+  /** Chrome match pattern(s), e.g. `https://*.example.com/*` or `<all_urls>`. */
+  url?: string | string[];
+  windowId?: number;
+  active?: boolean;
+  pinned?: boolean;
+  groupId?: number;
+  /** The window the user last focused (what "current window" means inside a service worker). */
+  lastFocusedWindow?: boolean;
+}
+
+export interface TabGroup {
+  id: number;
+  windowId: number;
+  title?: string;
+  color: TagColor;
+  collapsed: boolean;
+  shared?: boolean;
+}
+
+export interface TabGroupQuery {
+  windowId?: number;
+  title?: string;
+  color?: TagColor;
+  collapsed?: boolean;
+}
+
+export interface TabGroupUpdateProps {
+  title?: string;
+  color?: TagColor;
+  collapsed?: boolean;
+}
+
+export interface TabCreateProps {
+  url?: string;
+  windowId?: number;
+  active?: boolean;
+  pinned?: boolean;
+  index?: number;
+}
+
+export interface TabUpdateProps {
+  url?: string;
+  active?: boolean;
+  pinned?: boolean;
+}
+
+export interface TabChangeInfo {
+  url?: string;
+  title?: string;
+  pinned?: boolean;
+  status?: string;
+}
+
+export interface BrowserWindow {
+  id: number;
+  focused: boolean;
+}
+
+export interface BookmarkNode {
+  id: string;
+  parentId?: string;
+  index?: number;
+  /** Absent for folders. */
+  url?: string;
+  title: string;
+  /** Set on the top-level folders in recent Chrome (134+). Fallback: `OTHER_BOOKMARKS_FALLBACK_ID`. */
+  folderType?: 'bookmarks-bar' | 'other' | 'mobile' | 'managed';
+}
+
+export interface BookmarkCreateProps {
+  parentId?: string;
+  title?: string;
+  /** Omit to create a folder. */
+  url?: string;
+  index?: number;
+}
+
+export interface BookmarkRemoveInfo {
+  parentId: string;
+  index: number;
+}
+
+export type StorageAreaName = 'local' | 'session' | 'sync';
+
+export interface StorageArea {
+  /** With no keys, returns everything. Missing keys are simply absent from the result. */
+  get(keys?: string | string[]): Promise<Record<string, unknown>>;
+  set(items: Record<string, unknown>): Promise<void>;
+  remove(keys: string | string[]): Promise<void>;
+}
+
+export interface AlarmInfo {
+  /** Absolute time in ms since epoch. */
+  when?: number;
+  delayInMinutes?: number;
+  periodInMinutes?: number;
+}
+
+export interface Alarm {
+  name: string;
+  scheduledTime: number;
+  periodInMinutes?: number;
+}
+
+export interface ChromeApi {
+  tabs: {
+    query(query: TabQuery): Promise<Tab[]>;
+    /** Rejects when the tab does not exist. */
+    get(tabId: number): Promise<Tab>;
+    create(props: TabCreateProps): Promise<Tab>;
+    update(tabId: number, props: TabUpdateProps): Promise<Tab>;
+    /** Rejects when any id does not exist. */
+    remove(tabIds: number | number[]): Promise<void>;
+    onCreated: Subscribe<[tab: Tab]>;
+    onUpdated: Subscribe<[tabId: number, changeInfo: TabChangeInfo, tab: Tab]>;
+    onRemoved: Subscribe<
+      [tabId: number, removeInfo: { windowId: number; isWindowClosing: boolean }]
+    >;
+    onActivated: Subscribe<[activeInfo: { tabId: number; windowId: number }]>;
+    /** A tab was swapped for another (prerender, discard): `removedTabId`'s id is now `addedTabId`. */
+    onReplaced: Subscribe<[addedTabId: number, removedTabId: number]>;
+    /** Moves a tab (keeping its id) to another window or position. Rejects when it does not exist. */
+    move(tabId: number, props: { windowId?: number; index: number }): Promise<Tab>;
+    /** Adds one or more tabs to an existing group or creates a new group and returns its id. */
+    group(options: {
+      tabIds: number | number[];
+      groupId?: number;
+      createProperties?: { windowId?: number };
+    }): Promise<number>;
+    /** Removes one or more tabs from their groups, dropping empty groups automatically. */
+    ungroup(tabIds: number | number[]): Promise<void>;
+  };
+  tabGroups: {
+    /** Rejects when the group does not exist. */
+    get(groupId: number): Promise<TabGroup>;
+    query(query?: TabGroupQuery): Promise<TabGroup[]>;
+    /** Rejects when the group does not exist. */
+    update(groupId: number, props: TabGroupUpdateProps): Promise<TabGroup>;
+  };
+  windows: {
+    /** Rejects when the window does not exist. */
+    get(windowId: number): Promise<BrowserWindow>;
+    create(props?: { url?: string; focused?: boolean }): Promise<BrowserWindow>;
+    update(windowId: number, props: { focused?: boolean }): Promise<BrowserWindow>;
+    remove(windowId: number): Promise<void>;
+    /** `WINDOW_ID_NONE` when focus leaves every browser window (devtools, popups, other apps). */
+    onFocusChanged: Subscribe<[windowId: number]>;
+  };
+  bookmarks: {
+    /** Rejects when the bookmark does not exist. */
+    get(id: string): Promise<BookmarkNode>;
+    /** Rejects when the id does not exist. */
+    getChildren(id: string): Promise<BookmarkNode[]>;
+    create(props: BookmarkCreateProps): Promise<BookmarkNode>;
+    update(id: string, changes: { title?: string; url?: string }): Promise<BookmarkNode>;
+    move(id: string, destination: { parentId: string; index?: number }): Promise<BookmarkNode>;
+    /** Removes a bookmark or an EMPTY folder; rejects on a non-empty folder (as Chrome does). */
+    remove(id: string): Promise<void>;
+    /** Removes a folder and everything in it. Fires a single `onRemoved` for the folder. */
+    removeTree(id: string): Promise<void>;
+    /** String: matches title or URL substrings. Object: `url` is exact, `title` is exact. */
+    search(query: string | { url?: string; title?: string }): Promise<BookmarkNode[]>;
+    onRemoved: Subscribe<[id: string, removeInfo: BookmarkRemoveInfo]>;
+    onChanged: Subscribe<[id: string, changeInfo: { title: string; url?: string }]>;
+  };
+  /** Fixed worker-owned injection functions only; callers never supply source text. */
+  scripting: {
+    executeScript<Args extends unknown[], Result>(injection: {
+      target: { tabId: number };
+      func: (...args: Args) => Result;
+      args?: Args;
+    }): Promise<Array<{ result?: Result }>>;
+  };
+  action: {
+    openPopup(): Promise<void>;
+  };
+  storage: Record<StorageAreaName, StorageArea>;
+  alarms: {
+    create(name: string, info: AlarmInfo): Promise<void>;
+    /** Resolves true when an alarm was cleared. */
+    clear(name: string): Promise<boolean>;
+    onAlarm: Subscribe<[alarm: Alarm]>;
+  };
+}
+
+/** `windows.WINDOW_ID_NONE`: the id `windows.onFocusChanged` reports when no browser window has focus. */
+export const WINDOW_ID_NONE = -1;
+
+/** Chrome's fixed id for "Other bookmarks" (not guaranteed on other browsers). */
+export const OTHER_BOOKMARKS_FALLBACK_ID = '2';
+/** Root node id of the bookmark tree. */
+export const BOOKMARKS_ROOT_ID = '0';
+
+/** Resolves the "Other bookmarks" folder id: by `folderType`, else Chrome's fixed id. */
+export async function getOtherBookmarksId(api: ChromeApi): Promise<string> {
+  const roots = await api.bookmarks.getChildren(BOOKMARKS_ROOT_ID);
+  const other = roots.find((n) => n.folderType === 'other');
+  if (other) return other.id;
+  const fallback = roots.find((n) => n.id === OTHER_BOOKMARKS_FALLBACK_ID);
+  if (fallback) return fallback.id;
+  throw new Error('Could not find the "Other bookmarks" folder');
+}

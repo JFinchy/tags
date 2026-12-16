@@ -1,0 +1,16 @@
+export {
+  type ActiveGroupContext,
+  buildCommandCatalog,
+  type CommandCatalogContext,
+  filterCommands,
+  isValidCommandId,
+  listCommands,
+  MAX_RESTORE_GROUPS_IN_PALETTE,
+  type PaletteCommandId,
+  type PaletteCommandItem,
+  parseRestoreGroupId,
+  type RestoreGroupCommandId,
+  restoreGroupCommandId,
+  STATIC_COMMAND_IDS,
+  type StaticCommandId,
+} from './catalog';

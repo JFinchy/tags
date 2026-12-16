@@ -1,0 +1,8 @@
+html[data-surface="popup"],
+html[data-surface="popup"] body,
+html[data-surface="popup"] #root {
+  margin: 0;
+  width: 400px;
+  height: 600px;
+  overflow: hidden;
+}
