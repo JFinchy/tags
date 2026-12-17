@@ -2,7 +2,7 @@ import Dexie, { type DexieOptions, type Table } from 'dexie';
 
 /**
  * Tagged's IndexedDB (Dexie). v1 (M0b): the close journal and `meta`. v2 (M1a): tags and page
- * metadata. The search index and embeddings arrive with their features.
+ * metadata. v3 (M1c): stashed groups. v4 (M2): the Shelf log. The search index and embeddings arrive with their features.
  */
 
 /** Chrome's nine tab-group colours. A tag's colour is one of them, so a tag matches the group it opens as. */
@@ -73,7 +73,11 @@ export interface PendingClose {
   normalisedUrl: string;
   url: string;
   title: string;
-  reason: 'stash';
+  /** `stash` is the user closing a tab on purpose; `shelf` is the automatic idle sweep (M2). */
+  reason: 'stash' | 'shelf';
+  /** Where the tab sat, kept for `shelf` rows so a replayed close can still be undone. */
+  windowId?: number;
+  index?: number;
   status: JournalStatus;
   bookmarkId?: string;
   error?: string;
@@ -97,12 +101,31 @@ export interface StashedGroup {
   stashedAt: number;
 }
 
+/**
+ * One tab the Shelf sweep closed (M2). The undo list: `bookmarkId` is the bookmark in the Shelf
+ * folder. `windowId`/`index` say where the tab sat. `undoneAt` is set once it was restored.
+ */
+export interface ShelfLogEntry {
+  id: string;
+  sessionId: string;
+  url: string;
+  title: string;
+  bookmarkId: string;
+  windowId: number;
+  index: number;
+  shelvedAt: number;
+  undoneAt?: number;
+  /** A sweep was interrupted (worker restart or browser quit) after the bookmark: the tab stayed open. */
+  interrupted?: true;
+}
+
 export class TaggedDb extends Dexie {
   pendingClose!: Table<PendingClose, string>;
   meta!: Table<MetaRow, string>;
   tags!: Table<Tag, string>;
   pages!: Table<PageMeta, string>;
   stashedGroups!: Table<StashedGroup, string>;
+  shelfLog!: Table<ShelfLogEntry, string>;
 
   constructor(name = 'tagged', options?: DexieOptions) {
     super(name, options);
@@ -119,6 +142,10 @@ export class TaggedDb extends Dexie {
     // v3 (M1c): stashed Chrome tab groups. Additive: v1/v2 tables carry over untouched.
     this.version(3).stores({
       stashedGroups: 'id, title, stashedAt',
+    });
+    // v4 (M2): the Shelf undo list. Additive: v1 to v3 tables carry over untouched.
+    this.version(4).stores({
+      shelfLog: 'id, shelvedAt, bookmarkId',
     });
   }
 }

@@ -928,6 +928,15 @@ describe('the router', () => {
     const protoId = Object.create({ id: 'copy-url' });
     expect(await call('commands.list', protoFilter)).toEqual({ ok: false, error: 'bad-request' });
     expect(await call('commands.run', protoId)).toEqual({ ok: false, error: 'bad-request' });
+    // A class instance with its own properties has them, but is not a plain object (kills M48).
+    class Filter {
+      filter = '';
+    }
+    class Run {
+      id = 'copy-url';
+    }
+    expect(await call('commands.list', new Filter())).toEqual({ ok: false, error: 'bad-request' });
+    expect(await call('commands.run', new Run())).toEqual({ ok: false, error: 'bad-request' });
 
     // 2. When only own-extension tabs exist (including still-loading pendingUrl tagged.html),
     //    popup does NOT copy or stash tagged.html (matches full-tab).
@@ -979,6 +988,20 @@ describe('the router', () => {
       value: { summary: 'No active window to stash.' },
     });
     expect((await env.api.tabs.get(web2.id)).url).toBe('https://example.com/focused-web2');
+  });
+
+  it('treats a whitespace-only active-tab URL as no URL for copy-url and copy-markdown (M1c follow-up)', async () => {
+    const [initial] = await env.api.tabs.query({});
+    if (initial) await env.api.tabs.remove(initial.id);
+    const blank = env.api.fake.addTab({ url: 'https://example.com/blank', active: true });
+    env.api.fake.pushStateUrl(blank.id, '   ');
+    const popupSender = { id: ID, origin: ORIGIN, url: `${ORIGIN}/popup.html` };
+    for (const id of ['copy-url', 'copy-markdown']) {
+      expect(await call('commands.run', { id }, popupSender)).toEqual({
+        ok: true,
+        value: { summary: 'No URL to copy.' },
+      });
+    }
   });
 });
 

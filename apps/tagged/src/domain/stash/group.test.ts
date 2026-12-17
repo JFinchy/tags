@@ -256,4 +256,34 @@ describe('stashGroup & restoreStashedGroup', () => {
     expect((await env.db.pages.get(URL_A))?.retrievals).toBe(0);
     expect((await env.db.pages.get(URL_B))?.retrievals).toBe(0);
   });
+  it('restores into an unfocused target window instead of letting the group move the tabs (M1c follow-up)', async () => {
+    const a = env.api.fake.addTab({ url: URL_A, title: 'One', active: false });
+    const group = env.api.fake.addGroup([a.id], { title: 'Away', color: 'blue' });
+    const stashed = await stashGroup(env.api, env.db, group.id, opts());
+    if (stashed.status !== 'stashed') throw new Error('expected stashed');
+
+    const [first] = await env.api.tabs.query({});
+    const unfocusedWindow = (first as { windowId: number }).windowId;
+    const focused = env.api.fake.addWindow({ focused: true });
+    expect(focused.id).not.toBe(unfocusedWindow);
+
+    const restored = await restoreStashedGroup(env.api, env.db, stashed.group.id, {
+      windowId: unfocusedWindow,
+    });
+    if (restored.status !== 'restored') throw new Error('expected restored');
+    expect((await env.api.tabGroups.get(restored.groupId)).windowId).toBe(unfocusedWindow);
+    for (const id of restored.tabIds) {
+      expect((await env.api.tabs.get(id)).windowId).toBe(unfocusedWindow);
+    }
+  });
+
+  it('a tabGroups.get failure that is not "no such group" is rethrown, not reported as not-found (kills M47)', async () => {
+    const a = env.api.fake.addTab({ url: URL_A, active: false });
+    const group = env.api.fake.addGroup([a.id], { title: 'G' });
+    env.api.fake.failNext('tabGroups.get', 'tabGroups IPC failure');
+    await expect(stashGroup(env.api, env.db, group.id, opts())).rejects.toThrow(
+      'tabGroups IPC failure'
+    );
+    expect(await tabExists(env.api, a.id)).toBe(true);
+  });
 });

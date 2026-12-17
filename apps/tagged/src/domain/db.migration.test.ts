@@ -164,3 +164,93 @@ describe('Dexie v1 -> v2 -> v3 upgrade', () => {
     db.close();
   });
 });
+
+describe('Dexie v3 to v4 upgrade (M2 shelfLog)', () => {
+  async function v3Database() {
+    const idb = new IDBFactory();
+    const d = new Dexie('tagged', { indexedDB: idb, IDBKeyRange });
+    d.version(1).stores({ pendingClose: 'key, status, normalisedUrl', meta: 'key' });
+    d.version(2).stores({ tags: 'id, &key', pages: 'key, *tagIds, bookmarkId, updatedAt' });
+    d.version(3).stores({ stashedGroups: 'id, title, stashedAt' });
+    await d.table('pendingClose').bulkAdd([
+      {
+        key: 's1|1',
+        sessionId: 's1',
+        tabId: 1,
+        normalisedUrl: 'https://pending.example/',
+        url: 'https://pending.example/',
+        title: 'Pending',
+        reason: 'stash',
+        status: 'bookmarked',
+        bookmarkId: 'bm-9',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+    await d.table('meta').put({ key: 'taggedFolderId', value: 'folder-42' });
+    await d.table('tags').add({ id: 't1', name: 'Auth', key: 'auth', color: 'blue', createdAt: 1 });
+    await d.table('pages').add({
+      key: 'https://saved.example/doc',
+      url: 'https://saved.example/doc',
+      title: 'Saved',
+      tagIds: ['t1'],
+      bookmarkId: 'bm-1',
+      createdAt: 1,
+      updatedAt: 2,
+      retrievals: 3,
+    });
+    await d.table('stashedGroups').add({
+      id: 'g1',
+      title: 'Grp',
+      color: 'red',
+      pageKeys: ['https://saved.example/doc'],
+      stashedAt: 7,
+    });
+    d.close();
+    return idb;
+  }
+
+  it('keeps journal, meta, tag, page and stashedGroups rows and adds an empty usable shelfLog', async () => {
+    const idb = await v3Database();
+    const db = new TaggedDb('tagged', { indexedDB: idb, IDBKeyRange });
+    expect(await db.pendingClose.get('s1|1')).toMatchObject({
+      status: 'bookmarked',
+      bookmarkId: 'bm-9',
+      reason: 'stash',
+    });
+    expect((await db.meta.get('taggedFolderId'))?.value).toBe('folder-42');
+    expect(await db.tags.where('key').equals('auth').count()).toBe(1);
+    expect(await db.pages.where('tagIds').equals('t1').count()).toBe(1);
+    expect(await db.pages.where('bookmarkId').equals('bm-1').count()).toBe(1);
+    expect(await db.stashedGroups.get('g1')).toMatchObject({ title: 'Grp', stashedAt: 7 });
+
+    expect(await db.shelfLog.count()).toBe(0);
+    await db.shelfLog.put({
+      id: 'a',
+      sessionId: 's1',
+      url: 'https://x.example/',
+      title: 'X',
+      bookmarkId: 'bm-2',
+      windowId: 1,
+      index: 0,
+      shelvedAt: 100,
+    });
+    expect((await db.shelfLog.orderBy('shelvedAt').toArray()).map((e) => e.id)).toEqual(['a']);
+    expect(await db.shelfLog.where('bookmarkId').equals('bm-2').count()).toBe(1);
+    db.close();
+  });
+
+  it('journal replay still works on the upgraded database', async () => {
+    const idb = await v3Database();
+    const db = new TaggedDb('tagged', { indexedDB: idb, IDBKeyRange });
+    const api = createFakeChromeApi({ autoLoad: false });
+    const result = await replayJournal(api, db, {
+      now: () => 5,
+      locks: createInMemoryLockManager(),
+    });
+    // The row's bookmark does not exist in this fake browser, so it needs attention, not deletion.
+    expect(result.needsAttention.map((r) => r.key)).toEqual(['s1|1']);
+    expect(await db.pendingClose.count()).toBe(1);
+    db.close();
+  });
+});

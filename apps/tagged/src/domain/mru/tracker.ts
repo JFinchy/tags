@@ -60,6 +60,8 @@ export interface MruTracker {
   ready: Promise<void>;
   /** Tab ids, most recently activated first. */
   order(): Promise<number[]>;
+  /** When each tracked tab was last activated (ms, by tab id). Tabs never activated are absent. */
+  activations(): Promise<ReadonlyMap<number, number>>;
   /** The most recent live tab other than `currentTabId`, across windows. */
   previousTab(currentTabId: number): Promise<Tab | undefined>;
   /** Writes `storage.local` now (use before the worker is suspended, and in tests). */
@@ -262,6 +264,10 @@ export function createMruTracker(api: ChromeApi, options: MruOptions): MruTracke
     order: async () => {
       await settle();
       return entries.map((e) => e.tabId);
+    },
+    activations: async () => {
+      await settle();
+      return new Map(entries.map((e) => [e.tabId, e.at]));
     },
     previousTab: (currentTabId) =>
       enqueue(async () => {

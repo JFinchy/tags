@@ -12,6 +12,14 @@ import {
  * written once and run against the in-memory fake in Vitest (`chrome-api.fake.test.ts`) and,
  * in M0b-3, against the real adapter in Playwright.
  *
+ * Not covered here, on purpose: which window `tabs.group({ tabIds })` puts a NEW group in when no
+ * `createProperties.windowId` is given. In the service worker it is the last-focused window (the
+ * tab moves there); from an extension page it is that page's window. The Playwright harness runs
+ * this suite from a page, so it would observe the page semantics, not the worker's, and a case
+ * here would pass against real Chrome while the fake (which models the worker) differs. The
+ * fake's default is therefore covered by a fake-only test, and domain code that needs a known
+ * window passes `windowId` explicitly (`restoreStashedGroup`).
+ *
  * This file imports NO test framework, so Playwright can load it. A case is
  * `{ name, run(api, assert, ctx) }`. `runChromeApiContract` takes the framework's
  * `describe`/`it` as a harness argument. Cases create everything they use and clean up through
@@ -24,8 +32,7 @@ import {
  * Divergences that run found, all fixed in the fake: `tabs.remove([live, missing])` closes the
  * live tab then rejects; `bookmarks.create` accepts `javascript:` and `data:` and rejects only
  * what is not an absolute URL; `storage.sync` quota errors say `Resource::kQuotaBytes(PerItem)`.
- * One case (alarms) can't run in the extension yet because the manifest has no `alarms`
- * permission; see NOT_RUNNABLE in the spec. `storage.sync` also has write-rate limits
+ * The alarms cases need the manifest's `alarms` permission (M2 added it). `storage.sync` also has write-rate limits
  * (120/min, 1800/h) that these cases can brush.
  */
 
@@ -745,6 +752,59 @@ export const chromeApiContractCases: ContractCase[] = [
       ctx.cleanup(() => api.alarms.clear(name));
       assert.equal(await api.alarms.clear(name), true);
       assert.equal(await api.alarms.clear(name), false);
+    },
+  },
+  {
+    name: 'alarms: get returns the alarm with its period, and undefined once cleared or never created',
+    async run(api, assert, ctx) {
+      const name = ctx.unique('alarm-get');
+      assert.equal(await api.alarms.get(name), undefined);
+      await api.alarms.create(name, { delayInMinutes: 45, periodInMinutes: 45 });
+      ctx.cleanup(() => api.alarms.clear(name));
+      const alarm = await api.alarms.get(name);
+      assert.equal(alarm?.name, name);
+      assert.equal(alarm?.periodInMinutes, 45);
+      assert.ok(
+        (alarm?.scheduledTime ?? 0) > Date.now() + 40 * 60_000,
+        'scheduled about 45 minutes ahead'
+      );
+      // Creating again with the same name replaces it.
+      await api.alarms.create(name, { delayInMinutes: 90, periodInMinutes: 90 });
+      assert.equal((await api.alarms.get(name))?.periodInMinutes, 90);
+      await api.alarms.clear(name);
+      assert.equal(await api.alarms.get(name), undefined);
+    },
+  },
+  {
+    name: 'storage.onChanged reports the old and new value of a changed key, and a removal',
+    async run(api, assert, ctx) {
+      const key = ctx.unique('changed');
+      const seen: Array<{ area: string; oldValue?: unknown; newValue?: unknown }> = [];
+      const off = api.storage.onChanged((changes, area) => {
+        const change = changes[key];
+        if (change) seen.push({ area, ...change });
+      });
+      ctx.cleanup(() => off());
+      ctx.cleanup(() => api.storage.local.remove(key));
+      await api.storage.local.set({ [key]: 'one' });
+      await ctx.waitFor(() => seen.length === 1, 'no change event for the first write');
+      await api.storage.local.set({ [key]: 'two' });
+      await ctx.waitFor(() => seen.length === 2, 'no change event for the second write');
+      await api.storage.local.remove(key);
+      await ctx.waitFor(() => seen.length === 3, 'no change event for the removal');
+      assert.deepEqual(seen, [
+        { area: 'local', newValue: 'one' },
+        { area: 'local', oldValue: 'one', newValue: 'two' },
+        { area: 'local', oldValue: 'two' },
+      ]);
+    },
+  },
+  {
+    name: 'tabs: a normal tab is not audible and not incognito',
+    async run(api, assert, ctx) {
+      const tab = await newTab(api, ctx, { url: ctx.pageUrl(ctx.unique('quiet')), active: false });
+      assert.equal(tab.audible ?? false, false);
+      assert.equal(tab.incognito, false);
     },
   },
   {

@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 
 /**
  * A local web server for e2e pages, so no test needs external network. Any path returns a small
- * page whose title is `Page <path>` (so tests can assert the bookmark title). A `?slow=1` query
+ * page whose title is `Page <path>` (so tests can assert the bookmark title). `/audible*` serves a page that plays a tone after a click. A `?slow=1` query
  * delays the response, which keeps a tab in `loading` long enough to observe.
  */
 export interface LocalSite {
@@ -34,6 +34,21 @@ export async function startLocalSite(): Promise<LocalSite> {
         return;
       }
       const headers: Record<string, string> = { 'content-type': 'text/html; charset=utf-8' };
+      if (url.pathname.startsWith('/audible')) {
+        // A real, audible tab: a WebAudio oscillator started by a click (the click is the user
+        // gesture the autoplay policy wants), so Chrome sets `tab.audible`.
+        res.writeHead(200, headers);
+        res.end(
+          `<!doctype html><html><head><title>Page ${url.pathname}</title></head><body>` +
+            `<button id="play">play</button><script>` +
+            `document.getElementById('play').addEventListener('click', async () => {` +
+            `const ctx = new AudioContext(); await ctx.resume();` +
+            `const osc = ctx.createOscillator(); const gain = ctx.createGain(); gain.gain.value = 0.2;` +
+            `osc.connect(gain).connect(ctx.destination); osc.start(); window.__playing = true; });` +
+            `</script></body></html>`
+        );
+        return;
+      }
       if (url.searchParams.has('blockClipboard')) {
         headers['permissions-policy'] = 'clipboard-write=()';
       }

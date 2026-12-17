@@ -2,9 +2,11 @@ import type { ChromeApi } from '../../platform/chrome-api';
 import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
 import type { PendingClose, TaggedDb } from '../db';
+import { recordShelfLog, shelfLogId } from '../shelf/log';
 import { normalisedKey } from '../url-key';
 import { closeIfUnchanged } from './close';
-import { getStoredTaggedFolderId } from './folder';
+import { getStoredShelfFolderId, getStoredTaggedFolderId } from './folder';
+import { recordArchivedPage } from './stash';
 
 /**
  * Worker-start replay of the close journal (§7.16 rule 1). It closes a tab only when it can PROVE
@@ -100,7 +102,7 @@ async function replayLocked(
 
     let bookmarkId = row.bookmarkId;
     if (bookmarkId === undefined) {
-      const found = await findStashedBookmark(api, db, row.normalisedUrl);
+      const found = await findStashedBookmark(api, db, row.normalisedUrl, row.reason);
       if (!found) {
         await attention(row, 'interrupted before a bookmark was recorded, and none was found');
         continue;
@@ -127,6 +129,28 @@ async function replayLocked(
     // Tab ids from another session mean nothing, and a late retry must not surprise the user:
     // only a young row is retried. Anything else just finishes, with the tab left open.
     if (row.sessionId !== sessionId || now() - row.createdAt >= MAX_RETRY_AGE_MS) {
+      if (row.reason === 'shelf') {
+        // A Shelf close that was interrupted and cannot be proven: the tab stays open and the
+        // bookmark stays in Shelf. Say so in the undo list (pre-marked undone: there is nothing
+        // to reopen) so the Shelf view is not silent about it.
+        try {
+          await recordShelfLog(db, {
+            id: shelfLogId(row.key, row.createdAt),
+            sessionId: row.sessionId,
+            url: row.url,
+            title: row.title,
+            bookmarkId,
+            windowId: row.windowId ?? 0,
+            index: row.index ?? 0,
+            shelvedAt: now(),
+            undoneAt: now(),
+            interrupted: true,
+          });
+        } catch (e) {
+          await retryLater(row, `could not record the interrupted shelf entry: ${message(e)}`);
+          continue;
+        }
+      }
       await db.pendingClose.delete(row.key);
       result.completedUnproven += 1;
       continue;
@@ -135,10 +159,37 @@ async function replayLocked(
     const closed = await closeIfUnchanged(api, row.tabId, row.normalisedUrl, {
       allowPinned: false,
       requireInactive: true,
+      // A Shelf close is automatic, so it keeps every guard the sweep had.
+      ...(row.reason === 'shelf' ? { requireSilent: true, requireUngrouped: true } : {}),
     });
     if (typeof closed === 'object') {
       await retryLater(row, `tab close failed: ${closed.error}`);
       continue;
+    }
+    if (row.reason === 'shelf' && (closed === 'closed' || closed === 'gone')) {
+      // The sweep died after the bookmark (and maybe the close) but before its undo-list entry.
+      try {
+        await recordShelfLog(db, {
+          id: shelfLogId(row.key, row.createdAt),
+          sessionId: row.sessionId,
+          url: row.url,
+          title: row.title,
+          bookmarkId,
+          windowId: row.windowId ?? 0,
+          index: row.index ?? 0,
+          shelvedAt: now(),
+        });
+        await recordArchivedPage(db, {
+          key: row.normalisedUrl,
+          url: row.url,
+          title: row.title,
+          bookmarkId,
+          at: now(),
+        });
+      } catch (e) {
+        await retryLater(row, `could not record the shelf entry: ${message(e)}`);
+        continue;
+      }
     }
     await db.pendingClose.delete(row.key);
     if (closed === 'closed') result.retried += 1;
@@ -151,9 +202,11 @@ async function replayLocked(
 async function findStashedBookmark(
   api: ChromeApi,
   db: TaggedDb,
-  normalisedUrl: string
+  normalisedUrl: string,
+  reason: PendingClose['reason']
 ): Promise<string | undefined> {
-  const folderId = await getStoredTaggedFolderId(db);
+  const folderId =
+    reason === 'shelf' ? await getStoredShelfFolderId(db) : await getStoredTaggedFolderId(db);
   if (folderId === undefined) return undefined;
   try {
     const children = await api.bookmarks.getChildren(folderId);

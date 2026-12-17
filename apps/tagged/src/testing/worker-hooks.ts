@@ -2,8 +2,11 @@ import { browser } from 'wxt/browser';
 import type { BackgroundDeps } from '../background/commands';
 import { handleCommand } from '../background/commands';
 import type { PendingClose } from '../domain/db';
+import { readShelfSettings } from '../domain/settings';
+import { runShelfSweep, SHELF_ALARM, writeLastSweep } from '../domain/shelf';
+import { SEEN_LOCAL_KEY } from '../domain/shelf/activity';
 import { ensureTaggedFolder, replayJournal } from '../domain/stash';
-import { getStoredTaggedFolderId } from '../domain/stash/folder';
+import { getStoredShelfFolderId, getStoredTaggedFolderId } from '../domain/stash/folder';
 import { normalisedKey } from '../domain/url-key';
 import { STASH_LOCK } from '../platform/locks';
 import { getOrCreateSessionId } from '../platform/session';
@@ -11,6 +14,7 @@ import {
   type DumpResult,
   type SeedFixture,
   type SeedResult,
+  type ShelfStateDump,
   TEST_HOOKS_SENTINEL,
   TEST_MESSAGE_TYPE,
   type TestOpName,
@@ -125,12 +129,54 @@ export function registerTestHooks(deps: BackgroundDeps, clock: TestClock): void 
     return { sessionId, journal, folderId, bookmarks };
   }
 
+  async function shelfState(): Promise<ShelfStateDump> {
+    const { settings, ok } = await readShelfSettings(api);
+    const activations = [...(await deps.mru.activations()).entries()];
+    const seen = (await api.storage.local.get(SEEN_LOCAL_KEY))[SEEN_LOCAL_KEY] as
+      | ShelfStateDump['seen']
+      | undefined;
+    const alarm = await api.alarms.get(SHELF_ALARM);
+    const shelfFolderId = await getStoredShelfFolderId(db);
+    let shelfBookmarks: ShelfStateDump['shelfBookmarks'] = [];
+    if (shelfFolderId !== undefined) {
+      try {
+        shelfBookmarks = (await api.bookmarks.getChildren(shelfFolderId)).map((n) => ({
+          id: n.id,
+          title: n.title,
+          url: n.url,
+        }));
+      } catch {
+        // The folder is gone.
+      }
+    }
+    return {
+      settings,
+      settingsOk: ok,
+      activations,
+      seen,
+      sessionId: await getOrCreateSessionId(api),
+      log: await db.shelfLog.orderBy('shelvedAt').reverse().toArray(),
+      alarm: alarm
+        ? { scheduledTime: alarm.scheduledTime, periodInMinutes: alarm.periodInMinutes }
+        : undefined,
+      shelfBookmarks,
+      shelfFolderId,
+    };
+  }
+
   const handlers: Handlers = {
     runCommand: ({ name }) => handleCommand(name, deps),
     seed: ({ fixture }) => seed(fixture),
     dump,
     setNow: async ({ ms }) => ({ now: clock.set(ms) }),
     replay: () => replayJournal(api, db, { now: deps.now, locks }),
+    runShelfSweep: () => runShelfSweep({ api, db, mru: deps.mru, locks, now: deps.now }),
+    shelfState,
+    shelfKeepAlive: async () => {
+      const at = deps.now() - 60_000;
+      await writeLastSweep(api, { at });
+      return { at };
+    },
     status: async (): Promise<WorkerStatus> => ({
       bootId: BOOT_ID,
       hasCommandListener: browser.commands.onCommand.hasListeners(),

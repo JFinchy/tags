@@ -133,7 +133,7 @@ function computeEscHint(opts: {
   return idleHint;
 }
 
-function buildActions(
+export function buildActions(
   activeResult: RankedResult | undefined,
   results: readonly RankedResult[],
   selected: ReadonlySet<string>
@@ -151,11 +151,16 @@ function buildActions(
     },
     { id: 'new-tab', label: 'Open in new tab', hint: '⌘/Ctrl ↵' },
     { id: 'copy', label: 'Copy URL', hint: '' },
-    {
-      id: 'copy-markdown',
-      label: copyableCount > 1 ? `Copy ${copyableCount} as Markdown` : 'Copy as Markdown',
-      hint: '',
-    },
+    // A selection with nothing copyable (workspaces only) has no Markdown to copy.
+    ...(copyableCount > 0
+      ? [
+          {
+            id: 'copy-markdown' as const,
+            label: copyableCount > 1 ? `Copy ${copyableCount} as Markdown` : 'Copy as Markdown',
+            hint: '',
+          },
+        ]
+      : []),
     {
       id: 'tags',
       label: count > 1 ? `Add tags to ${count} selected` : 'Add tags',
@@ -164,11 +169,16 @@ function buildActions(
   ];
   const pickedTabs = picked.filter((result) => result.kind === 'tab');
   if (activeResult.kind === 'tab' || pickedTabs.length > 0) {
-    list.splice(4, 0, {
-      id: 'stash',
-      label: pickedTabs.length > 0 ? `Stash ${pickedTabs.length} selected open tabs` : 'Stash tab',
-      hint: '⌘/Ctrl ⌫',
-    });
+    list.splice(
+      list.findIndex((a) => a.id === 'tags'),
+      0,
+      {
+        id: 'stash',
+        label:
+          pickedTabs.length > 0 ? `Stash ${pickedTabs.length} selected open tabs` : 'Stash tab',
+        hint: '⌘/Ctrl ⌫',
+      }
+    );
   }
   return list;
 }
@@ -336,6 +346,7 @@ function ResultsPaletteList({
   activeResult,
   selected,
   tagColors,
+  now,
   loading,
   error,
   emptyMessage,
@@ -350,6 +361,7 @@ function ResultsPaletteList({
   activeResult: RankedResult | undefined;
   selected: ReadonlySet<string>;
   tagColors: Record<string, TagColor>;
+  now?: number;
   loading: boolean;
   error?: string;
   emptyMessage: string;
@@ -410,6 +422,7 @@ function ResultsPaletteList({
                 active={activeResult?.key === result.key}
                 picked={selected.has(result.key)}
                 tagColors={tagColors}
+                now={now}
                 onActivate={() =>
                   onSelectIndex(results.findIndex((item) => item.key === result.key))
                 }
@@ -538,6 +551,8 @@ async function sendTagBatch(
   return { succeeded, failed, lastError };
 }
 
+const MAX_PENDING_NAV = 50;
+
 export function TaggedApp({
   title = 'Tagged',
   surface = 'full-tab',
@@ -563,13 +578,19 @@ export function TaggedApp({
   const tagModeInitialized = useRef(false);
   const prevPanelRef = useRef<Panel>('results');
 
+  // Result-navigation keys pressed while a query is in flight (the 25 ms debounce plus the round
+  // trip). They are replayed against the fresh results once they land, and dropped if the user
+  // types or edits chips first, because the result set they were aimed at is gone.
+  const pendingNavRef = useRef<Array<{ down: boolean; shift: boolean }>>([]);
   const updateInput = (next: SetStateAction<string>, nextCursor: number | null = null) => {
+    pendingNavRef.current = [];
     setActiveIndex(0);
     setPanel('results');
     setCursor(nextCursor);
     setInput(next);
   };
   const updateChips = (next: SetStateAction<string[]>) => {
+    pendingNavRef.current = [];
     setActiveIndex(0);
     setPanel('results');
     setChips(next);
@@ -629,6 +650,30 @@ export function TaggedApp({
       return next.size === old.size ? old : next;
     });
   }, [results, commands.length, mode, activeIndex, palette.current]);
+
+  useEffect(() => {
+    if (!palette.current || pendingNavRef.current.length === 0) return;
+    const pending = pendingNavRef.current;
+    pendingNavRef.current = [];
+    if (mode === 'commands' || results.length === 0) return;
+    let index = Math.min(activeIndex, results.length - 1);
+    const picked: string[] = [];
+    for (const step of pending) {
+      const direction = step.down ? 1 : -1;
+      const next = step.shift
+        ? Math.max(0, Math.min(results.length - 1, index + direction))
+        : (index + direction + results.length) % results.length;
+      if (step.shift) {
+        const from = results[index]?.key;
+        const to = results[next]?.key;
+        if (from) picked.push(from);
+        if (to) picked.push(to);
+      }
+      index = next;
+    }
+    if (picked.length > 0) setSelected((old) => new Set([...old, ...picked]));
+    setActiveIndex(index);
+  }, [palette.current, results, mode, activeIndex]);
 
   useEffect(() => {
     if (tagModeInitialized.current || surface !== 'popover' || !palette.current) return;
@@ -1004,7 +1049,13 @@ export function TaggedApp({
   ): boolean => {
     if (down || up) {
       event.preventDefault();
-      if (results.length === 0 || !palette.current) return true;
+      if (!palette.current) {
+        if (pendingNavRef.current.length < MAX_PENDING_NAV) {
+          pendingNavRef.current.push({ down, shift: event.shiftKey });
+        }
+        return true;
+      }
+      if (results.length === 0) return true;
       const direction = down ? 1 : -1;
       const next = event.shiftKey
         ? Math.max(0, Math.min(results.length - 1, activeIndex + direction))
@@ -1270,6 +1321,7 @@ export function TaggedApp({
               activeResult={activeResult}
               selected={selected}
               tagColors={palette.tagColors ?? {}}
+              now={palette.now}
               loading={palette.loading}
               error={palette.error}
               emptyMessage={emptyMessage}

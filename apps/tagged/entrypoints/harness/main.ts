@@ -1,4 +1,5 @@
 import { browser } from 'wxt/browser';
+import { type MessageMap, type MessageOp, sendMessage } from '@/src/background/messages';
 import {
   type ContractSites,
   chromeApiContractCases,
@@ -70,6 +71,15 @@ const api = {
   setNow: (ms: number) => call('setNow', { ms }),
   replay: () => call('replay'),
   status: () => call('status'),
+  runShelfSweep: () => call('runShelfSweep'),
+  shelfState: () => call('shelfState'),
+  shelfKeepAlive: () => call('shelfKeepAlive'),
+  /** The same runtime-message API the real pages use (palette.query, shelf.*), from this page. */
+  request: <K extends MessageOp>(
+    op: K,
+    args: MessageMap[K]['args']
+  ): Promise<MessageMap[K]['result']> =>
+    sendMessage((message) => browser.runtime.sendMessage(message), op, args),
   /** Names of the contract cases, for generating one Playwright test per case. */
   contractCaseNames: () => chromeApiContractCases.map((c) => c.name),
   /** Runs one ChromeApi contract case against the REAL adapter. Never throws; reports instead. */

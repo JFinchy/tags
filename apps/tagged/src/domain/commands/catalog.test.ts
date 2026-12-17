@@ -16,7 +16,7 @@ const makeGroup = (i: number, stashedAt: number, title = `Group ${i}`): StashedG
 });
 
 describe('command catalog & validation', () => {
-  it('lists baseline M1 commands without unbuilt M2/M3/M4 commands when no group is active', () => {
+  it('lists baseline M1 commands without unbuilt M3/M4 commands when no group is active', () => {
     const items = buildCommandCatalog({ stashedGroups: [] });
     expect(items.map((c) => c.id)).toEqual([
       'stash-tab',
@@ -25,6 +25,9 @@ describe('command catalog & validation', () => {
       'copy-url',
       'copy-markdown',
       'open-tagged-tab',
+      'shelf-now',
+      'undo-shelf',
+      'open-shelf',
     ]);
   });
 

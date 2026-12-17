@@ -22,7 +22,13 @@ import {
 } from '../domain/palette';
 import { normaliseTagName, tagKey } from '../domain/tags/names';
 import type { PaletteTransport } from './runtime-client';
-import { defaultClipboard, type PaletteSurface, TaggedApp, type TextClipboard } from './TaggedApp';
+import {
+  buildActions,
+  defaultClipboard,
+  type PaletteSurface,
+  TaggedApp,
+  type TextClipboard,
+} from './TaggedApp';
 
 const { mockBrowserSendMessage } = vi.hoisted(() => ({
   mockBrowserSendMessage: vi.fn(),
@@ -705,6 +711,50 @@ describe('TaggedApp palette', () => {
     expect((input as HTMLInputElement).value).toBe('#work');
   });
 
+  it('replays Shift+ArrowDown pressed while a query is in flight, instead of dropping it', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport);
+    const input = await ready();
+    const base = transport.queryHandler;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    transport.queryHandler = async (args) => {
+      await gate;
+      return base ? base(args) : transport.query(args);
+    };
+    fireEvent.change(input, { target: { value: 'a' } });
+    // The query for "a" is gated: the palette is not current, so these keys used to be eaten.
+    await waitFor(() => expect(input.getAttribute('aria-busy')).toBe('true'));
+    fireEvent.keyDown(input, { key: 'ArrowDown', shiftKey: true });
+    fireEvent.keyDown(input, { key: 'ArrowDown', shiftKey: true });
+    expect(screen.queryByText(/selected/)).toBeNull();
+    release();
+    await screen.findByText(/3 selected|2 selected/);
+  });
+
+  it('drops keys pressed during a query when the user types before the results land', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport);
+    const input = await ready();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    transport.queryHandler = async (args) => {
+      await gate;
+      return transport.query(args);
+    };
+    fireEvent.change(input, { target: { value: 'a' } });
+    await waitFor(() => expect(input.getAttribute('aria-busy')).toBe('true'));
+    fireEvent.keyDown(input, { key: 'ArrowDown', shiftKey: true });
+    fireEvent.change(input, { target: { value: 'al' } });
+    release();
+    await waitFor(() => expect(input.getAttribute('aria-busy')).toBe('false'));
+    expect(screen.queryByText(/selected/)).toBeNull();
+  });
+
   it('bulk-stashes only selected open tabs, never archive ids', async () => {
     const transport = new FakeTransport();
     renderPalette(transport);
@@ -1115,7 +1165,7 @@ describe('TaggedApp palette', () => {
 
     fireEvent.change(input, { target: { value: '>' } });
     const firstCmd = await screen.findByRole('option', { name: /Stash current tab/ });
-    const lastCmd = screen.getByRole('option', { name: /Open Tagged tab/ });
+    const lastCmd = screen.getByRole('option', { name: /Open Shelf/ });
     expect(screen.queryByRole('button', { name: 'Flip #work' })).toBeNull();
 
     // Kill M27: End / Home navigate to last and first command options.
@@ -1197,6 +1247,22 @@ describe('TaggedApp palette', () => {
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Copy as Markdown' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('[Alpha](https://example.com/1)'));
     await screen.findByText('Copied Markdown link');
+  });
+
+  it('omits Copy as Markdown from the actions menu when only workspaces are selected (M1c follow-up)', () => {
+    const tab = {
+      kind: 'tab',
+      key: 't1',
+      tab: { id: 1, windowId: 1, index: 0, active: true, pinned: false, url: 'https://e.com/1' },
+    };
+    const ws = { kind: 'workspace', key: 'w1', workspace: { id: 'w', name: 'Mixed', tags: [] } };
+    const results = [tab, ws] as unknown as Parameters<typeof buildActions>[1];
+    const ids = (selected: string[]) =>
+      buildActions(results[0], results, new Set(selected)).map((a) => a.id);
+    expect(ids(['w1'])).not.toContain('copy-markdown');
+    expect(ids(['w1'])).toContain('copy');
+    expect(ids([])).toContain('copy-markdown');
+    expect(ids(['t1', 'w1'])).toContain('copy-markdown');
   });
 
   it('defaultClipboard falls back to execCommand copy and restores focus cleanly (Blocker #1)', async () => {

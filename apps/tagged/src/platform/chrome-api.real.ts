@@ -7,6 +7,7 @@ import type {
   ChromeApi,
   StorageArea,
   StorageAreaName,
+  StorageChange,
   Subscribe,
   Tab,
   TabGroup,
@@ -50,6 +51,8 @@ function toTab(t: {
   pendingUrl?: string;
   favIconUrl?: string;
   lastAccessed?: number;
+  audible?: boolean;
+  incognito?: boolean;
 }): Tab {
   if (t.id === undefined) throw new Error('Tab has no id');
   return {
@@ -65,6 +68,8 @@ function toTab(t: {
     pendingUrl: t.pendingUrl,
     favIconUrl: t.favIconUrl,
     lastAccessed: t.lastAccessed,
+    audible: t.audible,
+    incognito: t.incognito,
   };
 }
 
@@ -122,10 +127,20 @@ function area(a: {
 }
 
 export function createRealChromeApi(): ChromeApi {
-  const storage = {} as Record<StorageAreaName, StorageArea>;
+  const areas = {} as Record<StorageAreaName, StorageArea>;
   for (const name of ['local', 'session', 'sync'] as const) {
-    storage[name] = area(browser.storage[name]);
+    areas[name] = area(browser.storage[name]);
   }
+  const storage: ChromeApi['storage'] = {
+    ...areas,
+    onChanged: subscribe(
+      () => browser.storage.onChanged,
+      (changes, areaName): [Record<string, StorageChange>, StorageAreaName] => [
+        changes,
+        areaName as StorageAreaName,
+      ]
+    ),
+  };
 
   return {
     scripting: {
@@ -233,6 +248,12 @@ export function createRealChromeApi(): ChromeApi {
     },
     storage,
     alarms: {
+      get: async (name) => {
+        const a = await browser.alarms.get(name);
+        return a
+          ? { name: a.name, scheduledTime: a.scheduledTime, periodInMinutes: a.periodInMinutes }
+          : undefined;
+      },
       create: async (name, info) => {
         await browser.alarms.create(name, info);
       },

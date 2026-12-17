@@ -78,9 +78,10 @@ export default defineConfig({
     version: '0.0.1',
     // Only what the shipped code uses (reset proposal §7.2). M1b's command-driven popover uses
     // activeTab + scripting to inject into the active page after an explicit user invocation.
-    // M1c adds tabGroups for stashing/restoring tab groups.
+    // M1c adds tabGroups for stashing/restoring tab groups. M2 adds alarms for the Shelf sweep
+    // (an install-time permission with no warning).
     // No host_permissions, no content_scripts: pinned by tests/manifest.test.ts.
-    permissions: ['tabs', 'bookmarks', 'storage', 'activeTab', 'scripting', 'tabGroups'],
+    permissions: ['tabs', 'bookmarks', 'storage', 'activeTab', 'scripting', 'tabGroups', 'alarms'],
     // No suggested_key yet: the default bindings are an open question (proposal §8 Q2).
     commands: {
       'open-palette': { description: 'Open the Tagged palette' },

@@ -43,6 +43,8 @@ export interface OpenTab {
   suspended?: boolean;
   lastAccessed?: number;
   favIconUrl?: string;
+  /** Shelf will close this tab at this time (set only inside the warning window, §7.9). */
+  shelvesAt?: number;
 }
 
 export interface WorkspaceStub {

@@ -4,6 +4,7 @@ import type { ResultTarget } from '../background/messages';
 import type { TagColor } from '../domain/db';
 import type { RankedResult } from '../domain/palette';
 import { colorForName } from '../domain/tags/names';
+import { formatShelvesIn } from './shelf-format';
 
 export function resultTitle(result: RankedResult): string {
   if (result.kind === 'tab') return result.tab.title || result.tab.url || 'Untitled tab';
@@ -82,6 +83,8 @@ interface ResultRowProps {
   active: boolean;
   picked: boolean;
   tagColors: Record<string, TagColor>;
+  /** The worker's clock for the Shelf badge; the page's own clock when absent. */
+  now?: number;
   onActivate(): void;
   onOpen(newTab: boolean): void;
   onToggle(): void;
@@ -93,6 +96,7 @@ export function ResultRow({
   active,
   picked,
   tagColors,
+  now,
   onActivate,
   onOpen,
   onToggle,
@@ -169,6 +173,15 @@ export function ResultRow({
             ))}
             {tags.length > 3 ? <span className="tagged-more-tags">+{tags.length - 3}</span> : null}
           </span>
+          {result.kind === 'tab' && result.tab.shelvesAt !== undefined ? (
+            <span
+              className="badge badge-xs badge-soft badge-warning gap-1 tagged-shelf-warning"
+              title="Shelf will bookmark and close this tab when it stays idle"
+            >
+              <span aria-hidden="true">⏳</span>{' '}
+              {formatShelvesIn(result.tab.shelvesAt - (now ?? Date.now()))}
+            </span>
+          ) : null}
           <span className="tagged-result-age">{resultAge(result)}</span>
         </div>
       </Command.Item>

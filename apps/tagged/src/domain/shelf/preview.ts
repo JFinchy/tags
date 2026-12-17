@@ -1,0 +1,116 @@
+import { getOrCreateSessionId } from '../../platform/session';
+import type { ShelfLogEntry } from '../db';
+import { readShelfSettings, type ShelfSettings } from '../settings';
+import { normalisedKey } from '../url-key';
+import { type LastSweep, readLastSweep } from './activity';
+import { evaluateTabs } from './evaluate';
+import { listShelfLog, SHELF_LOG_MAX_AGE_MS } from './log';
+import { SHELF_ALARM, type ShelfDeps } from './sweep';
+
+/** An open tab Shelf will close soon (a warning) or is about to (overdue, waiting for a sweep). */
+export interface UpcomingTab {
+  tabId: number;
+  windowId: number;
+  url: string;
+  title: string;
+  /** When it shelves. At or before `now` means it goes at the next sweep. */
+  shelvesAt: number;
+  idleMs: number;
+  tagged: boolean;
+  /** The page's tag names, so "Tag to keep" adds to them instead of replacing them. */
+  tagNames: string[];
+}
+
+export interface ShelfPreview {
+  now: number;
+  settings: ShelfSettings;
+  /** False when `storage.sync` could not be read (the defaults, Shelf off, are shown). */
+  settingsOk: boolean;
+  /** When the next sweep fires, if an alarm is scheduled. */
+  nextSweepAt?: number;
+  upcoming: UpcomingTab[];
+  /** The last sweep's time and, if it closed nothing on purpose, why. */
+  lastSweep?: LastSweep;
+  /** The undo list, newest first, last 7 days. */
+  recent: ShelfLogEntry[];
+}
+
+/** Read-only: what the Shelf view shows. Writes nothing, so it is safe to call on every render. */
+export async function shelfPreview(deps: Omit<ShelfDeps, 'locks'>): Promise<ShelfPreview> {
+  const { api, db } = deps;
+  const now = deps.now();
+  const { settings, ok } = await readShelfSettings(api);
+  const alarm = settings.enabled
+    ? await api.alarms.get(SHELF_ALARM).catch(() => undefined)
+    : undefined;
+  const log = await listShelfLog(db);
+  const recent = log.filter((e) => e.shelvedAt >= now - SHELF_LOG_MAX_AGE_MS);
+  const lastSweep = await readLastSweep(api);
+  const base = {
+    now,
+    settings,
+    settingsOk: ok,
+    nextSweepAt: alarm?.scheduledTime,
+    recent,
+    ...(lastSweep ? { lastSweep } : {}),
+  };
+  if (!settings.enabled) return { ...base, upcoming: [] };
+  const sessionId = await getOrCreateSessionId(api);
+  const evaluation = await evaluateTabs(api, db, deps.mru, sessionId, settings, now);
+  const tagNameOf = new Map((await db.tags.toArray()).map((t) => [t.id, t.name]));
+  const pageKeys = evaluation.tabs.flatMap((t) =>
+    t.tagged && t.tab.url !== undefined ? [normalisedKey(t.tab.url)] : []
+  );
+  const pages = new Map(
+    (await db.pages.bulkGet([...new Set(pageKeys)])).flatMap((p) =>
+      p ? [[p.key, p] as const] : []
+    )
+  );
+  const upcoming = evaluation.tabs
+    .filter((t) => t.decision.action !== 'keep' && t.decision.shelvesAt !== undefined)
+    .map(
+      (t): UpcomingTab => ({
+        tabId: t.tab.id,
+        windowId: t.tab.windowId,
+        url: t.tab.url ?? '',
+        title: t.tab.title || t.tab.url || '',
+        shelvesAt: t.decision.shelvesAt as number,
+        idleMs: t.idleMs,
+        tagged: t.tagged,
+        tagNames: (t.tab.url !== undefined
+          ? (pages.get(normalisedKey(t.tab.url))?.tagIds ?? [])
+          : []
+        )
+          .map((id) => tagNameOf.get(id))
+          .filter((n): n is string => n !== undefined),
+      })
+    )
+    .sort((a, b) => a.shelvesAt - b.shelvesAt);
+  return { ...base, upcoming };
+}
+
+/** tab id to `shelvesAt`, for tabs inside the warning window (palette badges). Never throws. */
+export async function shelfWarnings(deps: Omit<ShelfDeps, 'locks'>): Promise<Map<number, number>> {
+  try {
+    const { settings } = await readShelfSettings(deps.api);
+    if (!settings.enabled) return new Map();
+    const sessionId = await getOrCreateSessionId(deps.api);
+    const evaluation = await evaluateTabs(
+      deps.api,
+      deps.db,
+      deps.mru,
+      sessionId,
+      settings,
+      deps.now()
+    );
+    const out = new Map<number, number>();
+    for (const t of evaluation.tabs) {
+      if (t.decision.action !== 'keep' && t.decision.shelvesAt !== undefined) {
+        out.set(t.tab.id, t.decision.shelvesAt);
+      }
+    }
+    return out;
+  } catch {
+    return new Map();
+  }
+}

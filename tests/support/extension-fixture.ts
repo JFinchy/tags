@@ -55,11 +55,14 @@ const defaultWorkerReady = (worker: Worker) =>
 export async function launchExtension(
   config: ExtensionConfig,
   userDataDir = '',
-  options: { relaunch?: boolean } = {}
+  options: { relaunch?: boolean; audio?: boolean } = {}
 ): Promise<LaunchedExtension> {
   const context = await chromium.launchPersistentContext(userDataDir, {
     channel: 'chromium',
     headless: !process.env.HEADED,
+    // Playwright mutes Chromium by default, and a muted tab never reports `audible`. Only a test
+    // that needs a real audible tab (Shelf) asks for sound; headless Chromium has no sound device.
+    ...(options.audio ? { ignoreDefaultArgs: ['--mute-audio'] } : {}),
     args: [
       `--disable-extensions-except=${config.extensionPath}`,
       `--load-extension=${config.extensionPath}`,
@@ -118,6 +121,10 @@ export interface Harness {
   setNow: TaggedTestApi['setNow'];
   replay: TaggedTestApi['replay'];
   status: TaggedTestApi['status'];
+  runShelfSweep: TaggedTestApi['runShelfSweep'];
+  shelfState: TaggedTestApi['shelfState'];
+  shelfKeepAlive: TaggedTestApi['shelfKeepAlive'];
+  request: TaggedTestApi['request'];
   runContractCase: TaggedTestApi['runContractCase'];
   contractCaseNames: TaggedTestApi['contractCaseNames'];
   events: TaggedTestApi['events'];
@@ -174,6 +181,10 @@ export async function openHarness(context: BrowserContext, extensionId: string):
     setNow: call('setNow'),
     replay: call('replay'),
     status: call('status'),
+    runShelfSweep: call('runShelfSweep'),
+    shelfState: call('shelfState'),
+    shelfKeepAlive: call('shelfKeepAlive'),
+    request: call('request'),
     runContractCase: call('runContractCase'),
     contractCaseNames: call('contractCaseNames'),
     events: call('events'),

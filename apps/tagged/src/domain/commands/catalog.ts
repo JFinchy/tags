@@ -10,6 +10,9 @@ export const STATIC_COMMAND_IDS = [
   'copy-markdown',
   'copy-group-markdown',
   'open-tagged-tab',
+  'shelf-now',
+  'undo-shelf',
+  'open-shelf',
 ] as const;
 
 export type StaticCommandId = (typeof STATIC_COMMAND_IDS)[number];
@@ -141,12 +144,32 @@ export function buildCommandCatalog(ctx: CommandCatalogContext): PaletteCommandI
     });
   }
 
-  items.push({
-    id: 'open-tagged-tab',
-    title: 'Open Tagged tab',
-    subtitle: 'full archive and search',
-    keywords: ['home', 'archive', 'full'],
-  });
+  items.push(
+    {
+      id: 'open-tagged-tab',
+      title: 'Open Tagged tab',
+      subtitle: 'full archive and search',
+      keywords: ['home', 'archive', 'full'],
+    },
+    {
+      id: 'shelf-now',
+      title: 'Run Shelf now',
+      subtitle: 'bookmark and close tabs past their idle time',
+      keywords: ['shelf', 'sweep', 'idle', 'archive', 'clean'],
+    },
+    {
+      id: 'undo-shelf',
+      title: 'Undo last Shelf',
+      subtitle: 'reopen the tab Shelf closed most recently',
+      keywords: ['shelf', 'reopen', 'undo'],
+    },
+    {
+      id: 'open-shelf',
+      title: 'Open Shelf',
+      subtitle: 'upcoming and recently shelved tabs',
+      keywords: ['shelf', 'idle', 'settings'],
+    }
+  );
 
   return items;
 }

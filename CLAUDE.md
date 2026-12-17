@@ -23,7 +23,8 @@ Use Node 24 (`.nvmrc`; `mise` provides it; `/usr/local/bin/node` is too old).
 - `pnpm vitest run` at the root runs the unit tests of `packages/core`, `packages/url`, `apps/no-twins` and `apps/tagged`.
 - `pnpm lint:root` lints `tests/` and the configs.
 - `pnpm e2e:install` once, then `pnpm test:e2e` (No Twins and Tagged in one Playwright run;
-  headless, `HEADED=1` to watch, `PW_TRACE=1` for traces). `pnpm test:e2e:no-twins` and
+  headless, `HEADED=1` to watch, `PW_TRACE=1` for traces; `E2E_NO_AUDIO=1` skips the one test that needs
+  an audible tab, on hosts with no audio device). `pnpm test:e2e:no-twins` and
   `pnpm test:e2e:tagged` run one extension.
 - Tagged e2e uses `wxt build --mode e2e` (`apps/tagged/.output/chrome-mv3-e2e`, `pnpm build:e2e`),
   which adds `harness.html` and the worker's test hooks (`window.__taggedTest`: `runCommand`,

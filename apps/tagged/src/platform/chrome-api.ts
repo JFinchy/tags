@@ -30,6 +30,10 @@ export interface Tab {
   favIconUrl?: string;
   /** Last time the tab was active, ms since epoch (Chrome 121+). Unreliable for discarded tabs. */
   lastAccessed?: number;
+  /** The tab is playing sound (the speaker icon is showing). */
+  audible?: boolean;
+  /** The tab is in an incognito window. */
+  incognito?: boolean;
 }
 
 export interface TabQuery {
@@ -124,6 +128,11 @@ export interface StorageArea {
   remove(keys: string | string[]): Promise<void>;
 }
 
+export interface StorageChange {
+  oldValue?: unknown;
+  newValue?: unknown;
+}
+
 export interface AlarmInfo {
   /** Absolute time in ms since epoch. */
   when?: number;
@@ -209,8 +218,13 @@ export interface ChromeApi {
   action: {
     openPopup(): Promise<void>;
   };
-  storage: Record<StorageAreaName, StorageArea>;
+  storage: Record<StorageAreaName, StorageArea> & {
+    /** Fires in every context when any area changes (including changes made on another device for `sync`). */
+    onChanged: Subscribe<[changes: Record<string, StorageChange>, area: StorageAreaName]>;
+  };
   alarms: {
+    /** Resolves `undefined` when there is no alarm of that name. */
+    get(name: string): Promise<Alarm | undefined>;
     create(name: string, info: AlarmInfo): Promise<void>;
     /** Resolves true when an alarm was cleared. */
     clear(name: string): Promise<boolean>;

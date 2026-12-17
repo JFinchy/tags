@@ -172,6 +172,7 @@ export function usePaletteQuery(
       popoverContext: (state.current ? state.reply?.popoverContext : undefined) as
         | PopoverContext
         | undefined,
+      now: (state.current ? state.reply?.now : undefined) as number | undefined,
       loading: state.loading,
       error: state.error,
       current: state.current,

@@ -18,6 +18,22 @@ import {
   rank,
   resolveArchive,
 } from '../domain/palette';
+import type { ShelfSettings } from '../domain/settings';
+import { InvalidSettingsError, updateShelfSettings, validateShelfPatch } from '../domain/settings';
+import {
+  runShelfSweep,
+  type ShelfPreview,
+  type ShelfSweepResult,
+  type ShelveOneResult,
+  shelfPreview,
+  shelfWarnings,
+  shelveOneTab,
+  summariseShelveOne,
+  summariseSweep,
+  type UndoResult,
+  undoShelf,
+} from '../domain/shelf';
+import { syncShelfAlarm } from '../domain/shelf/schedule';
 import { restoreStashedGroup, stashGroup, stashTabs, stashWindow } from '../domain/stash';
 import { suggestTags, tagPage } from '../domain/tags';
 import { normalisedKey } from '../domain/url-key';
@@ -64,6 +80,8 @@ export interface MessageMap {
       results: RankedResult[];
       tagColors: Record<string, TagColor>;
       popoverContext?: PopoverContext;
+      /** The worker's clock, so a Shelf badge and the worker agree on "now" (and `setNow`). */
+      now?: number;
     };
   };
   'results.open': {
@@ -91,6 +109,24 @@ export interface MessageMap {
     args: { id: PaletteCommandId };
     result: { summary: string; clipboardText?: string; closeSurface?: boolean };
   };
+  'shelf.state': { args: Record<string, never>; result: ShelfPreview };
+  'shelf.sweep': {
+    args: Record<string, never>;
+    result: { summary: string; result: ShelfSweepResult };
+  };
+  'shelf.shelve': {
+    args: { tabId: number };
+    result: { summary: string; result: ShelveOneResult };
+  };
+  'shelf.undo': {
+    /** Omit `id` to undo the most recent shelved tab. */
+    args: { id?: string };
+    result: { summary: string; result: UndoResult };
+  };
+  'shelf.settings.set': {
+    args: { patch: Partial<ShelfSettings> };
+    result: { settings: ShelfSettings };
+  };
 }
 export type MessageOp = keyof MessageMap;
 
@@ -110,7 +146,11 @@ export interface SenderPolicy {
   extensionId: string;
   origin: string;
   allowedPages?: readonly string[];
+  /** Pages that may call the `shelf.*` ops. An allowlist: default is the full tab only. */
+  shelfPages?: readonly string[];
 }
+
+export const DEFAULT_SHELF_PAGES = ['/tagged.html'] as const;
 
 /** URL.origin is "null" for chrome-extension: in some runtimes, so compare scheme and host. */
 export function originOf(url: string): string | undefined {
@@ -176,7 +216,7 @@ export function isTrustedSender(sender: SenderLike | undefined, policy: SenderPo
 export interface MessageDeps {
   api: ChromeApi;
   db: TaggedDb;
-  mru: Pick<MruTracker, 'order' | 'previousTab'>;
+  mru: Pick<MruTracker, 'order' | 'previousTab' | 'activations' | 'flush'>;
   /** Production supplies Web Locks; isolated router tests get an equivalent in-memory manager. */
   locks?: LockManager;
   now: () => number;
@@ -211,8 +251,15 @@ class BadRequest extends Error {}
 class NotFound extends Error {}
 
 async function syncArchive(deps: Required<MessageDeps>) {
-  const [tags, pages] = await Promise.all([deps.db.tags.toArray(), deps.db.pages.toArray()]);
-  deps.archive.sync(resolveArchive(pages, tags));
+  const [tags, pages, shelved] = await Promise.all([
+    deps.db.tags.toArray(),
+    deps.db.pages.toArray(),
+    deps.db.shelfLog.toArray(),
+  ]);
+  const shelvedKeys = new Set(
+    shelved.filter((e) => e.undoneAt === undefined).map((e) => normalisedKey(e.url))
+  );
+  deps.archive.sync(resolveArchive(pages, tags, shelvedKeys));
   return { tags, pages };
 }
 
@@ -220,6 +267,7 @@ type HandlerContext = {
   pathname: string;
   senderTabId?: number;
   policyOrigin: string;
+  shelfPages: readonly string[];
   popover?: { tabId: number; mode: PopoverMode };
 };
 
@@ -389,7 +437,8 @@ async function runCopyGroupMarkdownCommand(
 
 async function runOpenTaggedTabCommand(
   deps: Required<MessageDeps>,
-  origin: string | undefined
+  origin: string | undefined,
+  hash = ''
 ): Promise<MessageMap['commands.run']['result']> {
   const tabs = await deps.api.tabs.query({});
   const existing = origin
@@ -404,11 +453,13 @@ async function runOpenTaggedTabCommand(
       })
     : undefined;
   if (existing) {
+    // A hash-only navigation: the page reacts to `hashchange` without reloading.
+    if (hash) await deps.api.tabs.update(existing.id, { url: `${origin}/tagged.html${hash}` });
     await focusTab(deps.api, existing.id);
     return { summary: 'Focused Tagged tab', closeSurface: true };
   }
   if (!origin) throw new BadRequest();
-  await deps.api.tabs.create({ url: `${origin}/tagged.html`, active: true });
+  await deps.api.tabs.create({ url: `${origin}/tagged.html${hash}`, active: true });
   return { summary: 'Opened Tagged tab', closeSurface: true };
 }
 
@@ -443,12 +494,12 @@ async function runStaticCommand(
     }
     case 'copy-url': {
       const url = resolved.targetTab?.url;
-      if (!url) return { summary: 'No URL to copy.' };
+      if (!url?.trim()) return { summary: 'No URL to copy.' };
       return { summary: 'Copied URL', clipboardText: url };
     }
     case 'copy-markdown': {
       const tab = resolved.targetTab;
-      if (!tab?.url) return { summary: 'No URL to copy.' };
+      if (!tab?.url?.trim()) return { summary: 'No URL to copy.' };
       return {
         summary: 'Copied Markdown link',
         clipboardText: formatMarkdownLink({ title: tab.title, url: tab.url }),
@@ -458,9 +509,51 @@ async function runStaticCommand(
       return runCopyGroupMarkdownCommand(deps, resolved.targetTab);
     case 'open-tagged-tab':
       return runOpenTaggedTabCommand(deps, ctx?.policyOrigin);
+    case 'open-shelf':
+      return runOpenTaggedTabCommand(deps, ctx?.policyOrigin, '#shelf');
+    case 'shelf-now': {
+      const result = await runShelfSweep(deps);
+      return { summary: summariseSweep(result) };
+    }
+    case 'undo-shelf': {
+      const result = await undoShelf(deps.api, deps.db, { last: true }, { ...deps, active: true });
+      return { summary: summariseUndo(result) };
+    }
     default:
       throw new BadRequest();
   }
+}
+
+export function summariseUndo(r: UndoResult): string {
+  switch (r.status) {
+    case 'undone': {
+      const kept =
+        r.bookmark === 'removed'
+          ? ''
+          : ` · its bookmark was left in place (${
+              { missing: 'already gone', moved: 'moved', changed: 'changed', shared: 'still used' }[
+                r.bookmark
+              ]
+            })`;
+      return `Restored "${r.title}"${kept}`;
+    }
+    case 'already-undone':
+      return 'Already restored.';
+    case 'not-found':
+      return 'Nothing to undo: Shelf has not closed any tab recently.';
+    case 'failed':
+      return `Could not restore: ${r.error}`;
+  }
+}
+
+/**
+ * Shelf's own API (`shelf.*`) belongs to the pages on the policy's `shelfPages` allowlist (the full
+ * tab; plus the e2e harness in an e2e build). The toolbar popup and the in-page popover are not on
+ * it. The palette COMMANDS `shelf-now` and `undo-shelf` (`commands.run`) stay available from the
+ * popup and popover by design: they are palette entries, not the Shelf API.
+ */
+function requireShelfPage(ctx: HandlerContext | undefined): void {
+  if (!ctx || !ctx.shelfPages.includes(ctx.pathname)) throw new BadRequest();
 }
 
 type Handlers = {
@@ -489,10 +582,11 @@ const handlers: Handlers = {
     const args = raw as Partial<MessageMap['palette.query']['args']> | null;
     if (!args || !isString(args.input) || args.input.length > MAX_INPUT) throw new BadRequest();
     if (args.chips !== undefined && !isStringArray(args.chips, 20, 200)) throw new BadRequest();
-    const [{ tags }, tabs, mruOrder] = await Promise.all([
+    const [{ tags }, tabs, mruOrder, warnings] = await Promise.all([
       syncArchive(deps),
       deps.api.tabs.query({}),
       deps.mru.order(),
+      shelfWarnings(deps),
     ]);
     const query = parse(args.input, {
       committedChips: args.chips,
@@ -510,6 +604,7 @@ const handlers: Handlers = {
         suspended: t.status === 'unloaded',
         lastAccessed: t.lastAccessed,
         favIconUrl: t.favIconUrl,
+        ...(warnings.has(t.id) ? { shelvesAt: warnings.get(t.id) } : {}),
       })),
       mruOrder,
       archive: deps.archive,
@@ -517,7 +612,8 @@ const handlers: Handlers = {
       limitPerGroup: 50,
     });
     const tagColors = Object.fromEntries(tags.map((tag) => [tag.name, tag.color]));
-    if (!ctx?.popover) return { query, results, tagColors };
+    const now = deps.now();
+    if (!ctx?.popover) return { query, results, tagColors, now };
     const hostTab = tabs.find((t) => t.id === ctx.popover?.tabId);
     const popoverContext: PopoverContext =
       hostTab && isHttpUrl(hostTab.url)
@@ -535,7 +631,7 @@ const handlers: Handlers = {
             mode: ctx.popover.mode,
             tabId: ctx.popover.tabId,
           };
-    return { query, results, tagColors, popoverContext };
+    return { query, results, tagColors, popoverContext, now };
   },
 
   async 'results.open'(raw, deps) {
@@ -659,6 +755,59 @@ const handlers: Handlers = {
     }
     return runStaticCommand(raw.id, deps, resolved, ctx);
   },
+
+  async 'shelf.state'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainEmptyObject(raw)) throw new BadRequest();
+    return shelfPreview(deps);
+  },
+
+  async 'shelf.sweep'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainEmptyObject(raw)) throw new BadRequest();
+    const result = await runShelfSweep(deps);
+    return { summary: summariseSweep(result), result };
+  },
+
+  async 'shelf.shelve'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    const args = raw as { tabId?: unknown } | null;
+    if (!args || !isTabId(args.tabId) || Object.keys(args).length !== 1) throw new BadRequest();
+    const result = await shelveOneTab(deps, args.tabId);
+    return { summary: summariseShelveOne(result), result };
+  },
+
+  async 'shelf.undo'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainObject(raw)) throw new BadRequest();
+    const id = raw.id;
+    if (id !== undefined && (!isString(id) || id.length === 0 || id.length > 200)) {
+      throw new BadRequest();
+    }
+    const result = await undoShelf(deps.api, deps.db, id === undefined ? { last: true } : { id }, {
+      ...deps,
+      active: false,
+    });
+    return { summary: summariseUndo(result), result };
+  },
+
+  async 'shelf.settings.set'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainObject(raw) || !Object.hasOwn(raw, 'patch')) throw new BadRequest();
+    let patch: Partial<ShelfSettings>;
+    try {
+      patch = validateShelfPatch(raw.patch);
+    } catch (e) {
+      if (e instanceof InvalidSettingsError) throw new BadRequest();
+      throw e;
+    }
+    const settings = await deps.locks.request('tagged-settings', () =>
+      updateShelfSettings(deps.api, patch)
+    );
+    // Reschedule now; the storage.onChanged listener does the same for other devices.
+    await syncShelfAlarm(deps.api, settings, deps.now).catch(() => undefined);
+    return { settings };
+  },
 };
 
 export interface MessageRouter {
@@ -760,6 +909,7 @@ export function createMessageRouter(deps: MessageDeps, policy: SenderPolicy): Me
           pathname,
           senderTabId: sTabId,
           policyOrigin: policy.origin,
+          shelfPages: policy.shelfPages ?? DEFAULT_SHELF_PAGES,
         };
         if (pathname === '/popover.html') {
           const grant =

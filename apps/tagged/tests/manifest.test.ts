@@ -114,9 +114,10 @@ describe('built manifest (production, chrome-mv3)', () => {
     expect(manifest.name).toBe('Tagged');
   });
 
-  it('requests exactly the M1c permissions, including tabGroups and command-scoped script injection', () => {
+  it('requests exactly the M2 permissions: M1c plus alarms for the Shelf sweep', () => {
     expect([...(manifest.permissions ?? [])].sort()).toEqual([
       'activeTab',
+      'alarms',
       'bookmarks',
       'scripting',
       'storage',

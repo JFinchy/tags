@@ -1,0 +1,182 @@
+import { describe, expect, it } from 'vitest';
+import type { Tab } from '../../platform/chrome-api';
+import { DAY_MS, DEFAULT_SHELF_SETTINGS, HOUR_MS, type ShelfSettings } from '../settings';
+import { type ShelfContext, shelfDecision } from './decide';
+
+const NOW = 1_000 * DAY_MS;
+const settings = (over: Partial<ShelfSettings> = {}): ShelfSettings => ({
+  ...DEFAULT_SHELF_SETTINGS,
+  enabled: true,
+  ...over,
+});
+const tab = (over: Partial<Tab> = {}): Tab => ({
+  id: 1,
+  windowId: 1,
+  index: 0,
+  url: 'https://example.com/page',
+  active: false,
+  pinned: false,
+  groupId: -1,
+  status: 'complete',
+  audible: false,
+  incognito: false,
+  lastAccessed: NOW - 25 * HOUR_MS,
+  ...over,
+});
+const ctx = (over: Partial<ShelfContext> = {}): ShelfContext => ({
+  tagged: false,
+  hasPendingClose: false,
+  ...over,
+});
+const decide = (t: Tab, c: ShelfContext, s: ShelfSettings = settings(), now = NOW) =>
+  shelfDecision(t, c, s, now);
+
+describe('shelfDecision: exemptions are always keep, whatever the idle time', () => {
+  const ancient = { lastAccessed: 1 };
+  const cases: Array<[string, Partial<Tab>, Partial<ShelfContext>]> = [
+    ['pinned', { pinned: true }, {}],
+    ['audible', { audible: true }, {}],
+    ['active', { active: true }, {}],
+    ['grouped', { groupId: 7 }, {}],
+    ['unsupported-url', { url: 'chrome://settings' }, {}],
+    ['unsupported-url', { url: 'file:///tmp/a.html' }, {}],
+    ['unsupported-url', { url: 'chrome-extension://abc/tagged.html' }, {}],
+    ['unsupported-url', { url: undefined }, {}],
+    ['loading', { status: 'loading' }, {}],
+    ['pending-close', {}, { hasPendingClose: true }],
+    ['incognito', { incognito: true }, {}],
+  ];
+  for (const [reason, tabOver, ctxOver] of cases) {
+    it(`${reason} (${JSON.stringify(tabOver)})`, () => {
+      const d = decide(tab({ ...ancient, ...tabOver }), ctx(ctxOver));
+      expect(d).toEqual({ action: 'keep', reason });
+    });
+  }
+
+  it('exemptions hold for a tagged tab and a long-idle tab too', () => {
+    expect(decide(tab({ pinned: true }), ctx({ tagged: true })).action).toBe('keep');
+    expect(decide(tab({ pinned: true, lastAccessed: 1 }), ctx()).action).toBe('keep');
+  });
+
+  it('a tab in group 0 is grouped (0 is a real group id, only -1 is none)', () => {
+    expect(decide(tab({ groupId: 0 }), ctx()).reason).toBe('grouped');
+  });
+
+  it('a tab with groupId undefined is not treated as grouped', () => {
+    expect(decide(tab({ groupId: undefined }), ctx()).action).toBe('shelve');
+  });
+
+  it('the audible exemption does not depend on the field being present', () => {
+    expect(decide(tab({ audible: undefined }), ctx()).action).toBe('shelve');
+  });
+});
+
+describe('shelfDecision: thresholds and boundaries', () => {
+  const s = settings({ untaggedIdleMs: 24 * HOUR_MS, warnLeadMs: 2 * HOUR_MS });
+  const idle = (ms: number) => decide(tab({ lastAccessed: NOW - ms }), ctx(), s);
+
+  it('shelves exactly at the threshold, not 1 ms before, and 1 ms after', () => {
+    expect(idle(24 * HOUR_MS - 1).action).not.toBe('shelve');
+    expect(idle(24 * HOUR_MS).action).toBe('shelve');
+    expect(idle(24 * HOUR_MS + 1).action).toBe('shelve');
+  });
+
+  it('warns from exactly warnLeadMs before shelving, not 1 ms earlier', () => {
+    expect(idle(22 * HOUR_MS - 1).action).toBe('keep');
+    expect(idle(22 * HOUR_MS).action).toBe('warn');
+    expect(idle(22 * HOUR_MS + 1).action).toBe('warn');
+    expect(idle(24 * HOUR_MS - 1).action).toBe('warn');
+  });
+
+  it('reports shelvesAt as baseline + threshold', () => {
+    const d = idle(23 * HOUR_MS);
+    expect(d).toEqual({ action: 'warn', shelvesAt: NOW + HOUR_MS, reason: 'warning' });
+    expect(idle(1 * HOUR_MS)).toMatchObject({ action: 'keep', reason: 'not-idle' });
+    expect(idle(25 * HOUR_MS)).toMatchObject({
+      action: 'shelve',
+      shelvesAt: NOW - HOUR_MS,
+      reason: 'idle',
+    });
+  });
+
+  it('a different warning lead moves the warn boundary', () => {
+    const six = settings({ warnLeadMs: 6 * HOUR_MS });
+    expect(decide(tab({ lastAccessed: NOW - 18 * HOUR_MS }), ctx(), six).action).toBe('warn');
+    expect(decide(tab({ lastAccessed: NOW - 18 * HOUR_MS + 1 }), ctx(), six).action).toBe('keep');
+  });
+
+  it('uses the untagged threshold for untagged tabs and the tagged one for tagged tabs', () => {
+    const t = tab({ lastAccessed: NOW - 3 * DAY_MS - 1 });
+    expect(decide(t, ctx({ tagged: false }), s).action).toBe('shelve');
+    expect(decide(t, ctx({ tagged: true }), s).action).toBe('keep'); // 7d default
+    const three = settings({ taggedIdleMs: 3 * DAY_MS });
+    expect(decide(t, ctx({ tagged: true }), three).action).toBe('shelve');
+  });
+
+  it('a tagged tab with taggedIdleMs null never shelves, however idle', () => {
+    const never = settings({ taggedIdleMs: null });
+    const d = decide(tab({ lastAccessed: 1 }), ctx({ tagged: true }), never);
+    expect(d).toEqual({ action: 'keep', reason: 'never' });
+    // The same tab untagged still shelves.
+    expect(decide(tab({ lastAccessed: 1 }), ctx({ tagged: false }), never).action).toBe('shelve');
+  });
+
+  it('a page whose only tag was deleted counts as untagged again', () => {
+    const t = tab({ lastAccessed: NOW - 25 * HOUR_MS });
+    expect(decide(t, ctx({ tagged: true }), s).action).toBe('keep');
+    expect(decide(t, ctx({ tagged: false }), s).action).toBe('shelve');
+  });
+});
+
+describe('shelfDecision: which timestamp counts as the last activity', () => {
+  const s = settings();
+  it('takes the most recent of lastAccessed, our last activation and first sight', () => {
+    const t = tab({ lastAccessed: NOW - 30 * HOUR_MS });
+    expect(decide(t, ctx(), s).action).toBe('shelve');
+    expect(decide(t, ctx({ lastActivated: NOW - 1 * HOUR_MS }), s).action).toBe('keep');
+    expect(decide(t, ctx({ firstSeen: NOW - 1 * HOUR_MS }), s).action).toBe('keep');
+    // An older activation or first sight does not lower the baseline.
+    expect(
+      decide(
+        tab({ lastAccessed: NOW - 1 * HOUR_MS }),
+        ctx({ lastActivated: NOW - 40 * HOUR_MS, firstSeen: NOW - 40 * HOUR_MS }),
+        s
+      ).action
+    ).toBe('keep');
+  });
+
+  it('a tab we never saw (no lastAccessed, activation or firstSeen) is not shelved', () => {
+    const d = decide(tab({ lastAccessed: undefined }), ctx(), s);
+    expect(d.action).toBe('keep');
+    expect(d.shelvesAt).toBe(NOW + 24 * HOUR_MS);
+  });
+
+  it('lastAccessed of 0, negative or NaN counts as missing', () => {
+    for (const lastAccessed of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(decide(tab({ lastAccessed }), ctx(), s).action).toBe('keep');
+    }
+    // ...but a known firstSeen still drives it.
+    expect(decide(tab({ lastAccessed: 0 }), ctx({ firstSeen: NOW - 25 * HOUR_MS }), s).action).toBe(
+      'shelve'
+    );
+  });
+
+  it('a clock that went backwards never shelves', () => {
+    const t = tab({ lastAccessed: NOW + 10 * DAY_MS });
+    const d = decide(t, ctx(), s);
+    expect(d.action).toBe('keep');
+    expect(d.shelvesAt).toBe(NOW + 10 * DAY_MS + 24 * HOUR_MS);
+    // And with the activation timestamp in the future as well.
+    expect(decide(tab({ lastAccessed: 1 }), ctx({ lastActivated: NOW + 1 }), s).action).toBe(
+      'keep'
+    );
+  });
+
+  it('huge values do not overflow into a shelve or a crash', () => {
+    const huge = Number.MAX_SAFE_INTEGER;
+    expect(decide(tab({ lastAccessed: huge }), ctx(), s).action).toBe('keep');
+    const d = decide(tab({ lastAccessed: NOW - 1 }), ctx(), settings({ untaggedIdleMs: huge }));
+    expect(d.action).toBe('keep');
+    expect(decide(tab({ lastAccessed: 1 }), ctx(), s, huge).action).toBe('shelve');
+  });
+});

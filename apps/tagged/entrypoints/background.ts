@@ -8,6 +8,7 @@ import {
   type SenderPolicy,
 } from '@/src/background/messages';
 import { registerPopoverCleanup } from '@/src/background/popover';
+import { handleInstalled, registerShelf } from '@/src/background/shelf';
 import { observeMruReady } from '@/src/background/startup';
 import { TaggedDb } from '@/src/domain/db';
 import { createMruTracker } from '@/src/domain/mru';
@@ -43,6 +44,16 @@ export default defineBackground(() => {
     handleCommand(command, deps).catch((e) => console.error('[tagged] command failed', command, e));
   });
 
+  // Shelf: the alarm and settings listeners are registered here, synchronously; the alarm itself
+  // is re-created idempotently once settings are read. Opens the welcome page on a fresh install.
+  const shelf = registerShelf({ api, db, mru, locks, now }, deps.report);
+  void shelf.ready;
+  browser.runtime.onInstalled.addListener((details) => {
+    handleInstalled(api, details, deps.runtimeUrl).catch((e) =>
+      console.error('[tagged] install handler failed', e)
+    );
+  });
+
   registerPopoverCleanup(api);
   const senderPolicy: SenderPolicy = {
     extensionId: browser.runtime.id,
@@ -52,6 +63,8 @@ export default defineBackground(() => {
       import.meta.env.MODE === 'e2e'
         ? [...DEFAULT_ALLOWED_PAGES, '/harness.html']
         : DEFAULT_ALLOWED_PAGES,
+    shelfPages:
+      import.meta.env.MODE === 'e2e' ? ['/tagged.html', '/harness.html'] : ['/tagged.html'],
   };
   const router = createMessageRouter({ api, db, mru, locks, now }, senderPolicy);
   void router.warm(); // never rejects

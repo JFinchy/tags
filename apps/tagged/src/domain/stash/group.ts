@@ -169,7 +169,12 @@ export async function restoreStashedGroup(
       tabIds.push(tab.id);
     }
 
-    const newGroupId = await api.tabs.group({ tabIds });
+    // Pin the new group to the window the tabs were opened in: with no `createProperties` Chrome
+    // creates it in the focused window, which moves the tabs when that is a different window.
+    const newGroupId = await api.tabs.group({
+      tabIds,
+      ...(targetWindowId !== undefined ? { createProperties: { windowId: targetWindowId } } : {}),
+    });
     updated = await api.tabGroups.update(newGroupId, {
       title: record.title,
       color: record.color,

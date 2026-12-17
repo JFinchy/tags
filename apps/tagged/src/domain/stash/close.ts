@@ -1,14 +1,20 @@
-import type { ChromeApi, Tab } from '../../platform/chrome-api';
+import { type ChromeApi, TAB_GROUP_ID_NONE, type Tab } from '../../platform/chrome-api';
 import { normalisedKey } from '../url-key';
 
 export type CloseOutcome = 'closed' | 'gone' | 'changed' | { error: string };
 
+/** What must still hold at the moment of closing, beyond "same page". */
+export interface CloseGuards {
+  allowPinned: boolean;
+  requireInactive?: boolean;
+  /** The tab must not be playing sound (Shelf). */
+  requireSilent?: boolean;
+  /** The tab must not be in a tab group (Shelf shelves groups as a unit in M2b). */
+  requireUngrouped?: boolean;
+}
+
 /** Is `tab` still the page we bookmarked, and still fair game to close? */
-export function isSamePage(
-  tab: Tab,
-  normalisedUrl: string,
-  options: { allowPinned: boolean; requireInactive?: boolean }
-): boolean {
+export function isSamePage(tab: Tab, normalisedUrl: string, options: CloseGuards): boolean {
   if (tab.url === undefined || tab.url === '' || normalisedKey(tab.url) !== normalisedUrl) {
     return false;
   }
@@ -17,6 +23,10 @@ export function isSamePage(
   if (tab.pinned && !options.allowPinned) return false;
   // A tab the user is looking at must not vanish on a late retry.
   if (options.requireInactive && tab.active) return false;
+  if (options.requireSilent && tab.audible === true) return false;
+  if (options.requireUngrouped && tab.groupId !== undefined && tab.groupId !== TAB_GROUP_ID_NONE) {
+    return false;
+  }
   return true;
 }
 
@@ -31,7 +41,7 @@ export async function closeIfUnchanged(
   api: ChromeApi,
   tabId: number,
   normalisedUrl: string,
-  options: { allowPinned: boolean; requireInactive?: boolean }
+  options: CloseGuards
 ): Promise<CloseOutcome> {
   let tab: Tab;
   try {

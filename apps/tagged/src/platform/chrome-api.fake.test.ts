@@ -6,6 +6,18 @@ import { createFakeChromeApi } from './chrome-api.fake';
 runChromeApiContract('in-memory fake', () => createFakeChromeApi(), { describe, it });
 
 describe('fake-only controls', () => {
+  it('tabs.group without createProperties puts a new group in the last-focused window (worker semantics)', async () => {
+    const api = createFakeChromeApi();
+    const win2 = api.fake.addWindow({ focused: false });
+    const [home] = await api.tabs.query({ windowId: win2.id });
+    const w1 = (await api.tabs.query({})).find((t) => t.windowId !== win2.id) as { id: number };
+    const groupId = await api.tabs.group({ tabIds: [(home as { id: number }).id] });
+    const moved = await api.tabs.get((home as { id: number }).id);
+    expect(moved.windowId).not.toBe(win2.id);
+    expect((await api.tabs.get(w1.id)).windowId).toBe(moved.windowId);
+    expect((await api.tabGroups.get(groupId)).windowId).toBe(moved.windowId);
+  });
+
   it('failNext rejects exactly once, then recovers', async () => {
     const api = createFakeChromeApi();
     api.fake.failNext('bookmarks.create', 'disk full');

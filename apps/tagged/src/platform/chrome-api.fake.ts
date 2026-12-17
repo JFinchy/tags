@@ -9,6 +9,7 @@ import {
   OTHER_BOOKMARKS_FALLBACK_ID,
   type StorageArea,
   type StorageAreaName,
+  type StorageChange,
   type Subscribe,
   TAB_GROUP_ID_NONE,
   type Tab,
@@ -55,6 +56,7 @@ export type FakeMethod =
   | 'scripting.executeScript'
   | 'action.openPopup'
   | `storage.${StorageAreaName}.${StorageMethod}`
+  | 'alarms.get'
   | 'alarms.create'
   | 'alarms.clear';
 
@@ -104,6 +106,12 @@ export interface FakeControls {
   setGroupShared(groupId: number, shared: boolean): void;
   /** Deliver an alarm now (the real clock can't be fast-forwarded). */
   fireAlarm(name: string): void;
+  /** Set a tab's `lastAccessed` (ms), as Chrome would have recorded it. */
+  setLastAccessed(tabId: number, ms: number | undefined): void;
+  /** Make a tab audible or silent (fires `tabs.onUpdated` with `audible`). */
+  setAudible(tabId: number, audible: boolean): void;
+  /** Move a tab to a window that is flagged incognito (only the flag; the fake has no profiles). */
+  setIncognito(tabId: number, incognito: boolean): void;
   /** Fixed injection calls. Arguments are available to assertions but deliberately absent from logs. */
   readonly scriptingCalls: readonly {
     tabId: number;
@@ -363,7 +371,13 @@ export function createFakeChromeApi(
       throw new Error('Cannot specify both groupId and createProperties.');
     }
     const resolved = ids.map(mustTab);
-    const group = resolveOrCreateGroup(options, (resolved[0] as Tab).windowId);
+    // Chrome puts a new group in the focused window when `createProperties.windowId` is omitted
+    // (moving the tabs there), not in the window of the first tab.
+    // Real Chrome, called from the extension's service worker with no `createProperties`, creates
+    // the group in the LAST-FOCUSED window and moves the tab there (called from an extension page
+    // it uses that page's window). The fake models the worker, which is where domain code runs.
+    // Code that must keep a group in a known window passes `createProperties.windowId`.
+    const group = resolveOrCreateGroup(options, focusedWindowId ?? (resolved[0] as Tab).windowId);
     for (const tab of resolved) {
       moveTabToWindow(tab, group.windowId);
       tab.groupId = group.id;
@@ -426,6 +440,8 @@ export function createFakeChromeApi(
       status: navigates ? 'loading' : 'complete',
       pendingUrl: props.url,
       favIconUrl: props.favIconUrl,
+      audible: false,
+      incognito: false,
     };
     if (props.title !== undefined) pendingTitles.set(tab.id, props.title);
     tabs.set(tab.id, tab);
@@ -847,6 +863,9 @@ export function createFakeChromeApi(
   const itemBytes = (key: string, value: unknown) =>
     utf8.encode(key).length + utf8.encode(JSON.stringify(value)).length;
 
+  const storageChanged =
+    emitter<[Record<string, StorageChange>, StorageAreaName]>('storage.onChanged');
+
   function makeArea(name: StorageAreaName): StorageArea {
     const data = new Map<string, unknown>();
     return {
@@ -880,15 +899,30 @@ export function createFakeChromeApi(
             if (total > SYNC_QUOTA_BYTES) throw new Error('Resource::kQuotaBytes quota exceeded');
           }
           // Atomic: only commit once every check passed.
+          const changes: Record<string, StorageChange> = {};
+          for (const [k, v] of next) {
+            if (JSON.stringify(data.get(k)) !== JSON.stringify(v)) {
+              changes[k] = {
+                ...(data.has(k) ? { oldValue: clone(data.get(k)) } : {}),
+                newValue: clone(v),
+              };
+            }
+          }
           data.clear();
           for (const [k, v] of next) data.set(k, v);
+          if (Object.keys(changes).length > 0) storageChanged.emit(changes, name);
         },
         (items) => ({ keys: Object.keys(items) })
       ),
       remove: op(
         `storage.${name}.remove`,
         (keys: string | string[]) => {
-          for (const k of [keys].flat()) data.delete(k);
+          const changes: Record<string, StorageChange> = {};
+          for (const k of [keys].flat()) {
+            if (data.has(k)) changes[k] = { oldValue: clone(data.get(k)) };
+            data.delete(k);
+          }
+          if (Object.keys(changes).length > 0) storageChanged.emit(changes, name);
         },
         (keys) => ({ keys })
       ),
@@ -901,6 +935,14 @@ export function createFakeChromeApi(
   const alarmFired = emitter<[Alarm]>('alarms.onAlarm');
 
   const alarmsApi: ChromeApi['alarms'] = {
+    get: op(
+      'alarms.get',
+      (name: string) => {
+        const a = alarms.get(name);
+        return a ? { ...a } : undefined;
+      },
+      (name) => ({ name })
+    ),
     create: op(
       'alarms.create',
       (name: string, info: AlarmInfo) => {
@@ -986,6 +1028,17 @@ export function createFakeChromeApi(
     setGroupShared(groupId, shared) {
       mustGroup(groupId).shared = shared;
     },
+    setLastAccessed(tabId, ms) {
+      mustTab(tabId).lastAccessed = ms;
+    },
+    setAudible(tabId, audible) {
+      const tab = mustTab(tabId);
+      tab.audible = audible;
+      tabUpdated.emit(tab.id, {}, snapshot(tab));
+    },
+    setIncognito(tabId, incognito) {
+      mustTab(tabId).incognito = incognito;
+    },
     fireAlarm(name) {
       const alarm = alarms.get(name);
       if (!alarm) throw new Error(`No alarm named ${name}`);
@@ -1025,7 +1078,12 @@ export function createFakeChromeApi(
     tabGroups: tabGroupsApi,
     windows: windowsApi,
     bookmarks: bookmarksApi,
-    storage: { local: makeArea('local'), session: makeArea('session'), sync: makeArea('sync') },
+    storage: {
+      local: makeArea('local'),
+      session: makeArea('session'),
+      sync: makeArea('sync'),
+      onChanged: storageChanged.subscribe,
+    },
     alarms: alarmsApi,
     fake,
   };
