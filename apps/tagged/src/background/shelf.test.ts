@@ -79,6 +79,53 @@ describe('the Shelf alarm follows the settings', () => {
   });
 });
 
+describe('a discarded tab keeps its Shelf idle clock (§7.16 rule 3)', () => {
+  it('re-keys first-seen across the id swap, so discarding does not make the tab look new', async () => {
+    await updateShelfSettings(e.api, { enabled: true });
+    const reg = registerShelf(e.deps);
+    await reg.ready;
+    await e.pastGrace();
+    // Seen at T0 with nothing else known about it: its idle baseline is T0.
+    const tab = e.api.fake.addTab({ url: 'https://example.com/discard-me', active: false });
+    e.api.fake.setLastAccessed(tab.id, undefined);
+    await e.seen();
+    const seenAt = e.clock.t;
+
+    // Two days later the user suspends it. Chrome swaps the id and forgets lastAccessed.
+    e.clock.t += 2 * 24 * 3_600_000;
+    const discarded = (await e.api.tabs.discard(tab.id)) as { id: number };
+    await vi_until(async () => {
+      const store = (await e.api.storage.session.get('tagged.shelf.firstSeen'))[
+        'tagged.shelf.firstSeen'
+      ] as Record<string, number> | undefined;
+      return store?.[String(discarded.id)] !== undefined;
+    });
+    const store = (await e.api.storage.session.get('tagged.shelf.firstSeen'))[
+      'tagged.shelf.firstSeen'
+    ] as Record<string, number>;
+    expect(store[String(discarded.id)]).toBe(seenAt);
+    expect(store[String(tab.id)]).toBeUndefined();
+
+    // The next sweep sees a tab idle for two days (shelved at 24h), not one first seen just now.
+    await e.keepAlive();
+    const result = await e.sweep();
+    expect(result).toMatchObject({ status: 'ok', shelved: 1 });
+    reg.stop();
+  });
+
+  it('without the re-key, the swap WOULD reset the clock (the test above is not vacuous)', async () => {
+    await updateShelfSettings(e.api, { enabled: true });
+    await e.pastGrace(); // no registerShelf: nobody re-keys
+    const tab = e.api.fake.addTab({ url: 'https://example.com/discard-me', active: false });
+    e.api.fake.setLastAccessed(tab.id, undefined);
+    await e.seen();
+    e.clock.t += 2 * 24 * 3_600_000;
+    await e.api.tabs.discard(tab.id);
+    await e.keepAlive();
+    expect(await e.sweep()).toMatchObject({ status: 'ok', shelved: 0 });
+  });
+});
+
 describe('handleInstalled', () => {
   const url = (p: string) => `chrome-extension://x${p}`;
   it('opens the welcome page on install only', async () => {

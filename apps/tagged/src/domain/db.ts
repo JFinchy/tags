@@ -48,6 +48,20 @@ export interface PageMeta {
   createdAt: number;
   updatedAt: number;
   retrievals: number;
+  /**
+   * `adopted`: the record exists only because the user chose to include an existing bookmark
+   * folder in search (M2-2b). Its `bookmarkId` is the user's own bookmark, which Tagged never
+   * modifies, moves or removes. Absent for pages Tagged stashed or tagged itself. No index: the
+   * un-adopt pass scans, so there is no v5.
+   */
+  source?: 'adopted';
+  /**
+   * The bookmark title as it was before `#tags` were written into it (the `tags.titleTags`
+   * setting), exactly as the user had it, including any hashtags that are part of the title
+   * ("Cool video #shorts"). Present only while the setting is on and a title was written. Per
+   * device and per bookmark, so it is not exported. No index.
+   */
+  titleBase?: string;
 }
 
 export type JournalStatus =

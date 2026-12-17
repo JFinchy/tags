@@ -1,27 +1,46 @@
 import { useEffect, useState } from 'react';
+import { NoticeBanner } from './NoticeBanner';
 import { getDefaultExtensionTransport, type PaletteTransport } from './runtime-client';
+import { SettingsView } from './SettingsView';
 import { ShelfView, WelcomeCard } from './ShelfView';
 import { TaggedApp } from './TaggedApp';
 
-type Route = 'search' | 'shelf' | 'welcome';
+type Route = 'search' | 'shelf' | 'settings' | 'welcome';
 
 export function routeOf(hash: string): Route {
   if (hash === '#shelf') return 'shelf';
+  if (hash === '#settings') return 'settings';
   if (hash === '#welcome') return 'welcome';
   return 'search';
 }
 
+/** The text of `#search?q=...` (the omnibox fallback), or '' for any other hash. */
+export function queryOf(hash: string): string {
+  const m = /^#search\?(.*)$/.exec(hash);
+  if (!m) return '';
+  const q = new URLSearchParams(m[1]).get('q') ?? '';
+  return q.length > 500 ? q.slice(0, 500) : q;
+}
+
 /**
- * The full tab (`tagged.html`): the palette (search), the Shelf view (`#shelf`) and the
- * first-run card (`#welcome`). The hash is the route, so the palette's "Open Shelf" command and
+ * The full tab (`tagged.html`): the Find view (the palette; `#search?q=...` pre-fills it), the
+ * Shelf view (`#shelf`), Settings (`#settings`) and the first-run card (`#welcome`). The hash is the route, so the palette's "Open Shelf" command and
  * the install handler can both point at a view with a plain URL.
  */
 export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
   const [route, setRoute] = useState<Route>(() => routeOf(window.location.hash));
+  const [find, setFind] = useState(() => ({ q: queryOf(window.location.hash), n: 0 }));
   const [shared] = useState(() => transport ?? getDefaultExtensionTransport());
 
   useEffect(() => {
-    const onHash = () => setRoute(routeOf(window.location.hash));
+    const onHash = () => {
+      setRoute(routeOf(window.location.hash));
+      // A new `#search?q=` (the omnibox re-aiming this tab) remounts the Find view with the text.
+      setFind((old) => {
+        const q = queryOf(window.location.hash);
+        return q === old.q && !q ? old : { q, n: old.n + 1 };
+      });
+    };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
@@ -34,7 +53,7 @@ export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
   return (
     <>
       <div className="tabs tabs-border px-6 pt-3" role="tablist" aria-label="Tagged views">
-        {(['search', 'shelf'] as const).map((id) => (
+        {(['search', 'shelf', 'settings'] as const).map((id) => (
           <button
             key={id}
             type="button"
@@ -43,13 +62,17 @@ export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
             className={`tab ${route === id ? 'tab-active' : ''}`}
             onClick={() => go(id)}
           >
-            {id === 'search' ? 'Search' : 'Shelf'}
+            {id === 'search' ? 'Find' : id === 'shelf' ? 'Shelf' : 'Settings'}
           </button>
         ))}
       </div>
+      <NoticeBanner transport={shared} />
       {route === 'shelf' ? <ShelfView transport={shared} /> : null}
       {route === 'welcome' ? <WelcomeCard transport={shared} onDone={() => go('search')} /> : null}
-      {route === 'search' ? <TaggedApp transport={shared} /> : null}
+      {route === 'settings' ? <SettingsView transport={shared} /> : null}
+      {route === 'search' ? (
+        <TaggedApp key={find.n} transport={shared} initialQuery={find.q} />
+      ) : null}
     </>
   );
 }

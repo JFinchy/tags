@@ -1,0 +1,275 @@
+import { bookmarkNodeExists, type ChromeApi } from '../../platform/chrome-api';
+import type { LockManager } from '../../platform/locks';
+import { collectAdoptable } from '../bookmarks/adopt';
+import { loadSelection, taggedTreeBookmarks } from '../bookmarks/scope';
+import { applyTitleTags, syncTitlesForPages, titleTagsEnabled } from '../bookmarks/title-sync';
+import type { PageMeta, Tag, TaggedDb } from '../db';
+import { pruneWeeks, RETRIEVAL_META_KEY, sanitiseCounter } from '../retrieval/counter';
+import { systemTimeZone, weekStartOf } from '../retrieval/weeks';
+import {
+  InvalidSettingsError,
+  updateSection,
+  updateShelfSettings,
+  validateShelfPatch,
+} from '../settings';
+import { colorForName, tagKey } from '../tags/names';
+import { isHttpUrl, normalisedKey, stripCredentials } from '../url-key';
+import { mergePage, mergeTag, pagesEqual } from './merge';
+import {
+  ERROR_TEXT,
+  type ImportRejects,
+  type ParseError,
+  parseExport,
+  type ValidatedExport,
+} from './validate';
+
+export const DATA_LOCK = 'tagged-data';
+
+export interface ImportReport {
+  ok: true;
+  tagsAdded: number;
+  tagsMerged: number;
+  pagesAdded: number;
+  pagesMerged: number;
+  pagesUnchanged: number;
+  groupsAdded: number;
+  /** Pages bound to an existing bookmark after the import. */
+  rebound: number;
+  rejected: ImportRejects;
+  settingsApplied: string[];
+  settingsError?: string;
+  adoptedFolderCount: number;
+}
+export type ImportOutcome = ImportReport | { ok: false; error: ParseError; message: string };
+
+export interface ImportDeps {
+  api: ChromeApi;
+  db: TaggedDb;
+  locks: LockManager;
+  now: () => number;
+}
+
+const CHUNK = 1000;
+
+/**
+ * Merges a validated file into the local data in ONE Dexie transaction (a crash halfway leaves
+ * nothing half-imported). Never replaces, never creates a bookmark, never touches a bookmark.
+ */
+export async function mergeIntoDb(
+  db: TaggedDb,
+  data: ValidatedExport
+): Promise<
+  Omit<ImportReport, 'ok' | 'rebound' | 'rejected' | 'settingsApplied' | 'adoptedFolderCount'>
+> {
+  const out = {
+    tagsAdded: 0,
+    tagsMerged: 0,
+    pagesAdded: 0,
+    pagesMerged: 0,
+    pagesUnchanged: 0,
+    groupsAdded: 0,
+  };
+  await db.transaction('rw', db.tags, db.pages, db.stashedGroups, db.meta, async () => {
+    // ---- tags ----
+    const byKey = new Map<string, Tag>((await db.tags.toArray()).map((t) => [t.key, t]));
+    const ids = new Set([...byKey.values()].map((t) => t.id));
+    for (const incoming of data.tags) {
+      const local = byKey.get(incoming.key);
+      if (local) {
+        const merged = mergeTag(local, incoming);
+        if (merged.createdAt !== local.createdAt) await db.tags.put(merged);
+        byKey.set(local.key, merged);
+        out.tagsMerged += 1;
+        continue;
+      }
+      const id = ids.has(incoming.id) ? crypto.randomUUID() : incoming.id;
+      const tag: Tag = {
+        id,
+        name: incoming.name,
+        key: incoming.key,
+        color: incoming.color,
+        createdAt: incoming.createdAt,
+      };
+      await db.tags.add(tag);
+      ids.add(id);
+      byKey.set(tag.key, tag);
+      out.tagsAdded += 1;
+    }
+    // ---- pages ----
+    for (let start = 0; start < data.pages.length; start += CHUNK) {
+      const chunk = data.pages.slice(start, start + CHUNK);
+      const existing = await db.pages.bulkGet(chunk.map((p) => p.key));
+      const puts: PageMeta[] = [];
+      for (const [i, p] of chunk.entries()) {
+        const tagIds: string[] = [];
+        for (const name of p.tags) {
+          const key = tagKey(name);
+          let tag = byKey.get(key);
+          if (!tag) {
+            tag = {
+              id: crypto.randomUUID(),
+              name,
+              key,
+              color: colorForName(name),
+              createdAt: p.createdAt,
+            };
+            await db.tags.add(tag);
+            byKey.set(key, tag);
+            out.tagsAdded += 1;
+          }
+          if (!tagIds.includes(tag.id)) tagIds.push(tag.id);
+        }
+        const incoming: PageMeta = {
+          key: p.key,
+          url: p.url,
+          title: p.title,
+          tagIds,
+          createdAt: p.createdAt,
+          updatedAt: p.updatedAt,
+          retrievals: p.retrievals,
+          ...(p.note ? { note: p.note } : {}),
+          ...(p.source ? { source: p.source } : {}),
+        };
+        const local = existing[i];
+        if (!local) {
+          puts.push(incoming);
+          out.pagesAdded += 1;
+        } else {
+          const merged = mergePage(local, incoming);
+          if (pagesEqual(local, merged)) out.pagesUnchanged += 1;
+          else {
+            puts.push(merged);
+            out.pagesMerged += 1;
+          }
+        }
+      }
+      if (puts.length > 0) await db.pages.bulkPut(puts);
+    }
+    // ---- stashed groups: add the ones we do not have ----
+    for (const g of data.stashedGroups) {
+      if (!(await db.stashedGroups.get(g.id))) {
+        await db.stashedGroups.put(g);
+        out.groupsAdded += 1;
+      }
+    }
+    // ---- retrieval weeks: the larger count per week ----
+    if (Object.keys(data.retrievalWeeks).length > 0) {
+      const stored = sanitiseCounter((await db.meta.get(RETRIEVAL_META_KEY))?.value);
+      const weeks = { ...stored.weeks };
+      let changed = false;
+      for (const [week, n] of Object.entries(data.retrievalWeeks)) {
+        if ((weeks[week] ?? 0) < n) {
+          weeks[week] = n;
+          changed = true;
+        }
+      }
+      if (changed) {
+        const anchor = weekStartOf(Date.now(), systemTimeZone());
+        await db.meta.put({
+          key: RETRIEVAL_META_KEY,
+          value: { v: 1, weeks: pruneWeeks(weeks, anchor), recent: stored.recent },
+        });
+      }
+    }
+  });
+  return out;
+}
+
+async function resolves(api: ChromeApi, id: string): Promise<boolean> {
+  // Only "not found" means gone; a transient failure rejects instead of replacing a live pointer.
+  return (await bookmarkNodeExists(api, id))?.url !== undefined;
+}
+
+/** After an import: binds imported pages to bookmarks that already exist (Tagged tree first, then adopted). Creates nothing. */
+export async function rebindBookmarks(
+  deps: ImportDeps,
+  keys: ReadonlySet<string>
+): Promise<number> {
+  const { api, db } = deps;
+  const found = new Map<string, string>();
+  const take = (nodes: Array<{ id: string; url?: string }>) => {
+    for (const n of nodes) {
+      if (!isHttpUrl(n.url)) continue;
+      const key = normalisedKey(stripCredentials(n.url));
+      if (keys.has(key) && !found.has(key)) found.set(key, n.id);
+    }
+  };
+  take(await taggedTreeBookmarks(api, db));
+  take(await collectAdoptable(api, db, await loadSelection(api, db)));
+  let bound = 0;
+  for (const [key, bookmarkId] of found) {
+    const page = await db.pages.get(key);
+    // A live pointer is never overwritten; one to a bookmark that is gone is fair game.
+    if (page && (page.bookmarkId === undefined || !(await resolves(api, page.bookmarkId)))) {
+      await db.pages.update(key, { bookmarkId });
+      bound += 1;
+    }
+  }
+  return bound;
+}
+
+async function applySettings(api: ChromeApi, data: ValidatedExport): Promise<string[]> {
+  const applied: string[] = [];
+  if (Object.keys(data.settings.tags).length > 0) {
+    await updateSection(api, 'tags', data.settings.tags as never);
+    applied.push(...Object.keys(data.settings.tags).map((k) => `tags.${k}`));
+  }
+  if (Object.keys(data.settings.search).length > 0) {
+    await updateSection(api, 'search', data.settings.search as never);
+    applied.push(...Object.keys(data.settings.search).map((k) => `search.${k}`));
+  }
+  const shelf: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(data.settings.shelf)) {
+    try {
+      Object.assign(shelf, validateShelfPatch({ [k]: v }));
+    } catch (e) {
+      if (!(e instanceof InvalidSettingsError)) throw e;
+    }
+  }
+  if (Object.keys(shelf).length > 0) {
+    await updateShelfSettings(api, shelf);
+    applied.push(...Object.keys(shelf).map((k) => `shelf.${k}`));
+  }
+  return applied;
+}
+
+/**
+ * Validates the whole file first (nothing is written if it is rejected), then merges it.
+ * `includeSettings` is off unless the user ticked the box.
+ */
+export async function importExport(
+  deps: ImportDeps,
+  text: unknown,
+  options: { includeSettings: boolean }
+): Promise<ImportOutcome> {
+  const parsed = parseExport(text, colorForName);
+  if (!parsed.ok) return { ok: false, error: parsed.error, message: ERROR_TEXT[parsed.error] };
+  const data = parsed.data;
+  return deps.locks.request(DATA_LOCK, async () => {
+    const merged = await mergeIntoDb(deps.db, data);
+    const keys = new Set(data.pages.map((p) => p.key));
+    const rebound = await rebindBookmarks(deps, keys);
+    const report: ImportReport = {
+      ok: true,
+      ...merged,
+      rebound,
+      rejected: data.rejected,
+      settingsApplied: [],
+      adoptedFolderCount: data.adoptedFolderCount,
+    };
+    if (options.includeSettings) {
+      try {
+        const titleTagsBefore = await titleTagsEnabled(deps.api);
+        report.settingsApplied = await applySettings(deps.api, data);
+        // Same path as the toggle in Settings: the Tagged-tree titles follow the setting.
+        const titleTagsAfter = await titleTagsEnabled(deps.api);
+        if (titleTagsAfter !== titleTagsBefore) await applyTitleTags(deps, titleTagsAfter);
+      } catch (e) {
+        report.settingsError = e instanceof Error ? e.message : String(e);
+      }
+    }
+    // `#tags` in titles: bring the Tagged-tree titles of the imported pages in line (no-op when off).
+    await syncTitlesForPages(deps, [...keys]);
+    return report;
+  });
+}

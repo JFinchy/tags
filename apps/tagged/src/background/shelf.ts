@@ -1,7 +1,14 @@
 import { subscribeShelfSettings } from '../domain/settings';
-import { runShelfSweep, SHELF_ALARM, type ShelfDeps, summariseSweep } from '../domain/shelf';
+import {
+  moveFirstSeen,
+  runShelfSweep,
+  SHELF_ALARM,
+  type ShelfDeps,
+  summariseSweep,
+} from '../domain/shelf';
 import { syncShelfAlarmFromStorage } from '../domain/shelf/schedule';
 import type { ChromeApi } from '../platform/chrome-api';
+import { STASH_LOCK } from '../platform/locks';
 
 /**
  * Wires Shelf into the worker. Called synchronously at the top level of the background script
@@ -25,12 +32,20 @@ export function registerShelf(
   const offSettings = subscribeShelfSettings(api, () => {
     void syncShelfAlarmFromStorage(api, deps.now);
   });
+  // A discarded tab comes back with a new id: carry its first-seen time over (under the sweep's
+  // lock, so a running sweep's write cannot lose the move) so its idle clock does not restart.
+  const offReplaced = api.tabs.onReplaced((addedTabId, removedTabId) => {
+    deps.locks
+      .request(STASH_LOCK, () => moveFirstSeen(api, removedTabId, addedTabId))
+      .catch(() => undefined);
+  });
   const ready = syncShelfAlarmFromStorage(api, deps.now);
   return {
     ready,
     stop() {
       offAlarm();
       offSettings();
+      offReplaced();
     },
   };
 }

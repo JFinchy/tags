@@ -1,8 +1,10 @@
 import type { CommandResult } from '../background/commands';
+import type { OmniboxOutcome } from '../background/omnibox';
 import type { PendingClose, ShelfLogEntry } from '../domain/db';
 import type { ShelfSettings } from '../domain/settings';
 import type { ShelfSweepResult } from '../domain/shelf';
 import type { ReplayResult } from '../domain/stash';
+import type { OmniboxDisposition, OmniboxSuggestResult } from '../platform/chrome-api';
 
 /**
  * The wire format between the e2e harness page and the service worker. Types only plus one
@@ -93,6 +95,13 @@ export interface TestOps {
   status: { args: Record<string, never>; result: WorkerStatus };
   runShelfSweep: { args: Record<string, never>; result: ShelfSweepResult };
   shelfState: { args: Record<string, never>; result: ShelfStateDump };
+  /** What the omnibox would suggest for `text`: the worker's own handler, no address bar needed. */
+  omniboxQuery: { args: { text: string }; result: OmniboxSuggestResult[] };
+  /** Enter in the omnibox with `text` (a suggestion's `content`, or typed text) and a disposition. */
+  omniboxEnter: {
+    args: { text: string; disposition: OmniboxDisposition };
+    result: OmniboxOutcome;
+  };
   /** Records that a sweep ran a minute ago, as an alarm firing every interval would have. */
   shelfKeepAlive: { args: Record<string, never>; result: { at: number } };
 }

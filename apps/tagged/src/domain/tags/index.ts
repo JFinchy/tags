@@ -1,6 +1,8 @@
 export { colorForName, MAX_TAG_NAME_LENGTH, normaliseTagName, tagKey } from './names';
+export { hostOf, isHostOnly, registrableDomain } from './site';
 export {
   type Clock,
+  type DomainTagSuggestion,
   deleteTag,
   getTag,
   InvalidTagNameError,
@@ -9,7 +11,9 @@ export {
   type RenameResult,
   renameTag,
   setColor,
+  setPageTags,
   suggestTags,
+  suggestTagsForUrl,
   type TagPageInput,
   type TagPageOptions,
   type TagSuggestion,

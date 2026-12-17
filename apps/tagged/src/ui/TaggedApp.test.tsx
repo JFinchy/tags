@@ -99,6 +99,7 @@ class FakeTransport implements PaletteTransport {
   activeGroup?: ActiveGroupContext;
   popoverContext?: PopoverContext;
   lastResults: QueryResult['results'] = [];
+  siteSuggestions: MessageMap['tags.suggestForPage']['result'] = [];
   queryHandler?: (args: QueryArgs) => QueryResult | Promise<QueryResult>;
   commandRunHandler?: (args: {
     id: PaletteCommandId;
@@ -130,6 +131,11 @@ class FakeTransport implements PaletteTransport {
       const ids = (args as { tabIds: number[] }).tabIds;
       this.openTabs = this.openTabs.filter((t) => !ids.includes(t.id));
       value = { summary: `Stashed ${ids.length}`, stashed: ids.length };
+    } else if (op === 'tabs.suspend') {
+      const ids = (args as { tabIds: number[] }).tabIds;
+      value = { summary: `Suspended ${ids.length} tabs`, suspended: ids.length, skipped: [] };
+    } else if (op === 'tags.suggestForPage') {
+      value = this.siteSuggestions;
     } else if (op === 'tags.tagPage') {
       const req = args as MessageMap['tags.tagPage']['args'];
       const tagIds: string[] = [];
@@ -768,6 +774,59 @@ describe('TaggedApp palette', () => {
     await waitFor(() => expect(transport.callsFor('stash.tabs')).toEqual([{ tabIds: [1, 2] }]));
   });
 
+  it('Suspend in the bulk bar suspends only the selected open tabs and shows the toast text', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport);
+    const input = await ready();
+    fireEvent.keyDown(input, { key: 'ArrowDown', shiftKey: true });
+    fireEvent.keyDown(input, { key: 'ArrowDown', shiftKey: true });
+    await screen.findByText('3 selected');
+    fireEvent.click(screen.getByRole('button', { name: 'Suspend' }));
+    await waitFor(() => expect(transport.callsFor('tabs.suspend')).toEqual([{ tabIds: [1, 2] }]));
+    await screen.findByText('Suspended 2 tabs');
+  });
+
+  it('Suspend in the actions panel suspends the active open tab', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport);
+    const input = await ready();
+    fireEvent.keyDown(input, { key: 'k', metaKey: true });
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /^Suspend/ }));
+    await waitFor(() => expect(transport.callsFor('tabs.suspend')).toHaveLength(1));
+  });
+
+  it('shows up to 5 Suggested chips in the tag editor while empty, and one click adds the tag', async () => {
+    const transport = new FakeTransport();
+    transport.siteSuggestions = ['a', 'b', 'c', 'd', 'e', 'f'].map((name) => ({
+      name,
+      color: 'blue' as const,
+      count: 2,
+      scope: 'host' as const,
+    }));
+    renderPalette(transport);
+    const input = await ready();
+    fireEvent.keyDown(input, { key: 'e', metaKey: true });
+    const group = await screen.findByRole('group', { name: 'Suggested tags' });
+    expect(group.querySelectorAll('button')).toHaveLength(5);
+    const tagInput = await screen.findByRole('combobox', { name: 'New tag name' });
+    fireEvent.change(tagInput, { target: { value: 'x' } });
+    expect(screen.queryByRole('group', { name: 'Suggested tags' })).toBeNull();
+    fireEvent.change(tagInput, { target: { value: '' } });
+    fireEvent.click(await screen.findByRole('button', { name: '#c' }));
+    await waitFor(() => expect(transport.callsFor('tags.tagPage')).toHaveLength(1));
+    expect(transport.callsFor('tags.tagPage')[0]?.tags).toContain('c');
+  });
+
+  it('shows no Suggested chips when the worker returns none (setting off)', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport);
+    const input = await ready();
+    fireEvent.keyDown(input, { key: 'e', metaKey: true });
+    await screen.findByRole('combobox', { name: 'New tag name' });
+    await waitFor(() => expect(transport.callsFor('tags.suggestForPage')).toHaveLength(1));
+    expect(screen.queryByRole('group', { name: 'Suggested tags' })).toBeNull();
+  });
+
   it('selects only an archive safely and disables stash instead of inventing a tab id', async () => {
     const transport = new FakeTransport();
     renderPalette(transport);
@@ -946,6 +1005,8 @@ describe('TaggedApp palette', () => {
     fireEvent.keyDown(input, { key: 'ArrowUp' });
     expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-tags');
     fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-suspend');
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
     expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-stash');
     fireEvent.keyDown(input, { key: 'ArrowUp' });
     expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-copy-markdown');
@@ -956,10 +1017,7 @@ describe('TaggedApp palette', () => {
     // Copy URL from actions panel still works.
     fireEvent.keyDown(input, { key: 'k', metaKey: true });
     await screen.findByRole('menu');
-    fireEvent.keyDown(input, { key: 'ArrowUp' });
-    fireEvent.keyDown(input, { key: 'ArrowUp' });
-    fireEvent.keyDown(input, { key: 'ArrowUp' });
-    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    for (let i = 0; i < 5; i += 1) fireEvent.keyDown(input, { key: 'ArrowUp' });
     expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-copy');
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('https://example.com/1'));

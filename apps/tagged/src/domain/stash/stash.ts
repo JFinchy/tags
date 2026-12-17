@@ -293,8 +293,16 @@ export async function recordArchivedPage(
 ): Promise<void> {
   await db.transaction('rw', db.pages, async () => {
     const existing = await db.pages.get(page.key);
+    // A page Tagged now bookmarks in its own folder is no longer merely "adopted" from the user's
+    // bookmarks: the Tagged copy is the one Tagged owns, so the adopted marker goes.
+    const { source: _adopted, ...owned } = existing ?? ({} as PageMeta);
     const next: PageMeta = existing
-      ? { ...existing, title: page.title, bookmarkId: page.bookmarkId, updatedAt: page.at }
+      ? {
+          ...(owned as PageMeta),
+          title: page.title,
+          bookmarkId: page.bookmarkId,
+          updatedAt: page.at,
+        }
       : {
           key: page.key,
           url: page.url,

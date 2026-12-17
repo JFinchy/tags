@@ -4,6 +4,7 @@ export {
   LAST_SWEEP_KEY,
   type LastSweep,
   loadActivity,
+  moveFirstSeen,
   readLastSweep,
   saveActivity,
   wakeGraceReason,

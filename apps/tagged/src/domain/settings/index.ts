@@ -1,4 +1,17 @@
 export {
+  DEFAULT_SEARCH_SETTINGS,
+  DEFAULT_TAGS_SETTINGS,
+  parseSearchSettings,
+  parseSection,
+  parseTagsSettings,
+  readSection,
+  type SearchSettings,
+  type SettingsSection,
+  type TagsSettings,
+  updateSection,
+  validateSectionPatch,
+} from './sections';
+export {
   DAY_MS,
   DEFAULT_SHELF_SETTINGS,
   HOUR_MS,

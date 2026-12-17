@@ -2,6 +2,7 @@
 
 ## Critical
 
+- [ ] Tagged M2-2b Data: adopt bookmarks, export/reset/import, #tags in titles, folder repair - see `tagged-m2-data.md`
 - [ ] Tagged M2 Shelf: auto-archive, undo, warning and onboarding - see `tagged-m2-shelf.md`
 - [ ] No Twins 0.2.0 after the M0a lint and format pass - see `no-twins-m0a-lint-pass.md`
 
@@ -10,6 +11,7 @@
 - [ ] Tagged scaffold and stash with close journal - see `tagged-scaffold-stash.md`
 - [ ] Tagged M1b palette, popup and popover - see `tagged-m1b-palette-popover.md`
 - [ ] Tagged M1c commands, tab groups, previous-tab and Copy as Markdown - see `tagged-m1c-commands-groups.md`
+- [ ] Tagged M2-2a Find: omnibox, suspend, tag suggestions, retrieval counter - see `tagged-m2-find.md`
 - [ ] No Twins port-aware matching and canonical rule hosts - see `no-twins-port-aware-matching.md`
 
 ## Minor

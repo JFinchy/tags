@@ -34,7 +34,8 @@ let permissions: string[];
 
 test.beforeAll(async () => {
   site = await startLocalSite();
-  launched = await launchExtension(TAGGED_EXTENSION, '');
+  // No viewport emulation: Chrome 143 crashes when `tabs.discard` swaps an emulated page.
+  launched = await launchExtension(TAGGED_EXTENSION, '', { noViewportEmulation: true });
   try {
     harness = await openHarness(launched.context, launched.extensionId);
     permissions = await harness.manifestPermissions();

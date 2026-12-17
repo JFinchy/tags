@@ -5,6 +5,7 @@ import { normaliseTagName, tagKey } from '../domain/tags/names';
 import { cachedSend, type PaletteTransport } from './runtime-client';
 
 type Suggestions = MessageMap['tags.suggest']['result'];
+type PageSuggestions = MessageMap['tags.suggestForPage']['result'];
 
 interface TagOption {
   kind: 'existing' | 'create';
@@ -78,6 +79,32 @@ export function TagEditor({
       alive = false;
     };
   }, [transport, queryPrefix]);
+
+  // "Suggested" chips: tags other pages on this site carry. Only for a single page, and only while
+  // the input is empty. The worker returns nothing when `tags.domainSuggestions` is off.
+  const single = targets.length === 1 ? targets[0] : undefined;
+  const [siteTags, setSiteTags] = useState<PageSuggestions>([]);
+  useEffect(() => {
+    let alive = true;
+    setSiteTags([]);
+    if (!single) return;
+    cachedSend(
+      transport,
+      'tags.suggestForPage',
+      { url: single.url, limit: 5 },
+      `site:${single.url}`
+    ).then(
+      (found) => alive && setSiteTags(found),
+      () => undefined
+    );
+    return () => {
+      alive = false;
+    };
+  }, [transport, single]);
+  const ownKeys = new Set(single?.tagNames.map(tagKey));
+  const shownSiteTags = draft.trim()
+    ? []
+    : siteTags.filter((tag) => !ownKeys.has(tagKey(tag.name))).slice(0, 5);
 
   const cleanDraft = normaliseTagName(draft);
   const matchingSuggestions = useMemo(
@@ -162,6 +189,23 @@ export function TagEditor({
         }}
         onKeyDown={handleKeyDown}
       />
+      {shownSiteTags.length > 0 ? (
+        <fieldset className="tagged-editor-site-tags" aria-label="Suggested tags">
+          <span className="tagged-muted">Suggested</span>
+          {shownSiteTags.map((tag) => (
+            <button
+              key={tag.name}
+              type="button"
+              className={`tg tg-${tag.color}`}
+              disabled={busy}
+              title={tag.scope === 'host' ? 'Used on this site' : 'Used on this domain'}
+              onClick={() => void onAdd(tag.name)}
+            >
+              #{tag.name}
+            </button>
+          ))}
+        </fieldset>
+      ) : null}
       {error ? (
         <p role="alert" className="tagged-editor-error">
           {error}

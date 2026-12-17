@@ -282,7 +282,7 @@ async function tabIdOf(harnessPage: Page, url: string): Promise<number> {
   }, url);
 }
 
-test('when the user deletes the Tagged folder, the next stash recreates it', async ({
+test('when the user deletes the Tagged folder it is recreated with its pages, and the next stash uses it', async ({
   context,
   harness,
 }) => {
@@ -294,16 +294,21 @@ test('when the user deletes the Tagged folder, the next stash recreates it', asy
   expect(folder?.children).toHaveLength(1);
 
   await harness.page.evaluate((id) => chrome.bookmarks.removeTree(id), folder?.id as string);
-  expect(await taggedFolder(harness.page)).toBeUndefined();
-  expect((await harness.dump()).folderId).toBeUndefined();
+  // Rule 6: the bookmark observer notices and repairs it, with the page that was in it.
+  await expect
+    .poll(async () => (await taggedFolder(harness.page))?.children.map((c) => c.url))
+    .toEqual([`${site.origin}/one`]);
+  const repaired = await taggedFolder(harness.page);
+  expect(repaired?.id).not.toBe(folder?.id);
+  expect((await harness.dump()).folderId).toBe(repaired?.id);
 
   const second = await openPage(context, '/two');
   const secondClosed = second.waitForEvent('close');
   expect(await harness.runCommand('stash-tab')).toMatchObject({ status: 'stashed' });
   await secondClosed;
   const again = await taggedFolder(harness.page);
-  expect(again?.id).not.toBe(folder?.id);
-  expect(again?.children.map((c) => c.url)).toEqual([`${site.origin}/two`]);
+  expect(again?.id).toBe(repaired?.id);
+  expect(again?.children.map((c) => c.url)).toEqual([`${site.origin}/one`, `${site.origin}/two`]);
 });
 
 test('stashing chrome://extensions leaves the tab open and counts it unsupported', async ({

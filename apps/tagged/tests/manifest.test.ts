@@ -37,6 +37,7 @@ interface Manifest {
   incognito?: unknown;
   content_security_policy?: unknown;
   action?: { default_popup?: string };
+  omnibox?: { keyword?: string };
 }
 const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Manifest;
 
@@ -183,6 +184,11 @@ describe('built manifest (production, chrome-mv3)', () => {
       expect(command.suggested_key, name).toBeUndefined();
       expect(command.description, name).toBeTruthy();
     }
+  });
+
+  it('declares the omnibox keyword `t`, which needs no permission (M2-2)', () => {
+    expect(manifest.omnibox).toEqual({ keyword: 't' });
+    expect(manifest.permissions ?? []).not.toContain('omnibox');
   });
 
   it('ships the four pages and the worker', () => {

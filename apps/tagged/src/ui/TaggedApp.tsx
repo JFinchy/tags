@@ -78,10 +78,12 @@ interface TaggedAppProps {
   surface?: PaletteSurface;
   transport?: PaletteTransport;
   clipboard?: TextClipboard;
+  /** Text to start with (the Find view's `#search?q=`). Read once, at mount. */
+  initialQuery?: string;
 }
 
 type Panel = 'results' | 'actions' | 'tags';
-type ActionId = 'open' | 'new-tab' | 'copy' | 'copy-markdown' | 'stash' | 'tags';
+type ActionId = 'open' | 'new-tab' | 'copy' | 'copy-markdown' | 'stash' | 'suspend' | 'tags';
 type PaletteMode = 'all' | 'commands' | 'workspaces' | 'dev';
 type ActionItem = { id: ActionId; label: string; hint?: string };
 type ResultGroup = { kind: 'tab' | 'archive' | 'workspace'; label: string; items: RankedResult[] };
@@ -177,6 +179,12 @@ export function buildActions(
         label:
           pickedTabs.length > 0 ? `Stash ${pickedTabs.length} selected open tabs` : 'Stash tab',
         hint: '⌘/Ctrl ⌫',
+      },
+      {
+        id: 'suspend',
+        label:
+          pickedTabs.length > 0 ? `Suspend ${pickedTabs.length} selected open tabs` : 'Suspend',
+        hint: '',
       }
     );
   }
@@ -558,8 +566,9 @@ export function TaggedApp({
   surface = 'full-tab',
   transport = getDefaultExtensionTransport(),
   clipboard = defaultClipboard,
+  initialQuery = '',
 }: TaggedAppProps) {
-  const [input, setInput] = useState('');
+  const [input, setInput] = useState(initialQuery);
   const [chips, setChips] = useState<string[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -786,6 +795,24 @@ export function TaggedApp({
     });
   };
 
+  const suspendResults = async (candidates: RankedResult[]) => {
+    const current = actionableRef.current;
+    const allowed = candidates.filter((candidate) => current.some((r) => r.key === candidate.key));
+    const tabIds = allowed.flatMap((result) => (result.kind === 'tab' ? [result.tab.id] : []));
+    if (tabIds.length === 0) {
+      setStatus('Only open tabs can be suspended.');
+      return;
+    }
+    await perform(async () => {
+      const reply = await transport.send('tabs.suspend', { tabIds });
+      if (!mounted.current) return;
+      setStatus(reply.summary);
+      setSelected(new Set());
+      setPanel('results');
+      palette.refresh();
+    });
+  };
+
   const addTagToTargets = async (targets: PopoverTagTarget[], rawName: string, preSkipped = 0) => {
     setTagEditorError('');
     const name = normaliseTagName(rawName);
@@ -958,6 +985,7 @@ export function TaggedApp({
     else if (id === 'copy') await copyResult(activeResult);
     else if (id === 'copy-markdown') await copyMarkdownResults(targetResults());
     else if (id === 'stash') await stashResults(targetResults());
+    else if (id === 'suspend') await suspendResults(targetResults());
     else if (id === 'tags') openTagEditor();
   };
 
@@ -1282,6 +1310,15 @@ export function TaggedApp({
               >
                 Stash {selectedResults().filter((result) => result.kind === 'tab').length || ''}{' '}
                 open
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs"
+                disabled={busy || !selectedResults().some((result) => result.kind === 'tab')}
+                title="Unload the selected open tabs from memory; they reload when opened"
+                onClick={() => void suspendResults(selectedResults())}
+              >
+                Suspend
               </button>
               <button type="button" className="btn btn-xs" disabled={busy} onClick={openTagEditor}>
                 Add tags

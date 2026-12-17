@@ -1,6 +1,7 @@
 import { browser } from 'wxt/browser';
 import type { BackgroundDeps } from '../background/commands';
 import { handleCommand } from '../background/commands';
+import type { OmniboxHandlers } from '../background/omnibox';
 import type { PendingClose } from '../domain/db';
 import { readShelfSettings } from '../domain/settings';
 import { runShelfSweep, SHELF_ALARM, writeLastSweep } from '../domain/shelf';
@@ -69,7 +70,11 @@ type Handlers = {
   [K in TestOpName]: (args: TestOps[K]['args']) => Promise<TestOps[K]['result']>;
 };
 
-export function registerTestHooks(deps: BackgroundDeps, clock: TestClock): void {
+export function registerTestHooks(
+  deps: BackgroundDeps,
+  clock: TestClock,
+  extras: { omnibox: OmniboxHandlers }
+): void {
   const { api, db, locks } = deps;
 
   async function seed(fixture: SeedFixture): Promise<SeedResult> {
@@ -172,6 +177,9 @@ export function registerTestHooks(deps: BackgroundDeps, clock: TestClock): void 
     replay: () => replayJournal(api, db, { now: deps.now, locks }),
     runShelfSweep: () => runShelfSweep({ api, db, mru: deps.mru, locks, now: deps.now }),
     shelfState,
+    // The same functions the omnibox listeners call (Playwright cannot type into the address bar).
+    omniboxQuery: ({ text }) => extras.omnibox.query(text),
+    omniboxEnter: ({ text, disposition }) => extras.omnibox.onInputEntered(text, disposition),
     shelfKeepAlive: async () => {
       const at = deps.now() - 60_000;
       await writeLastSweep(api, { at });

@@ -89,6 +89,8 @@ export default defineConfig({
       'stash-tab': { description: 'Stash current tab' },
       'tag-tab': { description: 'Tag current tab' },
     },
+    // The omnibox keyword needs no permission (§7.1): `t` then Space searches open tabs and the archive.
+    omnibox: { keyword: 't' },
     // The M1 in-page popover iframe loads popover.html into arbitrary pages (§7.2). This grants
     // no page access and no install warning; use_dynamic_url stops pages fingerprinting us.
     web_accessible_resources: WEB_ACCESSIBLE_RESOURCES,

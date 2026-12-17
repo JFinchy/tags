@@ -1,5 +1,6 @@
 import { type PageMeta, TAG_COLORS, type Tag, type TagColor, type TaggedDb } from '../db';
 import { normalisedKey } from '../url-key';
+import { hostOf, registrableDomain } from './site';
 
 /** The URL to store: no username or password (they would end up in exports and sync). */
 function stripCredentials(url: string): string {
@@ -133,6 +134,39 @@ export async function tagPage(
           updatedAt: now,
           retrievals: 0,
         };
+    await db.pages.put(next);
+    return next;
+  });
+}
+
+/**
+ * Makes the page's tags exactly `names` (created if new, never deleted from the tag list), except
+ * that tags for which `keep` is true stay on the page whatever `names` says. Used by the `#tags`
+ * parse-back: tags that cannot be written in a title must not vanish because the title lacks them.
+ * Returns the page, or undefined when there is no record for `key`. Writes only when something
+ * changed, so calling it twice is the same as calling it once.
+ */
+export async function setPageTags(
+  db: TaggedDb,
+  key: string,
+  names: string[],
+  clock: Clock,
+  keep: (tag: Tag) => boolean = () => false
+): Promise<PageMeta | undefined> {
+  const wanted = names.map(validName);
+  return db.transaction('rw', db.tags, db.pages, async () => {
+    const page = await db.pages.get(key);
+    if (!page) return undefined;
+    const now = clock.now();
+    const current = (await db.tags.bulkGet(page.tagIds)).flatMap((t) => (t ? [t] : []));
+    const kept = current.filter(keep);
+    const created: Tag[] = [];
+    for (const name of wanted) created.push(await ensureTag(db, name, now));
+    const ids = [...new Set([...kept.map((t) => t.id), ...created.map((t) => t.id)])];
+    // Ids that no longer resolve to a tag are dropped (they could not be shown anyway).
+    const same = ids.length === page.tagIds.length && ids.every((id) => page.tagIds.includes(id));
+    if (same) return page;
+    const next = { ...page, tagIds: ids, updatedAt: now };
     await db.pages.put(next);
     return next;
   });
@@ -284,4 +318,86 @@ export async function suggestTags(
   return counted
     .sort((a, b) => b.count - a.count || a.tag.key.localeCompare(b.tag.key))
     .slice(0, limit);
+}
+
+export interface DomainTagSuggestion {
+  tag: Tag;
+  /** Other pages carrying the tag within `scope`. */
+  count: number;
+  /** `host`: the same exact host. `domain`: the same registrable domain (see site.ts). */
+  scope: 'host' | 'domain';
+}
+
+/**
+ * Tags to offer for `url`, learned from OTHER pages of the same site (reset proposal §3.8 domain
+ * tag suggestions). Heuristic, local, no network.
+ *
+ *  - Candidates are the tags on other pages with the same exact host, then (as a second tier) on
+ *    other pages with the same registrable domain (eTLD+1 approximation, see site.ts: `foo.github.io`
+ *    and `bar.github.io`, or `a.co.uk` and `b.co.uk`, are different sites). A tag seen on both tiers
+ *    ranks in the first.
+ *  - Within a tier: more pages carrying it first, then the more recently updated page, then name.
+ *  - Never offered: tags the page already has (`existingTagIds`), tags that no longer exist, tags on
+ *    the page's own record, and anything for a non-http(s) URL.
+ *  - IP addresses, `localhost` and single-label hosts match their exact host only.
+ */
+export async function suggestTagsForUrl(
+  db: TaggedDb,
+  url: string,
+  existingTagIds: readonly string[],
+  limit = 5
+): Promise<DomainTagSuggestion[]> {
+  const host = hostOf(url);
+  if (!host || limit < 1) return [];
+  const domain = registrableDomain(host);
+  const ownKey = normalisedKey(stripCredentials(url));
+  const have = new Set(existingTagIds);
+
+  interface Tally {
+    pages: number;
+    newest: number;
+  }
+  const hostTally = new Map<string, Tally>();
+  const domainTally = new Map<string, Tally>();
+  const bump = (map: Map<string, Tally>, tagId: string, updatedAt: number) => {
+    const t = map.get(tagId);
+    if (t) {
+      t.pages += 1;
+      t.newest = Math.max(t.newest, updatedAt);
+    } else map.set(tagId, { pages: 1, newest: updatedAt });
+  };
+
+  await db.pages.each((page) => {
+    if (page.key === ownKey || page.tagIds.length === 0) return;
+    const pageHost = hostOf(page.url);
+    if (!pageHost) return;
+    const sameHost = pageHost === host;
+    const sameDomain = !sameHost && domain !== undefined && registrableDomain(pageHost) === domain;
+    if (!sameHost && !sameDomain) return;
+    for (const tagId of new Set(page.tagIds)) {
+      if (have.has(tagId)) continue;
+      bump(sameHost ? hostTally : domainTally, tagId, page.updatedAt);
+    }
+  });
+
+  const ids = [...new Set([...hostTally.keys(), ...domainTally.keys()])];
+  if (ids.length === 0) return [];
+  const live = new Map<string, Tag>();
+  for (const tag of await db.tags.bulkGet(ids)) if (tag) live.set(tag.id, tag);
+
+  const ranked = (tally: Map<string, Tally>, scope: DomainTagSuggestion['scope']) =>
+    [...tally]
+      .flatMap(([id, t]) => {
+        const tag = live.get(id);
+        return tag ? [{ tag, count: t.pages, newest: t.newest, scope }] : [];
+      })
+      .sort(
+        (a, b) => b.count - a.count || b.newest - a.newest || a.tag.key.localeCompare(b.tag.key)
+      );
+  const first = ranked(hostTally, 'host');
+  const taken = new Set(first.map((s) => s.tag.id));
+  const second = ranked(domainTally, 'domain').filter((s) => !taken.has(s.tag.id));
+  return [...first, ...second]
+    .slice(0, limit)
+    .map(({ tag, count, scope }): DomainTagSuggestion => ({ tag, count, scope }));
 }

@@ -1,4 +1,20 @@
 import {
+  ADOPT_LOCK,
+  type AdoptedSelection,
+  type AdoptProgress,
+  type AdoptResult,
+  applyTitleTags,
+  dismissNotice,
+  type FolderNode,
+  folderTree,
+  getNotice,
+  loadSelection,
+  type Notice,
+  readProgress,
+  setAdoption,
+  syncTitlesForPages,
+} from '../domain/bookmarks';
+import {
   type ActiveGroupContext,
   isValidCommandId,
   listCommands,
@@ -7,6 +23,14 @@ import {
   type PaletteCommandItem,
   parseRestoreGroupId,
 } from '../domain/commands';
+import {
+  buildExport,
+  type ImportOutcome,
+  importExport,
+  RESET_CONFIRM,
+  type ResetResult,
+  resetData,
+} from '../domain/data';
 import type { TagColor, TaggedDb } from '../domain/db';
 import { formatMarkdownLink, formatMarkdownLinks } from '../domain/markdown';
 import { focusTab, type MruTracker } from '../domain/mru';
@@ -18,9 +42,23 @@ import {
   rank,
   resolveArchive,
 } from '../domain/palette';
-import type { ShelfSettings } from '../domain/settings';
-import { InvalidSettingsError, updateShelfSettings, validateShelfPatch } from '../domain/settings';
+import { clearRetrievals, type RetrievalStats, readRetrievalStats } from '../domain/retrieval';
+import type {
+  SearchSettings,
+  SettingsSection,
+  ShelfSettings,
+  TagsSettings,
+} from '../domain/settings';
 import {
+  InvalidSettingsError,
+  readSection,
+  updateSection,
+  updateShelfSettings,
+  validateSectionPatch,
+  validateShelfPatch,
+} from '../domain/settings';
+import {
+  moveFirstSeen,
   runShelfSweep,
   type ShelfPreview,
   type ShelfSweepResult,
@@ -35,11 +73,13 @@ import {
 } from '../domain/shelf';
 import { syncShelfAlarm } from '../domain/shelf/schedule';
 import { restoreStashedGroup, stashGroup, stashTabs, stashWindow } from '../domain/stash';
-import { suggestTags, tagPage } from '../domain/tags';
+import { type SuspendSkipReason, summariseSuspend, suspendTabs } from '../domain/suspend';
+import { suggestTags, suggestTagsForUrl, tagPage } from '../domain/tags';
 import { normalisedKey } from '../domain/url-key';
 import { type ChromeApi, TAB_GROUP_ID_NONE, type Tab } from '../platform/chrome-api';
-import { createInMemoryLockManager, type LockManager } from '../platform/locks';
+import { createInMemoryLockManager, type LockManager, STASH_LOCK } from '../platform/locks';
 import { jumpToPreviousTab, stashSummaryDetails, summariseStash } from './commands';
+import { openArchivePage } from './open';
 import {
   getPopoverCapability,
   POPOVER_PORT_NAME,
@@ -101,6 +141,16 @@ export interface MessageMap {
     args: { prefix: string; limit?: number };
     result: Array<{ name: string; color: TagColor; count: number }>;
   };
+  'tags.suggestForPage': {
+    /** Tags other pages on the same site carry, minus the page's own. Empty when the setting is off. */
+    args: { url: string; limit?: number };
+    result: Array<{ name: string; color: TagColor; count: number; scope: 'host' | 'domain' }>;
+  };
+  'tabs.suspend': {
+    /** `tabs.discard` for each id; the active tab, pinned-or-not audible tabs etc. are skipped with a reason. */
+    args: { tabIds: number[]; forceAudible?: boolean };
+    result: { summary: string; suspended: number; skipped: SuspendSkipped[] };
+  };
   'commands.list': {
     args: { filter: string };
     result: { commands: PaletteCommandItem[] };
@@ -127,7 +177,44 @@ export interface MessageMap {
     args: { patch: Partial<ShelfSettings> };
     result: { settings: ShelfSettings };
   };
+  'settings.get': {
+    args: Record<string, never>;
+    result: { tags: TagsSettings; search: SearchSettings };
+  };
+  'settings.set': {
+    args: { section: SettingsSection; patch: Partial<TagsSettings> | Partial<SearchSettings> };
+    result: { tags: TagsSettings; search: SearchSettings; titles?: { rewritten: number } };
+  };
+  'retrieval.stats': {
+    args: Record<string, never>;
+    result: RetrievalStats & { enabled: boolean };
+  };
+  'retrieval.clear': { args: Record<string, never>; result: { cleared: true } };
+  'adopt.get': {
+    args: Record<string, never>;
+    result: { selection: AdoptedSelection; progress: AdoptProgress; last?: AdoptResult };
+  };
+  'adopt.tree': { args: Record<string, never>; result: { folders: FolderNode[] } };
+  'adopt.set': {
+    args: { all: boolean; folderIds: string[] };
+    result: { selection: AdoptedSelection; result: AdoptResult };
+  };
+  'adopt.status': { args: Record<string, never>; result: { progress: AdoptProgress } };
+  'data.export': {
+    args: Record<string, never>;
+    result: {
+      json: string;
+      filename: string;
+      counts: { tags: number; pages: number; stashedGroups: number };
+    };
+  };
+  'data.import': { args: { json: string; includeSettings: boolean }; result: ImportOutcome };
+  'data.reset': { args: { confirm: string }; result: ResetResult };
+  'data.notice': { args: Record<string, never>; result: { notice: Notice | null } };
+  'data.notice.dismiss': { args: { id: string }; result: { dismissed: boolean } };
 }
+
+export type SuspendSkipped = { tabId: number; reason: SuspendSkipReason };
 export type MessageOp = keyof MessageMap;
 
 export interface MessageRequest<K extends MessageOp = MessageOp> {
@@ -146,7 +233,15 @@ export interface SenderPolicy {
   extensionId: string;
   origin: string;
   allowedPages?: readonly string[];
-  /** Pages that may call the `shelf.*` ops. An allowlist: default is the full tab only. */
+  /**
+   * Pages that may call the full-tab-only ops: `shelf.*`, `settings.*` and `retrieval.*`. An
+   * allowlist: default is the full tab only.
+   *
+   * Every other op is open to all of `allowedPages`. That includes `tabs.suspend` and
+   * `tags.suggestForPage`, so a granted popover can suspend arbitrary tab ids (the active tab is
+   * skipped) and probe tag suggestions by URL. Accepted, as with `stash.tabs`: the popover is the
+   * palette, which already acts on any open tab.
+   */
   shelfPages?: readonly string[];
 }
 
@@ -221,10 +316,13 @@ export interface MessageDeps {
   locks?: LockManager;
   now: () => number;
   archive?: ArchiveIndex;
+  /** The extension version, written into exports. */
+  appVersion?: string;
 }
 
 const MAX_INPUT = 10_000;
 const MAX_COMMAND_FILTER = 200;
+const MAX_SUSPEND_TABS = 500;
 const MAX_TAGS = 50;
 const MAX_TAG_LENGTH = 200;
 const isString = (v: unknown): v is string => typeof v === 'string';
@@ -463,6 +561,54 @@ async function runOpenTaggedTabCommand(
   return { summary: 'Opened Tagged tab', closeSurface: true };
 }
 
+/** Carries Shelf's first-seen time across the id swap a discard causes (see `tabs.suspend`). */
+const rekeyShelf =
+  (deps: Required<MessageDeps>) =>
+  (oldId: number, newId: number): Promise<void> =>
+    deps.locks.request(STASH_LOCK, () => moveFirstSeen(deps.api, oldId, newId));
+
+/**
+ * "Suspend this tab". Chrome never lets us unload the page the user is looking at, so when the
+ * palette sits over the target (the popover or popup on the active tab) it first switches to the
+ * previous tab, as closing a tab would, then suspends the one left behind. From the full tab the
+ * target is already the tab the user came from.
+ */
+async function runSuspendThisTab(
+  deps: Required<MessageDeps>,
+  resolved: ResolvedCommandTarget
+): Promise<MessageMap['commands.run']['result']> {
+  const target = resolved.targetTab;
+  if (!target) return { summary: 'No tab to suspend.' };
+  let switched = false;
+  if (target.active && resolved.previousOriginTabId === target.id) {
+    const previous = await deps.mru.previousTab(target.id);
+    if (!previous) return { summary: 'This is your only tab, so it cannot be suspended.' };
+    await focusTab(deps.api, previous.id);
+    switched = true;
+  }
+  const result = await suspendTabs(deps.api, [target.id], { onReplaced: rekeyShelf(deps) });
+  return { summary: summariseSuspend(result), ...(switched ? { closeSurface: true } : {}) };
+}
+
+/**
+ * "Suspend other tabs in window": every tab in the window except the one the user is on, pinned
+ * tabs and pages Chrome cannot discard. Audible and already-suspended tabs are skipped and counted.
+ */
+async function runSuspendOthers(
+  deps: Required<MessageDeps>,
+  resolved: ResolvedCommandTarget
+): Promise<MessageMap['commands.run']['result']> {
+  if (resolved.windowId === undefined) return { summary: 'No active window.' };
+  const inWindow = await deps.api.tabs.query({ windowId: resolved.windowId });
+  const keep = new Set([resolved.targetTab?.id, resolved.previousOriginTabId]);
+  const ids = inWindow
+    .filter((t) => !keep.has(t.id) && !t.pinned && isHttpUrl(t.url || t.pendingUrl))
+    .map((t) => t.id);
+  if (ids.length === 0) return { summary: 'No other tabs to suspend.' };
+  const result = await suspendTabs(deps.api, ids, { onReplaced: rekeyShelf(deps) });
+  return { summary: summariseSuspend(result) };
+}
+
 async function runStaticCommand(
   id: PaletteCommandId,
   deps: Required<MessageDeps>,
@@ -492,6 +638,10 @@ async function runStaticCommand(
       }
       return { summary: 'Switched to previous tab', closeSurface: true };
     }
+    case 'suspend-tab':
+      return runSuspendThisTab(deps, resolved);
+    case 'suspend-others':
+      return runSuspendOthers(deps, resolved);
     case 'copy-url': {
       const url = resolved.targetTab?.url;
       if (!url?.trim()) return { summary: 'No URL to copy.' };
@@ -577,40 +727,55 @@ function parseTarget(raw: unknown): ResultTarget {
   throw new BadRequest();
 }
 
+/**
+ * The palette's query, shared by `palette.query` and the omnibox: parse, then rank open tabs
+ * (MRU order) ahead of the archive. One ranker for every search surface.
+ */
+export async function runPaletteQuery(
+  deps: Required<MessageDeps>,
+  input: string,
+  chips?: readonly string[]
+) {
+  const [{ tags }, tabs, mruOrder, warnings] = await Promise.all([
+    syncArchive(deps),
+    deps.api.tabs.query({}),
+    deps.mru.order(),
+    shelfWarnings(deps),
+  ]);
+  const query = parse(input, {
+    committedChips: chips ? [...chips] : undefined,
+    knownTags: new Set(tags.map((t) => t.key)),
+  });
+  const results = rank({
+    query,
+    openTabs: tabs.map((t) => ({
+      id: t.id,
+      windowId: t.windowId,
+      index: t.index,
+      url: t.url ?? '',
+      title: t.title ?? '',
+      pinned: t.pinned,
+      suspended: t.discarded === true || t.status === 'unloaded',
+      lastAccessed: t.lastAccessed,
+      favIconUrl: t.favIconUrl,
+      ...(warnings.has(t.id) ? { shelvesAt: warnings.get(t.id) } : {}),
+    })),
+    mruOrder,
+    archive: deps.archive,
+    now: deps.now(),
+    limitPerGroup: 50,
+  });
+  return { tags, tabs, query, results };
+}
+
+const lastAdopt = new WeakMap<TaggedDb, AdoptResult>();
+
 const handlers: Handlers = {
   async 'palette.query'(raw, deps, ctx) {
     const args = raw as Partial<MessageMap['palette.query']['args']> | null;
     if (!args || !isString(args.input) || args.input.length > MAX_INPUT) throw new BadRequest();
     if (args.chips !== undefined && !isStringArray(args.chips, 20, 200)) throw new BadRequest();
-    const [{ tags }, tabs, mruOrder, warnings] = await Promise.all([
-      syncArchive(deps),
-      deps.api.tabs.query({}),
-      deps.mru.order(),
-      shelfWarnings(deps),
-    ]);
-    const query = parse(args.input, {
-      committedChips: args.chips,
-      knownTags: new Set(tags.map((t) => t.key)),
-    });
-    const results = rank({
-      query,
-      openTabs: tabs.map((t) => ({
-        id: t.id,
-        windowId: t.windowId,
-        index: t.index,
-        url: t.url ?? '',
-        title: t.title ?? '',
-        pinned: t.pinned,
-        suspended: t.status === 'unloaded',
-        lastAccessed: t.lastAccessed,
-        favIconUrl: t.favIconUrl,
-        ...(warnings.has(t.id) ? { shelvesAt: warnings.get(t.id) } : {}),
-      })),
-      mruOrder,
-      archive: deps.archive,
-      now: deps.now(),
-      limitPerGroup: 50,
-    });
+    const { tags, tabs, query, results } = await runPaletteQuery(deps, args.input, args.chips);
     const tagColors = Object.fromEntries(tags.map((tag) => [tag.name, tag.color]));
     const now = deps.now();
     if (!ctx?.popover) return { query, results, tagColors, now };
@@ -655,16 +820,16 @@ const handlers: Handlers = {
       await focusTab(deps.api, tab.id);
       return { tabId: tab.id, url: tab.url ?? '', kind: 'tab' };
     }
-    // The client sends an opaque archive key. Only the worker may resolve it to a URL.
-    const page = await deps.db.pages.get(target.key);
-    if (!page) throw new NotFound();
-    if (!isHttpUrl(page.url)) throw new BadRequest();
-    const opened = await deps.api.tabs.create({ url: page.url, active: true });
-    await deps.db.transaction('rw', deps.db.pages, async () => {
-      const current = await deps.db.pages.get(page.key);
-      if (current) await deps.db.pages.update(page.key, { retrievals: current.retrievals + 1 });
-    });
-    return { tabId: opened.id, url: page.url, kind: 'archive' };
+    // The client sends an opaque archive key. Only the worker may resolve it to a URL. It is a
+    // retrieval only when the page is not already open (see open.ts).
+    const opened = await openArchivePage(deps, target.key);
+    if (opened.status === 'not-found') throw new NotFound();
+    if (opened.status === 'unsupported') throw new BadRequest();
+    return {
+      tabId: opened.tabId,
+      url: opened.url,
+      kind: opened.status === 'jumped' ? 'tab' : 'archive',
+    };
   },
 
   async 'stash.tabs'(raw, deps) {
@@ -706,6 +871,8 @@ const handlers: Handlers = {
     }
     try {
       const page = await tagPage(deps.db, { url: args.url, title: args.title }, args.tags, deps);
+      // `#tags` in titles (a no-op unless that setting is on). A failure here must not undo the tagging.
+      await syncTitlesForPages(deps, [page.key]).catch(() => undefined);
       const tags = await deps.db.tags.bulkGet(page.tagIds);
       return { key: page.key, tags: tags.flatMap((t) => (t ? [t.name] : [])) };
     } catch (e) {
@@ -721,6 +888,49 @@ const handlers: Handlers = {
     if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new BadRequest();
     const found = await suggestTags(deps.db, args.prefix, limit);
     return found.map(({ tag, count }) => ({ name: tag.name, color: tag.color, count }));
+  },
+
+  async 'tags.suggestForPage'(raw, deps) {
+    const args = raw as Partial<MessageMap['tags.suggestForPage']['args']> | null;
+    if (!isPlainObject(args) || !isHttpUrl(args.url)) throw new BadRequest();
+    const limit = args.limit ?? 5;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 10) throw new BadRequest();
+    if (!(await readSection(deps.api, 'tags')).domainSuggestions) return [];
+    const own = await deps.db.pages.get(normalisedKey(args.url));
+    const found = await suggestTagsForUrl(deps.db, args.url, own?.tagIds ?? [], limit);
+    return found.map(({ tag, count, scope }) => ({
+      name: tag.name,
+      color: tag.color,
+      count,
+      scope,
+    }));
+  },
+
+  async 'tabs.suspend'(raw, deps) {
+    if (
+      !isPlainObject(raw) ||
+      !Array.isArray(raw.tabIds) ||
+      raw.tabIds.length === 0 ||
+      raw.tabIds.length > MAX_SUSPEND_TABS ||
+      !raw.tabIds.every(isTabId) ||
+      new Set(raw.tabIds).size !== raw.tabIds.length ||
+      (raw.forceAudible !== undefined && typeof raw.forceAudible !== 'boolean') ||
+      Object.keys(raw).some((k) => k !== 'tabIds' && k !== 'forceAudible')
+    ) {
+      throw new BadRequest();
+    }
+    const result = await suspendTabs(deps.api, raw.tabIds as number[], {
+      forceAudible: raw.forceAudible === true,
+      // Carry Shelf's first-seen time to the replacement tab before answering (the Shelf listener
+      // does the same when Chrome's onReplaced arrives; the move is idempotent).
+      onReplaced: (oldId, newId) =>
+        deps.locks.request(STASH_LOCK, () => moveFirstSeen(deps.api, oldId, newId)),
+    });
+    return {
+      summary: summariseSuspend(result),
+      suspended: result.suspended.length,
+      skipped: result.skipped,
+    };
   },
 
   async 'commands.list'(raw, deps, ctx) {
@@ -808,10 +1018,166 @@ const handlers: Handlers = {
     await syncShelfAlarm(deps.api, settings, deps.now).catch(() => undefined);
     return { settings };
   },
+
+  async 'settings.get'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainEmptyObject(raw)) throw new BadRequest();
+    const [tags, search] = await Promise.all([
+      readSection(deps.api, 'tags'),
+      readSection(deps.api, 'search'),
+    ]);
+    return { tags, search };
+  },
+
+  async 'settings.set'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (
+      !isPlainObject(raw) ||
+      !Object.hasOwn(raw, 'patch') ||
+      (raw.section !== 'tags' && raw.section !== 'search') ||
+      Object.keys(raw).length !== 2
+    ) {
+      throw new BadRequest();
+    }
+    const section = raw.section;
+    let patch: Partial<TagsSettings> | Partial<SearchSettings>;
+    try {
+      patch = validateSectionPatch(section, raw.patch);
+    } catch (e) {
+      if (e instanceof InvalidSettingsError) throw new BadRequest();
+      throw e;
+    }
+    const before = section === 'tags' ? (await readSection(deps.api, 'tags')).titleTags : undefined;
+    const reply = await deps.locks.request('tagged-settings', async () => {
+      await updateSection(deps.api, section, patch as never);
+      const [tags, search] = await Promise.all([
+        readSection(deps.api, 'tags'),
+        readSection(deps.api, 'search'),
+      ]);
+      return { tags, search };
+    });
+    // Turning `#tags` in titles on or off rewrites the Tagged-tree titles (only those).
+    if (section === 'tags' && before !== undefined && reply.tags.titleTags !== before) {
+      const titles = await applyTitleTags(deps, reply.tags.titleTags);
+      return { ...reply, titles: { rewritten: titles.rewritten } };
+    }
+    return reply;
+  },
+
+  async 'retrieval.stats'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainEmptyObject(raw)) throw new BadRequest();
+    const [stats, search] = await Promise.all([
+      readRetrievalStats(deps.db, deps.now()),
+      readSection(deps.api, 'search'),
+    ]);
+    return { ...stats, enabled: search.retrievalCounter };
+  },
+
+  async 'retrieval.clear'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainEmptyObject(raw)) throw new BadRequest();
+    await clearRetrievals(deps.db);
+    return { cleared: true };
+  },
+
+  async 'adopt.get'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainEmptyObject(raw)) throw new BadRequest();
+    return {
+      selection: await loadSelection(deps.api, deps.db),
+      progress: readProgress(deps.db),
+      ...(lastAdopt.has(deps.db) ? { last: lastAdopt.get(deps.db) } : {}),
+    };
+  },
+
+  async 'adopt.tree'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainEmptyObject(raw)) throw new BadRequest();
+    return { folders: await folderTree(deps.api, deps.db) };
+  },
+
+  async 'adopt.set'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (
+      !isPlainObject(raw) ||
+      Object.keys(raw).length !== 2 ||
+      typeof raw.all !== 'boolean' ||
+      !isStringArray(raw.folderIds, 2000, 100) ||
+      raw.folderIds.some((id) => id.trim() === '')
+    ) {
+      throw new BadRequest();
+    }
+    const next = { all: raw.all, folderIds: raw.folderIds };
+    const done = await deps.locks.request(ADOPT_LOCK, () =>
+      setAdoption({ api: deps.api, db: deps.db, now: deps.now }, next)
+    );
+    lastAdopt.set(deps.db, done.result);
+    return done;
+  },
+
+  async 'adopt.status'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainEmptyObject(raw)) throw new BadRequest();
+    return { progress: readProgress(deps.db) };
+  },
+
+  async 'data.export'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainEmptyObject(raw)) throw new BadRequest();
+    return buildExport(deps.api, deps.db, {
+      now: deps.now,
+      appVersion: deps.appVersion,
+    });
+  },
+
+  async 'data.import'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    // The size cap and every content check live in the validator, which runs before any write.
+    if (
+      !isPlainObject(raw) ||
+      Object.keys(raw).length !== 2 ||
+      !isString(raw.json) ||
+      typeof raw.includeSettings !== 'boolean'
+    ) {
+      throw new BadRequest();
+    }
+    return importExport(deps, raw.json, { includeSettings: raw.includeSettings });
+  },
+
+  async 'data.reset'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainObject(raw) || Object.keys(raw).length !== 1 || raw.confirm !== RESET_CONFIRM) {
+      throw new BadRequest();
+    }
+    return resetData(deps);
+  },
+
+  async 'data.notice'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainEmptyObject(raw)) throw new BadRequest();
+    return { notice: (await getNotice(deps.db)) ?? null };
+  },
+
+  async 'data.notice.dismiss'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (
+      !isPlainObject(raw) ||
+      Object.keys(raw).length !== 1 ||
+      !isString(raw.id) ||
+      raw.id.length === 0 ||
+      raw.id.length > 100
+    ) {
+      throw new BadRequest();
+    }
+    return { dismissed: await dismissNotice(deps.db, raw.id) };
+  },
 };
 
 export interface MessageRouter {
   warm(): Promise<void>;
+  /** The palette's ranked results for `input` (open tabs in MRU order, then the archive). For the omnibox. */
+  search(input: string): Promise<RankedResult[]>;
   handle(message: unknown, sender: SenderLike | undefined): Promise<MessageResponse> | undefined;
 }
 
@@ -885,8 +1251,12 @@ export function createMessageRouter(deps: MessageDeps, policy: SenderPolicy): Me
     ...deps,
     locks: deps.locks ?? createInMemoryLockManager(),
     archive: deps.archive ?? new ArchiveIndex(),
+    appVersion: deps.appVersion ?? '0.0.0',
   };
   return {
+    async search(input) {
+      return (await runPaletteQuery(full, input)).results;
+    },
     async warm() {
       try {
         await syncArchive(full);

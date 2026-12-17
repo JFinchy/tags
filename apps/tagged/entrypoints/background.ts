@@ -7,9 +7,11 @@ import {
   originOf,
   type SenderPolicy,
 } from '@/src/background/messages';
+import { createOmniboxHandlers, setOmniboxDefaultSuggestion } from '@/src/background/omnibox';
 import { registerPopoverCleanup } from '@/src/background/popover';
 import { handleInstalled, registerShelf } from '@/src/background/shelf';
 import { observeMruReady } from '@/src/background/startup';
+import { createBookmarkSync, subscribeBookmarkSync } from '@/src/domain/bookmarks';
 import { TaggedDb } from '@/src/domain/db';
 import { createMruTracker } from '@/src/domain/mru';
 import { replayJournal } from '@/src/domain/stash';
@@ -54,6 +56,12 @@ export default defineBackground(() => {
     );
   });
 
+  // Bookmark observers (§7.1, §7.16 rule 6): subscribed synchronously, like every other listener.
+  // They keep the index in step with the tree and repair a deleted Tagged folder.
+  const bookmarkSync = createBookmarkSync({ api, db, locks, now, report: deps.report });
+  subscribeBookmarkSync(api, bookmarkSync);
+  bookmarkSync.checkFolders().catch((e) => console.error('[tagged] folder check failed', e));
+
   registerPopoverCleanup(api);
   const senderPolicy: SenderPolicy = {
     extensionId: browser.runtime.id,
@@ -66,8 +74,36 @@ export default defineBackground(() => {
     shelfPages:
       import.meta.env.MODE === 'e2e' ? ['/tagged.html', '/harness.html'] : ['/tagged.html'],
   };
-  const router = createMessageRouter({ api, db, mru, locks, now }, senderPolicy);
+  const router = createMessageRouter(
+    { api, db, mru, locks, now, appVersion: browser.runtime.getManifest().version },
+    senderPolicy
+  );
   void router.warm(); // never rejects
+
+  // The omnibox keyword `t`: the four listeners are registered here, synchronously, with the rest.
+  // The default suggestion is set now too (Chrome forgets it with the worker). The handlers are
+  // plain functions of the router's search, so the e2e harness can call the same ones.
+  const omnibox = createOmniboxHandlers({
+    api,
+    db,
+    now,
+    search: (input) => router.search(input),
+    runtimeUrl: deps.runtimeUrl,
+    report: deps.report,
+  });
+  setOmniboxDefaultSuggestion(api);
+  api.omnibox.onInputStarted(() => omnibox.onInputStarted());
+  api.omnibox.onInputChanged((text, suggest) => {
+    omnibox
+      .onInputChanged(text, suggest)
+      .catch((e) => console.error('[tagged] omnibox input failed', e));
+  });
+  api.omnibox.onInputEntered((text, disposition) => {
+    omnibox
+      .onInputEntered(text, disposition)
+      .catch((e) => console.error('[tagged] omnibox enter failed', e));
+  });
+  api.omnibox.onInputCancelled(() => omnibox.onInputCancelled());
   browser.runtime.onConnect.addListener((port) => {
     void handlePopoverConnect(port, api, senderPolicy).catch((e) =>
       console.error('[tagged] popover port failed', e)
@@ -80,7 +116,7 @@ export default defineBackground(() => {
     return true;
   });
 
-  if (testClock) registerTestHooks(deps, testClock);
+  if (testClock) registerTestHooks(deps, testClock, { omnibox });
 
   // Finish what a previous worker life left half-done.
   replayJournal(api, db, { now, locks })

@@ -1,0 +1,58 @@
+import type { PageMeta, StashedGroup, Tag, TagColor } from '../db';
+
+/**
+ * The `tagged-export` v1 file (reset proposal §7.9 Data).
+ *
+ * INCLUDED: settings (the known sections, normalised), tags (with ids and names), pages (with tag
+ * NAMES and ids, note, retrievals, dates, source), stashed groups, the weekly retrieval counts, and
+ * the adopted folders as `{title, path}` for reference only.
+ *
+ * EXCLUDED, on purpose:
+ *  - `bookmarkId`s and folder ids: they differ on every device; import re-binds by URL.
+ *  - the close journal (`pendingClose`): ephemeral, tied to this browser session's tab ids.
+ *  - the Shelf log and Shelf's activity/first-seen maps: ephemeral undo state for tabs that are gone.
+ *  - the retrieval de-duplication memory and the session/MRU data: ephemeral.
+ *  - adopted pages that carry no tag, note or retrieval: re-derived from the bookmarks.
+ *  - secrets: Tagged holds none, and only the known settings sections are written.
+ */
+export const EXPORT_FORMAT = 'tagged-export';
+export const EXPORT_VERSION = 1;
+export const MAX_IMPORT_CHARS = 50 * 1024 * 1024;
+
+export interface ExportedTag {
+  id: string;
+  name: string;
+  key: string;
+  color: TagColor;
+  createdAt: number;
+}
+
+export interface ExportedPage {
+  key: string;
+  url: string;
+  title: string;
+  /** Tag names: what import trusts. */
+  tags: string[];
+  /** Tag ids on the exporting device, so a round trip keeps tag identity. */
+  tagIds: string[];
+  note?: string;
+  retrievals: number;
+  createdAt: number;
+  updatedAt: number;
+  source?: 'adopted';
+}
+
+export interface TaggedExport {
+  format: typeof EXPORT_FORMAT;
+  version: typeof EXPORT_VERSION;
+  exportedAt: number;
+  app: { version: string };
+  settings: Record<string, unknown>;
+  tags: ExportedTag[];
+  pages: ExportedPage[];
+  stashedGroups: StashedGroup[];
+  retrievalWeeks: Record<string, number>;
+  adoptedFolders?: Array<{ title: string; path: string }>;
+}
+
+export type { PageMeta, StashedGroup, Tag };

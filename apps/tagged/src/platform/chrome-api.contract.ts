@@ -29,7 +29,7 @@ import {
  * an event and a promise resolution. They `waitFor` the event and assert FINAL STATE.
  *
  * Every case here also passes against real Chrome (tests/tagged-chrome-api-contract.spec.ts, M0b-3).
- * Divergences that run found, all fixed in the fake: `tabs.remove([live, missing])` closes the
+ * Divergences that run found, all fixed in the fake: `tabs.discard` swaps the tab id (M2-2); `tabs.remove([live, missing])` closes the
  * live tab then rejects; `bookmarks.create` accepts `javascript:` and `data:` and rejects only
  * what is not an absolute URL; `storage.sync` quota errors say `Resource::kQuotaBytes(PerItem)`.
  * The alarms cases need the manifest's `alarms` permission (M2 added it). `storage.sync` also has write-rate limits
@@ -487,6 +487,69 @@ export const chromeApiContractCases: ContractCase[] = [
     },
   },
   {
+    // Found against Chrome 143: discarding a background tab returns a NEW tab (new id, same place,
+    // `discarded`, status `unloaded`) and fires `onReplaced(newId, oldId)`; the old id is gone.
+    // The id swap is what the domain must handle (MRU, Shelf's first-seen map). Chrome (headless
+    // at least) also discards the ACTIVE tab; real UI Chrome may refuse. Not asserted either way:
+    // domain code never asks Chrome to discard the active tab. The test browser must not emulate a
+    // viewport (tests/support/extension-fixture.ts), or Chrome crashes on discard.
+    name: 'tabs.discard returns the replacement tab with a new id and fires onReplaced; the old id is gone',
+    async run(api, assert, ctx) {
+      const tab = await newTab(api, ctx, {
+        url: ctx.pageUrl(ctx.unique('discard')),
+        active: false,
+      });
+      const replaced: Array<[number, number]> = [];
+      const off = api.tabs.onReplaced((added, removed) => replaced.push([added, removed]));
+      ctx.cleanup(off);
+      const result = await api.tabs.discard(tab.id);
+      assert.ok(result, 'discard resolves the discarded tab');
+      const next = result as Tab;
+      ctx.cleanup(() => api.tabs.remove(next.id));
+      assert.ok(next.id !== tab.id, 'the discarded tab has a new id');
+      assert.equal(next.discarded, true);
+      assert.equal(next.status, 'unloaded');
+      assert.equal(next.url, tab.url);
+      assert.equal(next.windowId, tab.windowId);
+      assert.equal(next.index, tab.index);
+      await ctx.waitFor(
+        () => replaced.some(([a, r]) => a === next.id && r === tab.id),
+        'onReplaced(newId, oldId) never fired'
+      );
+      await assert.rejects(api.tabs.get(tab.id), /No tab with id/);
+      assert.equal((await api.tabs.get(next.id)).discarded, true);
+    },
+  },
+  {
+    name: 'tabs.discard rejects on a missing id and on a tab that is already discarded',
+    async run(api, assert, ctx) {
+      await assert.rejects(api.tabs.discard(MISSING_TAB_ID), /No tab with id/);
+      const tab = await newTab(api, ctx, { url: ctx.pageUrl(ctx.unique('twice')), active: false });
+      const first = (await api.tabs.discard(tab.id)) as Tab;
+      ctx.cleanup(() => api.tabs.remove(first.id));
+      await assert.rejects(api.tabs.discard(first.id), /Cannot discard tab/);
+    },
+  },
+  {
+    name: 'the omnibox: setDefaultSuggestion accepts markup, and its events subscribe and unsubscribe',
+    async run(api, assert) {
+      // Chrome delivers omnibox events only to the address bar, so a case cannot drive them.
+      api.omnibox.setDefaultSuggestion({
+        description: 'Search tabs and saved pages: <match>%s</match>',
+      });
+      const offs = [
+        api.omnibox.onInputStarted(() => undefined),
+        api.omnibox.onInputChanged(() => undefined),
+        api.omnibox.onInputEntered(() => undefined),
+        api.omnibox.onInputCancelled(() => undefined),
+      ];
+      for (const off of offs) {
+        assert.equal(typeof off, 'function');
+        off();
+      }
+    },
+  },
+  {
     name: 'windows.get on a missing id rejects; windows.create then get and remove',
     async run(api, assert, ctx) {
       await assert.rejects(api.windows.get(MISSING_TAB_ID), /No window with id/);
@@ -538,7 +601,7 @@ export const chromeApiContractCases: ContractCase[] = [
   {
     name: 'bookmarks.get on a missing id rejects',
     async run(api, assert) {
-      await assert.rejects(api.bookmarks.get('999999999'));
+      await assert.rejects(api.bookmarks.get('999999999'), /Can't find bookmark/);
     },
   },
   {
@@ -647,6 +710,52 @@ export const chromeApiContractCases: ContractCase[] = [
         url: `https://example.com/${ctx.unique('leaf')}`,
       });
       assert.deepEqual(await api.bookmarks.getChildren(node.id), []);
+    },
+  },
+  {
+    name: 'bookmarks.onCreated and onMoved deliver the node and the old and new place',
+    async run(api, assert, ctx) {
+      const a = await newFolder(api, ctx, 'a');
+      const b = await newFolder(api, ctx, 'b');
+      const created: BookmarkNode[] = [];
+      const moved: Array<{ id: string; parentId: string; oldParentId: string; oldIndex: number }> =
+        [];
+      ctx.cleanup(api.bookmarks.onCreated((_id, node) => created.push(node)));
+      ctx.cleanup(
+        api.bookmarks.onMoved((id, info) =>
+          moved.push({
+            id,
+            parentId: info.parentId,
+            oldParentId: info.oldParentId,
+            oldIndex: info.oldIndex,
+          })
+        )
+      );
+      const url = `https://example.com/${ctx.unique('cm')}`;
+      const node = await api.bookmarks.create({ parentId: a.id, title: 'Made', url });
+      await ctx.waitFor(() => created.some((n) => n.id === node.id), 'onCreated never fired');
+      const seen = created.find((n) => n.id === node.id);
+      assert.equal(seen?.url, url);
+      assert.equal(seen?.title, 'Made');
+      assert.equal(seen?.parentId, a.id);
+
+      await api.bookmarks.move(node.id, { parentId: b.id });
+      await ctx.waitFor(() => moved.some((m) => m.id === node.id), 'onMoved never fired');
+      const m = moved.find((x) => x.id === node.id);
+      assert.equal(m?.parentId, b.id);
+      assert.equal(m?.oldParentId, a.id);
+      assert.equal(m?.oldIndex, 0);
+      assert.equal((await api.bookmarks.get(node.id)).parentId, b.id);
+    },
+  },
+  {
+    name: 'bookmarks.onImportBegan and onImportEnded can be subscribed to and unsubscribed from',
+    async run(api, assert) {
+      // Chrome fires them only around a real bookmark import, which a test cannot start.
+      const off = [api.bookmarks.onImportBegan(() => undefined)];
+      off.push(api.bookmarks.onImportEnded(() => undefined));
+      for (const f of off) assert.equal(typeof f, 'function');
+      for (const f of off) f();
     },
   },
   {

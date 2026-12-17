@@ -5,6 +5,7 @@ import type {
   BookmarkNode,
   BrowserWindow,
   ChromeApi,
+  OmniboxDisposition,
   StorageArea,
   StorageAreaName,
   StorageChange,
@@ -53,6 +54,7 @@ function toTab(t: {
   lastAccessed?: number;
   audible?: boolean;
   incognito?: boolean;
+  discarded?: boolean;
 }): Tab {
   if (t.id === undefined) throw new Error('Tab has no id');
   return {
@@ -70,6 +72,7 @@ function toTab(t: {
     lastAccessed: t.lastAccessed,
     audible: t.audible,
     incognito: t.incognito,
+    discarded: t.discarded,
   };
 }
 
@@ -163,6 +166,10 @@ export function createRealChromeApi(): ChromeApi {
         return toTab(tab);
       },
       remove: (ids) => browser.tabs.remove([ids].flat()),
+      discard: async (id) => {
+        const tab = await browser.tabs.discard(id);
+        return tab ? toTab(tab) : undefined;
+      },
       onCreated: subscribe(
         () => browser.tabs.onCreated,
         (t) => [toTab(t)]
@@ -245,8 +252,39 @@ export function createRealChromeApi(): ChromeApi {
         () => browser.bookmarks.onChanged,
         (id, info) => [id, { title: info.title, url: info.url }]
       ),
+      onCreated: subscribe(
+        () => browser.bookmarks.onCreated,
+        (id, node): [string, BookmarkNode] => [id, toNode(node)]
+      ),
+      onMoved: subscribe(
+        () => browser.bookmarks.onMoved,
+        (id, info) => [
+          id,
+          {
+            parentId: info.parentId,
+            index: info.index,
+            oldParentId: info.oldParentId,
+            oldIndex: info.oldIndex,
+          },
+        ]
+      ),
+      onImportBegan: subscribe(() => browser.bookmarks.onImportBegan),
+      onImportEnded: subscribe(() => browser.bookmarks.onImportEnded),
     },
     storage,
+    omnibox: {
+      setDefaultSuggestion: (suggestion) => browser.omnibox.setDefaultSuggestion(suggestion),
+      onInputStarted: subscribe(() => browser.omnibox.onInputStarted),
+      onInputChanged: subscribe(() => browser.omnibox.onInputChanged),
+      onInputEntered: subscribe(
+        () => browser.omnibox.onInputEntered,
+        (text, disposition): [string, OmniboxDisposition] => [
+          text,
+          disposition as OmniboxDisposition,
+        ]
+      ),
+      onInputCancelled: subscribe(() => browser.omnibox.onInputCancelled),
+    },
     alarms: {
       get: async (name) => {
         const a = await browser.alarms.get(name);

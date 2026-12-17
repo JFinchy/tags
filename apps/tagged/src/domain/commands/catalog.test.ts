@@ -22,6 +22,8 @@ describe('command catalog & validation', () => {
       'stash-tab',
       'stash-window',
       'previous-tab',
+      'suspend-tab',
+      'suspend-others',
       'copy-url',
       'copy-markdown',
       'open-tagged-tab',

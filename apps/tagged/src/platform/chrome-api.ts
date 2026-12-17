@@ -34,6 +34,8 @@ export interface Tab {
   audible?: boolean;
   /** The tab is in an incognito window. */
   incognito?: boolean;
+  /** The tab's content was unloaded from memory (`tabs.discard`, Memory Saver). Its `status` is `unloaded`. */
+  discarded?: boolean;
 }
 
 export interface TabQuery {
@@ -119,6 +121,13 @@ export interface BookmarkRemoveInfo {
   index: number;
 }
 
+export interface BookmarkMoveInfo {
+  parentId: string;
+  index: number;
+  oldParentId: string;
+  oldIndex: number;
+}
+
 export type StorageAreaName = 'local' | 'session' | 'sync';
 
 export interface StorageArea {
@@ -146,6 +155,16 @@ export interface Alarm {
   periodInMinutes?: number;
 }
 
+export interface OmniboxSuggestResult {
+  /** What `onInputEntered` receives as `text` when this row is chosen. */
+  content: string;
+  /** XML-marked-up text (`<match>`, `<dim>`, `<url>`); every other `&<>"'` must be escaped. */
+  description: string;
+  deletable?: boolean;
+}
+
+export type OmniboxDisposition = 'currentTab' | 'newForegroundTab' | 'newBackgroundTab';
+
 export interface ChromeApi {
   tabs: {
     query(query: TabQuery): Promise<Tab[]>;
@@ -155,6 +174,13 @@ export interface ChromeApi {
     update(tabId: number, props: TabUpdateProps): Promise<Tab>;
     /** Rejects when any id does not exist. */
     remove(tabIds: number | number[]): Promise<void>;
+    /**
+     * Unloads a tab's content from memory (the tab stays in the strip and reloads when activated).
+     * Rejects when the tab does not exist or Chrome refuses (see the contract suite for exactly
+     * when). Chrome may swap the tab for a new one with a DIFFERENT id and fires `onReplaced`; the
+     * resolved tab is the replacement. Resolves `undefined` if Chrome returns no tab.
+     */
+    discard(tabId: number): Promise<Tab | undefined>;
     onCreated: Subscribe<[tab: Tab]>;
     onUpdated: Subscribe<[tabId: number, changeInfo: TabChangeInfo, tab: Tab]>;
     onRemoved: Subscribe<
@@ -206,6 +232,13 @@ export interface ChromeApi {
     search(query: string | { url?: string; title?: string }): Promise<BookmarkNode[]>;
     onRemoved: Subscribe<[id: string, removeInfo: BookmarkRemoveInfo]>;
     onChanged: Subscribe<[id: string, changeInfo: { title: string; url?: string }]>;
+    /** A bookmark or folder was created (by us, the user, an import or Chrome Sync). */
+    onCreated: Subscribe<[id: string, node: BookmarkNode]>;
+    /** A bookmark or folder moved to another folder or position. A moved folder fires ONE event. */
+    onMoved: Subscribe<[id: string, moveInfo: BookmarkMoveInfo]>;
+    /** A bookmark import started: hundreds of `onCreated` events follow until `onImportEnded`. */
+    onImportBegan: Subscribe<[]>;
+    onImportEnded: Subscribe<[]>;
   };
   /** Fixed worker-owned injection functions only; callers never supply source text. */
   scripting: {
@@ -221,6 +254,20 @@ export interface ChromeApi {
   storage: Record<StorageAreaName, StorageArea> & {
     /** Fires in every context when any area changes (including changes made on another device for `sync`). */
     onChanged: Subscribe<[changes: Record<string, StorageChange>, area: StorageAreaName]>;
+  };
+  /**
+   * The omnibox keyword (manifest `omnibox.keyword`, no permission). Chrome delivers these events
+   * only after the user typed the keyword and a space, so the contract suite can check
+   * subscription and `setDefaultSuggestion` but not delivery.
+   */
+  omnibox: {
+    /** The row shown above the suggestions while the user types after the keyword (XML markup). */
+    setDefaultSuggestion(suggestion: { description: string }): void;
+    onInputStarted: Subscribe<[]>;
+    /** `suggest` may be called once per input event; Chrome ignores calls for a stale input. */
+    onInputChanged: Subscribe<[text: string, suggest: (results: OmniboxSuggestResult[]) => void]>;
+    onInputEntered: Subscribe<[text: string, disposition: OmniboxDisposition]>;
+    onInputCancelled: Subscribe<[]>;
   };
   alarms: {
     /** Resolves `undefined` when there is no alarm of that name. */
@@ -248,4 +295,25 @@ export async function getOtherBookmarksId(api: ChromeApi): Promise<string> {
   const fallback = roots.find((n) => n.id === OTHER_BOOKMARKS_FALLBACK_ID);
   if (fallback) return fallback.id;
   throw new Error('Could not find the "Other bookmarks" folder');
+}
+
+/**
+ * Whether `e` is Chrome's answer for a bookmark id that does not exist ("Can't find bookmark for
+ * id."), as opposed to a transient failure. Code that DELETES or DETACHES something because a
+ * bookmark looks gone must treat only this as gone, and abort on anything else.
+ */
+export const isBookmarkNotFound = (e: unknown): boolean =>
+  /can't find bookmark|no node with id/i.test(e instanceof Error ? e.message : String(e));
+
+/** Whether bookmark `id` exists (any kind of node). Rejects with anything that is not "not found". */
+export async function bookmarkNodeExists(
+  api: ChromeApi,
+  id: string
+): Promise<BookmarkNode | undefined> {
+  try {
+    return await api.bookmarks.get(id);
+  } catch (e) {
+    if (isBookmarkNotFound(e)) return undefined;
+    throw e;
+  }
 }

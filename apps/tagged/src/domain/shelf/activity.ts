@@ -112,6 +112,28 @@ export async function saveActivity(
   });
 }
 
+/**
+ * Chrome gives a discarded tab a NEW id (`tabs.onReplaced`). Moves the first-seen time recorded
+ * for `oldId` to `newId`, so discarding a tab does not make Shelf think it was first seen just
+ * now (which would reset its idle clock). Idempotent: nothing recorded for `oldId` is a no-op, and
+ * the OLD time wins over one a sweep may already have assigned the new id. Never throws for
+ * storage trouble: a missed move errs on the safe side (the tab looks newly seen, never idle).
+ */
+export async function moveFirstSeen(api: ChromeApi, oldId: number, newId: number): Promise<void> {
+  try {
+    const live = (await api.storage.session.get(FIRST_SEEN_SESSION_KEY))[FIRST_SEEN_SESSION_KEY];
+    if (!isRecord(live)) return;
+    const moved = live[String(oldId)];
+    if (!isTime(moved) || oldId === newId) return;
+    const { [String(oldId)]: _old, ...rest } = live;
+    await api.storage.session.set({
+      [FIRST_SEEN_SESSION_KEY]: { ...rest, [String(newId)]: moved },
+    });
+  } catch {
+    // Safe direction: see above.
+  }
+}
+
 /** When the last sweep ran (storage.local), and whether it was a grace sweep and why. */
 export const LAST_SWEEP_KEY = 'tagged.shelf.lastSweep';
 const MINUTE = 60_000;

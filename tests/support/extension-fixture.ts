@@ -55,11 +55,15 @@ const defaultWorkerReady = (worker: Worker) =>
 export async function launchExtension(
   config: ExtensionConfig,
   userDataDir = '',
-  options: { relaunch?: boolean; audio?: boolean } = {}
+  options: { relaunch?: boolean; audio?: boolean; noViewportEmulation?: boolean } = {}
 ): Promise<LaunchedExtension> {
   const context = await chromium.launchPersistentContext(userDataDir, {
     channel: 'chromium',
     headless: !process.env.HEADED,
+    // Playwright's default 1280x720 viewport override (`Emulation.setDeviceMetricsOverride`) makes
+    // Chrome 143 crash (SIGSEGV) when `tabs.discard` swaps the WebContents of an emulated page.
+    // A test that really discards a tab turns the emulation off.
+    ...(options.noViewportEmulation ? { viewport: null } : {}),
     // Playwright mutes Chromium by default, and a muted tab never reports `audible`. Only a test
     // that needs a real audible tab (Shelf) asks for sound; headless Chromium has no sound device.
     ...(options.audio ? { ignoreDefaultArgs: ['--mute-audio'] } : {}),
@@ -124,6 +128,8 @@ export interface Harness {
   runShelfSweep: TaggedTestApi['runShelfSweep'];
   shelfState: TaggedTestApi['shelfState'];
   shelfKeepAlive: TaggedTestApi['shelfKeepAlive'];
+  omniboxQuery: TaggedTestApi['omniboxQuery'];
+  omniboxEnter: TaggedTestApi['omniboxEnter'];
   request: TaggedTestApi['request'];
   runContractCase: TaggedTestApi['runContractCase'];
   contractCaseNames: TaggedTestApi['contractCaseNames'];
@@ -184,6 +190,8 @@ export async function openHarness(context: BrowserContext, extensionId: string):
     runShelfSweep: call('runShelfSweep'),
     shelfState: call('shelfState'),
     shelfKeepAlive: call('shelfKeepAlive'),
+    omniboxQuery: call('omniboxQuery'),
+    omniboxEnter: call('omniboxEnter'),
     request: call('request'),
     runContractCase: call('runContractCase'),
     contractCaseNames: call('contractCaseNames'),

@@ -1,0 +1,27 @@
+export {
+  clearRetrievals,
+  DEDUPE_WINDOW_MS,
+  inWindow,
+  KEEP_WEEKS,
+  MAX_STORED_WEEKS,
+  pruneWeeks,
+  RETRIEVAL_META_KEY,
+  type RecordOptions,
+  type RecordResult,
+  type RetrievalStats,
+  readRetrievalStats,
+  recordRetrieval,
+  STREAK_MIN_PER_WEEK,
+  sanitiseCounter,
+  streakOf,
+  type WeekCount,
+  windowWeeks,
+} from './counter';
+export {
+  addWeeks,
+  isoWeekLabel,
+  systemTimeZone,
+  type WeekStart,
+  weekStartOf,
+  weeksBetween,
+} from './weeks';

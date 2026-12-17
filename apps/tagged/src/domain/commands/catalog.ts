@@ -6,6 +6,8 @@ export const STATIC_COMMAND_IDS = [
   'stash-window',
   'stash-group',
   'previous-tab',
+  'suspend-tab',
+  'suspend-others',
   'copy-url',
   'copy-markdown',
   'copy-group-markdown',
@@ -119,6 +121,18 @@ export function buildCommandCatalog(ctx: CommandCatalogContext): PaletteCommandI
       title: 'Previous tab',
       subtitle: 'jump to last active tab',
       keywords: ['mru', 'switch', 'back', 'toggle'],
+    },
+    {
+      id: 'suspend-tab',
+      title: 'Suspend this tab',
+      subtitle: 'unload it from memory; it reloads when you open it',
+      keywords: ['discard', 'sleep', 'memory', 'unload'],
+    },
+    {
+      id: 'suspend-others',
+      title: 'Suspend other tabs in window',
+      subtitle: 'keeps this tab, pinned and audible tabs loaded',
+      keywords: ['discard', 'sleep', 'memory', 'unload', 'background'],
     },
     {
       id: 'copy-url',

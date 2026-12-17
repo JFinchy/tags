@@ -1,4 +1,4 @@
-import type { ChromeApi } from '../../platform/chrome-api';
+import { type ChromeApi, isBookmarkNotFound } from '../../platform/chrome-api';
 import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
 import type { PendingClose, TaggedDb } from '../db';
@@ -41,10 +41,6 @@ export interface ReplayResult {
 export const MAX_REPLAY_ATTEMPTS = 5;
 /** A same-session close is only retried while the row is younger than this. */
 export const MAX_RETRY_AGE_MS = 2 * 60_000;
-
-/** Chrome's wording when a bookmark id doesn't exist (not a transient failure). */
-const isNotFound = (e: unknown) =>
-  /can't find bookmark|no node with id|not found/i.test(message(e));
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -121,7 +117,7 @@ async function replayLocked(
         continue;
       }
     } catch (e) {
-      if (isNotFound(e)) await attention(row, `bookmark is missing: ${message(e)}`);
+      if (isBookmarkNotFound(e)) await attention(row, `bookmark is missing: ${message(e)}`);
       else await retryLater(row, `bookmark verify failed: ${message(e)}`);
       continue;
     }

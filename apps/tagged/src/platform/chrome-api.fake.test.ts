@@ -30,6 +30,7 @@ describe('fake-only controls', () => {
     expect(api.fake.log.map((e) => `${e.op}:${e.outcome}`)).toEqual([
       'bookmarks.create:failed',
       'bookmarks.create:ok',
+      'event:bookmarks.onCreated:ok',
     ]);
   });
 

@@ -6,6 +6,8 @@ import {
   type BookmarkNode,
   type BrowserWindow,
   type ChromeApi,
+  type OmniboxDisposition,
+  type OmniboxSuggestResult,
   OTHER_BOOKMARKS_FALLBACK_ID,
   type StorageArea,
   type StorageAreaName,
@@ -33,7 +35,16 @@ export const SYNC_QUOTA_BYTES = 102_400;
 export const SYNC_QUOTA_BYTES_PER_ITEM = 8_192;
 export const SYNC_MAX_ITEMS = 512;
 
-type TabMethod = 'query' | 'get' | 'create' | 'update' | 'remove' | 'move' | 'group' | 'ungroup';
+type TabMethod =
+  | 'query'
+  | 'get'
+  | 'create'
+  | 'update'
+  | 'remove'
+  | 'move'
+  | 'group'
+  | 'ungroup'
+  | 'discard';
 type TabGroupMethod = 'get' | 'query' | 'update';
 type WindowMethod = 'get' | 'create' | 'update' | 'remove';
 type BookmarkMethod =
@@ -118,6 +129,23 @@ export interface FakeControls {
     func: (...args: never[]) => unknown;
     args?: readonly unknown[];
   }[];
+  /**
+   * Whether `tabs.discard` swaps the tab for one with a NEW id (default, as real Chrome 143 does,
+   * firing `tabs.onReplaced`) or discards it in place and keeps the id.
+   */
+  setDiscardKeepsId(keeps: boolean): void;
+  /** Fires `bookmarks.onImportBegan` / `onImportEnded`, as Chrome does around a bookmark import. */
+  beginBookmarkImport(): void;
+  endBookmarkImport(): void;
+  /** The omnibox as the user drives it: type after the keyword, press Enter, abandon the input. */
+  readonly omnibox: {
+    /** Fires `onInputStarted` (once per session) and `onInputChanged`; resolves to every `suggest` call's rows. */
+    type(text: string): Promise<OmniboxSuggestResult[][]>;
+    enter(text: string, disposition?: OmniboxDisposition): void;
+    cancel(): void;
+    /** The default-suggestion text last set (`setDefaultSuggestion`). */
+    readonly defaultSuggestion: string | undefined;
+  };
   /** Errors thrown by listeners (swallowed, as Chrome does). */
   readonly listenerErrors: unknown[];
 }
@@ -230,6 +258,7 @@ export function createFakeChromeApi(
   const tabs = new Map<number, Tab>();
   const groups = new Map<number, TabGroup>();
   let focusedWindowId: number | null = null;
+  let discardKeepsId = false;
 
   const tabCreated = emitter<[Tab]>('tabs.onCreated');
   const tabUpdated = emitter<[number, TabChangeInfo, Tab]>('tabs.onUpdated');
@@ -408,6 +437,11 @@ export function createFakeChromeApi(
       }
     }
     if (!tab.active) tab.active = true;
+    // Activating a discarded tab reloads it in place (same id).
+    if (tab.discarded) {
+      tab.discarded = false;
+      tab.status = 'complete';
+    }
     tab.lastAccessed = now();
     tabActivated.emit({ tabId: tab.id, windowId: tab.windowId });
   }
@@ -442,6 +476,7 @@ export function createFakeChromeApi(
       favIconUrl: props.favIconUrl,
       audible: false,
       incognito: false,
+      discarded: false,
     };
     if (props.title !== undefined) pendingTitles.set(tab.id, props.title);
     tabs.set(tab.id, tab);
@@ -517,6 +552,7 @@ export function createFakeChromeApi(
           // Navigation: the committed url stays until the load completes.
           tab.pendingUrl = props.url;
           tab.status = 'loading';
+          tab.discarded = false;
           change.status = 'loading';
           scheduleLoad(tab);
         }
@@ -544,6 +580,36 @@ export function createFakeChromeApi(
         }
       },
       (ids) => ({ ids: [ids].flat() })
+    ),
+    // Behaviour pinned against Chrome 143 (contract suite): a background tab comes back as a NEW
+    // tab (new id, same window/index/pinned/group, `discarded`, status `unloaded`) with
+    // `onReplaced(newId, oldId)`; an already-discarded tab rejects "Cannot discard tab with id";
+    // a missing id rejects "No tab with id". Chrome (headless at least) also discards the ACTIVE
+    // tab, so domain code must never rely on Chrome refusing it.
+    discard: op(
+      'tabs.discard',
+      (id: number) => {
+        const tab = mustTab(id);
+        if (tab.discarded) throw new Error(`Cannot discard tab with id: ${id}.`);
+        if (discardKeepsId) {
+          tab.discarded = true;
+          tab.status = 'unloaded';
+          tabUpdated.emit(tab.id, { status: 'unloaded' }, snapshot(tab));
+          return snapshot(tab);
+        }
+        grantedScriptingTabs.delete(tab.id);
+        const replacement: Tab = { ...tab, id: nextTabId++, discarded: true, status: 'unloaded' };
+        tabs.delete(tab.id);
+        tabs.set(replacement.id, replacement);
+        const pending = pendingTitles.get(tab.id);
+        if (pending !== undefined) {
+          pendingTitles.delete(tab.id);
+          pendingTitles.set(replacement.id, pending);
+        }
+        tabReplaced.emit(replacement.id, tab.id);
+        return snapshot(replacement);
+      },
+      (id) => ({ id })
     ),
     onCreated: tabCreated.subscribe,
     onUpdated: tabUpdated.subscribe,
@@ -675,6 +741,13 @@ export function createFakeChromeApi(
   const bookmarkRemoved =
     emitter<[string, { parentId: string; index: number }]>('bookmarks.onRemoved');
   const bookmarkChanged = emitter<[string, { title: string; url?: string }]>('bookmarks.onChanged');
+  const bookmarkCreated = emitter<[string, BookmarkNode]>('bookmarks.onCreated');
+  const bookmarkMoved =
+    emitter<[string, { parentId: string; index: number; oldParentId: string; oldIndex: number }]>(
+      'bookmarks.onMoved'
+    );
+  const importBegan = emitter<[]>('bookmarks.onImportBegan');
+  const importEnded = emitter<[]>('bookmarks.onImportEnded');
 
   bookmarks.set(BOOKMARKS_ROOT_ID, { id: BOOKMARKS_ROOT_ID, title: '', children: ['1', '2'] });
   bookmarks.set('1', {
@@ -766,6 +839,7 @@ export function createFakeChromeApi(
         bookmarks.set(node.id, node);
         parent.children.splice(index, 0, node.id);
         reindexChildren(parent);
+        bookmarkCreated.emit(node.id, publicNode(node));
         return publicNode(node);
       },
       (p) => p
@@ -797,11 +871,17 @@ export function createFakeChromeApi(
           if (cursor.id === id) throw new Error("Can't move a folder into itself.");
           cursor = cursor.parentId ? bookmarks.get(cursor.parentId) : undefined;
         }
-        detach(node);
+        const old = detach(node);
         const index = Math.min(destination.index ?? parent.children.length, parent.children.length);
         parent.children.splice(index, 0, id);
         node.parentId = parent.id;
         reindexChildren(parent);
+        bookmarkMoved.emit(id, {
+          parentId: parent.id,
+          index,
+          oldParentId: old.parentId,
+          oldIndex: old.index,
+        });
         return publicNode(node);
       },
       (id, d) => ({ id, ...d })
@@ -854,6 +934,10 @@ export function createFakeChromeApi(
     ),
     onRemoved: bookmarkRemoved.subscribe,
     onChanged: bookmarkChanged.subscribe,
+    onCreated: bookmarkCreated.subscribe,
+    onMoved: bookmarkMoved.subscribe,
+    onImportBegan: importBegan.subscribe,
+    onImportEnded: importEnded.subscribe,
   };
 
   // ---- storage ---------------------------------------------------------------------------
@@ -928,6 +1012,62 @@ export function createFakeChromeApi(
       ),
     };
   }
+
+  // ---- omnibox ---------------------------------------------------------------------------
+
+  const omniStarted = emitter<[]>('omnibox.onInputStarted');
+  const omniChanged =
+    emitter<[string, (r: OmniboxSuggestResult[]) => void]>('omnibox.onInputChanged');
+  const omniEntered = emitter<[string, OmniboxDisposition]>('omnibox.onInputEntered');
+  const omniCancelled = emitter<[]>('omnibox.onInputCancelled');
+  let omniSession = false;
+  let omniDefault: string | undefined;
+  let omniSeq = 0;
+
+  const omniboxApi: ChromeApi['omnibox'] = {
+    setDefaultSuggestion: (suggestion) => {
+      omniDefault = suggestion.description;
+    },
+    onInputStarted: omniStarted.subscribe,
+    onInputChanged: omniChanged.subscribe,
+    onInputEntered: omniEntered.subscribe,
+    onInputCancelled: omniCancelled.subscribe,
+  };
+
+  const omniboxControls: FakeControls['omnibox'] = {
+    async type(text) {
+      if (!omniSession) {
+        omniSession = true;
+        omniStarted.emit();
+      }
+      // Chrome ignores `suggest` calls for an input that has since changed; so does the fake.
+      const mine = ++omniSeq;
+      const calls: OmniboxSuggestResult[][] = [];
+      let wake: () => void = () => undefined;
+      const first = new Promise<void>((resolve) => {
+        wake = resolve;
+      });
+      omniChanged.emit(text, (rows) => {
+        if (mine !== omniSeq) return;
+        calls.push(rows.map((r) => ({ ...r })));
+        wake();
+      });
+      await Promise.race([first, new Promise((r) => setTimeout(r, 1000))]);
+      await new Promise((r) => setTimeout(r, 0));
+      return calls;
+    },
+    enter(text, disposition = 'currentTab') {
+      omniSession = false;
+      omniEntered.emit(text, disposition);
+    },
+    cancel() {
+      omniSession = false;
+      omniCancelled.emit();
+    },
+    get defaultSuggestion() {
+      return omniDefault;
+    },
+  };
 
   // ---- alarms ----------------------------------------------------------------------------
 
@@ -1045,6 +1185,16 @@ export function createFakeChromeApi(
       if (alarm.periodInMinutes === undefined) alarms.delete(name);
       alarmFired.emit({ ...alarm });
     },
+    setDiscardKeepsId(keeps) {
+      discardKeepsId = keeps;
+    },
+    beginBookmarkImport() {
+      importBegan.emit();
+    },
+    endBookmarkImport() {
+      importEnded.emit();
+    },
+    omnibox: omniboxControls,
     listenerErrors,
   };
 
@@ -1084,6 +1234,7 @@ export function createFakeChromeApi(
       sync: makeArea('sync'),
       onChanged: storageChanged.subscribe,
     },
+    omnibox: omniboxApi,
     alarms: alarmsApi,
     fake,
   };
