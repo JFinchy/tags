@@ -4,6 +4,7 @@ import { getOrCreateSessionId } from '../../platform/session';
 import type { TaggedDb } from '../db';
 import type { MruTracker } from '../mru';
 import { readShelfSettings } from '../settings';
+import { ensureSafetySnapshot } from '../snapshots/store';
 import { ensureShelfFolder } from '../stash/folder';
 import { type FolderState, loadFolderState, type StashMode, stashOne } from '../stash/stash';
 import {
@@ -39,6 +40,8 @@ export interface ShelfDeps {
   mru: Pick<MruTracker, 'activations' | 'flush'>;
   locks: LockManager;
   now: () => number;
+  /** `chrome-extension://<id>`: Tagged's own pages are left out of the pre-sweep snapshot. */
+  extensionOrigin?: string;
 }
 
 export interface ShelfFailure {
@@ -169,6 +172,23 @@ async function sweepLocked(deps: ShelfDeps): Promise<ShelfSweepResult> {
     capped: due.length > batch.length,
     stopped: undefined as string | undefined,
   };
+
+  // A snapshot right before a sweep that will close tabs (§3.8). Shelf's own bookmark-first
+  // pipeline is the real guarantee for each tab, so a snapshot that cannot be written is logged
+  // and the sweep goes on: a failing database must not stop Shelf from working.
+  if (batch.length > 0) {
+    const safety = await ensureSafetySnapshot(
+      {
+        api,
+        db,
+        locks: deps.locks,
+        now,
+        ...(deps.extensionOrigin === undefined ? {} : { extensionOrigin: deps.extensionOrigin }),
+      },
+      'before-shelf'
+    );
+    if (!safety.ok) console.error('[tagged] shelf: no snapshot before the sweep', safety.error);
+  }
 
   const mode = shelfMode(db, now);
 

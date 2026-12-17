@@ -180,6 +180,14 @@ export function registerTestHooks(
     // The same functions the omnibox listeners call (Playwright cannot type into the address bar).
     omniboxQuery: ({ text }) => extras.omnibox.query(text),
     omniboxEnter: ({ text, disposition }) => extras.omnibox.onInputEntered(text, disposition),
+    failNextSnapshotWrite: async () => {
+      const original = db.snapshots.put;
+      db.snapshots.put = (() => {
+        db.snapshots.put = original; // one-shot
+        return Promise.reject(new Error('Injected snapshot write failure'));
+      }) as unknown as typeof db.snapshots.put;
+      return { armed: true };
+    },
     shelfKeepAlive: async () => {
       const at = deps.now() - 60_000;
       await writeLastSweep(api, { at });

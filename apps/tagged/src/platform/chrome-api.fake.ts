@@ -45,8 +45,8 @@ type TabMethod =
   | 'group'
   | 'ungroup'
   | 'discard';
-type TabGroupMethod = 'get' | 'query' | 'update';
-type WindowMethod = 'get' | 'create' | 'update' | 'remove';
+type TabGroupMethod = 'get' | 'query' | 'update' | 'move';
+type WindowMethod = 'get' | 'getAll' | 'create' | 'update' | 'remove';
 type BookmarkMethod =
   | 'get'
   | 'getChildren'
@@ -99,7 +99,8 @@ export interface FakeControls {
   completeLoad(tabId: number): void;
   /** Create a tab with a known title (the page title is not settable through the real API). */
   addTab(props?: TabCreateProps & { title?: string; loading?: boolean; favIconUrl?: string }): Tab;
-  addWindow(props?: { focused?: boolean }): BrowserWindow;
+  /** `type` makes a popup or app window (default `normal`). */
+  addWindow(props?: { focused?: boolean; type?: string }): BrowserWindow;
   setTabTitle(tabId: number, title: string): void;
   /** Emits a same-document SPA history update (`changeInfo.url` without `status: 'loading'`). */
   pushStateUrl(tabId: number, url: string): void;
@@ -378,6 +379,24 @@ export function createFakeChromeApi(
       t.index = i;
     });
   }
+  /**
+   * Chrome (pinned by the contract suite): a tab moved to sit between two tabs of one group joins
+   * that group; a grouped tab moved away from every other member leaves its group. An ungrouped
+   * tab at a group's edge stays ungrouped.
+   */
+  function settleGroupAfterMove(tab: Tab, ordered: Tab[]) {
+    const none = TAB_GROUP_ID_NONE;
+    const prev = ordered[tab.index - 1]?.groupId ?? none;
+    const next = ordered[tab.index + 1]?.groupId ?? none;
+    const own = tab.groupId ?? none;
+    if (tab.pinned) return;
+    if (own === none) {
+      if (prev !== none && prev === next) tab.groupId = prev;
+    } else if (prev !== own && next !== own) {
+      tab.groupId = prev !== none && prev === next ? prev : none;
+      pruneEmptyGroups();
+    }
+  }
   function unpinTab(tab: Tab) {
     if (!tab.pinned) return;
     setTabPinned(tab, false);
@@ -420,7 +439,13 @@ export function createFakeChromeApi(
   }
 
   function newWindow(focused: boolean): BrowserWindow {
-    const w: BrowserWindow = { id: nextWindowId++, focused: false };
+    const w: BrowserWindow = {
+      id: nextWindowId++,
+      focused: false,
+      incognito: false,
+      type: 'normal',
+      state: 'normal',
+    };
     windows.set(w.id, w);
     const takesFocus = focused || focusedWindowId === null;
     if (takesFocus) focusedWindowId = w.id;
@@ -636,10 +661,15 @@ export function createFakeChromeApi(
           }
         }
         const others = windowTabs(target).filter((t) => t.id !== id);
-        others.splice(Math.min(Math.max(props.index, 0), others.length), 0, tab);
+        const pinnedOthers = others.filter((t) => t.pinned).length;
+        // -1 is the end of the window, as in Chrome.
+        const at = props.index < 0 ? others.length : Math.min(props.index, others.length);
+        // Chrome keeps pinned tabs first, and an unpinned tab never lands among them.
+        others.splice(tab.pinned ? Math.min(at, pinnedOthers) : Math.max(at, pinnedOthers), 0, tab);
         others.forEach((t, i) => {
           t.index = i;
         });
+        settleGroupAfterMove(tab, others);
         if (target !== from && others.length === 1) activate(tab);
         return snapshot(tab);
       },
@@ -691,6 +721,31 @@ export function createFakeChromeApi(
       },
       (groupId, props) => ({ groupId, ...props })
     ),
+    move: op(
+      'tabGroups.move',
+      (groupId: number, props: { windowId?: number; index: number }) => {
+        const g = mustGroup(groupId);
+        const target = props.windowId ?? g.windowId;
+        mustWindow(target);
+        const members = windowTabs(g.windowId).filter((t) => t.groupId === groupId);
+        for (const m of members) {
+          if (target !== g.windowId) {
+            moveTabToWindow(m, target);
+            m.groupId = groupId;
+          }
+        }
+        g.windowId = target;
+        const rest = windowTabs(target).filter((t) => t.groupId !== groupId);
+        const pinned = rest.filter((t) => t.pinned).length;
+        const raw = props.index < 0 ? rest.length : Math.min(props.index, rest.length);
+        rest.splice(Math.max(raw, pinned), 0, ...members);
+        rest.forEach((t, i) => {
+          t.index = i;
+        });
+        return { ...g };
+      },
+      (groupId, props) => ({ groupId, ...props })
+    ),
   };
 
   const windowsApi: ChromeApi['windows'] = {
@@ -698,6 +753,12 @@ export function createFakeChromeApi(
       'windows.get',
       (id: number) => ({ ...mustWindow(id) }),
       (id) => ({ id })
+    ),
+    getAll: op('windows.getAll', () =>
+      [...windows.values()].map((w) => ({
+        ...w,
+        incognito: windowTabs(w.id).some((t) => t.incognito === true),
+      }))
     ),
     create: op(
       'windows.create',
@@ -1132,6 +1193,7 @@ export function createFakeChromeApi(
     },
     addWindow(props) {
       const w = newWindow(props?.focused ?? true);
+      if (props?.type !== undefined) w.type = props.type;
       insertTab({ windowId: w.id });
       return { ...mustWindow(w.id) };
     },

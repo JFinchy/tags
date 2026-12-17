@@ -2,7 +2,7 @@ import Dexie, { type DexieOptions, type Table } from 'dexie';
 
 /**
  * Tagged's IndexedDB (Dexie). v1 (M0b): the close journal and `meta`. v2 (M1a): tags and page
- * metadata. v3 (M1c): stashed groups. v4 (M2): the Shelf log. The search index and embeddings arrive with their features.
+ * metadata. v3 (M1c): stashed groups. v4 (M2): the Shelf log. v5 (M2-3): session snapshots. v6: snapshot `seq` and `restorable` indexes. The search index and embeddings arrive with their features.
  */
 
 /** Chrome's nine tab-group colours. A tag's colour is one of them, so a tag matches the group it opens as. */
@@ -133,6 +133,59 @@ export interface ShelfLogEntry {
   interrupted?: true;
 }
 
+export type SnapshotReason = 'alarm' | 'startup' | 'before-bulk-close' | 'before-shelf' | 'manual';
+
+/** One tab of a snapshot. No favicon (it can be a huge `data:` URL). */
+export interface SnapshotTab {
+  url: string;
+  title: string;
+  pinned: boolean;
+  index: number;
+  active: boolean;
+  /** Matches an entry of the window's `groups`; absent when ungrouped. */
+  groupId?: number;
+}
+
+export interface SnapshotGroup {
+  /** The browser's group id at capture time: only meaningful inside this snapshot. */
+  id: number;
+  title: string;
+  color: TagColor;
+  collapsed: boolean;
+}
+
+export interface SnapshotWindow {
+  /** The browser's window id at capture time: only meaningful inside this snapshot. */
+  windowId: number;
+  focused: boolean;
+  state: string;
+  tabs: SnapshotTab[];
+  groups: SnapshotGroup[];
+}
+
+/**
+ * The open tabs of every normal, non-incognito window at one moment (M2-3): the safety net for
+ * Shelf and bulk closes, and for a browser that restored nothing. A snapshot whose `hash` equals
+ * the newest stored one is not stored again: that row's `takenAt` moves forward instead.
+ */
+export interface Snapshot {
+  id: string;
+  takenAt: number;
+  reason: SnapshotReason;
+  windows: SnapshotWindow[];
+  tabCount: number;
+  hash: string;
+  /** Estimated size of `windows` as UTF-8 JSON, for the storage cap and the Snapshots view. */
+  bytes: number;
+  /**
+   * Write order, strictly increasing (the highest `seq` is the newest snapshot). `takenAt` can lie
+   * (a wrong clock), so "newest" never means "greatest `takenAt`".
+   */
+  seq: number;
+  /** Tabs a restore can open (http(s) pages and about:blank): the "richest snapshot of a day" rule. */
+  restorable: number;
+}
+
 export class TaggedDb extends Dexie {
   pendingClose!: Table<PendingClose, string>;
   meta!: Table<MetaRow, string>;
@@ -140,6 +193,7 @@ export class TaggedDb extends Dexie {
   pages!: Table<PageMeta, string>;
   stashedGroups!: Table<StashedGroup, string>;
   shelfLog!: Table<ShelfLogEntry, string>;
+  snapshots!: Table<Snapshot, string>;
 
   constructor(name = 'tagged', options?: DexieOptions) {
     super(name, options);
@@ -161,5 +215,33 @@ export class TaggedDb extends Dexie {
     this.version(4).stores({
       shelfLog: 'id, shelvedAt, bookmarkId',
     });
+    // v5 (M2-3): session snapshots. v6: snapshot `seq` and `restorable` indexes. Additive: v1 to v4 tables carry over untouched.
+    this.version(5).stores({
+      snapshots: 'id, takenAt, bytes',
+    });
+    // v6 (M2-3 review): `seq` (write order) and `restorable` (richness) get indexes; rows written by
+    // the v5 build are backfilled (seq follows takenAt, which is the best order they have).
+    this.version(6)
+      .stores({ snapshots: 'id, takenAt, bytes, seq, restorable' })
+      .upgrade((tx) =>
+        tx
+          .table('snapshots')
+          .toCollection()
+          .modify((row: Partial<Snapshot>) => {
+            // A corrupt row must not stop the database opening: it gets the least-informative values.
+            row.seq ??= typeof row.takenAt === 'number' ? row.takenAt : 0;
+            if (row.restorable !== undefined) return;
+            try {
+              row.restorable = (row.windows ?? []).reduce(
+                (n, w) =>
+                  n +
+                  (w.tabs ?? []).filter((t) => /^(https?:\/\/|about:blank$)/i.test(t.url)).length,
+                0
+              );
+            } catch {
+              row.restorable = 0;
+            }
+          })
+      );
   }
 }

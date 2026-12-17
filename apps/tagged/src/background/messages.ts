@@ -74,10 +74,19 @@ import {
 import { syncShelfAlarm } from '../domain/shelf/schedule';
 import { restoreStashedGroup, stashGroup, stashTabs, stashWindow } from '../domain/stash';
 import { type SuspendSkipReason, summariseSuspend, suspendTabs } from '../domain/suspend';
-import { suggestTags, suggestTagsForUrl, tagPage } from '../domain/tags';
+import { siteOf, suggestTags, suggestTagsForUrl, tagPage } from '../domain/tags';
 import { normalisedKey } from '../domain/url-key';
 import { type ChromeApi, TAB_GROUP_ID_NONE, type Tab } from '../platform/chrome-api';
 import { createInMemoryLockManager, type LockManager, STASH_LOCK } from '../platform/locks';
+import {
+  BULK_CLOSE_COMMANDS,
+  type BulkCommandReply,
+  runBulkClose,
+  runBulkUndo,
+  runBulkUndoLast,
+  runMoveSite,
+  runSort,
+} from './bulk';
 import { jumpToPreviousTab, stashSummaryDetails, summariseStash } from './commands';
 import { openArchivePage } from './open';
 import {
@@ -88,6 +97,18 @@ import {
   revokePopoverCapability,
   revokePopoverCapabilityIfHashMatches,
 } from './popover';
+import {
+  deleteSnapshot,
+  listSnapshotSummaries,
+  type RestoreReply,
+  runRestoreLast,
+  runSnapshotNow,
+  runSnapshotRestore,
+  runSnapshotTabRestore,
+  type SnapshotDetail,
+  type SnapshotSummary,
+  snapshotDetail,
+} from './snapshots';
 
 /**
  * The only runtime-message API used by Tagged's extension pages. The popover's shape checks are
@@ -156,9 +177,36 @@ export interface MessageMap {
     result: { commands: PaletteCommandItem[] };
   };
   'commands.run': {
-    args: { id: PaletteCommandId };
-    result: { summary: string; clipboardText?: string; closeSurface?: boolean };
+    /** `confirm` answers a `confirm` prompt of an earlier reply (its `token`). */
+    args: { id: PaletteCommandId; confirm?: string };
+    result: {
+      summary: string;
+      clipboardText?: string;
+      closeSurface?: boolean;
+      /** Above 10 tabs, or a restore: show the prompt; Enter runs the command again with the token. */
+      confirm?: BulkCommandReply['confirm'];
+      /** After a bulk close: Undo (`tabs.bulkUndo`) brings exactly those tabs back. */
+      undo?: BulkCommandReply['undo'];
+    };
   };
+  'tabs.bulkUndo': {
+    args: { id: string };
+    result: { summary: string; restored: number };
+  };
+  'snapshots.list': {
+    args: Record<string, never>;
+    result: { snapshots: SnapshotSummary[]; usage: { count: number; bytes: number } };
+  };
+  'snapshots.get': { args: { id: string }; result: { snapshot: SnapshotDetail } };
+  'snapshots.restore': {
+    args: { id: string; windowIds?: number[]; confirmed?: boolean };
+    result: RestoreReply;
+  };
+  'snapshots.restoreTab': {
+    args: { id: string; windowId: number; tabIndex: number };
+    result: { status: string; summary: string };
+  };
+  'snapshots.delete': { args: { id: string }; result: { deleted: boolean } };
   'shelf.state': { args: Record<string, never>; result: ShelfPreview };
   'shelf.sweep': {
     args: Record<string, never>;
@@ -237,7 +285,16 @@ export interface SenderPolicy {
    * Pages that may call the full-tab-only ops: `shelf.*`, `settings.*` and `retrieval.*`. An
    * allowlist: default is the full tab only.
    *
-   * Every other op is open to all of `allowedPages`. That includes `tabs.suspend` and
+   * `snapshots.*` (list, get, restore, restoreTab, delete) is full-tab only too; the palette's
+   * "Restore last snapshot" is a command that asks for confirmation instead.
+   *
+   * Bulk close (`commands.run` close-site / close-site-all / close-right / close-others) is also
+   * reachable from the popover, and it is destructive. Accepted (review M2-3): the popover is our
+   * own extension page, opened by the user's own shortcut; the host tab is protected; a snapshot
+   * and an Undo cover every close, and above 10 tabs a 60 s confirmation is required.
+   *
+   * Every other op is open to all of `allowedPages`. That includes `tabs.bulkUndo`,
+   * `tabs.suspend` and
    * `tags.suggestForPage`, so a granted popover can suspend arbitrary tab ids (the active tab is
    * skipped) and probe tag suggestions by URL. Accepted, as with `stash.tabs`: the popover is the
    * palette, which already acts on any open tab.
@@ -318,6 +375,8 @@ export interface MessageDeps {
   archive?: ArchiveIndex;
   /** The extension version, written into exports. */
   appVersion?: string;
+  /** `chrome-extension://<id>`; snapshots leave Tagged's own pages out. The router defaults it to the policy origin. */
+  extensionOrigin?: string;
 }
 
 const MAX_INPUT = 10_000;
@@ -609,12 +668,75 @@ async function runSuspendOthers(
   return { summary: summariseSuspend(result) };
 }
 
+/** The tabs a bulk command must never close: where the palette (or the full tab) is running. */
+function protectedTabIds(resolved: ResolvedCommandTarget, ctx?: HandlerContext): Set<number> {
+  const ids = [resolved.previousOriginTabId, ctx?.senderTabId, ctx?.popover?.tabId];
+  return new Set(ids.filter((id): id is number => id !== undefined));
+}
+
+function snapshotDeps(deps: Required<MessageDeps>) {
+  return {
+    api: deps.api,
+    db: deps.db,
+    locks: deps.locks,
+    now: deps.now,
+    extensionOrigin: deps.extensionOrigin,
+  };
+}
+
+/** The bulk tab commands and the snapshot commands (M2-3). Undefined for any other command. */
+async function runBulkOrSnapshotCommand(
+  id: PaletteCommandId,
+  deps: Required<MessageDeps>,
+  resolved: ResolvedCommandTarget,
+  ctx: HandlerContext | undefined,
+  confirm: string | undefined
+): Promise<MessageMap['commands.run']['result'] | undefined> {
+  const closeAction = BULK_CLOSE_COMMANDS[id as keyof typeof BULK_CLOSE_COMMANDS];
+  const bulk = snapshotDeps(deps);
+  if (closeAction !== undefined || id === 'sort-by-site' || id === 'move-site-window') {
+    const host = resolved.targetTab;
+    if (!host) return { summary: 'No tab to act on.' };
+    if (host.incognito === true) {
+      return { summary: 'Bulk tab actions are not available in private windows.' };
+    }
+    if (closeAction?.startsWith('close-site') || id === 'move-site-window') {
+      if (siteOf(host.url || host.pendingUrl) === undefined) {
+        return { summary: 'This page has no site to act on.' };
+      }
+    }
+    if (closeAction !== undefined) {
+      return runBulkClose(bulk, closeAction, host, protectedTabIds(resolved, ctx), confirm);
+    }
+    return id === 'sort-by-site' ? runSort(bulk, host.windowId) : runMoveSite(bulk, host);
+  }
+  switch (id) {
+    case 'undo-bulk-close':
+      return runBulkUndoLast(bulk);
+    case 'snapshot-now':
+      return { summary: await runSnapshotNow(bulk) };
+    case 'open-snapshots':
+      return runOpenTaggedTabCommand(deps, ctx?.policyOrigin, '#snapshots');
+    case 'restore-last-snapshot': {
+      const r = await runRestoreLast(bulk, confirm);
+      return r.status === 'confirm'
+        ? { summary: r.summary, confirm: { token: r.token, prompt: r.summary } }
+        : { summary: r.summary };
+    }
+    default:
+      return undefined;
+  }
+}
+
 async function runStaticCommand(
   id: PaletteCommandId,
   deps: Required<MessageDeps>,
   resolved: ResolvedCommandTarget,
-  ctx?: HandlerContext
+  ctx?: HandlerContext,
+  confirm?: string
 ): Promise<MessageMap['commands.run']['result']> {
+  const bulk = await runBulkOrSnapshotCommand(id, deps, resolved, ctx, confirm);
+  if (bulk) return bulk;
   switch (id) {
     case 'stash-tab': {
       if (!resolved.targetTab) return { summary: 'No active tab to stash.' };
@@ -766,6 +888,19 @@ export async function runPaletteQuery(
     limitPerGroup: 50,
   });
   return { tags, tabs, query, results };
+}
+
+function parseSnapshotId(raw: unknown): string {
+  if (
+    !isPlainObject(raw) ||
+    Object.keys(raw).length !== 1 ||
+    !isString(raw.id) ||
+    raw.id.trim().length === 0 ||
+    raw.id.length > 100
+  ) {
+    throw new BadRequest();
+  }
+  return raw.id;
 }
 
 const lastAdopt = new WeakMap<TaggedDb, AdoptResult>();
@@ -951,11 +1086,22 @@ const handlers: Handlers = {
         .toArray(),
     ]);
     const activeGroup = await resolveActiveGroupContext(deps.api, targetTab);
-    return { commands: listCommands({ activeGroup, stashedGroups }, raw.filter) };
+    // The bulk tab commands act on the tab the palette was opened over; a private window has none.
+    const hostTab =
+      targetTab && targetTab.incognito !== true
+        ? { site: siteOf(targetTab.url || targetTab.pendingUrl) }
+        : undefined;
+    return { commands: listCommands({ activeGroup, hostTab, stashedGroups }, raw.filter) };
   },
 
   async 'commands.run'(raw, deps, ctx) {
     if (!isPlainObject(raw) || !Object.hasOwn(raw, 'id') || !isValidCommandId(raw.id)) {
+      throw new BadRequest();
+    }
+    if (
+      raw.confirm !== undefined &&
+      (!isString(raw.confirm) || raw.confirm.length === 0 || raw.confirm.length > 200)
+    ) {
       throw new BadRequest();
     }
     const resolved = await resolveCommandTarget(deps, ctx);
@@ -963,7 +1109,98 @@ const handlers: Handlers = {
     if (restoreGroupUuid !== null) {
       return runRestoreGroupCommand(deps, restoreGroupUuid, resolved.windowId);
     }
-    return runStaticCommand(raw.id, deps, resolved, ctx);
+    return runStaticCommand(raw.id, deps, resolved, ctx, raw.confirm);
+  },
+
+  async 'tabs.bulkUndo'(raw, deps) {
+    if (
+      !isPlainObject(raw) ||
+      Object.keys(raw).length !== 1 ||
+      !isString(raw.id) ||
+      raw.id.length === 0 ||
+      raw.id.length > 100
+    ) {
+      throw new BadRequest();
+    }
+    return runBulkUndo(snapshotDeps(deps), raw.id);
+  },
+
+  async 'snapshots.list'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainEmptyObject(raw)) throw new BadRequest();
+    return listSnapshotSummaries(deps.api, deps.db);
+  },
+
+  async 'snapshots.get'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    const id = parseSnapshotId(raw);
+    const snapshot = await snapshotDetail(deps.api, deps.db, id);
+    if (!snapshot) throw new NotFound();
+    return { snapshot };
+  },
+
+  async 'snapshots.restore'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainObject(raw) || !isString(raw.id) || raw.id.length === 0 || raw.id.length > 100) {
+      throw new BadRequest();
+    }
+    if (Object.keys(raw).some((k) => !['id', 'windowIds', 'confirmed'].includes(k))) {
+      throw new BadRequest();
+    }
+    if (raw.confirmed !== undefined && typeof raw.confirmed !== 'boolean') throw new BadRequest();
+    let windowIds: number[] | undefined;
+    if (raw.windowIds !== undefined) {
+      if (
+        !Array.isArray(raw.windowIds) ||
+        raw.windowIds.length === 0 ||
+        raw.windowIds.length > 200 ||
+        !raw.windowIds.every((n) => Number.isSafeInteger(n))
+      ) {
+        throw new BadRequest();
+      }
+      windowIds = raw.windowIds as number[];
+    }
+    const reply = await runSnapshotRestore(deps, {
+      id: raw.id,
+      ...(windowIds === undefined ? {} : { windowIds }),
+      ...(raw.confirmed === undefined ? {} : { confirmed: raw.confirmed }),
+    });
+    if (reply.status === 'not-found') throw new NotFound();
+    return reply;
+  },
+
+  async 'snapshots.restoreTab'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (
+      !isPlainObject(raw) ||
+      Object.keys(raw).length !== 3 ||
+      !isString(raw.id) ||
+      raw.id.length === 0 ||
+      raw.id.length > 100 ||
+      !Number.isSafeInteger(raw.windowId) ||
+      !Number.isSafeInteger(raw.tabIndex) ||
+      (raw.tabIndex as number) < 0
+    ) {
+      throw new BadRequest();
+    }
+    // The tab opens in the window of the page that asked.
+    const sender =
+      ctx?.senderTabId === undefined
+        ? undefined
+        : await deps.api.tabs.get(ctx.senderTabId).catch(() => undefined);
+    const reply = await runSnapshotTabRestore(
+      deps.api,
+      deps.db,
+      { id: raw.id, windowId: raw.windowId as number, tabIndex: raw.tabIndex as number },
+      sender?.windowId
+    );
+    if (reply.status === 'not-found') throw new NotFound();
+    return reply;
+  },
+
+  async 'snapshots.delete'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    return { deleted: await deleteSnapshot(deps.db, parseSnapshotId(raw)) };
   },
 
   async 'shelf.state'(raw, deps, ctx) {
@@ -1252,6 +1489,7 @@ export function createMessageRouter(deps: MessageDeps, policy: SenderPolicy): Me
     locks: deps.locks ?? createInMemoryLockManager(),
     archive: deps.archive ?? new ArchiveIndex(),
     appVersion: deps.appVersion ?? '0.0.0',
+    extensionOrigin: deps.extensionOrigin ?? policy.origin,
   };
   return {
     async search(input) {

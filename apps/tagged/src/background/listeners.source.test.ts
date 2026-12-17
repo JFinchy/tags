@@ -20,6 +20,8 @@ const LISTENERS = [
   'browser.commands.onCommand.addListener(',
   'browser.runtime.onInstalled.addListener(',
   'registerShelf(',
+  'registerSnapshots(',
+  'browser.runtime.onStartup.addListener(',
   'subscribeBookmarkSync(',
   'api.omnibox.onInputStarted(',
   'api.omnibox.onInputChanged(',

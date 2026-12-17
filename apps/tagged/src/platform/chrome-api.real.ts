@@ -94,9 +94,21 @@ function toTabGroup(g: {
   };
 }
 
-function toWindow(w: { id?: number; focused: boolean }): BrowserWindow {
+function toWindow(w: {
+  id?: number;
+  focused: boolean;
+  incognito?: boolean;
+  type?: string;
+  state?: string;
+}): BrowserWindow {
   if (w.id === undefined) throw new Error('Window has no id');
-  return { id: w.id, focused: w.focused };
+  return {
+    id: w.id,
+    focused: w.focused,
+    incognito: w.incognito,
+    type: w.type,
+    state: w.state as BrowserWindow['state'],
+  };
 }
 
 function toNode(n: {
@@ -217,9 +229,15 @@ export function createRealChromeApi(): ChromeApi {
         if (!updated) throw new Error(`No group with id: ${groupId}.`);
         return toTabGroup(updated);
       },
+      move: async (groupId, props) => {
+        const moved = await browser.tabGroups.move(groupId, props);
+        if (!moved) throw new Error(`No group with id: ${groupId}.`);
+        return toTabGroup(moved);
+      },
     },
     windows: {
       get: async (id) => toWindow(await browser.windows.get(id)),
+      getAll: async () => (await browser.windows.getAll()).map(toWindow),
       create: async (props) => {
         const w = await browser.windows.create(props);
         if (!w) throw new Error('windows.create returned no window');

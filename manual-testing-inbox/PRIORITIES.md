@@ -2,6 +2,7 @@
 
 ## Critical
 
+- [ ] Tagged M2-3 Snapshots and bulk tab actions: snapshot, restart, restore, close-right Undo, sort - see `tagged-m2-snapshots.md`
 - [ ] Tagged M2-2b Data: adopt bookmarks, export/reset/import, #tags in titles, folder repair - see `tagged-m2-data.md`
 - [ ] Tagged M2 Shelf: auto-archive, undo, warning and onboarding - see `tagged-m2-shelf.md`
 - [ ] No Twins 0.2.0 after the M0a lint and format pass - see `no-twins-m0a-lint-pass.md`

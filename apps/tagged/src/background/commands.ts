@@ -17,6 +17,8 @@ export interface BackgroundDeps {
   mru: MruTracker;
   now: () => number;
   locks: LockManager;
+  /** `chrome-extension://<id>`: snapshots leave Tagged's own pages out. */
+  extensionOrigin?: string;
   /** browser.runtime.getURL, injected so command tests never need a global Chrome object. */
   runtimeUrl: (path: string) => string;
   /** Where results go until M1 adds a toast. */

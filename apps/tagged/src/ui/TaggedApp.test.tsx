@@ -101,8 +101,10 @@ class FakeTransport implements PaletteTransport {
   lastResults: QueryResult['results'] = [];
   siteSuggestions: MessageMap['tags.suggestForPage']['result'] = [];
   queryHandler?: (args: QueryArgs) => QueryResult | Promise<QueryResult>;
+  hostTab?: { site?: string };
   commandRunHandler?: (args: {
     id: PaletteCommandId;
+    confirm?: string;
   }) => MessageMap['commands.run']['result'] | Promise<MessageMap['commands.run']['result']>;
 
   async send<K extends MessageOp>(
@@ -189,11 +191,17 @@ class FakeTransport implements PaletteTransport {
         .slice(0, suggest.limit ?? 8);
     } else if (op === 'popover.close') {
       value = { closed: true };
+    } else if (op === 'tabs.bulkUndo') {
+      value = { summary: 'Restored 12 tabs', restored: 12 };
     } else if (op === 'commands.list') {
       const { filter } = args as MessageMap['commands.list']['args'];
       value = {
         commands: filterCommands(
-          buildCommandCatalog({ activeGroup: this.activeGroup, stashedGroups: this.stashedGroups }),
+          buildCommandCatalog({
+            activeGroup: this.activeGroup,
+            hostTab: this.hostTab,
+            stashedGroups: this.stashedGroups,
+          }),
           filter
         ),
       };
@@ -1223,7 +1231,7 @@ describe('TaggedApp palette', () => {
 
     fireEvent.change(input, { target: { value: '>' } });
     const firstCmd = await screen.findByRole('option', { name: /Stash current tab/ });
-    const lastCmd = screen.getByRole('option', { name: /Open Shelf/ });
+    const lastCmd = screen.getByRole('option', { name: /Undo last bulk close/ });
     expect(screen.queryByRole('button', { name: 'Flip #work' })).toBeNull();
 
     // Kill M27: End / Home navigate to last and first command options.
@@ -1374,5 +1382,107 @@ describe('TaggedApp palette', () => {
       document.execCommand = originalExecCommand;
       prevBtn.remove();
     }
+  });
+
+  describe('bulk commands: confirmation and Undo (M2-3)', () => {
+    const closeRight = async (transport: FakeTransport) => {
+      renderPalette(transport, 'popover');
+      const input = (await ready()) as HTMLInputElement;
+      fireEvent.change(input, { target: { value: '>close tabs to the right' } });
+      await screen.findByRole('option', { name: /Close tabs to the right/ });
+      return input;
+    };
+    const runs = (t: FakeTransport) => t.calls.filter((c) => c.op === 'commands.run');
+
+    it('Enter shows the prompt, a second Enter confirms with the token, and the toast offers Undo', async () => {
+      const transport = new FakeTransport();
+      transport.hostTab = { site: 'github.com' };
+      transport.commandRunHandler = (req) =>
+        req.confirm === 'tok-1'
+          ? { summary: 'Closed 23 tabs', undo: { id: 'u-1' } }
+          : {
+              summary: 'Close 23 tabs? Enter to confirm',
+              confirm: { token: 'tok-1', prompt: 'Close 23 tabs? Enter to confirm' },
+            };
+      const input = await closeRight(transport);
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await screen.findByText('Close 23 tabs? Enter to confirm');
+      expect(runs(transport)).toHaveLength(1);
+      expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await screen.findByText(/Closed 23 tabs/);
+      expect(runs(transport)[1]?.args).toEqual({ id: 'close-right', confirm: 'tok-1' });
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+      await screen.findByText(/Restored 12 tabs/);
+      expect(transport.calls.filter((c) => c.op === 'tabs.bulkUndo')).toEqual([
+        { op: 'tabs.bulkUndo', args: { id: 'u-1' } },
+      ]);
+      expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    });
+
+    it('Escape cancels the prompt: nothing more is sent and the typed command stays', async () => {
+      const transport = new FakeTransport();
+      transport.hostTab = { site: 'github.com' };
+      transport.commandRunHandler = () => ({
+        summary: 'Close 23 tabs? Enter to confirm',
+        confirm: { token: 'tok-1', prompt: 'Close 23 tabs? Enter to confirm' },
+      });
+      const input = await closeRight(transport);
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await screen.findByText('Close 23 tabs? Enter to confirm');
+      fireEvent.keyDown(input, { key: 'Escape' });
+      await screen.findByText(/Cancelled/);
+      expect(input.value).toBe('>close tabs to the right');
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await waitFor(() => expect(runs(transport)).toHaveLength(2));
+      // The next Enter starts over without the old token.
+      expect(runs(transport)[1]?.args).toEqual({ id: 'close-right' });
+    });
+
+    it('editing the text withdraws the prompt, so a later Enter does not reuse its token', async () => {
+      const transport = new FakeTransport();
+      transport.hostTab = { site: 'github.com' };
+      transport.commandRunHandler = () => ({
+        summary: 'Close 23 tabs? Enter to confirm',
+        confirm: { token: 'tok-1', prompt: 'Close 23 tabs? Enter to confirm' },
+      });
+      const input = await closeRight(transport);
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await screen.findByText('Close 23 tabs? Enter to confirm');
+      fireEvent.change(input, { target: { value: '>close tabs to the right ' } });
+      await screen.findByRole('option', { name: /Close tabs to the right/ });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await waitFor(() => expect(runs(transport)).toHaveLength(2));
+      expect(runs(transport)[1]?.args).toEqual({ id: 'close-right' });
+    });
+
+    it('moving to another command withdraws the prompt', async () => {
+      const transport = new FakeTransport();
+      transport.hostTab = { site: 'github.com' };
+      transport.commandRunHandler = (req) =>
+        req.id === 'close-right'
+          ? {
+              summary: 'Close 23 tabs? Enter to confirm',
+              confirm: { token: 'tok-1', prompt: 'Close 23 tabs? Enter to confirm' },
+            }
+          : { summary: `Ran ${req.id}` };
+      renderPalette(transport, 'popover');
+      const input = (await ready()) as HTMLInputElement;
+      fireEvent.change(input, { target: { value: '>close' } });
+      await screen.findByRole('option', { name: /Close tabs to the right/ });
+      // Find the position of "Close tabs to the right", run it, then arrow away.
+      const options = screen.getAllByRole('option');
+      const at = options.findIndex((o) => /Close tabs to the right/.test(o.textContent ?? ''));
+      for (let i = 0; i < at; i += 1) fireEvent.keyDown(input, { key: 'ArrowDown' });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await screen.findByText('Close 23 tabs? Enter to confirm');
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      await waitFor(() => expect(screen.queryByText('Close 23 tabs? Enter to confirm')).toBeNull());
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await waitFor(() => expect(runs(transport)).toHaveLength(2));
+      expect(runs(transport)[1]?.args).not.toHaveProperty('confirm');
+    });
   });
 });

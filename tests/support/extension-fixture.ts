@@ -128,6 +128,7 @@ export interface Harness {
   runShelfSweep: TaggedTestApi['runShelfSweep'];
   shelfState: TaggedTestApi['shelfState'];
   shelfKeepAlive: TaggedTestApi['shelfKeepAlive'];
+  failNextSnapshotWrite: TaggedTestApi['failNextSnapshotWrite'];
   omniboxQuery: TaggedTestApi['omniboxQuery'];
   omniboxEnter: TaggedTestApi['omniboxEnter'];
   request: TaggedTestApi['request'];
@@ -190,6 +191,7 @@ export async function openHarness(context: BrowserContext, extensionId: string):
     runShelfSweep: call('runShelfSweep'),
     shelfState: call('shelfState'),
     shelfKeepAlive: call('shelfKeepAlive'),
+    failNextSnapshotWrite: call('failNextSnapshotWrite'),
     omniboxQuery: call('omniboxQuery'),
     omniboxEnter: call('omniboxEnter'),
     request: call('request'),

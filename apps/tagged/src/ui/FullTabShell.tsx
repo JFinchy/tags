@@ -3,12 +3,21 @@ import { NoticeBanner } from './NoticeBanner';
 import { getDefaultExtensionTransport, type PaletteTransport } from './runtime-client';
 import { SettingsView } from './SettingsView';
 import { ShelfView, WelcomeCard } from './ShelfView';
+import { SnapshotsView } from './SnapshotsView';
 import { TaggedApp } from './TaggedApp';
 
-type Route = 'search' | 'shelf' | 'settings' | 'welcome';
+type Route = 'search' | 'shelf' | 'snapshots' | 'settings' | 'welcome';
+
+const TAB_LABEL = {
+  search: 'Find',
+  shelf: 'Shelf',
+  snapshots: 'Snapshots',
+  settings: 'Settings',
+} as const;
 
 export function routeOf(hash: string): Route {
   if (hash === '#shelf') return 'shelf';
+  if (hash === '#snapshots') return 'snapshots';
   if (hash === '#settings') return 'settings';
   if (hash === '#welcome') return 'welcome';
   return 'search';
@@ -53,7 +62,7 @@ export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
   return (
     <>
       <div className="tabs tabs-border px-6 pt-3" role="tablist" aria-label="Tagged views">
-        {(['search', 'shelf', 'settings'] as const).map((id) => (
+        {(['search', 'shelf', 'snapshots', 'settings'] as const).map((id) => (
           <button
             key={id}
             type="button"
@@ -62,12 +71,13 @@ export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
             className={`tab ${route === id ? 'tab-active' : ''}`}
             onClick={() => go(id)}
           >
-            {id === 'search' ? 'Find' : id === 'shelf' ? 'Shelf' : 'Settings'}
+            {TAB_LABEL[id]}
           </button>
         ))}
       </div>
       <NoticeBanner transport={shared} />
       {route === 'shelf' ? <ShelfView transport={shared} /> : null}
+      {route === 'snapshots' ? <SnapshotsView transport={shared} /> : null}
       {route === 'welcome' ? <WelcomeCard transport={shared} onDone={() => go('search')} /> : null}
       {route === 'settings' ? <SettingsView transport={shared} /> : null}
       {route === 'search' ? (

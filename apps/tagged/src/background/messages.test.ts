@@ -629,7 +629,7 @@ describe('the router', () => {
     }
     const restores = (await call(
       'commands.list',
-      { filter: 'restore' },
+      { filter: 'restore stashed' },
       fullSender
     )) as MessageResponse<'commands.list'>;
     if (!restores.ok) throw new Error(restores.error);

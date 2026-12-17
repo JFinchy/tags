@@ -10,7 +10,7 @@ import {
   useState,
 } from 'react';
 import type { PopoverTagTarget } from '../background/messages';
-import type { PaletteCommandItem } from '../domain/commands';
+import type { PaletteCommandId, PaletteCommandItem } from '../domain/commands';
 import type { TagColor } from '../domain/db';
 import { formatMarkdownLinks } from '../domain/markdown';
 import type { RankedResult } from '../domain/palette';
@@ -578,6 +578,11 @@ export function TaggedApp({
   const [tagEditorError, setTagEditorError] = useState('');
   const [actionIndex, setActionIndex] = useState(0);
   const [status, setStatus] = useState('');
+  // A command waiting for Enter again (above 10 tabs, a restore), and the Undo of the last bulk close.
+  const [confirm, setConfirm] = useState<{ commandId: PaletteCommandId; token: string } | null>(
+    null
+  );
+  const [undo, setUndo] = useState<{ id: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [cursor, setCursor] = useState<number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -593,6 +598,7 @@ export function TaggedApp({
   const pendingNavRef = useRef<Array<{ down: boolean; shift: boolean }>>([]);
   const updateInput = (next: SetStateAction<string>, nextCursor: number | null = null) => {
     pendingNavRef.current = [];
+    setConfirm(null);
     setActiveIndex(0);
     setPanel('results');
     setCursor(nextCursor);
@@ -634,6 +640,14 @@ export function TaggedApp({
           | undefined)
       : undefined;
   const activeDomId = computeActiveDomId(panel, mode, activeCommand, activeResult);
+
+  useEffect(() => {
+    // Moving to another command withdraws a pending confirmation.
+    if (confirm && activeCommand && activeCommand.id !== confirm.commandId) {
+      setConfirm(null);
+      setStatus('');
+    }
+  }, [confirm, activeCommand]);
 
   useEffect(() => {
     mounted.current = true;
@@ -911,16 +925,25 @@ export function TaggedApp({
     });
   };
 
-  const applyCommandReply = async (reply: {
-    summary: string;
-    clipboardText?: string;
-    closeSurface?: boolean;
-  }): Promise<boolean> => {
+  const applyCommandReply = async (
+    reply: {
+      summary: string;
+      clipboardText?: string;
+      closeSurface?: boolean;
+      confirm?: { token: string; prompt: string };
+      undo?: { id: string };
+    },
+    commandId?: PaletteCommandId
+  ): Promise<boolean> => {
     if (reply.clipboardText !== undefined) {
       await clipboard.writeText(reply.clipboardText);
     }
     if (!mounted.current) return false;
     setStatus(reply.summary);
+    setConfirm(reply.confirm && commandId ? { commandId, token: reply.confirm.token } : null);
+    setUndo(reply.undo ?? null);
+    // A prompt changes nothing yet: leave the list (and the highlighted command) as it is.
+    if (reply.confirm) return false;
     if (reply.closeSurface && surface !== 'full-tab') {
       await closeSurface();
       return true;
@@ -935,13 +958,30 @@ export function TaggedApp({
     if (!cmd || !palette.current) return;
     let closing = false;
     await perform(async () => {
-      const reply = await transport.send('commands.run', { id: cmd.id });
+      const answering = confirm?.commandId === cmd.id ? confirm.token : undefined;
+      const reply = await transport.send('commands.run', {
+        id: cmd.id,
+        ...(answering === undefined ? {} : { confirm: answering }),
+      });
       if (!mounted.current) return;
-      closing = await applyCommandReply(reply);
+      closing = await applyCommandReply(reply, cmd.id);
     });
     if (!closing && mounted.current) {
       inputRef.current?.focus();
     }
+  };
+
+  const runUndo = async () => {
+    if (!undo) return;
+    const id = undo.id;
+    await perform(async () => {
+      const reply = await transport.send('tabs.bulkUndo', { id });
+      if (!mounted.current) return;
+      setUndo(null);
+      setStatus(reply.summary);
+      palette.refresh();
+    });
+    if (mounted.current) inputRef.current?.focus();
   };
 
   const toggleSelected = (key: string) => {
@@ -1065,7 +1105,10 @@ export function TaggedApp({
     }
     if (event.key === 'Escape') {
       event.preventDefault();
-      if (input) updateInput('', 0);
+      if (confirm) {
+        setConfirm(null);
+        setStatus('Cancelled. Nothing was changed.');
+      } else if (input) updateInput('', 0);
       else await closeSurface();
     }
   };
@@ -1429,6 +1472,11 @@ export function TaggedApp({
           </footer>
           <output className="tagged-status" aria-live="polite">
             {busy ? 'Working…' : status}
+            {undo && !busy ? (
+              <button type="button" className="tagged-undo" onClick={() => void runUndo()}>
+                Undo
+              </button>
+            ) : null}
           </output>
         </div>
         {panel === 'tags' ? (

@@ -15,6 +15,16 @@ export const STATIC_COMMAND_IDS = [
   'shelf-now',
   'undo-shelf',
   'open-shelf',
+  'snapshot-now',
+  'open-snapshots',
+  'restore-last-snapshot',
+  'undo-bulk-close',
+  'close-site',
+  'close-site-all',
+  'close-right',
+  'close-others',
+  'sort-by-site',
+  'move-site-window',
 ] as const;
 
 export type StaticCommandId = (typeof STATIC_COMMAND_IDS)[number];
@@ -38,8 +48,16 @@ export interface ActiveGroupContext {
   shared: boolean;
 }
 
+/** The tab the bulk commands are relative to (the one the palette was opened over). */
+export interface HostTabContext {
+  /** Its site (`github.com`), when it is a web page. The "from {site}" commands need one. */
+  site?: string;
+}
+
 export interface CommandCatalogContext {
   activeGroup?: ActiveGroupContext;
+  /** Absent when there is no tab to act on: the bulk tab commands are then left out. */
+  hostTab?: HostTabContext;
   stashedGroups: readonly StashedGroup[];
 }
 
@@ -185,6 +203,85 @@ export function buildCommandCatalog(ctx: CommandCatalogContext): PaletteCommandI
     }
   );
 
+  items.push(
+    {
+      id: 'snapshot-now',
+      title: 'Snapshot now',
+      subtitle: 'save the open tabs of every window',
+      keywords: ['backup', 'session', 'save'],
+    },
+    {
+      id: 'open-snapshots',
+      title: 'Open snapshots',
+      subtitle: 'browse and restore saved sessions',
+      keywords: ['backup', 'session', 'restore', 'history'],
+    },
+    {
+      id: 'restore-last-snapshot',
+      title: 'Restore last snapshot',
+      subtitle: 'reopen the newest snapshot tabs that are not open now',
+      keywords: ['backup', 'session', 'undo', 'reopen'],
+    },
+    {
+      id: 'undo-bulk-close',
+      title: 'Undo last bulk close',
+      subtitle: 'reopen the tabs the last bulk close shut (one hour, this browser session)',
+      keywords: ['bulk', 'undo', 'reopen', 'close', 'restore'],
+    }
+  );
+
+  if (ctx.hostTab) items.push(...bulkCommands(ctx.hostTab));
+
+  return items;
+}
+
+function bulkCommands(host: HostTabContext): PaletteCommandItem[] {
+  const items: PaletteCommandItem[] = [];
+  const site = host.site;
+  if (site) {
+    items.push({
+      id: 'close-site',
+      title: `Close tabs from ${site}`,
+      subtitle: 'in this window; not pinned, playing sound or this tab',
+      keywords: ['bulk', 'domain', 'website', 'close'],
+    });
+  }
+  items.push(
+    {
+      id: 'close-right',
+      title: 'Close tabs to the right',
+      subtitle: 'of this tab, in this window',
+      keywords: ['bulk', 'close', 'after'],
+    },
+    {
+      id: 'close-others',
+      title: 'Close other tabs',
+      subtitle: 'in this window; keeps this tab, pinned and playing tabs',
+      keywords: ['bulk', 'close', 'everything'],
+    },
+    {
+      id: 'sort-by-site',
+      title: 'Sort tabs by site',
+      subtitle: 'this window; pinned tabs stay first',
+      keywords: ['bulk', 'order', 'organise', 'organize', 'domain'],
+    }
+  );
+  if (site) {
+    items.push(
+      {
+        id: 'close-site-all',
+        title: `Close tabs from ${site} in all windows`,
+        subtitle: 'not pinned, playing sound or this tab',
+        keywords: ['bulk', 'domain', 'website', 'close', 'every'],
+      },
+      {
+        id: 'move-site-window',
+        title: `Move tabs from ${site} to a new window`,
+        subtitle: 'from this window; pinned tabs stay',
+        keywords: ['bulk', 'domain', 'website', 'detach', 'separate'],
+      }
+    );
+  }
   return items;
 }
 

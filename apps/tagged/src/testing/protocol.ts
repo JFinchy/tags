@@ -102,6 +102,8 @@ export interface TestOps {
     args: { text: string; disposition: OmniboxDisposition };
     result: OmniboxOutcome;
   };
+  /** The next write of a snapshot row fails once (as a full disk would), so a bulk close must refuse. */
+  failNextSnapshotWrite: { args: Record<string, never>; result: { armed: true } };
   /** Records that a sweep ran a minute ago, as an alarm firing every interval would have. */
   shelfKeepAlive: { args: Record<string, never>; result: { at: number } };
 }

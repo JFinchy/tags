@@ -30,7 +30,38 @@ describe('command catalog & validation', () => {
       'shelf-now',
       'undo-shelf',
       'open-shelf',
+      'snapshot-now',
+      'open-snapshots',
+      'restore-last-snapshot',
+      'undo-bulk-close',
     ]);
+  });
+
+  it('adds the bulk tab commands only with a host tab, and the "from site" ones only with a site', () => {
+    const ids = (hostTab?: { site?: string }) =>
+      buildCommandCatalog({ stashedGroups: [], hostTab }).map((c) => c.id);
+    expect(ids()).not.toContain('close-right');
+    expect(ids({})).toEqual(
+      expect.arrayContaining(['close-right', 'close-others', 'sort-by-site'])
+    );
+    expect(ids({})).not.toContain('close-site');
+    expect(ids({})).not.toContain('move-site-window');
+    const withSite = buildCommandCatalog({ stashedGroups: [], hostTab: { site: 'github.com' } });
+    expect(withSite.find((c) => c.id === 'close-site')?.title).toBe('Close tabs from github.com');
+    expect(withSite.find((c) => c.id === 'close-site-all')?.title).toBe(
+      'Close tabs from github.com in all windows'
+    );
+    expect(withSite.find((c) => c.id === 'move-site-window')?.title).toBe(
+      'Move tabs from github.com to a new window'
+    );
+  });
+
+  it('every id the catalog can produce is accepted by the validator, and nothing else is', () => {
+    for (const c of buildCommandCatalog({ stashedGroups: [], hostTab: { site: 'a.com' } })) {
+      expect(isValidCommandId(c.id)).toBe(true);
+    }
+    expect(isValidCommandId('close-everything')).toBe(false);
+    expect(isValidCommandId('close-site ')).toBe(false);
   });
 
   it('includes stash-group and copy-group-markdown for a non-shared group, and omits stash-group for shared groups', () => {

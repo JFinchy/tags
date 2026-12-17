@@ -199,3 +199,15 @@ export function registrableDomain(host: string): string | undefined {
   }
   return labels.length >= 2 ? labels.slice(-2).join('.') : undefined;
 }
+
+/**
+ * The site of an http(s) URL: its registrable domain, or the host itself when it has none (an IP,
+ * `localhost`). Undefined for any other kind of URL. This is the grouping behind "close tabs from
+ * this site" and "sort tabs by site", the same grouping the domain tag suggestions use.
+ */
+export function siteOf(url: string | undefined): string | undefined {
+  if (url === undefined) return undefined;
+  const host = hostOf(url);
+  if (host === undefined) return undefined;
+  return registrableDomain(host) ?? host;
+}

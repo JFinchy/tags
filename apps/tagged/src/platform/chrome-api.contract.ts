@@ -208,6 +208,36 @@ async function loaded(api: ChromeApi, ctx: ContractContext, tabId: number): Prom
   );
 }
 
+/** A fresh window with `count` loaded tabs, the tabs at `groupAt` (indexes) grouped. */
+async function groupedWindow(
+  api: ChromeApi,
+  ctx: ContractContext,
+  count: number,
+  groupAt: number[]
+): Promise<{ windowId: number; ids: number[] }> {
+  const win = await api.windows.create({ url: ctx.pageUrl(ctx.unique('gw0')), focused: false });
+  ctx.cleanup(() => api.windows.remove(win.id));
+  const [first] = await api.tabs.query({ windowId: win.id });
+  const ids = [(first as Tab).id];
+  await loaded(api, ctx, ids[0] as number);
+  for (let i = 1; i < count; i += 1) {
+    const t = await api.tabs.create({
+      windowId: win.id,
+      url: ctx.pageUrl(ctx.unique(`gw${i}`)),
+      active: false,
+    });
+    await loaded(api, ctx, t.id);
+    ids.push(t.id);
+  }
+  if (groupAt.length > 0) {
+    await api.tabs.group({
+      tabIds: groupAt.map((i) => ids[i] as number),
+      createProperties: { windowId: win.id },
+    });
+  }
+  return { windowId: win.id, ids };
+}
+
 const MISSING_TAB_ID = 2_000_000_000;
 
 // ---- the cases -----------------------------------------------------------------------------
@@ -474,6 +504,15 @@ export const chromeApiContractCases: ContractCase[] = [
       assert.equal((await api.tabs.get(tab.id)).windowId, w2.id);
       assert.equal((await api.tabs.query({ windowId: w1.id })).length, 1);
       await assert.rejects(api.tabs.move(MISSING_TAB_ID, { index: 0 }), /No tab with id/);
+    },
+  },
+  {
+    name: 'tabs.move with index -1 puts the tab at the end of the window',
+    async run(api, assert, ctx) {
+      const { ids, windowId } = await groupedWindow(api, ctx, 3, []);
+      await api.tabs.move(ids[0] as number, { index: -1 });
+      const order = (await api.tabs.query({ windowId })).map((t) => ids.indexOf(t.id));
+      assert.deepEqual(order, [1, 2, 0]);
     },
   },
   {
@@ -1068,6 +1107,61 @@ export const chromeApiContractCases: ContractCase[] = [
           ),
         'emptied window did not close after moving its sole tab into another window group'
       );
+    },
+  },
+  {
+    name: 'windows.getAll lists a created normal window, not incognito',
+    async run(api, assert, ctx) {
+      const win = await api.windows.create({ url: ctx.pageUrl(ctx.unique('ga')), focused: false });
+      ctx.cleanup(() => api.windows.remove(win.id));
+      const all = await api.windows.getAll();
+      const found = all.find((w) => w.id === win.id);
+      assert.ok(found, 'the new window is listed');
+      assert.equal(found?.type, 'normal');
+      assert.equal(found?.incognito, false);
+      assert.ok(typeof found?.focused === 'boolean');
+    },
+  },
+  {
+    name: 'tabGroups.move moves a whole group in either direction; the index counts the tabs outside it',
+    async run(api, assert, ctx) {
+      const { ids } = await groupedWindow(api, ctx, 5, [1, 2]);
+      const order = async (): Promise<number[]> => {
+        const tabs = await api.tabs.query({
+          windowId: (await api.tabs.get(ids[0] as number)).windowId,
+        });
+        return tabs.map((t) => ids.indexOf(t.id));
+      };
+      const gid = (await api.tabs.get(ids[1] as number)).groupId as number;
+      await api.tabGroups.move(gid, { index: 2 });
+      assert.deepEqual(await order(), [0, 3, 1, 2, 4], 'moving right: first tab lands at index 2');
+      await api.tabGroups.move(gid, { index: 0 });
+      assert.deepEqual(await order(), [1, 2, 0, 3, 4], 'moving left to the front');
+      await api.tabGroups.move(gid, { index: -1 });
+      assert.deepEqual(await order(), [0, 3, 4, 1, 2], 'index -1 is the end');
+      assert.equal((await api.tabs.get(ids[1] as number)).groupId, gid, 'members stay grouped');
+      assert.equal((await api.tabs.get(ids[2] as number)).groupId, gid, 'members stay grouped');
+      await assert.rejects(api.tabGroups.move(MISSING_TAB_ID, { index: 0 }), /No group with id/i);
+    },
+  },
+  {
+    name: 'tabs.move between two tabs of a group joins it; at its edge or away from it, it does not',
+    async run(api, assert, ctx) {
+      const { ids } = await groupedWindow(api, ctx, 5, [1, 2]);
+      const [a, b, c, d, e] = ids as [number, number, number, number, number];
+      const gid = (await api.tabs.get(b)).groupId as number;
+      // d to the group's start edge: stays ungrouped.
+      await api.tabs.move(d, { index: 1 });
+      assert.equal((await api.tabs.get(d)).groupId, TAB_GROUP_ID_NONE, 'edge: not joined');
+      // e between b and c (strictly inside): joins.
+      const inside = (await api.tabs.get(b)).index + 1;
+      await api.tabs.move(e, { index: inside });
+      assert.equal((await api.tabs.get(e)).groupId, gid, 'inside: joined');
+      // b (grouped) moved to the very front, away from the group: leaves it.
+      await api.tabs.move(b, { index: 0 });
+      assert.equal((await api.tabs.get(b)).groupId, TAB_GROUP_ID_NONE, 'away: left the group');
+      assert.equal((await api.tabs.get(c)).groupId, gid);
+      assert.equal((await api.tabs.get(a)).groupId, TAB_GROUP_ID_NONE);
     },
   },
 ];

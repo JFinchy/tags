@@ -75,6 +75,7 @@ const api = {
   runShelfSweep: () => call('runShelfSweep'),
   shelfState: () => call('shelfState'),
   shelfKeepAlive: () => call('shelfKeepAlive'),
+  failNextSnapshotWrite: () => call('failNextSnapshotWrite'),
   omniboxQuery: (text: string) => call('omniboxQuery', { text }),
   omniboxEnter: (text: string, disposition: OmniboxDisposition = 'currentTab') =>
     call('omniboxEnter', { text, disposition }),

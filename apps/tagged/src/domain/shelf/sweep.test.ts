@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createInMemoryLockManager, STASH_LOCK } from '../../platform/locks';
 import { indexOfOp, tabExists } from '../../test-support/env';
 import { makeShelfEnv, type ShelfEnv } from '../../test-support/shelf-env';
@@ -906,5 +906,48 @@ describe('re-enabling Shelf', () => {
     const r = await e.sweepRaw();
     expect(r.status).toBe('ok'); // not 'grace' / 'sleep'
     expect(await tabExists(e.api, t.id)).toBe(false);
+  });
+});
+
+describe('the snapshot before a sweep (M2-3)', () => {
+  beforeEach(async () => {
+    await e.pastGrace();
+  });
+
+  it('is taken before the first tab closes, and holds the tab that is about to go', async () => {
+    e.idleTab(URL_A, 0, { title: 'Page A' });
+    await e.seen();
+    e.clock.t += 24 * HOUR_MS + 60_000;
+    e.api.fake.clearLog();
+    expect(await e.sweep()).toMatchObject({ status: 'ok', shelved: 1 });
+    const read = indexOfOp(e.api, 'windows.getAll');
+    expect(read).toBeGreaterThanOrEqual(0);
+    expect(read).toBeLessThan(indexOfOp(e.api, 'tabs.remove'));
+    const [snap] = await e.db.snapshots.toArray();
+    expect(snap?.reason).toBe('before-shelf');
+    expect(snap?.windows.flatMap((w) => w.tabs.map((t) => t.url))).toContain(URL_A);
+  });
+
+  it('is not taken when nothing is due', async () => {
+    e.idleTab(URL_A, 0);
+    await e.seen();
+    expect(await e.sweep()).toMatchObject({ status: 'ok', shelved: 0, due: 0 });
+    expect(await e.db.snapshots.count()).toBe(0);
+  });
+
+  it('a snapshot that cannot be written does NOT stop the sweep: the bookmark-first pipeline covers it', async () => {
+    const t = e.idleTab(URL_A, 0);
+    await e.seen();
+    e.clock.t += 24 * HOUR_MS + 60_000;
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(e.db.snapshots, 'put').mockRejectedValue(new Error('QuotaExceededError'));
+    expect(await e.sweep()).toMatchObject({ status: 'ok', shelved: 1, failed: 0 });
+    expect(await tabExists(e.api, t.id)).toBe(false);
+    expect((await e.shelfFolder())?.children).toMatchObject([{ url: URL_A }]);
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining('no snapshot before the sweep'),
+      'QuotaExceededError'
+    );
+    vi.restoreAllMocks();
   });
 });

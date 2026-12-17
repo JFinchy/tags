@@ -95,6 +95,11 @@ export interface TabChangeInfo {
 export interface BrowserWindow {
   id: number;
   focused: boolean;
+  /** A private window. Absent on older adapters; treat absent as not incognito only with `type`. */
+  incognito?: boolean;
+  /** `normal` is a regular browser window; the rest (popup, devtools, app) are not session material. */
+  type?: string;
+  state?: 'normal' | 'minimized' | 'maximized' | 'fullscreen' | 'locked-fullscreen';
 }
 
 export interface BookmarkNode {
@@ -204,12 +209,19 @@ export interface ChromeApi {
     /** Rejects when the group does not exist. */
     get(groupId: number): Promise<TabGroup>;
     query(query?: TabGroupQuery): Promise<TabGroup[]>;
+    /**
+     * Moves a whole group (its tabs keep their order) so its first tab sits at `index`
+     * (`-1` = the end), optionally to another window. Rejects when the group does not exist.
+     */
+    move(groupId: number, props: { windowId?: number; index: number }): Promise<TabGroup>;
     /** Rejects when the group does not exist. */
     update(groupId: number, props: TabGroupUpdateProps): Promise<TabGroup>;
   };
   windows: {
     /** Rejects when the window does not exist. */
     get(windowId: number): Promise<BrowserWindow>;
+    /** Every window of the profile, including private ones (when allowed) and non-normal types. */
+    getAll(): Promise<BrowserWindow[]>;
     create(props?: { url?: string; focused?: boolean }): Promise<BrowserWindow>;
     update(windowId: number, props: { focused?: boolean }): Promise<BrowserWindow>;
     remove(windowId: number): Promise<void>;

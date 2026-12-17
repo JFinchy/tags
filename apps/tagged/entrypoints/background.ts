@@ -14,6 +14,7 @@ import { observeMruReady } from '@/src/background/startup';
 import { createBookmarkSync, subscribeBookmarkSync } from '@/src/domain/bookmarks';
 import { TaggedDb } from '@/src/domain/db';
 import { createMruTracker } from '@/src/domain/mru';
+import { registerSnapshots, scheduleStartupSnapshot } from '@/src/domain/snapshots';
 import { replayJournal } from '@/src/domain/stash';
 import { createRealChromeApi } from '@/src/platform/chrome-api.real';
 import { createLockManager } from '@/src/platform/locks';
@@ -36,6 +37,7 @@ export default defineBackground(() => {
     mru,
     locks,
     now,
+    extensionOrigin: originOf(browser.runtime.getURL('/')),
     runtimeUrl: (path: string) => browser.runtime.getURL(path as `/popover.html${string}`),
     report: (m: string) => console.info(`[tagged] ${m}`),
   };
@@ -48,8 +50,25 @@ export default defineBackground(() => {
 
   // Shelf: the alarm and settings listeners are registered here, synchronously; the alarm itself
   // is re-created idempotently once settings are read. Opens the welcome page on a fresh install.
-  const shelf = registerShelf({ api, db, mru, locks, now }, deps.report);
+  const shelf = registerShelf(
+    { api, db, mru, locks, now, extensionOrigin: deps.extensionOrigin },
+    deps.report
+  );
   void shelf.ready;
+
+  // Snapshots (M2-3): the 30-minute alarm listener is registered here, synchronously, and the
+  // alarm re-created idempotently. A browser start schedules a one-shot snapshot a couple of
+  // minutes out, after the session has restored; the worker waking for the alarm does the rest.
+  const snapshots = registerSnapshots(
+    { api, db, locks, now, extensionOrigin: deps.extensionOrigin },
+    deps.report
+  );
+  void snapshots.ready;
+  browser.runtime.onStartup.addListener(() => {
+    scheduleStartupSnapshot(api).catch((e) =>
+      console.error('[tagged] could not schedule the startup snapshot', e)
+    );
+  });
   browser.runtime.onInstalled.addListener((details) => {
     handleInstalled(api, details, deps.runtimeUrl).catch((e) =>
       console.error('[tagged] install handler failed', e)

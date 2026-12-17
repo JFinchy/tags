@@ -1,5 +1,5 @@
 export { colorForName, MAX_TAG_NAME_LENGTH, normaliseTagName, tagKey } from './names';
-export { hostOf, isHostOnly, registrableDomain } from './site';
+export { hostOf, isHostOnly, registrableDomain, siteOf } from './site';
 export {
   type Clock,
   type DomainTagSuggestion,
