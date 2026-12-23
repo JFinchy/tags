@@ -45,6 +45,7 @@ describe('shelfDecision: exemptions are always keep, whatever the idle time', ()
     ['loading', { status: 'loading' }, {}],
     ['pending-close', {}, { hasPendingClose: true }],
     ['incognito', { incognito: true }, {}],
+    ['private', {}, { private: true }],
   ];
   for (const [reason, tabOver, ctxOver] of cases) {
     it(`${reason} (${JSON.stringify(tabOver)})`, () => {
@@ -178,5 +179,54 @@ describe('shelfDecision: which timestamp counts as the last activity', () => {
     const d = decide(tab({ lastAccessed: NOW - 1 }), ctx(), settings({ untaggedIdleMs: huge }));
     expect(d.action).toBe('keep');
     expect(decide(tab({ lastAccessed: 1 }), ctx(), s, huge).action).toBe('shelve');
+  });
+});
+
+describe("shelfDecision: a site rule's Shelf override (§7.10)", () => {
+  const HOURS_2 = 2 * HOUR_MS;
+  const DAYS_3 = 3 * DAY_MS;
+  // [override, tagged, idle ms, expected action]
+  const table: Array<[ShelfContext['shelfOverride'], boolean, number, string]> = [
+    ['fast', false, HOURS_2 - 1, 'warn'], // within the 2 h warning lead of the 2 h threshold
+    ['fast', false, HOURS_2, 'shelve'],
+    ['fast', true, HOURS_2, 'shelve'], // a tag does not protect a `fast` site
+    ['fast', false, HOURS_2 - 3 * HOUR_MS, 'keep'],
+    ['slow', false, 25 * HOUR_MS, 'keep'], // would have shelved by default (24 h)
+    ['slow', false, DAYS_3, 'shelve'],
+    ['slow', true, 8 * DAY_MS, 'shelve'],
+    ['slow', true, 6 * DAY_MS, 'shelve'], // the default tagged threshold is 7 d; slow is 3 d
+    ['never', false, 365 * DAY_MS, 'keep'],
+    ['never', true, 365 * DAY_MS, 'keep'],
+    ['default', false, 25 * HOUR_MS, 'shelve'],
+    ['default', true, 25 * HOUR_MS, 'keep'], // tagged: 7 d
+    [undefined, false, 25 * HOUR_MS, 'shelve'],
+  ];
+  for (const [override, tagged, idle, action] of table) {
+    it(`${override ?? 'no rule'}, ${tagged ? 'tagged' : 'untagged'}, idle ${idle / HOUR_MS} h -> ${action}`, () => {
+      const d = decide(
+        tab({ lastAccessed: NOW - idle }),
+        ctx({ tagged, shelfOverride: override }),
+        settings({ warnLeadMs: 2 * HOUR_MS })
+      );
+      expect(d.action).toBe(action);
+    });
+  }
+
+  it('`never` reports the reason, and `fast` ignores a settings value of null for tagged tabs', () => {
+    expect(decide(tab({ lastAccessed: 1 }), ctx({ shelfOverride: 'never' })).reason).toBe('never');
+    expect(
+      decide(
+        tab({ lastAccessed: NOW - HOURS_2 }),
+        ctx({ tagged: true, shelfOverride: 'fast' }),
+        settings({ taggedIdleMs: null })
+      ).action
+    ).toBe('shelve');
+  });
+
+  it('private beats every override', () => {
+    for (const o of ['fast', 'slow', 'never', 'default'] as const) {
+      const d = decide(tab({ lastAccessed: 1 }), ctx({ private: true, shelfOverride: o }));
+      expect(d).toEqual({ action: 'keep', reason: 'private' });
+    }
   });
 });

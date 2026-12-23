@@ -450,10 +450,25 @@ export function WelcomeCard({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  // The one opt-in beyond Shelf (§7.10). Off by default: nothing changes unless it is ticked.
+  const [jump, setJump] = useState(false);
+  // The tick is independent of Shelf: it applies on either button.
+  const notNow = async () => {
+    setBusy(true);
+    try {
+      if (jump) await transport.send('duplicates.set', { patch: { action: 'jump' } });
+      setBusy(false);
+      onDone();
+    } catch {
+      setError('Could not save that. Nothing was changed.');
+      setBusy(false);
+    }
+  };
   const turnOn = async () => {
     setBusy(true);
     try {
       await transport.send('shelf.settings.set', { patch: { enabled: true } });
+      if (jump) await transport.send('duplicates.set', { patch: { action: 'jump' } });
       onDone();
     } catch {
       setError('Could not turn Shelf on. It stays off.');
@@ -472,13 +487,28 @@ export function WelcomeCard({
           <p className="text-xs text-base-content/60">
             It is off until you turn it on. Pinned and playing tabs are never touched.
           </p>
+          <label className="flex items-center gap-3 cursor-pointer text-sm">
+            <input
+              type="checkbox"
+              className="checkbox checkbox-sm"
+              checked={jump}
+              disabled={busy}
+              onChange={(e) => setJump(e.target.checked)}
+            />
+            When I open a page that's already open, jump to it.
+          </label>
           {error ? (
             <div role="alert" className="alert alert-error alert-soft">
               {error}
             </div>
           ) : null}
           <div className="card-actions justify-end">
-            <button type="button" className="btn btn-ghost" disabled={busy} onClick={onDone}>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={busy}
+              onClick={() => void notNow()}
+            >
               Not now
             </button>
             <button

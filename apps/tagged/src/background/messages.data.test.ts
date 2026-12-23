@@ -26,7 +26,15 @@ let router: ReturnType<typeof createMessageRouter>;
 beforeEach(() => {
   e = makeShelfEnv();
   router = createMessageRouter(
-    { api: e.api, db: e.db, mru: e.mru, locks: e.locks, now: e.deps.now, appVersion: '9.9.9' },
+    {
+      api: e.api,
+      db: e.db,
+      mru: e.mru,
+      sites: e.sites,
+      locks: e.locks,
+      now: e.deps.now,
+      appVersion: '9.9.9',
+    },
     { extensionId: ID, origin: ORIGIN }
   );
 });
@@ -69,7 +77,7 @@ describe('adopt.* and data.* access', () => {
   it('are refused from a page that is not on the allowlist, accepted from the harness when it is', async () => {
     const harness = { id: ID, url: `${ORIGIN}/harness.html`, frameId: 0, tab: { id: 6 } };
     const strict = createMessageRouter(
-      { api: e.api, db: e.db, mru: e.mru, locks: e.locks, now: e.deps.now },
+      { api: e.api, db: e.db, mru: e.mru, sites: e.sites, locks: e.locks, now: e.deps.now },
       { extensionId: ID, origin: ORIGIN, allowedPages: ['/tagged.html', '/harness.html'] }
     );
     const r = (await strict.handle(

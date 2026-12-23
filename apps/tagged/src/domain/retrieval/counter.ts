@@ -108,6 +108,8 @@ export function pruneWeeks(
 export interface RecordOptions {
   /** `search.retrievalCounter`. Off records nothing. Default true. */
   enabled?: boolean;
+  /** The page is on a private site (§7.16 rule 5): never counted. */
+  private?: boolean;
   /** IANA zone for the week boundary; default the system zone. Tests pass one. */
   timeZone?: string;
 }
@@ -128,7 +130,7 @@ export async function recordRetrieval(
   now: number,
   options: RecordOptions = {}
 ): Promise<RecordResult> {
-  if (options.enabled === false) return { counted: false };
+  if (options.enabled === false || options.private === true) return { counted: false };
   const timeZone = options.timeZone ?? systemTimeZone();
   return db.transaction('rw', db.meta, db.pages, async () => {
     const stored = sanitiseCounter((await db.meta.get(RETRIEVAL_META_KEY))?.value);

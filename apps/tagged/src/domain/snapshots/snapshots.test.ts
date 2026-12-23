@@ -37,7 +37,14 @@ let deps: SnapshotDeps;
 beforeEach(() => {
   e = makeEnv();
   clock = Date.UTC(2026, 11, 17, 20, 0, 0);
-  deps = { api: e.api, db: e.db, locks: e.locks, now: () => clock, extensionOrigin: ORIGIN };
+  deps = {
+    api: e.api,
+    db: e.db,
+    locks: e.locks,
+    now: () => clock,
+    extensionOrigin: ORIGIN,
+    isPrivate: () => false,
+  };
 });
 afterEach(() => e.close());
 
@@ -67,7 +74,10 @@ describe('captureSnapshot', () => {
     for (const t of await e.api.tabs.query({ windowId: secret.id }))
       e.api.fake.setIncognito(t.id, true);
 
-    const snap = await captureSnapshot(e.api, 5, 'manual', { extensionOrigin: ORIGIN });
+    const snap = await captureSnapshot(e.api, 5, 'manual', {
+      extensionOrigin: ORIGIN,
+      isPrivate: () => false,
+    });
     const urls = snap.windows.flatMap((w) => w.tabs.map((t) => t.url));
     expect(urls).toContain(A);
     expect(urls).toContain('chrome://settings/');
@@ -89,7 +99,10 @@ describe('captureSnapshot', () => {
       color: 'red',
       collapsed: true,
     });
-    const snap = await captureSnapshot(e.api, 5, 'manual', { extensionOrigin: ORIGIN });
+    const snap = await captureSnapshot(e.api, 5, 'manual', {
+      extensionOrigin: ORIGIN,
+      isPrivate: () => false,
+    });
     const win = snap.windows[0] as SnapshotWindow;
     const byUrl = Object.fromEntries(win.tabs.map((t) => [t.url, t]));
     expect(byUrl[A]?.pinned).toBe(true);
@@ -104,7 +117,7 @@ describe('captureSnapshot', () => {
 
   it('a tab that is still loading is recorded under the URL it is going to', async () => {
     e.api.fake.addTab({ url: A, loading: true, active: false });
-    const snap = await captureSnapshot(e.api, 5, 'manual', {});
+    const snap = await captureSnapshot(e.api, 5, 'manual', { isPrivate: () => false });
     expect(snap.windows[0]?.tabs.map((t) => t.url)).toContain(A);
   });
 });
@@ -279,7 +292,10 @@ describe('takeSnapshot', () => {
       openPages(A);
       const [tab] = await e.api.tabs.query({});
       e.api.fake.setTabTitle(tab?.id as number, '😀'.repeat(100));
-      const snap = await captureSnapshot(e.api, clock, 'manual', { extensionOrigin: ORIGIN });
+      const snap = await captureSnapshot(e.api, clock, 'manual', {
+        extensionOrigin: ORIGIN,
+        isPrivate: () => false,
+      });
       const json = JSON.stringify(snap.windows);
       expect(snap.bytes).toBe(new TextEncoder().encode(json).length);
     });
@@ -289,7 +305,10 @@ describe('takeSnapshot', () => {
       const small = { ...deps, maxRowBytes: 600 };
       const tabs = await e.api.tabs.query({});
       for (const t of tabs) e.api.fake.setTabTitle(t.id, 'T'.repeat(400));
-      const full = await captureSnapshot(e.api, clock, 'manual', { extensionOrigin: ORIGIN });
+      const full = await captureSnapshot(e.api, clock, 'manual', {
+        extensionOrigin: ORIGIN,
+        isPrivate: () => false,
+      });
       expect(full.bytes).toBeGreaterThan(600);
       const res = await takeSnapshot(small, 'manual');
       expect(res.status).toBe('stored');

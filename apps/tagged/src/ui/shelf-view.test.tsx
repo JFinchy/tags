@@ -295,11 +295,28 @@ describe('WelcomeCard (onboarding)', () => {
     render(<WelcomeCard transport={t} onDone={done} />);
     expect(screen.getByText(/saved as a bookmark first, then closed/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
-    expect(done).toHaveBeenCalledTimes(1);
-    expect(calls).toEqual([]);
+    await waitFor(() => expect(done).toHaveBeenCalledTimes(1));
+    expect(calls).toEqual([]); // the jump box is off by default: nothing is written
     fireEvent.click(screen.getByRole('button', { name: 'Turn on Shelf' }));
     await waitFor(() => expect(done).toHaveBeenCalledTimes(2));
     expect(calls).toEqual([{ op: 'shelf.settings.set', args: { patch: { enabled: true } } }]);
+  });
+
+  it('the jump opt-in is off by default and, when ticked, sets the global action to jump', async () => {
+    const { t, calls } = transportFor(preview(), {
+      'shelf.settings.set': { settings: DEFAULT_SHELF_SETTINGS },
+      'duplicates.set': { settings: { action: 'jump', match: 'ignore-hash' } },
+    });
+    const done = vi.fn();
+    render(<WelcomeCard transport={t} onDone={done} />);
+    const box = screen.getByRole('checkbox', {
+      name: "When I open a page that's already open, jump to it.",
+    }) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    await waitFor(() => expect(done).toHaveBeenCalledTimes(1));
+    expect(calls).toEqual([{ op: 'duplicates.set', args: { patch: { action: 'jump' } } }]);
   });
 
   it('if turning it on fails, it stays on the card and says Shelf stays off', async () => {

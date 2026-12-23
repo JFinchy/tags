@@ -1,5 +1,6 @@
 import { type StashedGroup, TAG_COLORS, type TagColor } from '../db';
 import { parseYmd } from '../retrieval/weeks';
+import { MAX_DESCRIPTION, validateSiteRuleInput } from '../sites/types';
 import { MAX_TAG_NAME_LENGTH, normaliseTagName, tagKey } from '../tags/names';
 import { isHttpUrl, normalisedKey, stripCredentials } from '../url-key';
 import {
@@ -24,6 +25,8 @@ import { mergePage } from './merge';
 export const MAX_TAGS = 100_000;
 export const MAX_PAGES = 500_000;
 export const MAX_GROUPS = 10_000;
+/** Chrome Sync holds at most 512 items in all, so more rules than this could never be kept. */
+export const MAX_SITES = 400;
 export const MAX_TITLE = 2_000;
 export const MAX_URL = 8_192;
 export const MAX_NOTE = 1_000_000;
@@ -58,6 +61,14 @@ export interface ImportRejects {
   tagNames: number;
   /** Rows with the same page key as an earlier row, merged into it. */
   mergedDuplicates: number;
+  sites: number;
+}
+
+export interface ValidatedSite {
+  rule: ReturnType<typeof validateSiteRuleInput>;
+  description: string;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface ValidatedExport {
@@ -72,6 +83,8 @@ export interface ValidatedExport {
     shelf: Record<string, unknown>;
   };
   adoptedFolderCount: number;
+  /** Validated site rules (descriptions included). Absent from a v1 file written before M2b. */
+  sites: ValidatedSite[];
   rejected: ImportRejects;
 }
 
@@ -139,6 +152,7 @@ export function parseExport(text: unknown, colorForName: (n: string) => TagColor
     groups: 0,
     tagNames: 0,
     mergedDuplicates: 0,
+    sites: 0,
   };
 
   // ---- tags (unique by case-folded key; the first row wins, later ones only lower createdAt) ----
@@ -271,6 +285,40 @@ export function parseExport(text: unknown, colorForName: (n: string) => TagColor
     });
   }
 
+  // ---- site rules (optional; each validated exactly like one typed into the form) ----
+  const sites: ValidatedSite[] = [];
+  const rawSites = own(root, 'sites');
+  if (rawSites !== undefined) {
+    if (!Array.isArray(rawSites)) rejected.sites += 1;
+    else {
+      const seen = new Set<string>();
+      for (const row of rawSites.slice(0, MAX_SITES)) {
+        try {
+          const rule = validateSiteRuleInput(row);
+          const description = isObj(row) ? own(row, 'description') : undefined;
+          if (
+            seen.has(rule.pattern) ||
+            (description !== undefined &&
+              (typeof description !== 'string' || description.length > MAX_DESCRIPTION))
+          ) {
+            rejected.sites += 1;
+            continue;
+          }
+          seen.add(rule.pattern);
+          sites.push({
+            rule,
+            description: typeof description === 'string' ? description : '',
+            createdAt: clampDate(isObj(row) ? own(row, 'createdAt') : undefined) ?? 0,
+            updatedAt: clampDate(isObj(row) ? own(row, 'updatedAt') : undefined) ?? 0,
+          });
+        } catch {
+          rejected.sites += 1;
+        }
+      }
+      rejected.sites += Math.max(0, rawSites.length - MAX_SITES);
+    }
+  }
+
   // ---- retrieval weeks ----
   const weeks: Record<string, number> = {};
   const rawWeeks = own(root, 'retrievalWeeks');
@@ -291,6 +339,7 @@ export function parseExport(text: unknown, colorForName: (n: string) => TagColor
       stashedGroups: [...groups.values()],
       retrievalWeeks: weeks,
       settings: readSettings(own(root, 'settings')),
+      sites,
       adoptedFolderCount: Array.isArray(own(root, 'adoptedFolders'))
         ? (own(root, 'adoptedFolders') as unknown[]).length
         : 0,

@@ -1,6 +1,11 @@
-import type { UrlMatchStrategy } from '@tag-manager/url';
 import { describe, expect, it } from 'vitest';
-import { findDuplicateTab } from './find-duplicate';
+import {
+  DUPLICATE_MATCH_MODES,
+  type DuplicateMatchMode,
+  findDuplicateTab,
+  strategyForMatchMode,
+} from './find-duplicate.js';
+import { normalizeUrlForMatch, type UrlMatchStrategy } from './url-matching.js';
 
 const STRICT: UrlMatchStrategy = { ignorePath: false, ignoreQueryString: false, ignoreHash: false };
 const DEFAULT: UrlMatchStrategy = { ignorePath: false, ignoreQueryString: false, ignoreHash: true };
@@ -78,5 +83,27 @@ describe('findDuplicateTab', () => {
       expect(findDuplicateTab(loose, open, SITE_RULE)?.id).toBe(2);
       expect(findDuplicateTab(loose, open, STRICT)).toBeUndefined();
     });
+  });
+});
+
+describe('strategyForMatchMode', () => {
+  const key = (mode: DuplicateMatchMode, url: string) =>
+    normalizeUrlForMatch(url, strategyForMatchMode(mode));
+
+  it.each([
+    ['exact', 'https://a.com/p?q=1#h', 'https://a.com/p?q=1#h2', false],
+    ['exact', 'https://a.com/p?q=1#h', 'https://a.com/p?q=1#h', true],
+    ['ignore-hash', 'https://a.com/p?q=1#h', 'https://a.com/p?q=1#other', true],
+    ['ignore-hash', 'https://a.com/p?q=1#h', 'https://a.com/p?q=2#h', false],
+    ['ignore-query', 'https://a.com/p?q=1#h', 'https://a.com/p?q=2#x', true],
+    ['ignore-query', 'https://a.com/p', 'https://a.com/other', false],
+    ['same-path', 'https://a.com/p/?q=1', 'https://a.com/p?z=9#x', true],
+    ['same-path', 'https://a.com:3000/p', 'https://a.com:3001/p', false],
+  ] as const)('%s: %s vs %s -> %s', (mode, a, b, same) => {
+    expect(key(mode, a) === key(mode, b)).toBe(same);
+  });
+
+  it('covers every mode', () => {
+    for (const mode of DUPLICATE_MATCH_MODES) expect(strategyForMatchMode(mode)).toBeDefined();
   });
 });

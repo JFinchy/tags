@@ -42,6 +42,20 @@ export interface ExportedPage {
   source?: 'adopted';
 }
 
+/** A per-site rule and its description (§7.10). The id is regenerated on import. */
+export interface ExportedSite {
+  pattern: string;
+  name?: string;
+  defaultTags?: string[];
+  duplicates?: { action?: string; match?: string };
+  shelf?: string;
+  memory?: string;
+  private?: boolean;
+  description?: string;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
 export interface TaggedExport {
   format: typeof EXPORT_FORMAT;
   version: typeof EXPORT_VERSION;
@@ -53,6 +67,8 @@ export interface TaggedExport {
   stashedGroups: StashedGroup[];
   retrievalWeeks: Record<string, number>;
   adoptedFolders?: Array<{ title: string; path: string }>;
+  /** Added after v1 shipped, optional: a v1 file without it imports as before. */
+  sites?: ExportedSite[];
 }
 
 export type { PageMeta, StashedGroup, Tag };

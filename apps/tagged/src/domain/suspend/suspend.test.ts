@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createFakeChromeApi } from '../../platform/chrome-api.fake';
+import { noSites } from '../../test-support/no-sites';
 import { createMruTracker } from '../mru';
 import { summariseSuspend, suspendSkipReason, suspendTabs } from './index';
 
@@ -131,7 +132,7 @@ describe('suspendTabs', () => {
 
   it('MRU keeps the suspended tab in place across the id swap', async () => {
     const { api, bg } = setup();
-    const mru = createMruTracker(api, { now: () => Date.now() });
+    const mru = createMruTracker(api, { sites: noSites, now: () => Date.now() });
     await mru.ready;
     const a = bg('https://example.com/a');
     const b = bg('https://example.com/b');

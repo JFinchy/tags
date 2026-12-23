@@ -1,6 +1,7 @@
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { TaggedDb } from '../domain/db';
 import { createMruTracker } from '../domain/mru';
+import { createSiteRegistry } from '../domain/sites';
 import {
   createFakeChromeApi,
   type FakeChromeApi,
@@ -25,15 +26,18 @@ export function makeEnv() {
     clock += 1;
     return clock;
   };
-  const mru = createMruTracker(api, { now });
+  const db = openDb();
+  const sites = createSiteRegistry({ api, db, locks, now });
+  const mru = createMruTracker(api, { now, sites });
   return {
     api,
+    sites,
     locks,
     mru,
     openDb,
     now,
     runtimeUrl: (path: string) => `chrome-extension://tagged.test${path}`,
-    db: openDb(),
+    db,
     close: () => {
       mru.stop();
       for (const h of handles) h.close();

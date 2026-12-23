@@ -261,14 +261,20 @@ describe('filters apply to every group', () => {
     ).toEqual(['page:https://s.com']);
   });
 
-  it('-is: negates a scope; reserved scopes still filter nothing, negated or not', () => {
+  it('-is: negates a scope; reserved scopes (pr, flagged) filter nothing', () => {
     const t = [tabOf(1, 'https://a.com/', { pinned: true }), tabOf(2, 'https://b.com/')];
     expect(keys(run('-is:pinned ', { openTabs: t }))).toEqual(['tab:2']);
     expect(keys(run('-is:open ', { openTabs: t, pages: [page('https://z.com/')] }))).toEqual([
       'page:https://z.com',
     ]);
     expect(keys(run('-is:untagged is:open ', { openTabs: t }))).toEqual([]);
-    expect(keys(run('-is:pr -is:flagged is:dup ', { openTabs: t }))).toEqual(['tab:1', 'tab:2']);
+    expect(keys(run('-is:pr -is:flagged ', { openTabs: t }))).toEqual(['tab:1', 'tab:2']);
+  });
+
+  it('is:dup keeps only tabs flagged as duplicates; -is:dup the others', () => {
+    const t = [tabOf(1, 'https://a.com/', { duplicate: true }), tabOf(2, 'https://b.com/')];
+    expect(keys(run('is:dup ', { openTabs: t }))).toEqual(['tab:1']);
+    expect(keys(run('-is:dup ', { openTabs: t }))).toEqual(['tab:2']);
   });
 
   it('reserved scopes and kv filters are accepted and filter nothing yet', () => {

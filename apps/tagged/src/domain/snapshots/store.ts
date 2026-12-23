@@ -43,6 +43,13 @@ export interface SnapshotDeps {
   extensionOrigin?: string;
   /** Per-row hard cap; tests lower it. Default `MAX_SNAPSHOT_ROW_BYTES`. */
   maxRowBytes?: number;
+  /**
+   * Whether a URL is on a private site: such tabs are not recorded (§7.16 rule 5). Required, so a
+   * new snapshot path cannot forget it; pass `() => false` only where no site rules exist (tests).
+   */
+  isPrivate: (url: string) => boolean;
+  /** Waits until `isPrivate` can answer (the site rules are read). Without it the guard fails closed. */
+  ready?: () => Promise<void>;
 }
 
 export type TakeResult =
@@ -55,10 +62,12 @@ export type TakeResult =
 
 const captureOptions = (deps: SnapshotDeps): CaptureOptions => ({
   ...(deps.extensionOrigin === undefined ? {} : { extensionOrigin: deps.extensionOrigin }),
+  isPrivate: deps.isPrivate,
 });
 
 export function takeSnapshot(deps: SnapshotDeps, reason: SnapshotReason): Promise<TakeResult> {
   return deps.locks.request(SNAPSHOT_LOCK, async (): Promise<TakeResult> => {
+    await deps.ready?.();
     const at = deps.now();
     let snap = await captureSnapshot(deps.api, at, reason, captureOptions(deps));
     if (snap.tabCount === 0) return { status: 'empty' };

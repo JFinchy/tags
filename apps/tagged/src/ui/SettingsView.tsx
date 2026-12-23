@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MessageMap } from '../background/messages';
 import { DataCard } from './DataCard';
+import { DuplicatesCard } from './DuplicatesCard';
 import type { PaletteTransport } from './runtime-client';
 
 type Stats = MessageMap['retrieval.stats']['result'];
@@ -202,6 +203,8 @@ export function SettingsView({ transport }: { transport: PaletteTransport }) {
           </div>
         </div>
       </section>
+
+      <DuplicatesCard transport={transport} />
 
       <DataCard transport={transport} />
 

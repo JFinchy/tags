@@ -36,6 +36,8 @@ export interface Tab {
   incognito?: boolean;
   /** The tab's content was unloaded from memory (`tabs.discard`, Memory Saver). Its `status` is `unloaded`. */
   discarded?: boolean;
+  /** Whether Chrome's automatic discarding (Memory Saver) may unload the tab. Chrome defaults it to true. */
+  autoDiscardable?: boolean;
 }
 
 export interface TabQuery {
@@ -83,6 +85,8 @@ export interface TabUpdateProps {
   url?: string;
   active?: boolean;
   pinned?: boolean;
+  /** `false` stops Chrome's automatic discarding of this tab; an explicit `tabs.discard` still works. */
+  autoDiscardable?: boolean;
 }
 
 export interface TabChangeInfo {
@@ -90,6 +94,7 @@ export interface TabChangeInfo {
   title?: string;
   pinned?: boolean;
   status?: string;
+  autoDiscardable?: boolean;
 }
 
 export interface BrowserWindow {
@@ -280,6 +285,15 @@ export interface ChromeApi {
     onInputChanged: Subscribe<[text: string, suggest: (results: OmniboxSuggestResult[]) => void]>;
     onInputEntered: Subscribe<[text: string, disposition: OmniboxDisposition]>;
     onInputCancelled: Subscribe<[]>;
+  };
+  runtime: {
+    /**
+     * Sends a message to ANOTHER extension (`runtime.sendMessage(extensionId, message)`). Resolves
+     * its reply (`undefined` when it did not answer). Rejects when that extension is not installed
+     * or has no `onMessageExternal` listener ("Could not establish connection. Receiving end does
+     * not exist."), which real Chrome does promptly.
+     */
+    sendMessageToExtension(extensionId: string, message: unknown): Promise<unknown>;
   };
   alarms: {
     /** Resolves `undefined` when there is no alarm of that name. */

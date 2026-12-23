@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WINDOW_ID_NONE } from '../../platform/chrome-api';
 import { createFakeChromeApi, type FakeChromeApi } from '../../platform/chrome-api.fake';
+import { noSites } from '../../test-support/no-sites';
 import {
   createMruTracker,
   focusTab,
@@ -22,7 +23,7 @@ let mru: MruTracker;
 beforeEach(() => {
   clock = 1_000_000;
   api = createFakeChromeApi({ now });
-  mru = createMruTracker(api, { now, persistThrottleMs: 0 });
+  mru = createMruTracker(api, { sites: noSites, now, persistThrottleMs: 0 });
 });
 afterEach(() => mru.stop());
 
@@ -78,7 +79,7 @@ describe('previousTab', () => {
     await mru.order();
     // The worker was asleep: no listener saw the removal.
     mru.stop();
-    const stale = createMruTracker(api, { now, persistThrottleMs: 0 });
+    const stale = createMruTracker(api, { sites: noSites, now, persistThrottleMs: 0 });
     await stale.ready;
     stale.stop();
     await api.tabs.remove(b.id);
@@ -103,7 +104,7 @@ describe('previousTab', () => {
   it('ignores WINDOW_ID_NONE focus events (devtools, popups, other apps)', async () => {
     mru.stop(); // the shared beforeEach tracker also queries tabs
     const control = controllableFocus(api);
-    const tracker = createMruTracker(control.api, { now, persistThrottleMs: 1e9 });
+    const tracker = createMruTracker(control.api, { sites: noSites, now, persistThrottleMs: 1e9 });
     const a = await open('a');
     const b = await open('b');
     await activate(a.id);
@@ -142,7 +143,7 @@ describe('previousTab', () => {
     // A fresh worker whose session and local state are gone.
     await api.storage.session.remove(MRU_SESSION_KEY);
     await api.storage.local.remove(MRU_LOCAL_KEY);
-    const fresh = createMruTracker(api, { now });
+    const fresh = createMruTracker(api, { sites: noSites, now });
     await fresh.ready;
     expect((await fresh.previousTab(b.id))?.id).toBe(a.id);
     fresh.stop();
@@ -172,7 +173,7 @@ describe('persistence and rebuild', () => {
     await activate(b.id);
     const before = await mru.order();
     mru.stop();
-    const next = createMruTracker(api, { now });
+    const next = createMruTracker(api, { sites: noSites, now });
     await next.ready;
     expect(await next.order()).toEqual(before);
     next.stop();
@@ -184,7 +185,11 @@ describe('persistence and rebuild', () => {
       let t = 0;
       const clockNow = () => t;
       const local = createFakeChromeApi({ now: clockNow });
-      const tracker = createMruTracker(local, { now: clockNow, persistThrottleMs: 5000 });
+      const tracker = createMruTracker(local, {
+        sites: noSites,
+        now: clockNow,
+        persistThrottleMs: 5000,
+      });
       await vi.advanceTimersByTimeAsync(0);
       const tabs = [];
       for (let i = 0; i < 4; i += 1) tabs.push(local.fake.addTab({ url: `https://e.com/${i}` }));
@@ -215,7 +220,7 @@ describe('persistence and rebuild', () => {
     layout: (b: FakeChromeApi) => Promise<void>
   ) {
     const before = createFakeChromeApi({ now });
-    const t1 = createMruTracker(before, { now, persistThrottleMs: 0 });
+    const t1 = createMruTracker(before, { sites: noSites, now, persistThrottleMs: 0 });
     await seed(before);
     await t1.flush();
     const saved = await before.storage.local.get(MRU_LOCAL_KEY);
@@ -224,7 +229,7 @@ describe('persistence and rebuild', () => {
     const after = createFakeChromeApi({ now });
     await after.storage.local.set(saved);
     await layout(after);
-    const t2 = createMruTracker(after, { now });
+    const t2 = createMruTracker(after, { sites: noSites, now });
     await t2.ready;
     return { after, t2 };
   }
@@ -299,12 +304,12 @@ describe('persistence and rebuild', () => {
   it('ignores corrupt stored state', async () => {
     const broken = createFakeChromeApi({ now });
     await broken.storage.local.set({ [MRU_LOCAL_KEY]: { v: 1, entries: [1, null, 'x'] } });
-    const t = createMruTracker(broken, { now });
+    const t = createMruTracker(broken, { sites: noSites, now });
     await expect(t.ready).resolves.toBeUndefined();
     t.stop();
     const broken2 = createFakeChromeApi({ now });
     await broken2.storage.session.set({ [MRU_SESSION_KEY]: [{ nope: true }, 7] });
-    const t2 = createMruTracker(broken2, { now });
+    const t2 = createMruTracker(broken2, { sites: noSites, now });
     await t2.ready;
     expect(await t2.order()).toEqual([]);
     t2.stop();
@@ -332,7 +337,7 @@ describe('previousTab internals', () => {
     await mru.order();
     mru.stop(); // a worker that slept through the removal
     await api.tabs.remove(b.id);
-    const waking = createMruTracker(api, { now, persistThrottleMs: 0 });
+    const waking = createMruTracker(api, { sites: noSites, now, persistThrottleMs: 0 });
     await waking.ready;
     expect((await waking.previousTab(c.id))?.id).toBe(a.id);
     const stored = (await api.storage.session.get(MRU_SESSION_KEY))[MRU_SESSION_KEY] as Array<{
@@ -355,7 +360,7 @@ describe('previousTab internals', () => {
     await api.storage.session.set({
       [MRU_SESSION_KEY]: [{ tabId: b.id, windowId: b.windowId, at: 1 }],
     });
-    const lone = createMruTracker(api, { now });
+    const lone = createMruTracker(api, { sites: noSites, now });
     await lone.ready;
     expect((await lone.previousTab(b.id))?.id).toBe(c.id);
     expect((await lone.previousTab(c.id))?.id).toBe(b.id);
@@ -392,7 +397,7 @@ describe('tabs.onReplaced', () => {
     expect(stored.map((e) => e.tabId)).not.toContain(b.id);
 
     mru.stop();
-    const restarted = createMruTracker(api, { now });
+    const restarted = createMruTracker(api, { sites: noSites, now });
     await restarted.ready;
     expect(await restarted.order()).toEqual(expected);
     restarted.stop();
@@ -412,7 +417,7 @@ describe('tabs.onReplaced', () => {
 describe('restart rebuild through the real throttled write', () => {
   it('saves window ordinals on its own and uses them to split duplicate URLs', async () => {
     const before = createFakeChromeApi({ now });
-    const t1 = createMruTracker(before, { now, persistThrottleMs: 0 });
+    const t1 = createMruTracker(before, { sites: noSites, now, persistThrottleMs: 0 });
     const w2 = await before.windows.create({ url: 'https://e.com/dup', focused: false });
     const dup1 = before.fake.addTab({ url: 'https://e.com/dup', windowId: 1 });
     const dup2 = (await before.tabs.query({ windowId: w2.id }))[0];
@@ -435,7 +440,7 @@ describe('restart rebuild through the real throttled write', () => {
     const w = await after.windows.create({ url: 'https://e.com/dup', focused: false });
     const y = (await after.tabs.query({ windowId: w.id }))[0];
     after.fake.completeLoad(y?.id as number);
-    const t2 = createMruTracker(after, { now });
+    const t2 = createMruTracker(after, { sites: noSites, now });
     await t2.ready;
     // Most recent was the window-0 copy, then the window-1 copy.
     expect((await t2.order()).slice(0, 2)).toEqual([x.id, y?.id]);
@@ -446,7 +451,7 @@ describe('restart rebuild through the real throttled write', () => {
 describe('cap', () => {
   it(`keeps at most ${MRU_CAP} entries, dropping the oldest`, async () => {
     const small = createFakeChromeApi({ now });
-    const capped = createMruTracker(small, { now, cap: 5, persistThrottleMs: 0 });
+    const capped = createMruTracker(small, { sites: noSites, now, cap: 5, persistThrottleMs: 0 });
     const ids: number[] = [];
     for (let i = 0; i < 9; i += 1) ids.push(small.fake.addTab({ url: `https://e.com/${i}` }).id);
     for (const id of ids) await small.tabs.update(id, { active: true });

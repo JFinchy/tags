@@ -19,7 +19,7 @@ let router: ReturnType<typeof createMessageRouter>;
 beforeEach(async () => {
   e = makeShelfEnv();
   router = createMessageRouter(
-    { api: e.api, db: e.db, mru: e.mru, locks: e.locks, now: e.deps.now },
+    { api: e.api, db: e.db, mru: e.mru, sites: e.sites, locks: e.locks, now: e.deps.now },
     { extensionId: ID, origin: ORIGIN }
   );
 });
@@ -71,7 +71,7 @@ describe('shelf.* messages', () => {
     }
     // An allowed page that is not on the shelfPages allowlist is refused too.
     const narrow = createMessageRouter(
-      { api: e.api, db: e.db, mru: e.mru, locks: e.locks, now: e.deps.now },
+      { api: e.api, db: e.db, mru: e.mru, sites: e.sites, locks: e.locks, now: e.deps.now },
       {
         extensionId: ID,
         origin: ORIGIN,

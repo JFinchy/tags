@@ -14,7 +14,7 @@ afterEach(() => e.close());
 describe('"Restore last snapshot" confirmation', () => {
   it('a confirmation older than a minute asks again instead of restoring', async () => {
     let clock = 9_000_000;
-    const deps = { api: e.api, db: e.db, locks: e.locks, now: () => clock };
+    const deps = { api: e.api, db: e.db, locks: e.locks, now: () => clock, isPrivate: () => false };
     const tab = e.api.fake.addTab({ url: 'https://gone.test/', active: false });
     e.api.fake.addTab({ url: 'https://keep.test/', active: true });
     await takeSnapshot(deps, 'manual');

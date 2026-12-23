@@ -1164,6 +1164,30 @@ export const chromeApiContractCases: ContractCase[] = [
       assert.equal((await api.tabs.get(a)).groupId, TAB_GROUP_ID_NONE);
     },
   },
+  {
+    name: 'tabs.update autoDiscardable: new tabs are discardable, false sticks and true restores it',
+    async run(api, assert, ctx) {
+      const tab = await newTab(api, ctx, { url: ctx.pageUrl(ctx.unique('ad')), active: false });
+      assert.equal(tab.autoDiscardable, true, 'a new tab is auto-discardable');
+      const off = await api.tabs.update(tab.id, { autoDiscardable: false });
+      assert.equal(off.autoDiscardable, false);
+      assert.equal((await api.tabs.get(tab.id)).autoDiscardable, false, 'stored, not just echoed');
+      const on = await api.tabs.update(tab.id, { autoDiscardable: true });
+      assert.equal(on.autoDiscardable, true);
+      assert.equal((await api.tabs.get(tab.id)).autoDiscardable, true);
+    },
+  },
+  {
+    name: 'runtime.sendMessageToExtension to an extension that is not installed rejects promptly',
+    async run(api, assert) {
+      const started = Date.now();
+      await assert.rejects(
+        api.runtime.sendMessageToExtension('a'.repeat(32), { type: 'tagged-ping' }),
+        /Receiving end does not exist|Could not establish connection|not installed|invalid/i
+      );
+      assert.ok(Date.now() - started < 3000, 'a missing extension must not make a caller wait');
+    },
+  },
 ];
 
 /**

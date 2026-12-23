@@ -4,6 +4,7 @@ import { getOrCreateSessionId } from '../../platform/session';
 import type { TaggedDb } from '../db';
 import type { MruTracker } from '../mru';
 import { readShelfSettings } from '../settings';
+import type { SiteLookup } from '../sites/registry';
 import { ensureSafetySnapshot } from '../snapshots/store';
 import { ensureShelfFolder } from '../stash/folder';
 import { type FolderState, loadFolderState, type StashMode, stashOne } from '../stash/stash';
@@ -15,7 +16,7 @@ import {
   writeLastSweep,
 } from './activity';
 import { shelfDecision } from './decide';
-import { evaluateTabs, isTaggedUrl } from './evaluate';
+import { evaluateTabs, isTaggedUrl, siteContext } from './evaluate';
 import { pruneShelfLog, recordShelfLog, shelfLogId } from './log';
 
 /**
@@ -42,6 +43,8 @@ export interface ShelfDeps {
   now: () => number;
   /** `chrome-extension://<id>`: Tagged's own pages are left out of the pre-sweep snapshot. */
   extensionOrigin?: string;
+  /** Site rules: private pages are never shelved, and a rule can make a site shelve faster or slower. */
+  sites: SiteLookup;
 }
 
 export interface ShelfFailure {
@@ -136,7 +139,7 @@ async function sweepLocked(deps: ShelfDeps): Promise<ShelfSweepResult> {
 
   const sessionId = await getOrCreateSessionId(api);
   const at = now();
-  const evaluation = await evaluateTabs(api, db, deps.mru, sessionId, settings, at);
+  const evaluation = await evaluateTabs(api, db, deps.mru, sessionId, settings, at, deps.sites);
 
   const lastSweep = await readLastSweep(api);
   const wake = wakeGraceReason(lastSweep, at, settings.sweepIntervalMin);
@@ -145,7 +148,9 @@ async function sweepLocked(deps: ShelfDeps): Promise<ShelfSweepResult> {
   const persist = async () => {
     try {
       await writeLastSweep(api, { at, ...(grace ? { grace } : {}) });
-      await saveActivity(api, sessionId, evaluation.allTabs, evaluation.activity.firstSeen);
+      await saveActivity(api, sessionId, evaluation.allTabs, evaluation.activity.firstSeen, (url) =>
+        deps.sites.isPrivateUrl(url)
+      );
       await deps.mru.flush(); // activations to storage.local, with their URLs
     } catch (e) {
       console.error('[tagged] shelf: could not save activity state', e);
@@ -184,6 +189,7 @@ async function sweepLocked(deps: ShelfDeps): Promise<ShelfSweepResult> {
         locks: deps.locks,
         now,
         ...(deps.extensionOrigin === undefined ? {} : { extensionOrigin: deps.extensionOrigin }),
+        isPrivate: (url) => deps.sites.isPrivateUrl(url),
       },
       'before-shelf'
     );
@@ -229,6 +235,7 @@ async function sweepLocked(deps: ShelfDeps): Promise<ShelfSweepResult> {
         hasPendingClose: false,
         lastActivated: (await deps.mru.activations()).get(fresh.id),
         firstSeen: evaluation.activity.firstSeen.get(fresh.id),
+        ...siteContext(deps.sites, fresh.url),
       },
       current,
       now()
@@ -292,6 +299,7 @@ export function shelveOneTab(deps: ShelfDeps, tabId: number): Promise<ShelveOneR
       const { api, db, now } = deps;
       const { settings } = await readShelfSettings(api);
       if (!settings.enabled) return { status: 'kept', reason: 'Shelf is off.' };
+      await deps.sites.ready();
       let tab: Tab;
       try {
         tab = await api.tabs.get(tabId);
@@ -310,6 +318,8 @@ export function shelveOneTab(deps: ShelfDeps, tabId: number): Promise<ShelveOneR
           hasPendingClose: pending,
           lastActivated: 1,
           firstSeen: 1,
+          // Only the private flag: the user chose "shelve now", so a rule's idle time is moot.
+          private: siteContext(deps.sites, tab.url).private,
         },
         { ...settings, untaggedIdleMs: 1, taggedIdleMs: 1 },
         1e15
@@ -346,4 +356,5 @@ const EXEMPT_TEXT: Record<string, string> = {
   'unsupported-url': 'only http(s) pages can be shelved.',
   'pending-close': 'it is already being closed.',
   incognito: 'it is in a private window.',
+  private: 'its site is marked private.',
 };

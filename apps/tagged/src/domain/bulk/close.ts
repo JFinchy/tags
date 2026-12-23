@@ -111,6 +111,7 @@ async function planNow(deps: BulkDeps, req: BulkCloseRequest) {
     protectedIds: req.protectedIds,
     journalTabIds,
     normalWindowIds,
+    isPrivate: deps.isPrivate,
   };
   return planClose(req.action, tabs, ctx);
 }
@@ -209,6 +210,7 @@ async function bulkCloseLocked(deps: BulkDeps, req: BulkCloseRequest): Promise<B
       fresh.incognito !== true &&
       !req.protectedIds.has(fresh.id) &&
       !journalTabIds.has(fresh.id) &&
+      !deps.isPrivate(tabUrl(fresh)) &&
       siteKey(tabUrl(fresh)) === siteKey(tabUrl(planned.get(id) as Tab));
     if (!stillFair) {
       changed += 1;

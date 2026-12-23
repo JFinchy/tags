@@ -2,10 +2,23 @@ import type { ChromeApi, Tab } from '../../platform/chrome-api';
 import type { TaggedDb } from '../db';
 import type { MruTracker } from '../mru';
 import type { ShelfSettings } from '../settings';
+import type { SiteLookup } from '../sites/registry';
 import { isStashableUrl } from '../stash/stash';
 import { normalisedKey } from '../url-key';
 import { type ActivitySnapshot, loadActivity } from './activity';
-import { type ShelfContext, type ShelfDecision, shelfDecision } from './decide';
+import { idleThreshold, type ShelfContext, type ShelfDecision, shelfDecision } from './decide';
+
+/** What the site rules say about one tab, for the Shelf: private, and its shelf override. */
+export function siteContext(
+  sites: SiteLookup,
+  url: string | undefined
+): Pick<ShelfContext, 'private' | 'shelfOverride'> {
+  if (url === undefined) return {};
+  return {
+    private: sites.isPrivateUrl(url),
+    shelfOverride: sites.resolve(url).fields.shelf,
+  };
+}
 
 /** One open tab with the Shelf's verdict. */
 export interface EvaluatedTab {
@@ -59,8 +72,10 @@ export async function evaluateTabs(
   mru: Pick<MruTracker, 'activations'>,
   sessionId: string,
   settings: ShelfSettings,
-  now: number
+  now: number,
+  sites: SiteLookup
 ): Promise<Evaluation> {
+  await sites.ready();
   const allTabs = await api.tabs.query({});
   const [activations, tagged, journal, activity] = await Promise.all([
     mru.activations(),
@@ -75,10 +90,11 @@ export async function evaluateTabs(
       hasPendingClose: pending.has(`${sessionId}|${tab.id}`),
       lastActivated: activations.get(tab.id),
       firstSeen: activity.firstSeen.get(tab.id),
+      ...siteContext(sites, tab.url),
     };
     const decision = shelfDecision(tab, ctx, settings, now);
     const baseline = decision.shelvesAt;
-    const threshold = ctx.tagged ? settings.taggedIdleMs : settings.untaggedIdleMs;
+    const threshold = idleThreshold(ctx, settings);
     const idleMs = baseline !== undefined && threshold !== null ? now - (baseline - threshold) : 0;
     return { tab, tagged: ctx.tagged, decision, idleMs };
   });

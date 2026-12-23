@@ -182,6 +182,14 @@ export function ResultRow({
               {formatShelvesIn(result.tab.shelvesAt - (now ?? Date.now()))}
             </span>
           ) : null}
+          {result.kind === 'tab' && result.tab.duplicate ? (
+            <span
+              className="badge badge-xs badge-soft badge-info gap-1 tagged-dup"
+              title="Another open tab has this same page (Duplicates setting: flag only). Filter with is:dup."
+            >
+              dup
+            </span>
+          ) : null}
           <span className="tagged-result-age">{resultAge(result)}</span>
         </div>
       </Command.Item>

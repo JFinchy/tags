@@ -101,6 +101,25 @@ export function TagEditor({
       alive = false;
     };
   }, [transport, single]);
+  // Site-rule default tags (§7.10): pre-filled as chips the user can remove. They replace the
+  // domain-suggestion heuristic for a site that has a rule (the worker returns no suggestions then).
+  const [defaults, setDefaults] = useState<string[]>([]);
+  useEffect(() => {
+    let alive = true;
+    setDefaults([]);
+    if (!single) return;
+    transport.send('tags.defaultsForPage', { url: single.url }).then(
+      (r) => {
+        if (!alive) return;
+        const own = new Set(single.tagNames.map(tagKey));
+        setDefaults((Array.isArray(r?.tags) ? r.tags : []).filter((t) => !own.has(tagKey(t))));
+      },
+      () => undefined
+    );
+    return () => {
+      alive = false;
+    };
+  }, [transport, single]);
   const ownKeys = new Set(single?.tagNames.map(tagKey));
   const shownSiteTags = draft.trim()
     ? []
@@ -137,6 +156,14 @@ export function TagEditor({
   const existingTags = [...new Set(targets.flatMap((target) => target.tagNames))];
   const activeOption = options[optionIndex];
   const submitName = activeOption?.name ?? cleanDraft;
+  // Every remaining default chip, then the typed or chosen tag, one after another.
+  const submit = async (name: string) => {
+    const names = [...defaults, ...(name ? [name] : [])].filter(
+      (n, i, all) => all.findIndex((m) => tagKey(m) === tagKey(n)) === i
+    );
+    for (const n of names) await onAdd(n);
+    if (names.length === 0) await onAdd(name);
+  };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
@@ -155,7 +182,7 @@ export function TagEditor({
     }
     if (event.key === 'Enter') {
       event.preventDefault();
-      void onAdd(submitName);
+      void submit(submitName);
     }
   };
 
@@ -189,6 +216,24 @@ export function TagEditor({
         }}
         onKeyDown={handleKeyDown}
       />
+      {defaults.length > 0 ? (
+        <fieldset className="tagged-editor-site-tags" aria-label="Default tags for this site">
+          <span className="tagged-muted">From a site rule</span>
+          {defaults.map((name) => (
+            <button
+              key={name}
+              type="button"
+              className="tg tg-green"
+              disabled={busy}
+              title="Click to remove"
+              aria-label={`Remove default tag ${name}`}
+              onClick={() => setDefaults((old) => old.filter((n) => n !== name))}
+            >
+              #{name} ×
+            </button>
+          ))}
+        </fieldset>
+      ) : null}
       {shownSiteTags.length > 0 ? (
         <fieldset className="tagged-editor-site-tags" aria-label="Suggested tags">
           <span className="tagged-muted">Suggested</span>
@@ -246,7 +291,7 @@ export function TagEditor({
           type="button"
           className="btn btn-sm btn-primary"
           disabled={busy}
-          onClick={() => void onAdd(submitName)}
+          onClick={() => void submit(submitName)}
         >
           Add tags
         </button>

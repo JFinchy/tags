@@ -18,7 +18,7 @@ let router: ReturnType<typeof createMessageRouter>;
 beforeEach(async () => {
   env = makeEnv();
   router = createMessageRouter(
-    { api: env.api, db: env.db, mru: env.mru, locks: env.locks, now: env.now },
+    { api: env.api, db: env.db, mru: env.mru, sites: env.sites, locks: env.locks, now: env.now },
     { extensionId: ID, origin: ORIGIN }
   );
   await env.mru.ready;
@@ -30,6 +30,7 @@ function handlers(over: Partial<OmniboxDeps> = {}) {
     api: env.api,
     db: env.db,
     now: env.now,
+    isPrivate: () => false,
     search: (input) => router.search(input),
     runtimeUrl,
     debounceMs: 0,

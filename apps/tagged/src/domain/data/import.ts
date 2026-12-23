@@ -12,6 +12,7 @@ import {
   updateShelfSettings,
   validateShelfPatch,
 } from '../settings';
+import type { SiteRegistry } from '../sites/registry';
 import { colorForName, tagKey } from '../tags/names';
 import { isHttpUrl, normalisedKey, stripCredentials } from '../url-key';
 import { mergePage, mergeTag, pagesEqual } from './merge';
@@ -33,6 +34,8 @@ export interface ImportReport {
   pagesMerged: number;
   pagesUnchanged: number;
   groupsAdded: number;
+  /** Site rules added (a rule whose pattern already exists here is kept as it is). */
+  sitesAdded: number;
   /** Pages bound to an existing bookmark after the import. */
   rebound: number;
   rejected: ImportRejects;
@@ -47,6 +50,11 @@ export interface ImportDeps {
   db: TaggedDb;
   locks: LockManager;
   now: () => number;
+  /**
+   * The live site registry. Imported rules go through it, so the cache enforces a private rule at
+   * once (even when the sync write failed and the rule is local-only). Required.
+   */
+  sites: SiteRegistry;
 }
 
 const CHUNK = 1000;
@@ -59,7 +67,10 @@ export async function mergeIntoDb(
   db: TaggedDb,
   data: ValidatedExport
 ): Promise<
-  Omit<ImportReport, 'ok' | 'rebound' | 'rejected' | 'settingsApplied' | 'adoptedFolderCount'>
+  Omit<
+    ImportReport,
+    'ok' | 'rebound' | 'rejected' | 'settingsApplied' | 'adoptedFolderCount' | 'sitesAdded'
+  >
 > {
   const out = {
     tagsAdded: 0,
@@ -234,6 +245,48 @@ async function applySettings(api: ChromeApi, data: ValidatedExport): Promise<str
 }
 
 /**
+ * Site rules (§7.10). A rule whose pattern already exists here is kept as it is (local wins, like
+ * every other merge). Rules that change behaviour (Shelf, duplicate actions, memory, default tags)
+ * come in only with "Import settings"; a PRIVATE rule always comes in, stripped to the pattern,
+ * name and the flag, because losing one silently would expose a site the user hid.
+ */
+async function importSites(
+  deps: ImportDeps,
+  data: ValidatedExport,
+  includeSettings: boolean
+): Promise<number> {
+  if (data.sites.length === 0) return 0;
+  await deps.sites.ready();
+  const have = new Set(deps.sites.rules().map((r) => r.pattern));
+  let added = 0;
+  for (const site of data.sites) {
+    if (have.has(site.rule.pattern)) continue;
+    const rule = includeSettings
+      ? site.rule
+      : site.rule.private === true
+        ? {
+            pattern: site.rule.pattern,
+            ...(site.rule.name === undefined ? {} : { name: site.rule.name }),
+            private: true as const,
+          }
+        : undefined;
+    if (!rule) continue;
+    let id: string;
+    try {
+      // The registry updates its live cache before anything else, so a private rule is enforced
+      // at once even if the sync write failed (it is then kept on this device).
+      id = (await deps.sites.create(rule, { createdAt: site.createdAt })).rule.id;
+    } catch {
+      continue; // an over-size rule is skipped, the rest still import
+    }
+    if (includeSettings && site.description) await deps.sites.setNote(id, site.description);
+    have.add(rule.pattern);
+    added += 1;
+  }
+  return added;
+}
+
+/**
  * Validates the whole file first (nothing is written if it is rejected), then merges it.
  * `includeSettings` is off unless the user ticked the box.
  */
@@ -246,12 +299,15 @@ export async function importExport(
   if (!parsed.ok) return { ok: false, error: parsed.error, message: ERROR_TEXT[parsed.error] };
   const data = parsed.data;
   return deps.locks.request(DATA_LOCK, async () => {
+    // Site rules first: if anything below fails, the privacy rules are already in force.
+    const sitesAdded = await importSites(deps, data, options.includeSettings);
     const merged = await mergeIntoDb(deps.db, data);
     const keys = new Set(data.pages.map((p) => p.key));
     const rebound = await rebindBookmarks(deps, keys);
     const report: ImportReport = {
       ok: true,
       ...merged,
+      sitesAdded,
       rebound,
       rejected: data.rejected,
       settingsApplied: [],

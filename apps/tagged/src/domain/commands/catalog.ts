@@ -25,6 +25,8 @@ export const STATIC_COMMAND_IDS = [
   'close-others',
   'sort-by-site',
   'move-site-window',
+  'add-site-rule',
+  'mark-site-private',
 ] as const;
 
 export type StaticCommandId = (typeof STATIC_COMMAND_IDS)[number];
@@ -239,6 +241,20 @@ function bulkCommands(host: HostTabContext): PaletteCommandItem[] {
   const items: PaletteCommandItem[] = [];
   const site = host.site;
   if (site) {
+    items.push(
+      {
+        id: 'add-site-rule',
+        title: `Add site rule for ${site}`,
+        subtitle: 'tags, Shelf, duplicates and memory for this site',
+        keywords: ['sites', 'rule', 'pattern', 'domain', 'settings'],
+      },
+      {
+        id: 'mark-site-private',
+        title: `Mark ${site} private`,
+        subtitle: 'Tagged will never save, search, stash or snapshot it',
+        keywords: ['sites', 'privacy', 'hide', 'rule', 'domain'],
+      }
+    );
     items.push({
       id: 'close-site',
       title: `Close tabs from ${site}`,

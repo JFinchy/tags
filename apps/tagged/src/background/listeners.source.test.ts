@@ -19,6 +19,10 @@ const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, ''
 const LISTENERS = [
   'browser.commands.onCommand.addListener(',
   'browser.runtime.onInstalled.addListener(',
+  'sites.subscribe(',
+  'registerMemory(',
+  'registerPrivatePurge(',
+  'registerDuplicates(',
   'registerShelf(',
   'registerSnapshots(',
   'browser.runtime.onStartup.addListener(',
@@ -48,5 +52,21 @@ describe('background listeners are registered synchronously (§7.16 rule 4)', ()
     // that await inside their own body are fine, and are written as `.then`/`async` handlers.
     expect(before).not.toMatch(/\bawait\b/);
     expect(before).not.toMatch(/\bsetTimeout\(|queueMicrotask\(/);
+  });
+
+  it.each([
+    'sites.subscribe(',
+    'registerMemory(',
+    'registerPrivatePurge(',
+    'registerDuplicates(',
+  ])('%s is a top-level statement of the worker, not inside a callback or after a boundary', (marker) => {
+    const at = code.indexOf(marker);
+    expect(at, marker).toBeGreaterThan(-1);
+    const before = code.slice(code.indexOf('defineBackground('), at);
+    expect(before, marker).not.toMatch(/\bawait\b|\bsetTimeout\(|queueMicrotask\(|\.then\(/);
+    // Registered at the function's own nesting depth: braces are balanced before it.
+    const opens = (before.match(/{/g) ?? []).length;
+    const closes = (before.match(/}/g) ?? []).length;
+    expect(opens - closes, marker).toBe(1);
   });
 });

@@ -89,7 +89,9 @@ export async function saveActivity(
   api: ChromeApi,
   sessionId: string,
   tabs: readonly Tab[],
-  firstSeen: ReadonlyMap<number, number>
+  firstSeen: ReadonlyMap<number, number>,
+  /** Private pages are never written to storage.local (§7.16 rule 5). Required on purpose. */
+  isPrivate: (url: string) => boolean
 ): Promise<void> {
   const byId: Record<string, number> = {};
   const byUrl: Record<string, number> = {};
@@ -97,7 +99,7 @@ export async function saveActivity(
     const t = firstSeen.get(tab.id);
     if (t === undefined) continue;
     byId[String(tab.id)] = t;
-    const key = keyOf(tab.url);
+    const key = tab.url !== undefined && isPrivate(tab.url) ? undefined : keyOf(tab.url);
     // Two tabs on one URL: keep the later time, so a restored duplicate is never shelved early.
     if (key !== undefined && (byUrl[key] === undefined || t > byUrl[key])) byUrl[key] = t;
   }
@@ -110,6 +112,27 @@ export async function saveActivity(
   await api.storage.local.set({
     [SEEN_LOCAL_KEY]: { v: 1, sessionId, entries } satisfies SavedSeen,
   });
+}
+
+/**
+ * Removes the saved URLs of pages that are private now (a site just became private). Their
+ * in-session first-seen times are by tab id and stay. Never throws.
+ */
+export async function purgePrivateActivity(
+  api: ChromeApi,
+  isPrivate: (url: string) => boolean
+): Promise<void> {
+  try {
+    const saved = (await api.storage.local.get(SEEN_LOCAL_KEY))[SEEN_LOCAL_KEY];
+    if (!isRecord(saved) || !isRecord(saved.entries)) return;
+    const kept = Object.entries(saved.entries).filter(([key]) => !isPrivate(key));
+    if (kept.length === Object.keys(saved.entries).length) return;
+    await api.storage.local.set({
+      [SEEN_LOCAL_KEY]: { ...saved, entries: Object.fromEntries(kept) },
+    });
+  } catch {
+    // Best effort; the next sweep rewrites the map without private URLs anyway.
+  }
 }
 
 /**

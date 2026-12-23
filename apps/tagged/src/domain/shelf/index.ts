@@ -5,6 +5,7 @@ export {
   type LastSweep,
   loadActivity,
   moveFirstSeen,
+  purgePrivateActivity,
   readLastSweep,
   saveActivity,
   wakeGraceReason,

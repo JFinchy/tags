@@ -25,6 +25,7 @@ beforeEach(() => {
     db: e.db,
     locks: e.locks,
     now: e.now,
+    sites: e.sites,
     report: (m) => reports.push(m),
     adoptRescanDelayMs: 30,
   });
@@ -48,6 +49,24 @@ const mutations = () =>
     );
 const taggedFolders = async () =>
   (await e.api.bookmarks.getChildren(OTHER_BOOKMARKS)).filter((n) => n.title === 'Tagged');
+
+describe('bookmarks of private sites get no page row', () => {
+  it('neither a Tagged-tree bookmark nor an adopted one is indexed, and a hidden existing row is kept', async () => {
+    await e.sites.ready();
+    await e.sites.create({ pattern: 'secret.test', private: true });
+    const tagged = await ensureTaggedFolder(e.api, e.db);
+    const adopted = await folder('Reading');
+    await writeSelection(e.api, { all: false, folderIds: [adopted.id] });
+    await sync.idle();
+    await mk(tagged, 'T', 'https://secret.test/a');
+    await mk(adopted.id, 'A', 'https://secret.test/b');
+    const ok = await mk(adopted.id, 'Pub', 'https://public.test/');
+    await sync.idle();
+    expect(await page('https://secret.test/a')).toBeUndefined();
+    expect(await page('https://secret.test/b')).toBeUndefined();
+    expect(await page('https://public.test/')).toMatchObject({ bookmarkId: ok.id });
+  });
+});
 
 describe('routing by where the bookmark is', () => {
   it('indexes a bookmark created in the Tagged tree, ignores one elsewhere, adopts one in an adopted folder', async () => {
@@ -738,6 +757,7 @@ describe('storms', () => {
       db: e.db,
       locks: e.locks,
       now: () => t,
+      sites: e.sites,
       report: (m) => reports.push(m),
     });
     const tagged = await ensureTaggedFolder(e.api, e.db);
@@ -760,6 +780,7 @@ describe('storms', () => {
       db: e.db,
       locks: e.locks,
       now: () => t,
+      sites: e.sites,
       report: (m) => reports.push(m),
     });
     const tagged = await ensureTaggedFolder(e.api, e.db);
@@ -822,6 +843,7 @@ describe('storms', () => {
         db: e.db,
         locks: e.locks,
         now: e.now,
+        sites: e.sites,
         report: (m) => seen.push(m),
       });
       await own.reconcile();
@@ -838,6 +860,7 @@ describe('storms', () => {
         db: e.db,
         locks: e.locks,
         now: e.now,
+        sites: e.sites,
         report: () => undefined,
       });
       await expect(own.checkFolders()).rejects.toThrow('busy');
@@ -884,6 +907,7 @@ describe('storms', () => {
       db: e.db,
       locks: e.locks,
       now: e.now,
+      sites: e.sites,
       report: (m) => reports.push(m),
       adoptRescanDelayMs: 250,
       adoptRescanMaxWaitMs: 60_000,
@@ -913,6 +937,7 @@ describe('storms', () => {
       db: e.db,
       locks: e.locks,
       now: e.now,
+      sites: e.sites,
       report: (m) => reports.push(m),
       adoptRescanDelayMs: 60, // longer than the gap between removals: a pure debounce never fires
       adoptRescanMaxWaitMs: 150,

@@ -12,7 +12,13 @@ beforeEach(() => {
 });
 afterEach(() => e.close());
 
-const deps = () => ({ api: e.api, db: e.db, now: e.now, yieldNow: async () => undefined });
+const deps = () => ({
+  api: e.api,
+  db: e.db,
+  now: e.now,
+  sites: e.sites,
+  yieldNow: async () => undefined,
+});
 const mk = (parentId: string, title: string, url?: string) =>
   e.api.bookmarks.create({ parentId, title, ...(url ? { url } : {}) });
 const page = (u: string) => e.db.pages.get(normalisedKey(u));
@@ -44,6 +50,23 @@ async function treeSnapshot() {
   await walk('0');
   return out;
 }
+
+describe('adopting bookmarks of private sites', () => {
+  it('creates no page row for a private site, and leaves the bookmark itself alone', async () => {
+    await e.sites.ready();
+    await e.sites.create({ pattern: 'secret.test', private: true });
+    const reading = await mk('1', 'Reading');
+    const secret = await mk(reading.id, 'Secret', 'https://secret.test/inbox');
+    await mk(reading.id, 'Public', 'https://public.test/');
+    const before = await treeSnapshot();
+    const { result } = await setAdoption(deps(), { all: false, folderIds: [reading.id] });
+    expect(result).toMatchObject({ added: 1, skipped: 1 });
+    expect(await page('https://secret.test/inbox')).toBeUndefined();
+    expect(await page('https://public.test/')).toBeDefined();
+    expect(await treeSnapshot()).toEqual(before);
+    expect((await e.api.bookmarks.get(secret.id)).url).toBe('https://secret.test/inbox');
+  });
+});
 
 describe('adopting existing bookmarks', () => {
   it('indexes the chosen folders (nested), skips bookmarklets, counts duplicates, and changes nothing in the tree', async () => {

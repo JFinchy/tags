@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMruTracker, type MruTracker } from '../domain/mru';
 import { createFakeChromeApi } from '../platform/chrome-api.fake';
+import { noSites } from '../test-support/no-sites';
 import { observeMruReady } from './startup';
 
 describe('background MRU startup', () => {
@@ -17,7 +18,7 @@ describe('background MRU startup', () => {
     api.fake.failNext('storage.session.get', failure);
     const noise = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
-    mru = createMruTracker(api, { now: () => 1 });
+    mru = createMruTracker(api, { sites: noSites, now: () => 1 });
     observeMruReady(mru);
     await expect(mru.ready).rejects.toBe(failure);
     expect(noise).toHaveBeenCalledWith('[tagged] MRU load failed', failure);

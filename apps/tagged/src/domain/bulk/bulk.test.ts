@@ -29,6 +29,7 @@ beforeEach(() => {
     locks: e.locks,
     now: e.now,
     extensionOrigin: 'chrome-extension://tagged.test',
+    isPrivate: () => false,
   };
 });
 afterEach(() => e.close());
@@ -66,6 +67,7 @@ describe('planClose', () => {
     host,
     protectedIds: new Set<number>(),
     journalTabIds: new Set<number>(),
+    isPrivate: () => false,
     ...extra,
   });
 
@@ -129,7 +131,14 @@ describe('planClose', () => {
       ctx(tabs[4] as Tab, { protectedIds: new Set([5]), journalTabIds: new Set([4]) })
     );
     expect(plan.candidates.map((t) => t.id)).toEqual([3]);
-    expect(plan.skipped).toEqual({ host: 1, pinned: 1, audible: 1, journal: 1, unrecoverable: 0 });
+    expect(plan.skipped).toEqual({
+      host: 1,
+      pinned: 1,
+      audible: 1,
+      journal: 1,
+      unrecoverable: 0,
+      private: 0,
+    });
   });
 });
 
@@ -404,6 +413,29 @@ describe('bulkClose', () => {
       })
     ).toMatchObject({ count: 1, site: 'a.com' });
     expect((await e.api.tabs.query({ windowId })).length).toBe(3);
+  });
+});
+
+describe('bulkClose and private sites', () => {
+  it('a tab whose site became private between the plan and its close is left open', async () => {
+    const { windowId, tabs } = await windowWith([
+      'https://keep.test/',
+      'https://late.test/',
+      'https://other.test/',
+    ]);
+    let late = false;
+    const privateDeps: BulkDeps = { ...deps, isPrivate: (u) => late && u.includes('late.test') };
+    // The first tab re-read happens after the plan and the safety snapshot: flip the rule there.
+    e.api.fake.beforeCall('tabs.get', () => {
+      late = true;
+    });
+    const res = await bulkClose(privateDeps, {
+      action: 'close-others',
+      host: host(tabs, 0),
+      protectedIds: new Set([tabs[0]?.id as number]),
+    });
+    expect(res).toMatchObject({ status: 'closed', closed: 1, changed: 1 });
+    expect(await urlsIn(windowId)).toEqual(['https://keep.test/', 'https://late.test/']);
   });
 });
 

@@ -1,4 +1,5 @@
 import { type ChromeApi, type Tab, WINDOW_ID_NONE } from '../../platform/chrome-api';
+import type { SiteLookup } from '../sites/registry';
 import { normalisedKey } from '../url-key';
 
 /**
@@ -50,6 +51,12 @@ interface SavedState {
 
 export interface MruOptions {
   now: () => number;
+  /**
+   * The site rules. A private tab's URL is never written to `storage.local` (§7.16 rule 5): its
+   * place in the order lives in `storage.session` by tab id only. Required, so forgetting to wire
+   * it is a type error.
+   */
+  sites: Pick<SiteLookup, 'ready' | 'isPrivateUrl'>;
   /** Minimum gap between `storage.local` writes (a trailing write is always made). Default 2000. */
   persistThrottleMs?: number;
   cap?: number;
@@ -168,6 +175,7 @@ export function createMruTracker(api: ChromeApi, options: MruOptions): MruTracke
       clearTimeout(timer);
       timer = undefined;
     }
+    await options.sites.ready();
     const tabs = await api.tabs.query({});
     const byId = new Map(tabs.map((t) => [t.id, t]));
     const windowIds = [...new Set(tabs.map((t) => t.windowId))].sort((a, b) => a - b);
@@ -175,7 +183,7 @@ export function createMruTracker(api: ChromeApi, options: MruOptions): MruTracke
     for (const e of entries) {
       const tab = byId.get(e.tabId);
       const key = keyOf(tab?.url);
-      if (!tab || !key) continue;
+      if (!tab || !key || options.sites.isPrivateUrl(tab.url)) continue;
       saved.push({
         key,
         at: e.at,

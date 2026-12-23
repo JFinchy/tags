@@ -1,5 +1,7 @@
 import type { TaggedDb } from '../domain/db';
 import { focusTab, type MruTracker } from '../domain/mru';
+import type { SiteLookup } from '../domain/sites/registry';
+import { siteStashOptions } from '../domain/sites/stash-options';
 import { type StashResult, stashTabs } from '../domain/stash';
 import type { ChromeApi } from '../platform/chrome-api';
 import type { LockManager } from '../platform/locks';
@@ -21,6 +23,8 @@ export interface BackgroundDeps {
   extensionOrigin?: string;
   /** browser.runtime.getURL, injected so command tests never need a global Chrome object. */
   runtimeUrl: (path: string) => string;
+  /** Site rules: private tabs are left open, default tags are applied to what is stashed. */
+  sites: SiteLookup;
   /** Where results go until M1 adds a toast. */
   report?: (message: string) => void;
 }
@@ -42,6 +46,11 @@ export function stashSummaryDetails(r: StashResult): string[] {
 
 /** "Stashed 11 · left 1 private tab open" style summary (the M1 toast text). */
 export function summariseStash(r: StashResult): string {
+  // A direct stash of a private tab (nothing else happened): say why nothing was stashed.
+  if (r.stashed === 0 && r.leftPrivate > 0 && r.failed === 0) {
+    const n = r.leftPrivate;
+    return `Not stashed: ${n === 1 ? 'this site is' : `${n} of these sites are`} private, so Tagged left ${n === 1 ? 'the tab' : 'them'} open`;
+  }
   return [`Stashed ${r.stashed}`, ...stashSummaryDetails(r)].join(' · ');
 }
 
@@ -128,9 +137,11 @@ export async function handleCommand(command: string, deps: BackgroundDeps): Prom
   }
   const [current] = await deps.api.tabs.query({ active: true, lastFocusedWindow: true });
   if (!current) return { status: 'no-active-tab' };
+  await deps.sites.ready();
   const result = await stashTabs(deps.api, deps.db, [current], {
     now: deps.now,
     locks: deps.locks,
+    ...siteStashOptions(deps.sites),
   });
   const summary = summariseStash(result);
   deps.report?.(summary);

@@ -8,7 +8,15 @@ import {
   parseTagsSettings,
   SETTINGS_KEY,
 } from '../settings';
-import { EXPORT_FORMAT, EXPORT_VERSION, type ExportedPage, type TaggedExport } from './format';
+import type { SiteLookup } from '../sites/registry';
+import { loadSiteRules } from '../sites/store';
+import {
+  EXPORT_FORMAT,
+  EXPORT_VERSION,
+  type ExportedPage,
+  type ExportedSite,
+  type TaggedExport,
+} from './format';
 
 export interface BuiltExport {
   json: string;
@@ -43,12 +51,35 @@ async function adoptedFolderPaths(api: ChromeApi): Promise<Array<{ title: string
   return out;
 }
 
+async function exportSites(api: ChromeApi, db: TaggedDb): Promise<ExportedSite[]> {
+  const { rules } = await loadSiteRules(api);
+  const notes = new Map((await db.siteNotes.toArray()).map((n) => [n.id, n.description]));
+  return rules.map((r) => ({
+    pattern: r.pattern,
+    ...(r.name === undefined ? {} : { name: r.name }),
+    ...(r.defaultTags === undefined ? {} : { defaultTags: r.defaultTags }),
+    ...(r.duplicates === undefined ? {} : { duplicates: r.duplicates }),
+    ...(r.shelf === undefined ? {} : { shelf: r.shelf }),
+    ...(r.memory === undefined ? {} : { memory: r.memory }),
+    ...(r.private === undefined ? {} : { private: r.private }),
+    ...(notes.get(r.id) ? { description: notes.get(r.id) as string } : {}),
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+  }));
+}
+
 /** Builds the export. The button in Settings and the e2e harness both call exactly this. */
 export async function buildExport(
   api: ChromeApi,
   db: TaggedDb,
-  options: { now: () => number; appVersion: string }
+  options: {
+    now: () => number;
+    appVersion: string;
+    /** Pages and groups of private sites, as resolved NOW, are left out of the file (§7.16 rule 5). */
+    sites: Pick<SiteLookup, 'ready' | 'isPrivateUrl'>;
+  }
 ): Promise<BuiltExport> {
+  await options.sites.ready();
   const [tags, pages, groups, weekly] = await db.transaction(
     'r',
     db.tags,
@@ -72,6 +103,7 @@ export async function buildExport(
   const nameOf = new Map(tags.map((t) => [t.id, t.name]));
   const exportedPages: ExportedPage[] = [];
   for (const p of pages) {
+    if (options.sites.isPrivateUrl(p.url)) continue;
     // Adopted pages with nothing of the user's on them are re-derived from the bookmarks.
     if (p.source === 'adopted' && p.tagIds.length === 0 && !p.note && p.retrievals === 0) continue;
     const ids = p.tagIds.filter((id) => nameOf.has(id));
@@ -89,6 +121,11 @@ export async function buildExport(
     if (p.source) row.source = p.source;
     exportedPages.push(row);
   }
+  const exportedGroups = groups.flatMap((g) => {
+    const pageKeys = g.pageKeys.filter((k) => !options.sites.isPrivateUrl(k));
+    // A group that only held private pages says nothing a reader may see.
+    return pageKeys.length === 0 && g.pageKeys.length > 0 ? [] : [{ ...g, pageKeys }];
+  });
   const at = options.now();
   const file: TaggedExport = {
     format: EXPORT_FORMAT,
@@ -108,14 +145,20 @@ export async function buildExport(
       createdAt: t.createdAt,
     })),
     pages: exportedPages,
-    stashedGroups: groups,
+    stashedGroups: exportedGroups,
     retrievalWeeks: sanitiseCounter(weekly?.value).weeks,
   };
+  const sites = await exportSites(api, db);
+  if (sites.length > 0) file.sites = sites;
   const adopted = await adoptedFolderPaths(api);
   if (adopted.length > 0) file.adoptedFolders = adopted;
   return {
     json: JSON.stringify(file),
     filename: exportFilename(at),
-    counts: { tags: file.tags.length, pages: file.pages.length, stashedGroups: groups.length },
+    counts: {
+      tags: file.tags.length,
+      pages: file.pages.length,
+      stashedGroups: exportedGroups.length,
+    },
   };
 }

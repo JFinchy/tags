@@ -118,13 +118,14 @@ export async function stashGroup(
 /**
  * Reopens a previously stashed tab group in the focused window (or `options.windowId`), groups
  * the new tabs with the saved title and colour, and increments `retrievals` in Dexie.
- * Strictly ignores non-http(s) URLs.
+ * Strictly ignores non-http(s) URLs. Restoring is an explicit action, so pages of a site that has
+ * become private are still opened, but they are not counted as retrievals (§7.16 rule 5).
  */
 export async function restoreStashedGroup(
   api: ChromeApi,
   db: TaggedDb,
   stashedGroupId: string,
-  options: { windowId?: number } = {}
+  options: { windowId?: number; isPrivate: (url: string) => boolean }
 ): Promise<RestoreGroupResult> {
   const record = await db.stashedGroups.get(stashedGroupId);
   if (!record) return { status: 'not-found', id: stashedGroupId };
@@ -184,7 +185,7 @@ export async function restoreStashedGroup(
     throw error;
   }
 
-  const uniqueKeys = resolved.map((p) => p.key);
+  const uniqueKeys = resolved.filter((p) => !options.isPrivate(p.url)).map((p) => p.key);
   await db.transaction('rw', db.pages, async () => {
     for (const key of uniqueKeys) {
       const current = await db.pages.get(key);

@@ -120,7 +120,9 @@ describe('stashGroup & restoreStashedGroup', () => {
     expect(await env.db.tags.count()).toBe(0);
     expect(await env.db.pages.get(URL_A)).toBeDefined();
 
-    const restored = await restoreStashedGroup(env.api, env.db, stashed.group.id);
+    const restored = await restoreStashedGroup(env.api, env.db, stashed.group.id, {
+      isPrivate: () => false,
+    });
     expect(restored.status).toBe('restored');
     if (restored.status !== 'restored') throw new Error('expected restored');
     expect(restored).toMatchObject({ color: 'cyan', restoredCount: 1 });
@@ -163,7 +165,9 @@ describe('stashGroup & restoreStashedGroup', () => {
       pageKeys: [URL_A, 'javascript:alert(1)', URL_B],
     });
 
-    const restored = await restoreStashedGroup(env.api, env.db, stashed.group.id);
+    const restored = await restoreStashedGroup(env.api, env.db, stashed.group.id, {
+      isPrivate: () => false,
+    });
     expect(restored.status).toBe('restored');
     if (restored.status !== 'restored') throw new Error('expected restored');
     expect(restored).toMatchObject({
@@ -184,7 +188,9 @@ describe('stashGroup & restoreStashedGroup', () => {
     expect((await env.db.pages.get(URL_B))?.retrievals).toBe(1);
     expect((await env.db.pages.get('javascript:alert(1)'))?.retrievals).toBe(0);
 
-    expect(await restoreStashedGroup(env.api, env.db, 'missing-id')).toEqual({
+    expect(
+      await restoreStashedGroup(env.api, env.db, 'missing-id', { isPrivate: () => false })
+    ).toEqual({
       status: 'not-found',
       id: 'missing-id',
     });
@@ -196,7 +202,9 @@ describe('stashGroup & restoreStashedGroup', () => {
       pageKeys: ['javascript:alert(1)', 'https://missing.example/'],
       stashedAt: env.now(),
     });
-    expect(await restoreStashedGroup(env.api, env.db, 'bad-only')).toEqual({
+    expect(
+      await restoreStashedGroup(env.api, env.db, 'bad-only', { isPrivate: () => false })
+    ).toEqual({
       status: 'no-valid-pages',
       id: 'bad-only',
       title: 'Bad',
@@ -221,7 +229,9 @@ describe('stashGroup & restoreStashedGroup', () => {
 
     // Even if a stored StashedGroup row contains duplicate pageKeys, restore opens one tab per page.
     await env.db.stashedGroups.update(stashed.group.id, { pageKeys: [URL_A, URL_A] });
-    const restored = await restoreStashedGroup(env.api, env.db, stashed.group.id);
+    const restored = await restoreStashedGroup(env.api, env.db, stashed.group.id, {
+      isPrivate: () => false,
+    });
     expect(restored).toMatchObject({ status: 'restored', restoredCount: 1 });
     if (restored.status === 'restored') expect(restored.tabIds).toHaveLength(1);
     expect((await env.db.pages.get(URL_A))?.retrievals).toBe(1);
@@ -238,9 +248,9 @@ describe('stashGroup & restoreStashedGroup', () => {
 
     // 1. Mid-loop tabs.create failure closes the first created tab and leaves retrievals at 0.
     env.api.fake.failNext('tabs.create', 'create failed', { skip: 1 });
-    await expect(restoreStashedGroup(env.api, env.db, stashed.group.id)).rejects.toThrow(
-      'create failed'
-    );
+    await expect(
+      restoreStashedGroup(env.api, env.db, stashed.group.id, { isPrivate: () => false })
+    ).rejects.toThrow('create failed');
     expect(await env.api.tabs.query({})).toHaveLength(tabsBefore);
     expect(await env.api.tabGroups.query({})).toEqual([]);
     expect((await env.db.pages.get(URL_A))?.retrievals).toBe(0);
@@ -248,9 +258,9 @@ describe('stashGroup & restoreStashedGroup', () => {
 
     // 2. tabGroups.update failure removes both created tabs (auto-pruning the untitled group) and keeps retrievals at 0.
     env.api.fake.failNext('tabGroups.update', 'group update locked');
-    await expect(restoreStashedGroup(env.api, env.db, stashed.group.id)).rejects.toThrow(
-      'group update locked'
-    );
+    await expect(
+      restoreStashedGroup(env.api, env.db, stashed.group.id, { isPrivate: () => false })
+    ).rejects.toThrow('group update locked');
     expect(await env.api.tabs.query({})).toHaveLength(tabsBefore);
     expect(await env.api.tabGroups.query({})).toEqual([]);
     expect((await env.db.pages.get(URL_A))?.retrievals).toBe(0);
@@ -269,12 +279,27 @@ describe('stashGroup & restoreStashedGroup', () => {
 
     const restored = await restoreStashedGroup(env.api, env.db, stashed.group.id, {
       windowId: unfocusedWindow,
+      isPrivate: () => false,
     });
     if (restored.status !== 'restored') throw new Error('expected restored');
     expect((await env.api.tabGroups.get(restored.groupId)).windowId).toBe(unfocusedWindow);
     for (const id of restored.tabIds) {
       expect((await env.api.tabs.get(id)).windowId).toBe(unfocusedWindow);
     }
+  });
+
+  it('restoring a group whose site became private opens the pages but counts no retrieval', async () => {
+    const a = env.api.fake.addTab({ url: URL_A, title: 'A', active: false });
+    const b = env.api.fake.addTab({ url: URL_B, title: 'B', active: false });
+    const group = env.api.fake.addGroup([a.id, b.id], { title: 'G', color: 'red' });
+    const stashed = await stashGroup(env.api, env.db, group.id, opts());
+    if (stashed.status !== 'stashed') throw new Error('expected stashed');
+    const restored = await restoreStashedGroup(env.api, env.db, stashed.group.id, {
+      isPrivate: (url) => url === URL_A,
+    });
+    expect(restored).toMatchObject({ status: 'restored', restoredCount: 2 });
+    expect((await env.db.pages.get(URL_A))?.retrievals).toBe(0);
+    expect((await env.db.pages.get(URL_B))?.retrievals).toBe(1);
   });
 
   it('a tabGroups.get failure that is not "no such group" is rethrown, not reported as not-found (kills M47)', async () => {

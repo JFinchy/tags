@@ -29,6 +29,7 @@ beforeEach(() => {
     locks: e.locks,
     now: e.now,
     extensionOrigin: 'chrome-extension://tagged.test',
+    isPrivate: () => false,
   };
 });
 afterEach(() => {

@@ -141,7 +141,10 @@ describe('the router', () => {
   let router: ReturnType<typeof createMessageRouter>;
   beforeEach(() => {
     env = makeEnv();
-    router = createMessageRouter({ api: env.api, db: env.db, mru: env.mru, now: env.now }, policy);
+    router = createMessageRouter(
+      { api: env.api, db: env.db, mru: env.mru, sites: env.sites, now: env.now },
+      policy
+    );
   });
   afterEach(() => {
     env.close();
@@ -379,7 +382,7 @@ describe('the router', () => {
 
     // A new router has no memory of the grant: storage.session is what survives a worker restart.
     const restarted = createMessageRouter(
-      { api: env.api, db: env.db, mru: env.mru, locks: env.locks, now: env.now },
+      { api: env.api, db: env.db, mru: env.mru, sites: env.sites, locks: env.locks, now: env.now },
       policy
     );
     expect(
@@ -1030,7 +1033,7 @@ describe('the archive index is built once and reused', () => {
   it('two queries index each page once, not once per query', async () => {
     const archive = new ArchiveIndex();
     const router = createMessageRouter(
-      { api: env.api, db: env.db, mru: env.mru, now: env.now, archive },
+      { api: env.api, db: env.db, mru: env.mru, sites: env.sites, now: env.now, archive },
       policy
     );
     expect(await query(router)).toMatchObject({ ok: true });
@@ -1042,7 +1045,7 @@ describe('the archive index is built once and reused', () => {
 
   it('an index the router makes itself is also kept between queries', async () => {
     const router = createMessageRouter(
-      { api: env.api, db: env.db, mru: env.mru, now: env.now },
+      { api: env.api, db: env.db, mru: env.mru, sites: env.sites, now: env.now },
       policy
     );
     type Reply = { ok: true; value: { results: Array<{ key: string }> } };
@@ -1058,7 +1061,7 @@ describe('the archive index is built once and reused', () => {
   it('warm() builds the index before the first query, which then adds nothing', async () => {
     const archive = new ArchiveIndex();
     const router = createMessageRouter(
-      { api: env.api, db: env.db, mru: env.mru, now: env.now, archive },
+      { api: env.api, db: env.db, mru: env.mru, sites: env.sites, now: env.now, archive },
       policy
     );
     await router.warm();
@@ -1070,7 +1073,7 @@ describe('the archive index is built once and reused', () => {
   it('warm() never rejects, and the router keeps working after a failed warm-up', async () => {
     const archive = new ArchiveIndex();
     const router = createMessageRouter(
-      { api: env.api, db: env.db, mru: env.mru, now: env.now, archive },
+      { api: env.api, db: env.db, mru: env.mru, sites: env.sites, now: env.now, archive },
       policy
     );
     const original = env.db.pages.toArray.bind(env.db.pages);
@@ -1104,7 +1107,7 @@ describe('the archive index is built once and reused', () => {
     }));
     await env.db.pages.bulkPut(rows);
     const router = createMessageRouter(
-      { api: env.api, db: env.db, mru: env.mru, now: env.now },
+      { api: env.api, db: env.db, mru: env.mru, sites: env.sites, now: env.now },
       policy
     );
     const w0 = performance.now();

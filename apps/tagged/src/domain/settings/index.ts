@@ -1,4 +1,14 @@
 export {
+  DEFAULT_DUPLICATE_SETTINGS,
+  type DuplicateSettings,
+  GLOBAL_DUPLICATE_ACTIONS,
+  parseDuplicateSettings,
+  readDuplicateSettings,
+  subscribeDuplicateSettings,
+  updateDuplicateSettings,
+  validateDuplicatePatch,
+} from './duplicates-settings';
+export {
   DEFAULT_SEARCH_SETTINGS,
   DEFAULT_TAGS_SETTINGS,
   parseSearchSettings,

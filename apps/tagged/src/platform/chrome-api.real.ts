@@ -55,6 +55,7 @@ function toTab(t: {
   audible?: boolean;
   incognito?: boolean;
   discarded?: boolean;
+  autoDiscardable?: boolean;
 }): Tab {
   if (t.id === undefined) throw new Error('Tab has no id');
   return {
@@ -73,6 +74,7 @@ function toTab(t: {
     audible: t.audible,
     incognito: t.incognito,
     discarded: t.discarded,
+    autoDiscardable: t.autoDiscardable,
   };
 }
 
@@ -302,6 +304,10 @@ export function createRealChromeApi(): ChromeApi {
         ]
       ),
       onInputCancelled: subscribe(() => browser.omnibox.onInputCancelled),
+    },
+    runtime: {
+      sendMessageToExtension: (extensionId, message) =>
+        browser.runtime.sendMessage(extensionId, message),
     },
     alarms: {
       get: async (name) => {

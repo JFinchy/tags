@@ -7,6 +7,7 @@ import {
 import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
 import type { PageMeta, PendingClose, TaggedDb } from '../db';
+import { tagPage } from '../tags';
 import { normalisedKey } from '../url-key';
 import { type CloseGuards, closeIfUnchanged } from './close';
 import { ensureTaggedFolder } from './folder';
@@ -40,6 +41,11 @@ export interface StashOptions {
   locks: LockManager;
   /** Tabs whose URL is private are left open. Sites rules arrive later; default: none. */
   isPrivate?: (url: string) => boolean;
+  /**
+   * Tags a site rule applies automatically to a page it stashes (§7.10 default tags). Failures are
+   * ignored: the page is already safely bookmarked.
+   */
+  defaultTagsFor?: (url: string) => readonly string[];
   /** Leave pinned tabs open (set when stashing a whole window). */
   skipPinned?: boolean;
   /** Tabs belonging to these group ids (e.g. `shared: true` Chrome groups) are left open. */
@@ -282,8 +288,23 @@ async function stashLocked(
 
     const outcome = await stashOne(api, db, tab, url, options.now, getSession, getFolder);
     recordOutcome(result, outcome, url);
+    if (outcome.kind === 'stashed') await applyDefaultTags(db, outcome.page, options);
   }
   return result;
+}
+
+async function applyDefaultTags(
+  db: TaggedDb,
+  page: StashedPage,
+  options: StashOptions
+): Promise<void> {
+  const tags = options.defaultTagsFor?.(page.url) ?? [];
+  if (tags.length === 0) return;
+  try {
+    await tagPage(db, { url: page.url, title: page.title }, [...tags], { now: options.now });
+  } catch {
+    // Not fatal: the page is stashed and findable; it just lacks the default tags.
+  }
 }
 
 /** Saves (or updates) the local page record for a page that was just bookmarked and closed. */

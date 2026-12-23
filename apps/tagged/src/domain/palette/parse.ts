@@ -31,9 +31,9 @@ import { fold, tagKey } from '../tags/names';
  *   - Chips never create tags. Committing `#newtag` makes a filter chip only.
  */
 
-export const SCOPES = ['pinned', 'untagged', 'suspended', 'shelved', 'open'] as const;
+export const SCOPES = ['pinned', 'untagged', 'suspended', 'shelved', 'open', 'dup'] as const;
 /** Parsed now, filtered when developer integrations land (§7.17, M3). */
-export const RESERVED_SCOPES = ['pr', 'issue', 'ticket', 'flagged', 'dup'] as const;
+export const RESERVED_SCOPES = ['pr', 'issue', 'ticket', 'flagged'] as const;
 export const KNOWN_SCOPES: readonly string[] = [...SCOPES, ...RESERVED_SCOPES];
 export const KV_KEYS = ['repo', 'key'] as const;
 

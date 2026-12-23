@@ -1,5 +1,6 @@
 import { TAB_GROUP_ID_NONE, type Tab } from '../../platform/chrome-api';
 import type { ShelfSettings } from '../settings';
+import { SHELF_FAST_MS, SHELF_SLOW_MS, type ShelfOverride } from '../sites/types';
 import { isStashableUrl } from '../stash/stash';
 
 /**
@@ -31,6 +32,7 @@ export type ShelfReason =
   | 'loading'
   | 'pending-close'
   | 'incognito'
+  | 'private'
   | 'never'
   | 'not-idle'
   | 'warning'
@@ -45,6 +47,10 @@ export interface ShelfContext {
   lastActivated?: number;
   /** When Tagged first saw this tab (ms). */
   firstSeen?: number;
+  /** A site rule makes this page private (§7.16 rule 5): never shelved. */
+  private?: boolean;
+  /** A site rule's Shelf setting: `fast` (2 h), `slow` (3 d) or `never` replace the idle thresholds. */
+  shelfOverride?: ShelfOverride;
 }
 
 export interface ShelfDecision {
@@ -67,6 +73,7 @@ export function idleBaseline(tab: Tab, ctx: ShelfContext, now: number): number {
 }
 
 function exemption(tab: Tab, ctx: ShelfContext): ShelfReason | undefined {
+  if (ctx.private === true) return 'private';
   if (tab.pinned) return 'pinned';
   if (tab.audible === true) return 'audible';
   if (tab.active) return 'active';
@@ -78,6 +85,23 @@ function exemption(tab: Tab, ctx: ShelfContext): ShelfReason | undefined {
   return undefined;
 }
 
+/**
+ * The idle time after which this tab shelves; `null` = never. A site rule's `fast` / `slow` / `never`
+ * wins over the settings (and over the tagged / untagged split); `default` and no rule use them.
+ */
+export function idleThreshold(ctx: ShelfContext, settings: ShelfSettings): number | null {
+  switch (ctx.shelfOverride) {
+    case 'never':
+      return null;
+    case 'fast':
+      return SHELF_FAST_MS;
+    case 'slow':
+      return SHELF_SLOW_MS;
+    default:
+      return ctx.tagged ? settings.taggedIdleMs : settings.untaggedIdleMs;
+  }
+}
+
 export function shelfDecision(
   tab: Tab,
   ctx: ShelfContext,
@@ -87,7 +111,7 @@ export function shelfDecision(
   const exempt = exemption(tab, ctx);
   if (exempt) return { action: 'keep', reason: exempt };
 
-  const threshold = ctx.tagged ? settings.taggedIdleMs : settings.untaggedIdleMs;
+  const threshold = idleThreshold(ctx, settings);
   if (threshold === null) return { action: 'keep', reason: 'never' };
 
   const shelvesAt = idleBaseline(tab, ctx, now) + threshold;

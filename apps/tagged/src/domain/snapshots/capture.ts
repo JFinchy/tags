@@ -16,6 +16,11 @@ const MAX_TITLE = 500;
 export interface CaptureOptions {
   /** `chrome-extension://<id>`: pages of Tagged itself are not part of a snapshot. */
   extensionOrigin?: string;
+  /**
+   * A tab on a private site (§7.16 rule 5) is left out: its URL never reaches IndexedDB. Required,
+   * so no caller can capture without deciding.
+   */
+  isPrivate: (url: string) => boolean;
 }
 
 const isOwnPage = (url: string, origin: string | undefined) =>
@@ -38,6 +43,7 @@ function captureWindow(
     const url = tabUrl(tab);
     if (tab.incognito === true || url === '' || url.length > MAX_SNAPSHOT_URL) continue;
     if (isOwnPage(url, options.extensionOrigin)) continue;
+    if (options.isPrivate(url)) continue;
     const entry: SnapshotTab = {
       url,
       title: (tab.title ?? '').slice(0, MAX_TITLE),
@@ -66,7 +72,7 @@ function captureWindow(
 /** The open state right now. `windows` is empty when nothing is worth recording. */
 export async function captureWindows(
   api: ChromeApi,
-  options: CaptureOptions = {}
+  options: CaptureOptions
 ): Promise<SnapshotWindow[]> {
   const all = await api.windows.getAll();
   const out: SnapshotWindow[] = [];
@@ -167,8 +173,8 @@ let counter = 0;
 export async function captureSnapshot(
   api: ChromeApi,
   now: number,
-  reason: SnapshotReason = 'manual',
-  options: CaptureOptions = {}
+  reason: SnapshotReason,
+  options: CaptureOptions
 ): Promise<Snapshot> {
   const windows = await captureWindows(api, options);
   counter += 1;

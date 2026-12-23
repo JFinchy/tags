@@ -2,6 +2,7 @@ import { type BookmarkNode, bookmarkNodeExists, type ChromeApi } from '../../pla
 import type { LockManager } from '../../platform/locks';
 import { mergePage } from '../data/merge';
 import type { PageMeta, TaggedDb } from '../db';
+import type { SiteLookup } from '../sites/registry';
 import { getStoredShelfFolderId, getStoredTaggedFolderId } from '../stash/folder';
 import { fold } from '../tags/names';
 import { setPageTags } from '../tags/tags';
@@ -78,6 +79,8 @@ export interface SyncDeps {
   db: TaggedDb;
   locks: LockManager;
   now: () => number;
+  /** The site rules: no `pages` row is created for a bookmark of a private site. Required. */
+  sites: Pick<SiteLookup, 'ready' | 'isPrivateUrl'>;
   /** Where a failure is reported (default: console). */
   report?: (message: string) => void;
   /** How long removals under adopted folders are collected before ONE rescan (default 300 ms). */
@@ -211,7 +214,7 @@ export function createBookmarkSync(deps: SyncDeps): BookmarkSync {
   const rescanAdoption = (): Promise<void> =>
     deps.locks.request(ADOPT_LOCK, async () => {
       stats.adoptRescans += 1;
-      await reconcileAdoption({ api, db, now: deps.now });
+      await reconcileAdoption({ api, db, now: deps.now, sites: deps.sites });
     });
   const idle = async (): Promise<void> => {
     while (draining || queue.size > 0 || rescanTimer) await (draining ?? rescanTimer);
@@ -221,11 +224,13 @@ export function createBookmarkSync(deps: SyncDeps): BookmarkSync {
 
   async function upsertAdopted(node: BookmarkNode): Promise<void> {
     if (!isHttpUrl(node.url)) return;
+    await deps.sites.ready();
     const url = stripCredentials(node.url);
     const key = normalisedKey(url);
     const title = node.title.trim() || url;
     const existing = await db.pages.get(key);
     if (!existing) {
+      if (deps.sites.isPrivateUrl(url)) return; // a private page gets no record
       const at = deps.now();
       await db.pages.put({
         key,
@@ -296,6 +301,8 @@ export function createBookmarkSync(deps: SyncDeps): BookmarkSync {
       const parsed = enabled && !plain ? parseTitleTags(node.title) : undefined;
       const cleanTitle = parsed ? parsed.title : node.title.trim();
       if (!page) {
+        await deps.sites.ready();
+        if (deps.sites.isPrivateUrl(url)) return; // a private page gets no record
         const at = deps.now();
         page = {
           key,

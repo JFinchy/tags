@@ -13,7 +13,9 @@ import { handleInstalled, registerShelf } from '@/src/background/shelf';
 import { observeMruReady } from '@/src/background/startup';
 import { createBookmarkSync, subscribeBookmarkSync } from '@/src/domain/bookmarks';
 import { TaggedDb } from '@/src/domain/db';
+import { createOpenMarkers, refreshNoTwins, registerDuplicates } from '@/src/domain/duplicates';
 import { createMruTracker } from '@/src/domain/mru';
+import { createSiteRegistry, registerMemory, registerPrivatePurge } from '@/src/domain/sites';
 import { registerSnapshots, scheduleStartupSnapshot } from '@/src/domain/snapshots';
 import { replayJournal } from '@/src/domain/stash';
 import { createRealChromeApi } from '@/src/platform/chrome-api.real';
@@ -21,22 +23,50 @@ import { createLockManager } from '@/src/platform/locks';
 import { createTestClock, registerTestHooks } from '@/src/testing/worker-hooks';
 
 export default defineBackground(() => {
-  const api = createRealChromeApi();
+  const realApi = createRealChromeApi();
   const db = new TaggedDb();
   const locks = createLockManager();
   // The injected clock. Only an e2e build can move it (`import.meta.env.MODE` is replaced at
   // build time, so the whole branch, and the test-hooks module, disappear from production).
   const testClock = import.meta.env.MODE === 'e2e' ? createTestClock() : undefined;
   const now = testClock ? testClock.now : Date.now;
+  // Every page Tagged opens itself (restore, Undo, reopen) goes through `api`, which marks it so
+  // the duplicate engine leaves it alone (§7.10).
+  const markers = createOpenMarkers({ api: realApi, now });
+  const api = markers.wrap(realApi);
   // The MRU tracker and popover capability cleanup subscribe synchronously at top level.
-  const mru = createMruTracker(api, { now });
+  // The site rules (§7.10): one cached registry, shared by every path that must respect them.
+  // `subscribe()` listens to `storage.onChanged` (another device's rules) from the first tick.
+  const sites = createSiteRegistry({ api, db, locks, now });
+  sites.subscribe();
+  void sites.ready();
+  const mru = createMruTracker(api, { now, sites });
   observeMruReady(mru);
+  registerMemory({ api, sites });
+  registerPrivatePurge({ api, sites, mru, db, locks });
+  // Duplicate handling (§7.10): listeners subscribe here, synchronously. Asking No Twins whether
+  // it is handling duplicates is fire-and-forget (it never holds up startup).
+  const duplicates = registerDuplicates({
+    api,
+    db,
+    locks,
+    now,
+    sites,
+    markers,
+    extensionOrigin: originOf(browser.runtime.getURL('/')),
+    report: (m: string) => console.info(`[tagged] ${m}`),
+    // The first worker of a browser session treats session restore as startup (not in e2e builds,
+    // where a fresh profile would otherwise sit in the grace window).
+    detectBrowserStart: import.meta.env.MODE !== 'e2e',
+  });
+  void refreshNoTwins(api, now);
   const deps = {
     api,
     db,
     mru,
     locks,
     now,
+    sites,
     extensionOrigin: originOf(browser.runtime.getURL('/')),
     runtimeUrl: (path: string) => browser.runtime.getURL(path as `/popover.html${string}`),
     report: (m: string) => console.info(`[tagged] ${m}`),
@@ -51,7 +81,7 @@ export default defineBackground(() => {
   // Shelf: the alarm and settings listeners are registered here, synchronously; the alarm itself
   // is re-created idempotently once settings are read. Opens the welcome page on a fresh install.
   const shelf = registerShelf(
-    { api, db, mru, locks, now, extensionOrigin: deps.extensionOrigin },
+    { api, db, mru, locks, now, extensionOrigin: deps.extensionOrigin, sites },
     deps.report
   );
   void shelf.ready;
@@ -60,11 +90,20 @@ export default defineBackground(() => {
   // alarm re-created idempotently. A browser start schedules a one-shot snapshot a couple of
   // minutes out, after the session has restored; the worker waking for the alarm does the rest.
   const snapshots = registerSnapshots(
-    { api, db, locks, now, extensionOrigin: deps.extensionOrigin },
+    {
+      api,
+      db,
+      locks,
+      now,
+      extensionOrigin: deps.extensionOrigin,
+      isPrivate: (url) => sites.isPrivateUrl(url),
+      ready: () => sites.ready(),
+    },
     deps.report
   );
   void snapshots.ready;
   browser.runtime.onStartup.addListener(() => {
+    duplicates.engine.noteBrowserStart();
     scheduleStartupSnapshot(api).catch((e) =>
       console.error('[tagged] could not schedule the startup snapshot', e)
     );
@@ -77,7 +116,7 @@ export default defineBackground(() => {
 
   // Bookmark observers (§7.1, §7.16 rule 6): subscribed synchronously, like every other listener.
   // They keep the index in step with the tree and repair a deleted Tagged folder.
-  const bookmarkSync = createBookmarkSync({ api, db, locks, now, report: deps.report });
+  const bookmarkSync = createBookmarkSync({ api, db, locks, now, sites, report: deps.report });
   subscribeBookmarkSync(api, bookmarkSync);
   bookmarkSync.checkFolders().catch((e) => console.error('[tagged] folder check failed', e));
 
@@ -94,7 +133,7 @@ export default defineBackground(() => {
       import.meta.env.MODE === 'e2e' ? ['/tagged.html', '/harness.html'] : ['/tagged.html'],
   };
   const router = createMessageRouter(
-    { api, db, mru, locks, now, appVersion: browser.runtime.getManifest().version },
+    { api, db, mru, locks, now, sites, appVersion: browser.runtime.getManifest().version },
     senderPolicy
   );
   void router.warm(); // never rejects
@@ -106,6 +145,8 @@ export default defineBackground(() => {
     api,
     db,
     now,
+    isPrivate: (url) => sites.isPrivateUrl(url),
+    ready: () => sites.ready(),
     search: (input) => router.search(input),
     runtimeUrl: deps.runtimeUrl,
     report: deps.report,

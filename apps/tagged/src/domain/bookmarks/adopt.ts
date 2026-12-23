@@ -1,5 +1,6 @@
 import { BOOKMARKS_ROOT_ID, type BookmarkNode, type ChromeApi } from '../../platform/chrome-api';
 import type { PageMeta, TaggedDb } from '../db';
+import type { SiteLookup } from '../sites/registry';
 import { getStoredTaggedFolderId } from '../stash/folder';
 import { isHttpUrl, normalisedKey, stripCredentials } from '../url-key';
 import {
@@ -73,6 +74,11 @@ export interface AdoptDeps {
   api: ChromeApi;
   db: TaggedDb;
   now: () => number;
+  /**
+   * The site rules. A bookmark of a private site is never indexed (no `pages` row is created for
+   * it); the bookmark itself is untouched. Required, so a forgotten wire is a type error.
+   */
+  sites: Pick<SiteLookup, 'ready' | 'isPrivateUrl'>;
   /** Lets the event loop breathe between chunks. Default: a macrotask. */
   yieldNow?: () => Promise<void>;
 }
@@ -135,6 +141,7 @@ export async function runAdoption(
     removed: 0,
     droppedFolders,
   };
+  await deps.sites.ready();
   const progress: AdoptProgress = { state: 'running', done: 0, total: 0 };
   progressByDb.set(db, progress);
   try {
@@ -147,7 +154,7 @@ export async function runAdoption(
       const items: Array<{ node: BookmarkNode; url: string; key: string }> = [];
       for (const node of chunk) {
         inScope.add(node.id);
-        if (!isHttpUrl(node.url)) {
+        if (!isHttpUrl(node.url) || deps.sites.isPrivateUrl(node.url)) {
           result.skipped += 1;
           continue;
         }

@@ -19,6 +19,10 @@ export interface OpenDeps {
   api: ChromeApi;
   db: TaggedDb;
   now: () => number;
+  /** A page on a private site is not searchable and is never opened from the archive (§7.16 rule 5). */
+  isPrivate: (url: string) => boolean;
+  /** Waits until `isPrivate` can answer (the site rules are read). */
+  ready?: () => Promise<void>;
 }
 
 export interface OpenArchiveOptions {
@@ -76,8 +80,9 @@ export async function openArchivePage(
   options: OpenArchiveOptions = {}
 ): Promise<OpenArchiveResult> {
   const { api, db } = deps;
+  await deps.ready?.();
   const page = await db.pages.get(key);
-  if (!page) return { status: 'not-found' };
+  if (!page || deps.isPrivate(page.url)) return { status: 'not-found' };
   if (!isHttp(page.url)) return { status: 'unsupported' };
 
   const tabs = await api.tabs.query({});
@@ -100,6 +105,7 @@ export async function openArchivePage(
   const { retrievalCounter } = await readSection(api, 'search');
   const { counted } = await recordRetrieval(db, page.key, deps.now(), {
     enabled: retrievalCounter,
+    private: deps.isPrivate(page.url),
   });
   return { status: 'opened', tabId: tab.id, url: page.url, counted };
 }

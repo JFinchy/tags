@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createInMemoryLockManager, STASH_LOCK } from '../../platform/locks';
 import { indexOfOp, tabExists } from '../../test-support/env';
+import { noSites } from '../../test-support/no-sites';
 import { makeShelfEnv, type ShelfEnv } from '../../test-support/shelf-env';
 import { DAY_MS, HOUR_MS, readShelfSettings, updateShelfSettings } from '../settings';
 import { replayJournal, stashTabs } from '../stash';
@@ -108,7 +109,7 @@ function makeShelfEnvLike(base: ShelfEnv) {
   return () =>
     import('./index').then(async (m) => {
       const { createMruTracker } = await import('../mru');
-      const mru = createMruTracker(base.api, { now: base.deps.now });
+      const mru = createMruTracker(base.api, { sites: noSites, now: base.deps.now });
       try {
         return await m.runShelfSweep({ ...base.deps, mru });
       } finally {
@@ -295,6 +296,21 @@ describe('what a sweep shelves', () => {
     expect(await tabExists(e.api, t.id)).toBe(true);
   });
 
+  it('a site made private between the evaluation and the re-read is not bookmarked or closed', async () => {
+    const t = e.idleTab(URL_A, 0);
+    await e.sites.ready();
+    await e.seen();
+    e.clock.t += 2 * DAY_MS;
+    e.api.fake.beforeCall('tabs.get', async () => {
+      await e.sites.create({ pattern: new URL(URL_A).hostname, private: true });
+    });
+    e.api.fake.clearLog();
+    const r = await e.sweep();
+    expect(r).toMatchObject({ status: 'ok', shelved: 0, leftOpen: 1 });
+    expect(e.api.fake.ops()).not.toContain('bookmarks.create');
+    expect(await tabExists(e.api, t.id)).toBe(true);
+  });
+
   it('a tab that navigates between the evaluation and the re-read is judged by what it is now', async () => {
     const t = e.idleTab(URL_A, 0);
     await e.seen();
@@ -362,7 +378,8 @@ describe('what a sweep shelves', () => {
       new Map([
         [t1.id, 5_000],
         [t2.id, 9_000],
-      ])
+      ]),
+      () => false
     );
     const saved = (await e.api.storage.local.get(SEEN_LOCAL_KEY))[SEEN_LOCAL_KEY] as {
       entries: Record<string, number>;
@@ -375,7 +392,8 @@ describe('what a sweep shelves', () => {
       new Map([
         [t1.id, 9_000],
         [t2.id, 5_000],
-      ])
+      ]),
+      () => false
     );
     const again = (await e.api.storage.local.get(SEEN_LOCAL_KEY))[SEEN_LOCAL_KEY] as {
       entries: Record<string, number>;

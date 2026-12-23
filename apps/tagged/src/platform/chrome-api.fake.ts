@@ -147,6 +147,15 @@ export interface FakeControls {
     /** The default-suggestion text last set (`setDefaultSuggestion`). */
     readonly defaultSuggestion: string | undefined;
   };
+  /**
+   * Installs a fake other-extension that answers `runtime.sendMessageToExtension(id, ...)`. A
+   * handler that returns `undefined` answers nothing; one that throws makes the send reject. With
+   * `hang`, the send never settles (an extension whose worker never replies).
+   */
+  installExtension(
+    extensionId: string,
+    handler: ((message: unknown) => unknown) | { hang: true }
+  ): void;
   /** Errors thrown by listeners (swallowed, as Chrome does). */
   readonly listenerErrors: unknown[];
 }
@@ -260,6 +269,7 @@ export function createFakeChromeApi(
   const groups = new Map<number, TabGroup>();
   let focusedWindowId: number | null = null;
   let discardKeepsId = false;
+  const otherExtensions = new Map<string, ((message: unknown) => unknown) | { hang: true }>();
 
   const tabCreated = emitter<[Tab]>('tabs.onCreated');
   const tabUpdated = emitter<[number, TabChangeInfo, Tab]>('tabs.onUpdated');
@@ -502,6 +512,7 @@ export function createFakeChromeApi(
       audible: false,
       incognito: false,
       discarded: false,
+      autoDiscardable: true,
     };
     if (props.title !== undefined) pendingTitles.set(tab.id, props.title);
     tabs.set(tab.id, tab);
@@ -584,6 +595,10 @@ export function createFakeChromeApi(
         if (props.pinned !== undefined && props.pinned !== tab.pinned) {
           change.pinned = props.pinned;
           setTabPinned(tab, props.pinned);
+        }
+        if (props.autoDiscardable !== undefined && props.autoDiscardable !== tab.autoDiscardable) {
+          tab.autoDiscardable = props.autoDiscardable;
+          change.autoDiscardable = props.autoDiscardable;
         }
         if (props.active === true && !tab.active) activate(tab);
         if (Object.keys(change).length > 0) tabUpdated.emit(tab.id, change, snapshot(tab));
@@ -1257,6 +1272,9 @@ export function createFakeChromeApi(
       importEnded.emit();
     },
     omnibox: omniboxControls,
+    installExtension(extensionId, handler) {
+      otherExtensions.set(extensionId, handler);
+    },
     listenerErrors,
   };
 
@@ -1297,6 +1315,17 @@ export function createFakeChromeApi(
       onChanged: storageChanged.subscribe,
     },
     omnibox: omniboxApi,
+    runtime: {
+      sendMessageToExtension: async (extensionId, message) => {
+        const other = otherExtensions.get(extensionId);
+        if (!other) {
+          throw new Error('Could not establish connection. Receiving end does not exist.');
+        }
+        if (typeof other === 'object') return new Promise<never>(() => undefined);
+        const reply = other(clone(message));
+        return reply === undefined ? undefined : clone(reply);
+      },
+    },
     alarms: alarmsApi,
     fake,
   };

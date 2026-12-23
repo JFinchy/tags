@@ -175,7 +175,8 @@ export function registerTestHooks(
     dump,
     setNow: async ({ ms }) => ({ now: clock.set(ms) }),
     replay: () => replayJournal(api, db, { now: deps.now, locks }),
-    runShelfSweep: () => runShelfSweep({ api, db, mru: deps.mru, locks, now: deps.now }),
+    runShelfSweep: () =>
+      runShelfSweep({ api, db, mru: deps.mru, locks, now: deps.now, sites: deps.sites }),
     shelfState,
     // The same functions the omnibox listeners call (Playwright cannot type into the address bar).
     omniboxQuery: ({ text }) => extras.omnibox.query(text),

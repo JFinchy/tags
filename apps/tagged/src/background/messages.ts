@@ -32,6 +32,12 @@ import {
   resetData,
 } from '../domain/data';
 import type { TagColor, TaggedDb } from '../domain/db';
+import {
+  flaggedDuplicateIds,
+  type NoTwinsState,
+  readNoTwinsState,
+  refreshNoTwins,
+} from '../domain/duplicates';
 import { formatMarkdownLink, formatMarkdownLinks } from '../domain/markdown';
 import { focusTab, type MruTracker } from '../domain/mru';
 import {
@@ -50,10 +56,14 @@ import type {
   TagsSettings,
 } from '../domain/settings';
 import {
+  type DuplicateSettings,
   InvalidSettingsError,
+  readDuplicateSettings,
   readSection,
+  updateDuplicateSettings,
   updateSection,
   updateShelfSettings,
+  validateDuplicatePatch,
   validateSectionPatch,
   validateShelfPatch,
 } from '../domain/settings';
@@ -72,6 +82,19 @@ import {
   undoShelf,
 } from '../domain/shelf';
 import { syncShelfAlarm } from '../domain/shelf/schedule';
+import {
+  compileSitePattern,
+  createSiteRegistry,
+  InvalidSiteRuleError,
+  MAX_PATTERN_LENGTH,
+  SitePatternError,
+  type SiteRegistry,
+  type SiteResolution,
+  validateSitePattern,
+} from '../domain/sites';
+import { siteStashOptions } from '../domain/sites/stash-options';
+import type { SiteRule } from '../domain/sites/types';
+import { MAX_DESCRIPTION } from '../domain/sites/types';
 import { restoreStashedGroup, stashGroup, stashTabs, stashWindow } from '../domain/stash';
 import { type SuspendSkipReason, summariseSuspend, suspendTabs } from '../domain/suspend';
 import { siteOf, suggestTags, suggestTagsForUrl, tagPage } from '../domain/tags';
@@ -166,6 +189,67 @@ export interface MessageMap {
     /** Tags other pages on the same site carry, minus the page's own. Empty when the setting is off. */
     args: { url: string; limit?: number };
     result: Array<{ name: string; color: TagColor; count: number; scope: 'host' | 'domain' }>;
+  };
+  'sites.list': {
+    args: Record<string, never>;
+    result: {
+      rules: Array<SiteRule & { description: string }>;
+      localOnly: string[];
+      syncOk: boolean;
+      /** Stored rules that could not be used and were ignored (shown as a warning). */
+      invalid: number;
+    };
+  };
+  'sites.save': {
+    /** Create (no `id`) or update a rule; the description is stored on this device. */
+    args: { id?: string; rule: unknown; description?: string };
+    result: { rule: SiteRule; synced: boolean; error?: string };
+  };
+  'sites.delete': { args: { id: string }; result: { deleted: boolean } };
+  'sites.resolve': {
+    /** The "Which rule applies?" box: what each field resolves to for a URL, and which rule decided it. */
+    args: { url: string };
+    result: {
+      fields: SiteResolution['fields'];
+      sources: SiteResolution['sources'];
+      matched: Array<{ id: string; pattern: string; name?: string }>;
+      private: boolean;
+    };
+  };
+  'sites.matchCount': {
+    args: { pattern: string };
+    result: { ok: boolean; error?: string; count: number };
+  };
+  'sites.markPrivate': {
+    /** The one `sites.*` op the palette may use: make a host private. */
+    args: { url: string };
+    result: {
+      rule: SiteRule;
+      created: boolean;
+      synced: boolean;
+      /** Set when a narrower `private: false` rule keeps this very URL public. */
+      stillPublicBy?: { id: string; pattern: string };
+    };
+  };
+  'duplicates.get': {
+    args: Record<string, never>;
+    result: {
+      settings: DuplicateSettings;
+      noTwins: { installed: boolean; dedupeEnabled: boolean; version?: string };
+    };
+  };
+  'duplicates.set': {
+    args: { patch: Partial<DuplicateSettings> };
+    result: { settings: DuplicateSettings };
+  };
+  'duplicates.refresh': {
+    args: Record<string, never>;
+    result: { noTwins: { installed: boolean; dedupeEnabled: boolean; version?: string } };
+  };
+  'tags.defaultsForPage': {
+    /** The tags a site rule pre-fills for this page (empty for a private page or when no rule has any). */
+    args: { url: string };
+    result: { tags: string[] };
   };
   'tabs.suspend': {
     /** `tabs.discard` for each id; the active tab, pinned-or-not audible tabs etc. are skipped with a reason. */
@@ -377,7 +461,19 @@ export interface MessageDeps {
   appVersion?: string;
   /** `chrome-extension://<id>`; snapshots leave Tagged's own pages out. The router defaults it to the policy origin. */
   extensionOrigin?: string;
+  /** The site rules (private pages, default tags, per-site Shelf). Required: a forgotten wire must not compile. */
+  sites: SiteRegistry;
 }
+
+/**
+ * What a handler is given. `isPrivate`, `defaultTagsFor` and `leftPrivate` handling reach every
+ * stash through `deps` itself (it is passed as the stash options), so a new stash path cannot
+ * forget them.
+ */
+type FullDeps = Required<MessageDeps> & {
+  isPrivate: (url: string) => boolean;
+  defaultTagsFor: (url: string) => readonly string[];
+};
 
 const MAX_INPUT = 10_000;
 const MAX_COMMAND_FILTER = 200;
@@ -407,7 +503,8 @@ function isHttpUrl(v: unknown): v is string {
 class BadRequest extends Error {}
 class NotFound extends Error {}
 
-async function syncArchive(deps: Required<MessageDeps>) {
+async function syncArchive(deps: FullDeps) {
+  await deps.sites.ready();
   const [tags, pages, shelved] = await Promise.all([
     deps.db.tags.toArray(),
     deps.db.pages.toArray(),
@@ -416,8 +513,11 @@ async function syncArchive(deps: Required<MessageDeps>) {
   const shelvedKeys = new Set(
     shelved.filter((e) => e.undoneAt === undefined).map((e) => normalisedKey(e.url))
   );
-  deps.archive.sync(resolveArchive(pages, tags, shelvedKeys));
-  return { tags, pages };
+  // A page on a private site is never searchable (§7.16 rule 5). Existing archived pages of a site
+  // that just became private are hidden here, not deleted: removing the rule brings them back.
+  const visible = pages.filter((p) => !deps.isPrivate(p.url));
+  deps.archive.sync(resolveArchive(visible, tags, shelvedKeys));
+  return { tags, pages: visible };
 }
 
 type HandlerContext = {
@@ -438,7 +538,7 @@ interface ResolvedCommandTarget {
 }
 
 async function latestNonExtensionTab(
-  deps: Required<MessageDeps>,
+  deps: FullDeps,
   policyOrigin: string
 ): Promise<Tab | undefined> {
   const [tabs, order] = await Promise.all([deps.api.tabs.query({}), deps.mru.order()]);
@@ -466,7 +566,7 @@ async function latestNonExtensionTab(
  *    most recent live non-extension MRU tab so they act on the user's web work instead of Tagged.
  */
 async function resolveCommandTarget(
-  deps: Required<MessageDeps>,
+  deps: FullDeps,
   ctx?: HandlerContext
 ): Promise<ResolvedCommandTarget> {
   if (ctx?.popover) {
@@ -533,14 +633,49 @@ async function resolveActiveGroupContext(
   }
 }
 
+/**
+ * Makes the host of `url` private (creating or updating its rule), then checks that THIS url is
+ * private now: a narrower rule with `private: false` still wins, and the caller must say so
+ * instead of reporting success.
+ */
+async function markHostPrivate(
+  deps: FullDeps,
+  url: string
+): Promise<MessageMap['sites.markPrivate']['result'] | undefined> {
+  await deps.sites.ready();
+  const host = new URL(url).hostname.replace(/\.+$/, '');
+  const existing = deps.sites.rules().find((r) => r.pattern === host);
+  const saved = existing
+    ? await deps.sites.update(existing.id, { ...existing, private: true })
+    : await deps.sites.create({ pattern: host, private: true });
+  if (!saved) return undefined;
+  const result: MessageMap['sites.markPrivate']['result'] = {
+    rule: saved.rule,
+    created: !existing,
+    synced: saved.synced,
+  };
+  if (!deps.sites.isPrivateUrl(url)) {
+    const winner = deps.sites.resolve(url).sources.private;
+    const rule = deps.sites.rules().find((r) => r.id === winner);
+    // Not private and no rule to blame: the rule did not take effect. Never report success then.
+    if (!rule) return undefined;
+    result.stillPublicBy = { id: rule.id, pattern: rule.pattern };
+  }
+  return result;
+}
+
 const groupLabel = (title: string) => title.trim() || 'Untitled group';
 
 async function runRestoreGroupCommand(
-  deps: Required<MessageDeps>,
+  deps: FullDeps,
   restoreGroupUuid: string,
   windowId: number | undefined
 ): Promise<MessageMap['commands.run']['result']> {
-  const res = await restoreStashedGroup(deps.api, deps.db, restoreGroupUuid, { windowId });
+  await deps.sites.ready();
+  const res = await restoreStashedGroup(deps.api, deps.db, restoreGroupUuid, {
+    windowId,
+    isPrivate: deps.isPrivate,
+  });
   if (res.status === 'not-found') throw new NotFound();
   if (res.status === 'no-valid-pages') {
     return { summary: `No restorable http(s) pages in "${groupLabel(res.title)}"` };
@@ -553,7 +688,7 @@ async function runRestoreGroupCommand(
 }
 
 async function runStashGroupCommand(
-  deps: Required<MessageDeps>,
+  deps: FullDeps,
   tab: Tab | undefined
 ): Promise<MessageMap['commands.run']['result']> {
   if (!tab || tab.groupId === undefined || tab.groupId === TAB_GROUP_ID_NONE) {
@@ -572,7 +707,7 @@ async function runStashGroupCommand(
 }
 
 async function runCopyGroupMarkdownCommand(
-  deps: Required<MessageDeps>,
+  deps: FullDeps,
   tab: Tab | undefined
 ): Promise<MessageMap['commands.run']['result']> {
   if (!tab || tab.groupId === undefined || tab.groupId === TAB_GROUP_ID_NONE) {
@@ -593,7 +728,7 @@ async function runCopyGroupMarkdownCommand(
 }
 
 async function runOpenTaggedTabCommand(
-  deps: Required<MessageDeps>,
+  deps: FullDeps,
   origin: string | undefined,
   hash = ''
 ): Promise<MessageMap['commands.run']['result']> {
@@ -622,7 +757,7 @@ async function runOpenTaggedTabCommand(
 
 /** Carries Shelf's first-seen time across the id swap a discard causes (see `tabs.suspend`). */
 const rekeyShelf =
-  (deps: Required<MessageDeps>) =>
+  (deps: FullDeps) =>
   (oldId: number, newId: number): Promise<void> =>
     deps.locks.request(STASH_LOCK, () => moveFirstSeen(deps.api, oldId, newId));
 
@@ -633,7 +768,7 @@ const rekeyShelf =
  * target is already the tab the user came from.
  */
 async function runSuspendThisTab(
-  deps: Required<MessageDeps>,
+  deps: FullDeps,
   resolved: ResolvedCommandTarget
 ): Promise<MessageMap['commands.run']['result']> {
   const target = resolved.targetTab;
@@ -654,7 +789,7 @@ async function runSuspendThisTab(
  * tabs and pages Chrome cannot discard. Audible and already-suspended tabs are skipped and counted.
  */
 async function runSuspendOthers(
-  deps: Required<MessageDeps>,
+  deps: FullDeps,
   resolved: ResolvedCommandTarget
 ): Promise<MessageMap['commands.run']['result']> {
   if (resolved.windowId === undefined) return { summary: 'No active window.' };
@@ -674,20 +809,22 @@ function protectedTabIds(resolved: ResolvedCommandTarget, ctx?: HandlerContext):
   return new Set(ids.filter((id): id is number => id !== undefined));
 }
 
-function snapshotDeps(deps: Required<MessageDeps>) {
+function snapshotDeps(deps: FullDeps) {
   return {
     api: deps.api,
     db: deps.db,
     locks: deps.locks,
     now: deps.now,
     extensionOrigin: deps.extensionOrigin,
+    isPrivate: deps.isPrivate,
+    ready: () => deps.sites.ready(),
   };
 }
 
 /** The bulk tab commands and the snapshot commands (M2-3). Undefined for any other command. */
 async function runBulkOrSnapshotCommand(
   id: PaletteCommandId,
-  deps: Required<MessageDeps>,
+  deps: FullDeps,
   resolved: ResolvedCommandTarget,
   ctx: HandlerContext | undefined,
   confirm: string | undefined
@@ -730,7 +867,7 @@ async function runBulkOrSnapshotCommand(
 
 async function runStaticCommand(
   id: PaletteCommandId,
-  deps: Required<MessageDeps>,
+  deps: FullDeps,
   resolved: ResolvedCommandTarget,
   ctx?: HandlerContext,
   confirm?: string
@@ -783,6 +920,32 @@ async function runStaticCommand(
       return runOpenTaggedTabCommand(deps, ctx?.policyOrigin);
     case 'open-shelf':
       return runOpenTaggedTabCommand(deps, ctx?.policyOrigin, '#shelf');
+    case 'add-site-rule': {
+      const site = siteOf(resolved.targetTab?.url || resolved.targetTab?.pendingUrl);
+      if (site === undefined) return { summary: 'This page has no site to add a rule for.' };
+      return runOpenTaggedTabCommand(
+        deps,
+        ctx?.policyOrigin,
+        `#sites?add=${encodeURIComponent(site)}`
+      );
+    }
+    case 'mark-site-private': {
+      const url = resolved.targetTab?.url || resolved.targetTab?.pendingUrl;
+      const site = siteOf(url);
+      if (site === undefined || !isHttpUrl(url)) {
+        return { summary: 'This page has no site to mark private.' };
+      }
+      const saved = await markHostPrivate(deps, url);
+      if (!saved) return { summary: 'Could not mark this site private. Nothing was changed.' };
+      if (saved.stillPublicBy) {
+        return {
+          summary: `${site} still is NOT private for this page: the rule "${saved.stillPublicBy.pattern}" says it is public and is more specific. Edit that rule in Sites.`,
+        };
+      }
+      return {
+        summary: `${site} is now private: Tagged will not save, search, stash or snapshot it. Pages already saved from it are hidden, not deleted.`,
+      };
+    }
     case 'shelf-now': {
       const result = await runShelfSweep(deps);
       return { summary: summariseSweep(result) };
@@ -824,6 +987,14 @@ export function summariseUndo(r: UndoResult): string {
  * it. The palette COMMANDS `shelf-now` and `undo-shelf` (`commands.run`) stay available from the
  * popup and popover by design: they are palette entries, not the Shelf API.
  */
+function noTwinsView(state: NoTwinsState | undefined) {
+  return {
+    installed: state?.installed ?? false,
+    dedupeEnabled: state?.dedupeEnabled ?? false,
+    ...(state?.version === undefined ? {} : { version: state.version }),
+  };
+}
+
 function requireShelfPage(ctx: HandlerContext | undefined): void {
   if (!ctx || !ctx.shelfPages.includes(ctx.pathname)) throw new BadRequest();
 }
@@ -831,7 +1002,7 @@ function requireShelfPage(ctx: HandlerContext | undefined): void {
 type Handlers = {
   [K in MessageOp]: (
     args: unknown,
-    deps: Required<MessageDeps>,
+    deps: FullDeps,
     ctx?: HandlerContext
   ) => Promise<MessageMap[K]['result']>;
 };
@@ -853,35 +1024,36 @@ function parseTarget(raw: unknown): ResultTarget {
  * The palette's query, shared by `palette.query` and the omnibox: parse, then rank open tabs
  * (MRU order) ahead of the archive. One ranker for every search surface.
  */
-export async function runPaletteQuery(
-  deps: Required<MessageDeps>,
-  input: string,
-  chips?: readonly string[]
-) {
+export async function runPaletteQuery(deps: FullDeps, input: string, chips?: readonly string[]) {
+  await deps.sites.ready();
   const [{ tags }, tabs, mruOrder, warnings] = await Promise.all([
     syncArchive(deps),
     deps.api.tabs.query({}),
     deps.mru.order(),
     shelfWarnings(deps),
   ]);
+  const dups = await flaggedDuplicateIds(deps.api, tabs);
   const query = parse(input, {
     committedChips: chips ? [...chips] : undefined,
     knownTags: new Set(tags.map((t) => t.key)),
   });
   const results = rank({
     query,
-    openTabs: tabs.map((t) => ({
-      id: t.id,
-      windowId: t.windowId,
-      index: t.index,
-      url: t.url ?? '',
-      title: t.title ?? '',
-      pinned: t.pinned,
-      suspended: t.discarded === true || t.status === 'unloaded',
-      lastAccessed: t.lastAccessed,
-      favIconUrl: t.favIconUrl,
-      ...(warnings.has(t.id) ? { shelvesAt: warnings.get(t.id) } : {}),
-    })),
+    openTabs: tabs
+      .filter((t) => !deps.isPrivate(t.url || t.pendingUrl || ''))
+      .map((t) => ({
+        id: t.id,
+        windowId: t.windowId,
+        index: t.index,
+        url: t.url ?? '',
+        title: t.title ?? '',
+        pinned: t.pinned,
+        suspended: t.discarded === true || t.status === 'unloaded',
+        lastAccessed: t.lastAccessed,
+        favIconUrl: t.favIconUrl,
+        ...(warnings.has(t.id) ? { shelvesAt: warnings.get(t.id) } : {}),
+        ...(dups.has(t.id) ? { duplicate: true } : {}),
+      })),
     mruOrder,
     archive: deps.archive,
     now: deps.now(),
@@ -916,7 +1088,7 @@ const handlers: Handlers = {
     if (!ctx?.popover) return { query, results, tagColors, now };
     const hostTab = tabs.find((t) => t.id === ctx.popover?.tabId);
     const popoverContext: PopoverContext =
-      hostTab && isHttpUrl(hostTab.url)
+      hostTab && isHttpUrl(hostTab.url) && !deps.isPrivate(hostTab.url)
         ? {
             mode: ctx.popover.mode,
             tabId: ctx.popover.tabId,
@@ -998,6 +1170,8 @@ const handlers: Handlers = {
   async 'tags.tagPage'(raw, deps) {
     const args = raw as Partial<MessageMap['tags.tagPage']['args']> | null;
     if (!isHttpUrl(args?.url)) throw new BadRequest();
+    // A private page is never indexed (§7.16 rule 5): tagging it would create its record.
+    if (deps.isPrivate(args.url)) throw new BadRequest();
     if (args.title !== undefined && (!isString(args.title) || args.title.length > 2000)) {
       throw new BadRequest();
     }
@@ -1030,6 +1204,9 @@ const handlers: Handlers = {
     if (!isPlainObject(args) || !isHttpUrl(args.url)) throw new BadRequest();
     const limit = args.limit ?? 5;
     if (!Number.isInteger(limit) || limit < 1 || limit > 10) throw new BadRequest();
+    // Never for a private page. Where a site rule gives default tags they replace the heuristic.
+    if (deps.isPrivate(args.url)) return [];
+    if (deps.defaultTagsFor(args.url).length > 0) return [];
     if (!(await readSection(deps.api, 'tags')).domainSuggestions) return [];
     const own = await deps.db.pages.get(normalisedKey(args.url));
     const found = await suggestTagsForUrl(deps.db, args.url, own?.tagIds ?? [], limit);
@@ -1039,6 +1216,161 @@ const handlers: Handlers = {
       count,
       scope,
     }));
+  },
+
+  async 'sites.list'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainEmptyObject(raw)) throw new BadRequest();
+    await deps.sites.ready();
+    const rules = await Promise.all(
+      deps.sites.rules().map(async (r) => ({ ...r, description: await deps.sites.getNote(r.id) }))
+    );
+    return {
+      rules,
+      localOnly: [...deps.sites.localOnly()],
+      syncOk: deps.sites.syncOk(),
+      invalid: deps.sites.invalid(),
+    };
+  },
+
+  async 'sites.save'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (
+      !isPlainObject(raw) ||
+      !Object.hasOwn(raw, 'rule') ||
+      (raw.id !== undefined && (!isString(raw.id) || raw.id.length === 0 || raw.id.length > 100)) ||
+      (raw.description !== undefined &&
+        (!isString(raw.description) || raw.description.length > MAX_DESCRIPTION)) ||
+      Object.keys(raw).some((k) => k !== 'id' && k !== 'rule' && k !== 'description')
+    ) {
+      throw new BadRequest();
+    }
+    await deps.sites.ready();
+    let saved: ({ rule: SiteRule } & { synced: boolean; error?: string }) | undefined;
+    try {
+      saved = await (raw.id === undefined
+        ? deps.sites.create(raw.rule)
+        : deps.sites.update(raw.id, raw.rule));
+    } catch (e) {
+      if (e instanceof InvalidSiteRuleError || e instanceof SitePatternError) {
+        throw new BadRequest();
+      }
+      throw e;
+    }
+    if (!saved) throw new BadRequest();
+    if (raw.description !== undefined) await deps.sites.setNote(saved.rule.id, raw.description);
+    return {
+      rule: saved.rule,
+      synced: saved.synced,
+      ...(saved.error === undefined ? {} : { error: saved.error }),
+    };
+  },
+
+  async 'sites.delete'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (
+      !isPlainObject(raw) ||
+      !isString(raw.id) ||
+      raw.id.length > 100 ||
+      Object.keys(raw).length !== 1
+    ) {
+      throw new BadRequest();
+    }
+    await deps.sites.ready();
+    return { deleted: await deps.sites.remove(raw.id) };
+  },
+
+  async 'sites.resolve'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainObject(raw) || !isHttpUrl(raw.url) || Object.keys(raw).length !== 1) {
+      throw new BadRequest();
+    }
+    await deps.sites.ready();
+    const { settings } = await readDuplicateSettings(deps.api);
+    const r = deps.sites.resolve(raw.url, { duplicates: settings });
+    return {
+      fields: r.fields,
+      sources: r.sources,
+      matched: r.matched.map((m) => ({
+        id: m.id,
+        pattern: m.pattern,
+        ...(m.name === undefined ? {} : { name: m.name }),
+      })),
+      private: deps.sites.isPrivateUrl(raw.url),
+    };
+  },
+
+  async 'sites.matchCount'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (
+      !isPlainObject(raw) ||
+      !isString(raw.pattern) ||
+      raw.pattern.length > MAX_PATTERN_LENGTH ||
+      Object.keys(raw).length !== 1
+    ) {
+      throw new BadRequest();
+    }
+    const check = validateSitePattern(raw.pattern);
+    if (!check.ok) return { ok: false, error: check.error, count: 0 };
+    const matcher = compileSitePattern(raw.pattern);
+    const tabs = await deps.api.tabs.query({});
+    return {
+      ok: true,
+      count: tabs.filter((t) => t.url !== undefined && matcher.test(t.url)).length,
+    };
+  },
+
+  async 'sites.markPrivate'(raw, deps) {
+    // Allowed from the palette: it can only ADD privacy for the host of a real http(s) URL.
+    if (!isPlainObject(raw) || !isHttpUrl(raw.url) || Object.keys(raw).length !== 1) {
+      throw new BadRequest();
+    }
+    const saved = await markHostPrivate(deps, raw.url);
+    if (!saved) throw new BadRequest();
+    return saved;
+  },
+
+  async 'duplicates.get'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainEmptyObject(raw)) throw new BadRequest();
+    const [{ settings }, state] = await Promise.all([
+      readDuplicateSettings(deps.api),
+      readNoTwinsState(deps.api),
+    ]);
+    return { settings, noTwins: noTwinsView(state) };
+  },
+
+  async 'duplicates.set'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainObject(raw) || !Object.hasOwn(raw, 'patch') || Object.keys(raw).length !== 1) {
+      throw new BadRequest();
+    }
+    let patch: Partial<DuplicateSettings>;
+    try {
+      patch = validateDuplicatePatch(raw.patch);
+    } catch (e) {
+      if (e instanceof InvalidSettingsError) throw new BadRequest();
+      throw e;
+    }
+    const settings = await deps.locks.request('tagged-settings', () =>
+      updateDuplicateSettings(deps.api, patch)
+    );
+    return { settings };
+  },
+
+  async 'duplicates.refresh'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainEmptyObject(raw)) throw new BadRequest();
+    return { noTwins: noTwinsView(await refreshNoTwins(deps.api, deps.now)) };
+  },
+
+  async 'tags.defaultsForPage'(raw, deps) {
+    const args = raw as { url?: unknown } | null;
+    if (!isPlainObject(args) || Object.keys(args).length !== 1 || !isHttpUrl(args.url)) {
+      throw new BadRequest();
+    }
+    if (deps.isPrivate(args.url)) return { tags: [] };
+    return { tags: [...deps.defaultTagsFor(args.url)] };
   },
 
   async 'tabs.suspend'(raw, deps) {
@@ -1347,7 +1679,7 @@ const handlers: Handlers = {
     }
     const next = { all: raw.all, folderIds: raw.folderIds };
     const done = await deps.locks.request(ADOPT_LOCK, () =>
-      setAdoption({ api: deps.api, db: deps.db, now: deps.now }, next)
+      setAdoption({ api: deps.api, db: deps.db, now: deps.now, sites: deps.sites }, next)
     );
     lastAdopt.set(deps.db, done.result);
     return done;
@@ -1365,6 +1697,7 @@ const handlers: Handlers = {
     return buildExport(deps.api, deps.db, {
       now: deps.now,
       appVersion: deps.appVersion,
+      sites: deps.sites,
     });
   },
 
@@ -1484,15 +1817,21 @@ export async function handlePopoverConnect(
 }
 
 export function createMessageRouter(deps: MessageDeps, policy: SenderPolicy): MessageRouter {
-  const full: Required<MessageDeps> = {
+  const locks = deps.locks ?? createInMemoryLockManager();
+  const { sites } = deps;
+  const full: FullDeps = {
     ...deps,
-    locks: deps.locks ?? createInMemoryLockManager(),
+    locks,
+    sites,
     archive: deps.archive ?? new ArchiveIndex(),
     appVersion: deps.appVersion ?? '0.0.0',
     extensionOrigin: deps.extensionOrigin ?? policy.origin,
+    isPrivate: (url) => sites.isPrivateUrl(url),
+    defaultTagsFor: (url) => (sites.isPrivateUrl(url) ? [] : sites.resolve(url).fields.defaultTags),
   };
   return {
     async search(input) {
+      await sites.ready();
       return (await runPaletteQuery(full, input)).results;
     },
     async warm() {
@@ -1512,6 +1851,7 @@ export function createMessageRouter(deps: MessageDeps, policy: SenderPolicy): Me
       const trusted = sender as SenderLike;
       const pathname = new URL(trusted.url as string).pathname;
       const authorize = async (): Promise<MessageResponse> => {
+        await full.sites.ready(); // the private guard answers from a loaded cache from here on
         const sTabId = senderTabId(trusted);
         let handlerCtx: HandlerContext = {
           pathname,
@@ -1551,7 +1891,7 @@ export function createMessageRouter(deps: MessageDeps, policy: SenderPolicy): Me
           const value = await (
             handlers[op as MessageOp] as (
               args: unknown,
-              d: Required<MessageDeps>,
+              d: FullDeps,
               ctx?: HandlerContext
             ) => Promise<unknown>
           )(request.args, full, handlerCtx);

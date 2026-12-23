@@ -34,6 +34,15 @@ function transport(initial: Stats = stats()) {
         return settings as never;
       }
       if (op === 'retrieval.stats') return current as never;
+      if (op === 'duplicates.get') {
+        return {
+          settings: { action: 'flag', match: 'ignore-hash' },
+          noTwins: { installed: false, dedupeEnabled: false },
+        } as never;
+      }
+      if (op === 'duplicates.refresh') {
+        return { noTwins: { installed: false, dedupeEnabled: false } } as never;
+      }
       if (op === 'adopt.tree') return { folders: [] } as never;
       if (op === 'adopt.get') {
         return {

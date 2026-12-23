@@ -56,7 +56,7 @@ export async function shelfPreview(deps: Omit<ShelfDeps, 'locks'>): Promise<Shel
   };
   if (!settings.enabled) return { ...base, upcoming: [] };
   const sessionId = await getOrCreateSessionId(api);
-  const evaluation = await evaluateTabs(api, db, deps.mru, sessionId, settings, now);
+  const evaluation = await evaluateTabs(api, db, deps.mru, sessionId, settings, now, deps.sites);
   const tagNameOf = new Map((await db.tags.toArray()).map((t) => [t.id, t.name]));
   const pageKeys = evaluation.tabs.flatMap((t) =>
     t.tagged && t.tab.url !== undefined ? [normalisedKey(t.tab.url)] : []
@@ -101,7 +101,8 @@ export async function shelfWarnings(deps: Omit<ShelfDeps, 'locks'>): Promise<Map
       deps.mru,
       sessionId,
       settings,
-      deps.now()
+      deps.now(),
+      deps.sites
     );
     const out = new Map<number, number>();
     for (const t of evaluation.tabs) {

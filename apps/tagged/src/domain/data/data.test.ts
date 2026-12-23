@@ -24,10 +24,15 @@ beforeEach(() => {
 });
 afterEach(() => e.close());
 
-const deps = () => ({ api: e.api, db: e.db, locks: e.locks, now: e.now });
+const deps = () => ({ api: e.api, db: e.db, locks: e.locks, now: e.now, sites: e.sites });
 const exportOf = async (db = e.db) =>
-  (await buildExport(e.api, db, { now: () => Date.UTC(2026, 11, 16, 12), appVersion: '0.0.1' }))
-    .json;
+  (
+    await buildExport(e.api, db, {
+      now: () => Date.UTC(2026, 11, 16, 12),
+      appVersion: '0.0.1',
+      sites: e.sites,
+    })
+  ).json;
 
 /** A second, empty world: its own db handle on a fresh IndexedDB. */
 function emptyDb() {

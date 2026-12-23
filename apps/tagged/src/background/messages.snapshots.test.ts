@@ -14,7 +14,7 @@ let router: ReturnType<typeof createMessageRouter>;
 beforeEach(() => {
   e = makeEnv();
   router = createMessageRouter(
-    { api: e.api, db: e.db, mru: e.mru, locks: e.locks, now: e.now },
+    { api: e.api, db: e.db, mru: e.mru, sites: e.sites, locks: e.locks, now: e.now },
     { extensionId: ID, origin: ORIGIN }
   );
 });
@@ -244,7 +244,14 @@ describe('the bulk tab commands over the palette', () => {
     const popover = await popoverOver(tabs[0] as Tab);
     await value('commands.run', { id: 'close-others' }, popover);
     const later = createMessageRouter(
-      { api: e.api, db: e.db, mru: e.mru, locks: e.locks, now: () => 61 * 60 * 1000 + 5_000 },
+      {
+        api: e.api,
+        db: e.db,
+        mru: e.mru,
+        sites: e.sites,
+        locks: e.locks,
+        now: () => 61 * 60 * 1000 + 5_000,
+      },
       { extensionId: ID, origin: ORIGIN }
     );
     const r = (await later.handle(

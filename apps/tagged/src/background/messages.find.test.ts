@@ -20,7 +20,7 @@ let router: ReturnType<typeof createMessageRouter>;
 beforeEach(() => {
   e = makeShelfEnv();
   router = createMessageRouter(
-    { api: e.api, db: e.db, mru: e.mru, locks: e.locks, now: e.deps.now },
+    { api: e.api, db: e.db, mru: e.mru, sites: e.sites, locks: e.locks, now: e.deps.now },
     { extensionId: ID, origin: ORIGIN }
   );
 });

@@ -1,8 +1,8 @@
 import type { DedupeAction } from '@tag-manager/core';
 import { BrowserStorageProvider, DedupeService } from '@tag-manager/core';
-import { extractDomain, normalizeUrlForMatch } from '@tag-manager/url';
+import { extractDomain, findDuplicateTab, isHttpUrl, normalizeUrlForMatch } from '@tag-manager/url';
 import browser, { type Tabs } from 'webextension-polyfill';
-import { findDuplicateTab, isHttpUrl } from '../services/find-duplicate';
+import { answerTaggedPing } from '../services/tagged-ping';
 
 const ALLOW_LINK_MENU_ID = 'no-twins-allow-link';
 const DUPLICATE_TAB_MENU_ID = 'no-twins-duplicate-tab';
@@ -391,6 +391,18 @@ export default defineBackground(() => {
     refreshBadge().catch(() => {});
   });
   ready.then(refreshBadge).catch(() => {});
+
+  // Another extension asking whether No Twins is handling duplicates (Tagged does, to stand down).
+  // Answers only `{ type: 'tagged-ping' }`, with no side effects; anything else is not claimed.
+  browser.runtime.onMessageExternal.addListener((message: unknown) =>
+    answerTaggedPing(message, async () => {
+      await ready;
+      return {
+        version: browser.runtime.getManifest().version,
+        dedupeEnabled: dedupeService.getSettings().enabled,
+      };
+    })
+  );
 
   browser.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
     const handle = async () => {

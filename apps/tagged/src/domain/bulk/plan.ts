@@ -51,6 +51,8 @@ export interface SkipCounts {
   journal: number;
   /** A snapshot would not keep it or a restore could not reopen it (file://, chrome://, a huge URL ...). */
   unrecoverable: number;
+  /** On a private site: a snapshot never records it, so closing it could not be undone (§7.16 rule 5). */
+  private: number;
 }
 
 export const noSkips = (): SkipCounts => ({
@@ -59,6 +61,7 @@ export const noSkips = (): SkipCounts => ({
   audible: 0,
   journal: 0,
   unrecoverable: 0,
+  private: 0,
 });
 
 export interface ClosePlan {
@@ -81,6 +84,8 @@ export interface PlanContext {
    * window (popup, app) cannot be in a snapshot, so it is never closed. Absent: every window counts.
    */
   normalWindowIds?: ReadonlySet<number>;
+  /** Whether a URL is on a private site. Such a tab is skipped and counted, never closed. */
+  isPrivate: (url: string) => boolean;
 }
 
 /** Whether `tab` is closed by `action` relative to `host`, before the never-close rules. */
@@ -110,6 +115,7 @@ export function planClose(action: CloseAction, tabs: readonly Tab[], ctx: PlanCo
     if (ctx.normalWindowIds && !ctx.normalWindowIds.has(tab.windowId)) skipped.unrecoverable += 1;
     else if (ctx.protectedIds.has(tab.id)) skipped.host += 1;
     else if (tab.pinned) skipped.pinned += 1;
+    else if (ctx.isPrivate(tabUrl(tab))) skipped.private += 1;
     else if (tab.audible === true) skipped.audible += 1;
     else if (ctx.journalTabIds.has(tab.id)) skipped.journal += 1;
     else if (!isRecoverableUrl(tabUrl(tab))) skipped.unrecoverable += 1;
@@ -136,5 +142,6 @@ export function describeSkips(s: SkipCounts): string {
   if (s.pinned) parts.push(`${s.pinned} pinned`);
   if (s.audible) parts.push(`${s.audible} playing sound`);
   if (s.journal) parts.push(`${s.journal} mid-close`);
+  if (s.private) parts.push(`${s.private} private`);
   return parts.join(', ');
 }

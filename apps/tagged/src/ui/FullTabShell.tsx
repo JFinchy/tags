@@ -3,24 +3,35 @@ import { NoticeBanner } from './NoticeBanner';
 import { getDefaultExtensionTransport, type PaletteTransport } from './runtime-client';
 import { SettingsView } from './SettingsView';
 import { ShelfView, WelcomeCard } from './ShelfView';
+import { SitesView } from './SitesView';
 import { SnapshotsView } from './SnapshotsView';
 import { TaggedApp } from './TaggedApp';
 
-type Route = 'search' | 'shelf' | 'snapshots' | 'settings' | 'welcome';
+type Route = 'search' | 'shelf' | 'snapshots' | 'sites' | 'settings' | 'welcome';
 
 const TAB_LABEL = {
   search: 'Find',
   shelf: 'Shelf',
   snapshots: 'Snapshots',
+  sites: 'Sites',
   settings: 'Settings',
 } as const;
 
 export function routeOf(hash: string): Route {
   if (hash === '#shelf') return 'shelf';
   if (hash === '#snapshots') return 'snapshots';
+  if (hash === '#sites' || hash.startsWith('#sites?')) return 'sites';
   if (hash === '#settings') return 'settings';
   if (hash === '#welcome') return 'welcome';
   return 'search';
+}
+
+/** The pattern of `#sites?add=<pattern>` (the palette's "Add site rule"), or undefined. */
+export function sitePatternOf(hash: string): string | undefined {
+  const m = /^#sites\?(.*)$/.exec(hash);
+  if (!m) return undefined;
+  const add = new URLSearchParams(m[1]).get('add') ?? '';
+  return add && add.length <= 300 ? add : undefined;
 }
 
 /** The text of `#search?q=...` (the omnibox fallback), or '' for any other hash. */
@@ -62,7 +73,7 @@ export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
   return (
     <>
       <div className="tabs tabs-border px-6 pt-3" role="tablist" aria-label="Tagged views">
-        {(['search', 'shelf', 'snapshots', 'settings'] as const).map((id) => (
+        {(['search', 'shelf', 'snapshots', 'sites', 'settings'] as const).map((id) => (
           <button
             key={id}
             type="button"
@@ -79,6 +90,9 @@ export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
       {route === 'shelf' ? <ShelfView transport={shared} /> : null}
       {route === 'snapshots' ? <SnapshotsView transport={shared} /> : null}
       {route === 'welcome' ? <WelcomeCard transport={shared} onDone={() => go('search')} /> : null}
+      {route === 'sites' ? (
+        <SitesView transport={shared} initialPattern={sitePatternOf(window.location.hash)} />
+      ) : null}
       {route === 'settings' ? <SettingsView transport={shared} /> : null}
       {route === 'search' ? (
         <TaggedApp key={find.n} transport={shared} initialQuery={find.q} />

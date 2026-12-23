@@ -2,7 +2,7 @@ import Dexie, { type DexieOptions, type Table } from 'dexie';
 
 /**
  * Tagged's IndexedDB (Dexie). v1 (M0b): the close journal and `meta`. v2 (M1a): tags and page
- * metadata. v3 (M1c): stashed groups. v4 (M2): the Shelf log. v5 (M2-3): session snapshots. v6: snapshot `seq` and `restorable` indexes. The search index and embeddings arrive with their features.
+ * metadata. v3 (M1c): stashed groups. v4 (M2): the Shelf log. v5 (M2-3): session snapshots. v6: snapshot `seq` and `restorable` indexes. v7 (M2b-1): site descriptions. The search index and embeddings arrive with their features.
  */
 
 /** Chrome's nine tab-group colours. A tag's colour is one of them, so a tag matches the group it opens as. */
@@ -186,6 +186,17 @@ export interface Snapshot {
   restorable: number;
 }
 
+/**
+ * The long free-text description of a site rule (M2b-1). The rule itself is in `storage.sync`
+ * (one small item per rule); this stays on the device and travels in the export.
+ */
+export interface SiteNote {
+  /** The rule's id. */
+  id: string;
+  description: string;
+  updatedAt: number;
+}
+
 export class TaggedDb extends Dexie {
   pendingClose!: Table<PendingClose, string>;
   meta!: Table<MetaRow, string>;
@@ -194,6 +205,7 @@ export class TaggedDb extends Dexie {
   stashedGroups!: Table<StashedGroup, string>;
   shelfLog!: Table<ShelfLogEntry, string>;
   snapshots!: Table<Snapshot, string>;
+  siteNotes!: Table<SiteNote, string>;
 
   constructor(name = 'tagged', options?: DexieOptions) {
     super(name, options);
@@ -243,5 +255,7 @@ export class TaggedDb extends Dexie {
             }
           })
       );
+    // v7 (M2b-1): site-rule descriptions, keyed by rule id. Additive: v1 to v6 carry over untouched.
+    this.version(7).stores({ siteNotes: 'id' });
   }
 }

@@ -450,3 +450,76 @@ describe('Dexie v5 to v6 upgrade (snapshot seq and restorable)', () => {
     db.close();
   });
 });
+
+describe('Dexie v6 to v7 upgrade (M2b-1 site notes)', () => {
+  async function v6Database() {
+    const idb = new IDBFactory();
+    const d = new Dexie('tagged', { indexedDB: idb, IDBKeyRange });
+    d.version(1).stores({ pendingClose: 'key, status, normalisedUrl', meta: 'key' });
+    d.version(2).stores({ tags: 'id, &key', pages: 'key, *tagIds, bookmarkId, updatedAt' });
+    d.version(3).stores({ stashedGroups: 'id, title, stashedAt' });
+    d.version(4).stores({ shelfLog: 'id, shelvedAt, bookmarkId' });
+    d.version(5).stores({ snapshots: 'id, takenAt, bytes' });
+    d.version(6).stores({ snapshots: 'id, takenAt, bytes, seq, restorable' });
+    await d.table('pendingClose').put({
+      key: 's|1',
+      sessionId: 's',
+      tabId: 1,
+      normalisedUrl: 'https://a.com',
+      url: 'https://a.com/',
+      title: 'A',
+      reason: 'stash',
+      status: 'bookmarked',
+      bookmarkId: 'bm',
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    await d.table('pages').put({
+      key: 'https://a.com',
+      url: 'https://a.com/',
+      title: 'A',
+      tagIds: ['t1'],
+      createdAt: 1,
+      updatedAt: 1,
+      retrievals: 2,
+    });
+    await d.table('snapshots').put({
+      id: 'snap',
+      takenAt: 5,
+      reason: 'manual',
+      windows: [],
+      tabCount: 0,
+      hash: 'h',
+      bytes: 2,
+      seq: 1,
+      restorable: 0,
+    });
+    await d.table('meta').put({ key: 'k', value: 'v' });
+    d.close();
+    return idb;
+  }
+
+  it('adds an empty siteNotes table and leaves every earlier table untouched', async () => {
+    const idb = await v6Database();
+    const db = new TaggedDb('tagged', { indexedDB: idb, IDBKeyRange });
+    expect(await db.siteNotes.count()).toBe(0);
+    expect((await db.pendingClose.get('s|1'))?.bookmarkId).toBe('bm');
+    expect((await db.pages.get('https://a.com'))?.retrievals).toBe(2);
+    expect((await db.snapshots.get('snap'))?.seq).toBe(1);
+    expect((await db.meta.get('k'))?.value).toBe('v');
+    expect(await db.snapshots.where('restorable').equals(0).count()).toBe(1);
+    await db.siteNotes.put({ id: 'r1', description: 'work docs', updatedAt: 3 });
+    expect((await db.siteNotes.get('r1'))?.description).toBe('work docs');
+    db.close();
+  });
+
+  it('a database that already is at v7 reopens with its notes', async () => {
+    const idb = await v6Database();
+    const first = new TaggedDb('tagged', { indexedDB: idb, IDBKeyRange });
+    await first.siteNotes.put({ id: 'r1', description: 'kept', updatedAt: 1 });
+    first.close();
+    const again = new TaggedDb('tagged', { indexedDB: idb, IDBKeyRange });
+    expect((await again.siteNotes.get('r1'))?.description).toBe('kept');
+    again.close();
+  });
+});

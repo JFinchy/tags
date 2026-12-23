@@ -14,8 +14,15 @@ export function makeShelfEnv(start = 1_000 * DAY_MS) {
   const env = makeEnv();
   const clock = { t: start };
   const now = () => clock.t;
-  const mru = createMruTracker(env.api, { now });
-  const deps: ShelfDeps = { api: env.api, db: env.db, mru, locks: env.locks, now };
+  const mru = createMruTracker(env.api, { now, sites: env.sites });
+  const deps: ShelfDeps = {
+    api: env.api,
+    db: env.db,
+    mru,
+    locks: env.locks,
+    now,
+    sites: env.sites,
+  };
   /**
    * Pretends the alarm has been firing every interval up to now, so a test's big clock jump does
    * not look like a laptop waking from sleep. (Not before a sweep that has never run.)

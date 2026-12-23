@@ -45,6 +45,8 @@ export interface OpenTab {
   favIconUrl?: string;
   /** Shelf will close this tab at this time (set only inside the warning window, §7.9). */
   shelvesAt?: number;
+  /** Another open tab has the same page (§7.10 duplicates, action `flag`): `is:dup` matches it. */
+  duplicate?: boolean;
 }
 
 export interface WorkspaceStub {
@@ -237,6 +239,7 @@ interface Filterable {
   suspended: boolean;
   shelved: boolean;
   open: boolean;
+  duplicate: boolean;
 }
 
 /** Whether a scope is true of the item; `undefined` for reserved scopes that have no data yet. */
@@ -252,6 +255,8 @@ function scopeHolds(f: Filterable, scope: string): boolean | undefined {
       return f.shelved;
     case 'open':
       return f.open;
+    case 'dup':
+      return f.duplicate;
     default:
       return undefined;
   }
@@ -297,6 +302,7 @@ function rankOpenTabs(input: RankInput, archived: Map<string, ArchiveInput>): Ra
         suspended: tab.suspended ?? false,
         shelved: false,
         open: true,
+        duplicate: tab.duplicate ?? false,
       },
       q
     );
@@ -339,6 +345,7 @@ function rankArchive(input: RankInput, openKeys: ReadonlySet<string>): RankedRes
         suspended: false,
         shelved: e.input.shelved ?? false,
         open: false,
+        duplicate: false,
       },
       q
     );
