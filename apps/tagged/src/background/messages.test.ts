@@ -337,6 +337,52 @@ describe('the router', () => {
     expect((await env.api.tabs.query({})).length).toBe(tabsBefore);
   });
 
+  it('results.open jumps to an open PR sub-page of the stashed base, never a second tab (§7.17, review #2)', async () => {
+    const PR = 'https://github.com/ledger/ledger/pull/482';
+    const tagged = (await call('tags.tagPage', {
+      url: PR,
+      title: 'Fix stash',
+      tags: ['read'],
+    })) as MessageResponse<'tags.tagPage'>;
+    if (!tagged.ok) throw new Error(tagged.error);
+    const files = env.api.fake.addTab({ url: `${PR}/files`, active: false });
+    const before = (await env.api.tabs.query({})).length;
+    const jumped = await call('results.open', {
+      target: { kind: 'archive', key: tagged.value.key },
+    });
+    expect(jumped).toMatchObject({
+      ok: true,
+      // the result URL is the stored page's, never the caller's (open.ts contract)
+      value: { kind: 'tab', tabId: files.id, url: PR },
+    });
+    expect((await env.api.tabs.query({})).length).toBe(before);
+  });
+
+  it('results.open jumps from a stashed sub-page to an open base or sibling sub-page', async () => {
+    const PR = 'https://github.com/ledger/ledger/pull/482';
+    const tagged = (await call('tags.tagPage', {
+      url: `${PR}/files`,
+      title: 'Files',
+      tags: ['read'],
+    })) as MessageResponse<'tags.tagPage'>;
+    if (!tagged.ok) throw new Error(tagged.error);
+    const base = env.api.fake.addTab({ url: PR, active: false });
+    const before = (await env.api.tabs.query({})).length;
+    const jumped = await call('results.open', {
+      target: { kind: 'archive', key: tagged.value.key },
+    });
+    expect(jumped).toMatchObject({ ok: true, value: { kind: 'tab', tabId: base.id } });
+    expect((await env.api.tabs.query({})).length).toBe(before);
+    // A sibling sub-page is the same page too: both identity sets meet at the base URL.
+    await env.api.tabs.remove(base.id);
+    const commits = env.api.fake.addTab({ url: `${PR}/commits`, active: false });
+    const jumped2 = await call('results.open', {
+      target: { kind: 'archive', key: tagged.value.key },
+    });
+    expect(jumped2).toMatchObject({ ok: true, value: { kind: 'tab', tabId: commits.id } });
+    expect((await env.api.tabs.query({})).length).toBe(before);
+  });
+
   it('stash.tabs resolves live tabs, tolerates already-closed tabs, and rejects invalid inputs', async () => {
     const selected = env.api.fake.addTab({ url: 'https://example.com/stash', title: 'Stash me' });
     const left = env.api.fake.addTab({ url: 'https://example.com/leave', active: false });

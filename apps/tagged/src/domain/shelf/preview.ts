@@ -1,8 +1,13 @@
 import { getOrCreateSessionId } from '../../platform/session';
 import type { ShelfLogEntry, TaggedDb } from '../db';
 import { readEffectiveShelfSettings } from '../performance/shelf-scale';
-import { groupsNoticePending, readShelfSettings, type ShelfSettings } from '../settings';
-import { normalisedKey } from '../url-key';
+import {
+  groupsNoticePending,
+  readShelfSettings,
+  type ShelfSettings,
+  workCollapseOptions,
+} from '../settings';
+import { normalisedKey, pageIdentityKeys } from '../url-key';
 import { type LastSweep, readLastSweep } from './activity';
 import { evaluateTabs } from './evaluate';
 import { listShelfLog, SHELF_LOG_MAX_AGE_MS } from './log';
@@ -83,16 +88,35 @@ export async function shelfPreview(deps: Omit<ShelfDeps, 'locks'>): Promise<Shel
   };
   if (!settings.enabled) return { ...base, upcoming: [] };
   const sessionId = await getOrCreateSessionId(api);
-  const evaluation = await evaluateTabs(api, db, deps.mru, sessionId, settings, now, deps.sites);
+  const collapse = await workCollapseOptions(api);
+  const evaluation = await evaluateTabs(
+    api,
+    db,
+    deps.mru,
+    sessionId,
+    settings,
+    now,
+    deps.sites,
+    collapse
+  );
   const tagNameOf = new Map((await db.tags.toArray()).map((t) => [t.id, t.name]));
   const pageKeys = evaluation.tabs.flatMap((t) =>
-    t.tagged && t.tab.url !== undefined ? [normalisedKey(t.tab.url)] : []
+    t.tagged && t.tab.url !== undefined ? pageIdentityKeys(t.tab.url, collapse) : []
   );
   const pages = new Map(
     (await db.pages.bulkGet([...new Set(pageKeys)])).flatMap((p) =>
       p ? [[p.key, p] as const] : []
     )
   );
+  // The page that made the tab tagged: the first identity key whose record still carries a
+  // live tag (its own strict key first, the work-object base's next — §7.17), so an untagged
+  // sibling record never hides the tags the base page carries.
+  const pageOf = (url: string) => {
+    const found = pageIdentityKeys(url, collapse)
+      .map((key) => pages.get(key))
+      .filter((p) => p !== undefined);
+    return found.find((p) => p.tagIds.some((id) => tagNameOf.has(id))) ?? found[0];
+  };
   const upcoming = evaluation.tabs
     .filter((t) => t.decision.action !== 'keep' && t.decision.shelvesAt !== undefined)
     .map(
@@ -114,10 +138,7 @@ export async function shelfPreview(deps: Omit<ShelfDeps, 'locks'>): Promise<Shel
               },
             }
           : {}),
-        tagNames: (t.tab.url !== undefined
-          ? (pages.get(normalisedKey(t.tab.url))?.tagIds ?? [])
-          : []
-        )
+        tagNames: (t.tab.url !== undefined ? (pageOf(t.tab.url)?.tagIds ?? []) : [])
           .map((id) => tagNameOf.get(id))
           .filter((n): n is string => n !== undefined),
       })
@@ -132,6 +153,7 @@ export async function shelfWarnings(deps: Omit<ShelfDeps, 'locks'>): Promise<Map
     const { settings } = await readEffectiveShelfSettings(deps.api);
     if (!settings.enabled) return new Map();
     const sessionId = await getOrCreateSessionId(deps.api);
+    const collapse = await workCollapseOptions(deps.api);
     const evaluation = await evaluateTabs(
       deps.api,
       deps.db,
@@ -139,7 +161,8 @@ export async function shelfWarnings(deps: Omit<ShelfDeps, 'locks'>): Promise<Map
       sessionId,
       settings,
       deps.now(),
-      deps.sites
+      deps.sites,
+      collapse
     );
     const out = new Map<number, number>();
     for (const t of evaluation.tabs) {

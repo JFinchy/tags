@@ -1,8 +1,19 @@
 import Dexie, { type DexieOptions, type Table } from 'dexie';
+import type { LearnedRow } from './context/learned';
+import type { Environment } from './dev/environments';
+import type { QueryPreset } from './dev/presets';
+import type { AuthProfile } from './dev/profiles';
+import {
+  type EmbeddingRow,
+  type ExcerptRow,
+  purgeWithPages,
+  type SummaryRow,
+} from './search/store';
+import type { Workspace } from './workspaces/types';
 
 /**
  * Tagged's IndexedDB (Dexie). v1 (M0b): the close journal and `meta`. v2 (M1a): tags and page
- * metadata. v3 (M1c): stashed groups. v4 (M2): the Shelf log. v5 (M2-3): session snapshots. v6: snapshot `seq` and `restorable` indexes. v7 (M2b-1): site descriptions. v8 (M2b-2): snoozes. The search index and embeddings arrive with their features.
+ * metadata. v3 (M1c): stashed groups. v4 (M2): the Shelf log. v5 (M2-3): session snapshots. v6: snapshot `seq` and `restorable` indexes. v7 (M2b-1): site descriptions. v8 (M2b-2): snoozes. v9 (M3): dev environments, query presets and auth profiles. v11 (M4-2): embeddings and page excerpts.
  */
 
 /** Chrome's nine tab-group colours. A tag's colour is one of them, so a tag matches the group it opens as. */
@@ -264,7 +275,14 @@ export interface Snooze {
   reopened?: number;
 }
 
+/**
+ * A dev environment (M3, §7.6 `!staging`): a label plus a bare origin. Stored flat (not nested
+ * under a Site) so the `#dev` membership rule can read every origin as one set; the
+ * per-project "environment as a Site" model (§7.10) arrives with Sites projects.
+ * The rows are the domain types (`domain/dev/*`); only the tables are declared here.
+ */
 export class TaggedDb extends Dexie {
+  workspaces!: Table<Workspace, string>;
   pendingClose!: Table<PendingClose, string>;
   meta!: Table<MetaRow, string>;
   tags!: Table<Tag, string>;
@@ -274,6 +292,13 @@ export class TaggedDb extends Dexie {
   snapshots!: Table<Snapshot, string>;
   siteNotes!: Table<SiteNote, string>;
   snoozes!: Table<Snooze, string>;
+  devEnvironments!: Table<Environment, string>;
+  queryPresets!: Table<QueryPreset, string>;
+  authProfiles!: Table<AuthProfile, string>;
+  embeddings!: Table<EmbeddingRow, string>;
+  excerpts!: Table<ExcerptRow, string>;
+  summaries!: Table<SummaryRow, string>;
+  learned!: Table<LearnedRow, string>;
 
   constructor(name = 'tagged', options?: DexieOptions) {
     super(name, options);
@@ -327,5 +352,21 @@ export class TaggedDb extends Dexie {
     this.version(7).stores({ siteNotes: 'id' });
     // v8 (M2b-2): snoozes, found by wake time and status. Additive: v1 to v7 carry over untouched.
     this.version(8).stores({ snoozes: 'id, wakeAt, status' });
+    // v9 (M3): dev environments (unique label), query presets and auth profiles (unique name),
+    // each found by id and listed by createdAt. Additive: v1 to v8 carry over untouched.
+    this.version(9).stores({
+      devEnvironments: 'id, &label, createdAt',
+      queryPresets: 'id, &name, createdAt',
+      authProfiles: 'id, &name, createdAt',
+    });
+    // v10 (M4-1): workspaces (unique case-folded name). Additive: v1 to v9 carry over untouched.
+    this.version(10).stores({ workspaces: 'id, &key' });
+    // v11 (M4-2; v10 is workspaces): meaning search. Derived and rebuildable, never exported.
+    this.version(11).stores({ embeddings: 'key', excerpts: 'key' });
+    // v12 (M4-3a): summaries made on this computer. Derived from captured text, never exported.
+    this.version(12).stores({ summaries: 'key' });
+    // v13 (M4-3b; v12 is M4-3a): learned rules. Cleared by reset, not exported (per device).
+    this.version(13).stores({ learned: 'id' });
+    purgeWithPages(this);
   }
 }

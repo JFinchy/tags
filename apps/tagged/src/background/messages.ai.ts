@@ -1,0 +1,190 @@
+/**
+ * The `ai.*` and `tidy.*` runtime messages (M4-3a). Settings and Tidy are full-tab only; tag
+ * suggestions and summaries are also for the tag editor in the popup and popover. No reply ever
+ * carries the API key.
+ */
+
+import type { AiProblem } from '../domain/ai/local';
+import { parseLocalUrl } from '../domain/ai/loopback';
+import type { AiService, AiStatus, SummaryState, TagSuggestions } from '../domain/ai/service';
+import { type AiServer, AiSettingsError, type AiSettingsPatch } from '../domain/ai/settings';
+import {
+  applyTidy,
+  MAX_TIDY_TABS,
+  planTidy,
+  type TidyChoice,
+  type TidyDeps,
+  type TidyMode,
+  type TidyPlan,
+  type TidyResult,
+} from '../domain/ai/tidy';
+import { learnedRuleFor } from '../domain/context/learned';
+import { type GroupUndoResult, undoGrouping } from '../domain/groups/arrange';
+
+export interface AiMessages {
+  'ai.status': { args: Record<string, never>; result: AiStatus | null };
+  /** `error` names the refused field (`address`, `key`, `model`); nothing is stored then. */
+  'ai.set': { args: AiSettingsPatch; result: { status: AiStatus | null; error?: string } };
+  'ai.models': {
+    args: Record<string, never>;
+    /** `hidden` counts models left out because they run on someone else's computer. */
+    result: { models: string[]; hidden: number; problem?: AiProblem };
+  };
+  'ai.suggestTags': {
+    args: { url: string; title: string; kind: 'similar' | 'model'; requestId?: string };
+    result: TagSuggestions;
+  };
+  'ai.summary': { args: { url: string }; result: SummaryState };
+  'ai.summarise': { args: { url: string; requestId?: string }; result: SummaryState };
+  'ai.cancel': { args: { requestId: string }; result: { cancelled: true } };
+  'tidy.plan': { args: { requestId?: string }; result: TidyPlan };
+  'tidy.apply': {
+    args: { windowId: number; mode: TidyMode; groups: TidyChoice[] };
+    result: TidyResult;
+  };
+  'tidy.undo': { args: { id: string }; result: { summary: string } };
+}
+
+export interface AiHandlerHelpers<C, D> {
+  bad: () => Error;
+  requireFullTab: (ctx?: C) => void;
+  windowOf: (deps: D, ctx?: C) => Promise<number | undefined>;
+  /** The surface that asked sits in a private window, or `url` is only open in one. */
+  fromPrivate: (deps: D, ctx: C | undefined, url: string) => Promise<boolean>;
+}
+
+type Deps = TidyDeps & { ai?: AiService; meaning?: TidyDeps['meaning'] };
+type Args = Record<string, unknown>;
+
+const SERVERS: AiServer[] = ['off', 'ollama', 'lmstudio', 'custom'];
+const isText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max;
+
+function undoSummary(r: GroupUndoResult): string {
+  return r.status === 'expired'
+    ? 'Nothing left to undo.'
+    : `Ungrouped ${r.ungrouped} ${r.ungrouped === 1 ? 'tab' : 'tabs'}`;
+}
+
+export function createAiHandlers<C, D extends Deps>(helpers: AiHandlerHelpers<C, D>) {
+  const { bad } = helpers;
+
+  function object(raw: unknown, keys: string[]): Args {
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw bad();
+    if (Object.keys(raw).some((k) => !keys.includes(k))) throw bad();
+    return raw as Args;
+  }
+  const text = (v: unknown, max: number): string => {
+    if (!isText(v, max)) throw bad();
+    return v;
+  };
+  const requestId = (v: unknown): string | undefined =>
+    v === undefined ? undefined : text(v, 100);
+
+  function choices(raw: unknown): TidyChoice[] {
+    if (!Array.isArray(raw) || raw.length > MAX_TIDY_TABS) throw bad();
+    const seen = new Set<number>();
+    return raw.map((g) => {
+      const group = object(g, ['name', 'tabs']);
+      if (!Array.isArray(group.tabs) || group.tabs.length > MAX_TIDY_TABS) throw bad();
+      return {
+        name: text(group.name, 200),
+        tabs: group.tabs.map((t) => {
+          const tab = object(t, ['tabId', 'url']);
+          const tabId = tab.tabId;
+          if (!Number.isSafeInteger(tabId) || seen.has(tabId as number)) throw bad();
+          seen.add(tabId as number);
+          return { tabId: tabId as number, url: text(tab.url, 100_000) };
+        }),
+      };
+    });
+  }
+
+  return {
+    async 'ai.status'(raw: unknown, deps: D, ctx?: C) {
+      helpers.requireFullTab(ctx);
+      object(raw, []);
+      return (await deps.ai?.status()) ?? null;
+    },
+
+    async 'ai.set'(raw: unknown, deps: D, ctx?: C) {
+      helpers.requireFullTab(ctx);
+      const args = object(raw, ['server', 'url', 'model', 'apiKey']);
+      if (args.server !== undefined && !SERVERS.includes(args.server as AiServer)) throw bad();
+      for (const key of ['url', 'model', 'apiKey']) {
+        if (args[key] !== undefined) text(args[key], 1000);
+      }
+      if (typeof args.url === 'string' && !parseLocalUrl(args.url)) {
+        return { status: (await deps.ai?.status()) ?? null, error: 'address' };
+      }
+      let error: string | undefined;
+      try {
+        await deps.ai?.set(args as AiSettingsPatch);
+      } catch (e) {
+        if (!(e instanceof AiSettingsError)) throw e;
+        error = e.message;
+      }
+      return { status: (await deps.ai?.status()) ?? null, ...(error ? { error } : {}) };
+    },
+
+    async 'ai.models'(raw: unknown, deps: D, ctx?: C) {
+      helpers.requireFullTab(ctx);
+      object(raw, []);
+      return (await deps.ai?.models()) ?? { models: [], hidden: 0 };
+    },
+
+    async 'ai.suggestTags'(raw: unknown, deps: D, ctx?: C) {
+      const args = object(raw, ['url', 'title', 'kind', 'requestId']);
+      if (args.kind !== 'similar' && args.kind !== 'model') throw bad();
+      const url = text(args.url, 8192);
+      const title = text(args.title, 2000);
+      if (await helpers.fromPrivate(deps, ctx, url)) return { tags: [] };
+      return (
+        (await deps.ai?.suggestTags(url, title, args.kind, requestId(args.requestId))) ?? {
+          tags: [],
+        }
+      );
+    },
+
+    async 'ai.summary'(raw: unknown, deps: D, ctx?: C) {
+      const url = text(object(raw, ['url']).url, 8192);
+      if (await helpers.fromPrivate(deps, ctx, url)) return { available: false };
+      return (await deps.ai?.summary(url)) ?? { available: false };
+    },
+
+    async 'ai.summarise'(raw: unknown, deps: D, ctx?: C) {
+      const args = object(raw, ['url', 'requestId']);
+      const url = text(args.url, 8192);
+      if (await helpers.fromPrivate(deps, ctx, url)) return { available: false };
+      return (await deps.ai?.summarise(url, requestId(args.requestId))) ?? { available: false };
+    },
+
+    async 'ai.cancel'(raw: unknown, deps: D) {
+      deps.ai?.cancel(text(object(raw, ['requestId']).requestId, 100));
+      return { cancelled: true as const };
+    },
+
+    async 'tidy.plan'(raw: unknown, deps: D, ctx?: C) {
+      helpers.requireFullTab(ctx);
+      const args = object(raw, ['requestId']);
+      const windowId = await helpers.windowOf(deps, ctx);
+      if (windowId === undefined) return { status: 'nothing' as const, reason: 'no-groups' };
+      const ruleFor: TidyDeps['ruleFor'] = async ({ url }) =>
+        (await learnedRuleFor(deps.db, url, (u) => deps.sites.isPrivateUrl(u))).group;
+      return planTidy({ ...deps, ruleFor }, windowId, requestId(args.requestId));
+    },
+
+    async 'tidy.apply'(raw: unknown, deps: D, ctx?: C) {
+      helpers.requireFullTab(ctx);
+      const args = object(raw, ['windowId', 'mode', 'groups']);
+      if (!Number.isSafeInteger(args.windowId)) throw bad();
+      if (args.mode !== 'group' && args.mode !== 'stash') throw bad();
+      return applyTidy(deps, args.windowId as number, args.mode, choices(args.groups));
+    },
+
+    async 'tidy.undo'(raw: unknown, deps: D, ctx?: C) {
+      helpers.requireFullTab(ctx);
+      const id = text(object(raw, ['id']).id, 100);
+      return { summary: undoSummary(await undoGrouping(deps, id)) };
+    },
+  };
+}

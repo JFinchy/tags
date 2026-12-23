@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { updateDeveloperSettings } from '../domain/settings';
 import { createSiteRegistry } from '../domain/sites';
 import { makeShelfEnv, type ShelfEnv } from '../test-support/shelf-env';
 import { createMessageRouter, MESSAGE_TYPE, type MessageResponse } from './messages';
@@ -43,8 +44,10 @@ describe('sites.* and duplicates.* messages', () => {
     });
     expect(saved.synced).toBe(true);
     const list = await value('sites.list', {});
-    expect(list.rules).toHaveLength(1);
-    expect(list.rules[0]).toMatchObject({
+    // The built-in auto-tags pack is visible too (one extra row, no description).
+    expect(list.rules).toHaveLength(2);
+    const docsRule = list.rules.find((r: { pattern: string }) => r.pattern === 'docs.test');
+    expect(docsRule).toMatchObject({
       pattern: 'docs.test',
       description: 'Reference material',
     });
@@ -53,10 +56,13 @@ describe('sites.* and duplicates.* messages', () => {
     const r = await value('sites.resolve', { url: 'https://docs.test/a' });
     expect(r.fields.shelf).toBe('fast');
     expect(r.sources.shelf).toBe(saved.rule.id);
-    expect(r.matched).toHaveLength(1);
+    // The built-in `*.*` matches too; the specific rule wins (field by field, §7.10).
+    expect(r.matched.map((m: { pattern: string }) => m.pattern)).toEqual(['docs.test', '*.*']);
 
     expect((await value('sites.delete', { id: saved.rule.id })).deleted).toBe(true);
-    expect((await value('sites.list', {})).rules).toEqual([]);
+    expect(
+      (await value('sites.list', {})).rules.map((x: { pattern: string }) => x.pattern)
+    ).toEqual(['*.*']); // only the undeletable pack is left
   });
 
   it('rejects an invalid pattern or rule, and unknown args', async () => {
@@ -98,7 +104,8 @@ describe('sites.* and duplicates.* messages', () => {
     expect(
       (await value('sites.markPrivate', { url: 'https://secret.test/y' }, popup)).created
     ).toBe(false);
-    expect((await value('sites.list', {})).rules).toHaveLength(1);
+    // secret.test plus the visible built-in pack row.
+    expect((await value('sites.list', {})).rules).toHaveLength(2);
     expect((await call('sites.markPrivate', { url: 'chrome://settings' }, popup)).ok).toBe(false);
   });
 
@@ -134,7 +141,10 @@ describe('sites.* and duplicates.* messages', () => {
     const list = await value('sites.list', {});
     expect(
       list.rules.map((r: { pattern: string; private?: boolean }) => [r.pattern, r.private])
-    ).toEqual([['docs.test', true]]);
+    ).toEqual([
+      ['*.*', undefined], // the built-in pack sorts first (createdAt 0)
+      ['docs.test', true],
+    ]);
   });
 
   it('markPrivate says so when a narrower public rule keeps the page public', async () => {
@@ -153,7 +163,7 @@ describe('sites.* and duplicates.* messages', () => {
     const r = await value('sites.markPrivate', { url: 'https://secret.test./x' }, popup);
     expect(r.stillPublicBy).toBeUndefined();
     const list = await value('sites.list', {});
-    expect(list.rules.map((x: { pattern: string }) => x.pattern)).toEqual(['secret.test']);
+    expect(list.rules.map((x: { pattern: string }) => x.pattern)).toEqual(['*.*', 'secret.test']); // built-in pack first
     expect((await value('sites.resolve', { url: 'https://secret.test./x' })).private).toBe(true);
     expect((await value('sites.resolve', { url: 'https://secret.test/x' })).private).toBe(true);
   });
@@ -161,10 +171,10 @@ describe('sites.* and duplicates.* messages', () => {
   it('stores patterns canonically, so markPrivate updates the rule instead of forking one', async () => {
     await value('sites.save', { rule: { pattern: 'Secret.TEST.' } });
     const list = await value('sites.list', {});
-    expect(list.rules.map((x: { pattern: string }) => x.pattern)).toEqual(['secret.test']);
+    expect(list.rules.map((x: { pattern: string }) => x.pattern)).toEqual(['*.*', 'secret.test']); // built-in pack first
     const r = await value('sites.markPrivate', { url: 'https://secret.test/x' }, popup);
     expect(r.created).toBe(false); // it found the stored rule by its canonical pattern
-    expect((await value('sites.list', {})).rules).toHaveLength(1);
+    expect((await value('sites.list', {})).rules).toHaveLength(2); // with the built-in pack
   });
 
   it('markPrivate reports a failure when the URL is still not private after saving', async () => {
@@ -207,5 +217,22 @@ describe('sites.* and duplicates.* messages', () => {
     const other = e.api.fake.addTab({ url: 'https://other.test/a' });
     await value('stash.tabs', { tabIds: [other.id] }, popup);
     expect((await e.db.pages.get('https://other.test/a'))?.tagIds).toEqual([]);
+  });
+
+  it('defaultsForPage carries the title, so the palette shows the title-keyed ticket the stash will apply (review #5)', async () => {
+    await updateDeveloperSettings(e.api, { prefixes: ['ENG'] });
+    const url = 'https://intranet.example.com/board';
+    // The URL alone is no work object: nothing keyed to show.
+    expect((await value('tags.defaultsForPage', { url }, popup)).tags).toEqual([]);
+    // The same page with the tab title carries `ENG-142`, exactly as the subsequent stash will.
+    expect(
+      (await value('tags.defaultsForPage', { url, title: 'ENG-142: fix stash' }, popup)).tags
+    ).toEqual(['ENG-142']);
+    const tab = e.api.fake.addTab({ url, title: 'ENG-142: fix stash' });
+    e.api.fake.addTab({ url: 'https://front.test/', active: true });
+    await value('stash.tabs', { tabIds: [tab.id] }, popup);
+    const page = await e.db.pages.get('https://intranet.example.com/board');
+    const names = (await e.db.tags.bulkGet(page?.tagIds ?? [])).map((t) => t?.name);
+    expect(names).toContain('ENG-142');
   });
 });

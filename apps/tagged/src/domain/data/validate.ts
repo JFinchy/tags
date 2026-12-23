@@ -3,6 +3,8 @@ import { parseYmd } from '../retrieval/weeks';
 import { MAX_DESCRIPTION, validateSiteRuleInput } from '../sites/types';
 import { MAX_TAG_NAME_LENGTH, normaliseTagName, tagKey } from '../tags/names';
 import { isHttpUrl, normalisedKey, stripCredentials } from '../url-key';
+import { validateWorkspaceInput } from '../workspaces/store';
+import { MAX_WORKSPACES, type WorkspaceInput } from '../workspaces/types';
 import {
   EXPORT_FORMAT,
   EXPORT_VERSION,
@@ -62,6 +64,7 @@ export interface ImportRejects {
   /** Rows with the same page key as an earlier row, merged into it. */
   mergedDuplicates: number;
   sites: number;
+  workspaces: number;
 }
 
 export interface ValidatedSite {
@@ -85,6 +88,7 @@ export interface ValidatedExport {
   adoptedFolderCount: number;
   /** Validated site rules (descriptions included). Absent from a v1 file written before M2b. */
   sites: ValidatedSite[];
+  workspaces: WorkspaceInput[];
   rejected: ImportRejects;
 }
 
@@ -153,6 +157,7 @@ export function parseExport(text: unknown, colorForName: (n: string) => TagColor
     tagNames: 0,
     mergedDuplicates: 0,
     sites: 0,
+    workspaces: 0,
   };
 
   // ---- tags (unique by case-folded key; the first row wins, later ones only lower createdAt) ----
@@ -319,6 +324,23 @@ export function parseExport(text: unknown, colorForName: (n: string) => TagColor
     }
   }
 
+  // ---- workspaces (optional) ----
+  const workspaces: WorkspaceInput[] = [];
+  const rawWorkspaces = own(root, 'workspaces');
+  if (rawWorkspaces !== undefined) {
+    if (!Array.isArray(rawWorkspaces)) rejected.workspaces += 1;
+    else {
+      for (const row of rawWorkspaces.slice(0, MAX_WORKSPACES)) {
+        try {
+          workspaces.push(validateWorkspaceInput(row));
+        } catch {
+          rejected.workspaces += 1;
+        }
+      }
+      rejected.workspaces += Math.max(0, rawWorkspaces.length - MAX_WORKSPACES);
+    }
+  }
+
   // ---- retrieval weeks ----
   const weeks: Record<string, number> = {};
   const rawWeeks = own(root, 'retrievalWeeks');
@@ -340,6 +362,7 @@ export function parseExport(text: unknown, colorForName: (n: string) => TagColor
       retrievalWeeks: weeks,
       settings: readSettings(own(root, 'settings')),
       sites,
+      workspaces,
       adoptedFolderCount: Array.isArray(own(root, 'adoptedFolders'))
         ? (own(root, 'adoptedFolders') as unknown[]).length
         : 0,

@@ -59,6 +59,7 @@ function toTab(t: {
   autoDiscardable?: boolean;
   mutedInfo?: { muted?: boolean };
   splitViewId?: number;
+  openerTabId?: number;
 }): Tab {
   if (t.id === undefined) throw new Error('Tab has no id');
   return {
@@ -79,6 +80,7 @@ function toTab(t: {
     discarded: t.discarded,
     autoDiscardable: t.autoDiscardable,
     muted: t.mutedInfo?.muted === true,
+    ...(t.openerTabId === undefined ? {} : { openerTabId: t.openerTabId }),
     // Chrome 140+ only: absent on older browsers, and the port keeps it absent (rule 10).
     ...('splitViewId' in t && typeof t.splitViewId === 'number'
       ? { splitViewId: t.splitViewId }
@@ -110,6 +112,10 @@ function toWindow(w: {
   incognito?: boolean;
   type?: string;
   state?: string;
+  left?: number;
+  top?: number;
+  width?: number;
+  height?: number;
 }): BrowserWindow {
   if (w.id === undefined) throw new Error('Window has no id');
   return {
@@ -118,6 +124,11 @@ function toWindow(w: {
     incognito: w.incognito,
     type: w.type,
     state: w.state as BrowserWindow['state'],
+    // Screen bounds: present on real Chrome, absent on adapters that do not report them.
+    ...(typeof w.left === 'number' ? { left: w.left } : {}),
+    ...(typeof w.top === 'number' ? { top: w.top } : {}),
+    ...(typeof w.width === 'number' ? { width: w.width } : {}),
+    ...(typeof w.height === 'number' ? { height: w.height } : {}),
   };
 }
 
@@ -177,6 +188,23 @@ const subscribeNotificationClicks: Subscribe<[string]> = (listener) => {
   };
 };
 
+/**
+ * `tabs.createSplit` (Chrome 155+) as an optional port method: present only when the browser
+ * has it, so `typeof api.tabs.createSplit === 'function'` is a truthful feature detection
+ * (§7.16 rule 10). The WXT types predate the API, hence the cast.
+ */
+function createSplitMethod(): Partial<ChromeApi['tabs']> {
+  const tabs = browser.tabs as unknown as {
+    createSplit?: (tabIds: [number, number]) => Promise<unknown>;
+  };
+  if (typeof tabs.createSplit !== 'function') return {};
+  return {
+    createSplit: async (tabIds) => {
+      await tabs.createSplit?.(tabIds);
+    },
+  };
+}
+
 export function createRealChromeApi(): ChromeApi {
   const areas = {} as Record<StorageAreaName, StorageArea>;
   for (const name of ['local', 'session', 'sync'] as const) {
@@ -198,7 +226,10 @@ export function createRealChromeApi(): ChromeApi {
       executeScript: async (injection) => {
         const frames = await browser.scripting.executeScript(injection);
         // Chrome has already awaited the page function; the port exposes that value as Result.
-        return frames.map((frame) => ({ result: frame.result as never }));
+        return frames.map((frame) => ({
+          result: frame.result as never,
+          documentId: frame.documentId,
+        }));
       },
     },
     action: {
@@ -261,6 +292,9 @@ export function createRealChromeApi(): ChromeApi {
         const arg = ids.length === 1 ? (ids[0] as number) : (ids as [number, ...number[]]);
         await browser.tabs.ungroup(arg);
       },
+      // Chrome 155+ only: the property is defined only when the browser has it, so
+      // `typeof api.tabs.createSplit === 'function'` is a truthful feature detection (§7.16 rule 10).
+      ...createSplitMethod(),
     },
     tabGroups: {
       get: async (groupId) => toTabGroup(await browser.tabGroups.get(groupId)),
@@ -352,10 +386,49 @@ export function createRealChromeApi(): ChromeApi {
       sendMessageToExtension: (extensionId, message) =>
         browser.runtime.sendMessage(extensionId, message),
     },
+    sessions: {
+      getDevices: async () => {
+        // `browser.sessions` does not exist until the optional permission is granted.
+        if (!browser.sessions) throw new Error('The sessions permission is not granted');
+        const devices = await browser.sessions.getDevices();
+        return devices.map((d) => ({
+          deviceName: d.deviceName,
+          tabs: d.sessions.flatMap((s) =>
+            (s.tab ? [s.tab] : (s.window?.tabs ?? [])).flatMap((t) =>
+              t.sessionId && t.url
+                ? [
+                    {
+                      sessionId: t.sessionId,
+                      url: t.url,
+                      title: t.title ?? t.url,
+                      lastModified: s.lastModified * 1000,
+                    },
+                  ]
+                : []
+            )
+          ),
+        }));
+      },
+    },
     permissions: {
       contains: (request) => browser.permissions.contains(request as never),
       request: (request) => browser.permissions.request(request as never),
       remove: (request) => browser.permissions.remove(request as never),
+    },
+    cookies: {
+      set: async (props) => {
+        // `browser.cookies` does not exist until the optional permission is granted.
+        if (!browser.cookies) throw new Error('The cookies permission is not granted');
+        const set = await browser.cookies.set(props);
+        if (!set) throw new Error('cookies.set did not store the cookie');
+      },
+      remove: async (props) => {
+        if (!browser.cookies) throw new Error('The cookies permission is not granted');
+        // @types/chrome 0.1.32 wrongly types the result as CookieDetails; Chrome returns
+        // `{ removed, cookie }`, which is what the port models.
+        const result = (await browser.cookies.remove(props)) as unknown as { removed?: boolean };
+        return { removed: result?.removed === true };
+      },
     },
     notifications: {
       create: async (id, options) => {

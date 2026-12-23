@@ -189,10 +189,12 @@ describe('group commands and Undo through the router', () => {
 
 describe('groups.settings', () => {
   it('round-trips and validates per field', async () => {
-    expect((await value('groups.settings.get', {})).settings).toEqual({ suspendCollapsed: 'off' });
+    expect((await value('groups.settings.get', {})).settings).toMatchObject({
+      suspendCollapsed: 'off',
+    });
     expect(
       (await value('groups.settings.set', { patch: { suspendCollapsed: '1h' } })).settings
-    ).toEqual({ suspendCollapsed: '1h' });
+    ).toMatchObject({ suspendCollapsed: '1h' });
     for (const patch of [
       { suspendCollapsed: '5m' },
       { other: 1 },

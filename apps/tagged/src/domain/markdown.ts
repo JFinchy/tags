@@ -28,7 +28,8 @@ function sanitizeUrl(raw: string): string {
 }
 
 function escapeLinkText(title: string): string {
-  return title.replaceAll('\\', '\\\\').replaceAll('[', '\\[').replaceAll(']', '\\]');
+  // `<`, `>` and backticks too: a title can carry an autolink, raw HTML or a code span.
+  return title.replace(/[\\[\]<>`]/g, '\\$&');
 }
 
 function formatDestination(url: string): string {

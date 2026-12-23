@@ -83,6 +83,8 @@ export interface ParsedQuery {
   /** `-is:<scope>`: pages that do NOT have the scope. */
   negScopes: string[];
   kv: Array<[key: string, value: string]>;
+  /** `-repo:x`, `-key:y`. */
+  negKv: Array<[key: string, value: string]>;
   partialToken: PartialToken | null;
   completion: Completion | null;
 }
@@ -125,7 +127,7 @@ function classify(token: string): Classified {
   if (head === 'is') {
     return { kind: 'scope', negated, key: 'is', value: rest, valid: KNOWN_SCOPES.includes(rest) };
   }
-  if (!negated && (KV_KEYS as readonly string[]).includes(head)) {
+  if ((KV_KEYS as readonly string[]).includes(head)) {
     return { kind: 'kv', negated, key: head, value: rest, valid: rest.length > 0 };
   }
   const value = fold(body);
@@ -153,6 +155,7 @@ export function parse(input: string, options: ParseOptions = {}): ParsedQuery {
     scopes: [],
     negScopes: [],
     kv: [],
+    negKv: [],
     partialToken: null,
     completion: null,
   };
@@ -171,6 +174,7 @@ export function parse(input: string, options: ParseOptions = {}): ParsedQuery {
     scopes: new Set<string>(),
     negScopes: new Set<string>(),
     kv: new Set<string>(),
+    negKv: new Set<string>(),
   };
   const apply = (token: string, partial: boolean) => {
     const c = classify(token);
@@ -190,7 +194,8 @@ export function parse(input: string, options: ParseOptions = {}): ParsedQuery {
       }
     } else if (c.kind === 'kv') {
       if (c.valid) {
-        pushUnique(result.kv, seen.kv, `${c.key}\u0000${c.value}`, [c.key as string, c.value]);
+        const [list, known] = c.negated ? [result.negKv, seen.negKv] : [result.kv, seen.kv];
+        pushUnique(list, known, `${c.key}\u0000${c.value}`, [c.key as string, c.value]);
       }
     } else if (c.valid) {
       if (c.negated) pushUnique(result.negTerms, seen.negTerms, c.value, c.value);

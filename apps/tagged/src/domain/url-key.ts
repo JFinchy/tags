@@ -1,4 +1,9 @@
-import { normalizeUrlForMatch, type UrlMatchStrategy } from '@tag-manager/url';
+import {
+  normalizeUrlForMatch,
+  type RecogniseOptions,
+  type UrlMatchStrategy,
+  workObjectBaseUrls,
+} from '@tag-manager/url';
 
 /**
  * Journal and metadata keys compare URLs strictly: path, query and hash all count. A stash
@@ -13,6 +18,28 @@ export const STRICT_URL_MATCH: UrlMatchStrategy = {
 
 export function normalisedKey(url: string): string {
   return normalizeUrlForMatch(url, STRICT_URL_MATCH);
+}
+
+/**
+ * The page-record keys a URL can be filed under (§7.17 "one PR = one page"): always the strict
+ * key pages are stored under, and — when `options` is given (the Developer collapse identity,
+ * `workCollapseOptions`) — also the strict keys of every work-object base sharing its match
+ * key, so a stashed PR base answers for an open `/pull/482/files` tab, and — like the engine —
+ * `/issues/N` answers for `/pull/N` and vice versa (shared number space, review R2).
+ * `undefined` options mean strict keys only (the toggles are off); the provider switches ride
+ * along in `options` (§7.9). Records stashed under a sub-page only are covered by the
+ * archive-reopen intersection; keying every record by its match key is the documented
+ * follow-up.
+ */
+export function pageIdentityKeys(url: string, options: RecogniseOptions | undefined): string[] {
+  const strict = normalisedKey(url);
+  if (options === undefined) return [strict];
+  const keys = [strict];
+  for (const base of workObjectBaseUrls(url, options)) {
+    const key = normalisedKey(base);
+    if (!keys.includes(key)) keys.push(key);
+  }
+  return keys;
 }
 
 /** The URL to store: no username or password (they would end up in exports and sync). */

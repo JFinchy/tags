@@ -8,6 +8,15 @@ export interface UrlMatchStrategy {
   ignorePath: boolean;
   ignoreQueryString: boolean;
   ignoreHash: boolean;
+  /**
+   * "One PR = one page" (§7.17): when present, a work-object URL's identity is whatever this
+   * returns (`/pull/482` = `/pull/482/files`), everything else by the normal rules. The key is
+   * injected — rather than this module importing `workObjectMatchKey` — so packages that never
+   * collapse (No Twins) never bundle the recogniser. Absent = off, so No Twins, the journal
+   * keys and every existing table are untouched; Tagged's duplicates engine passes the
+   * provider-aware key when "Treat PR sub-pages as one page" is on (§7.9).
+   */
+  workObjectKey?: (url: string) => string | undefined;
 }
 
 /**
@@ -16,6 +25,13 @@ export interface UrlMatchStrategy {
  * normalized keys are equal.
  */
 export function normalizeUrlForMatch(url: string, strategy: UrlMatchStrategy): string {
+  if (strategy.workObjectKey) {
+    const workKey = strategy.workObjectKey(url);
+    // The work key is the whole identity of a PR sub-page set: query and hash are dropped on
+    // purpose (a PR is one page whatever the tab shows), and the `work:` prefix means it can
+    // never equal a normalised URL, so non-work keys are unaffected.
+    if (workKey !== undefined) return workKey;
+  }
   try {
     const u = new URL(url);
     // `host` (not `hostname`) keeps a non-default port: localhost:3000 and

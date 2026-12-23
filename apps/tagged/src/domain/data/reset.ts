@@ -1,17 +1,28 @@
 import type { ChromeApi } from '../../platform/chrome-api';
 import { type LockManager, STASH_LOCK } from '../../platform/locks';
+import { AI_KEY } from '../ai/settings';
+import { TIDY_UNDO_KEY } from '../ai/tidy-undo';
 import { NOTICE_KEY } from '../bookmarks/notice';
 import { ADOPTED_KEY, taggedTreeBookmarks } from '../bookmarks/scope';
 import { applyTitleTags, titleTagsEnabled } from '../bookmarks/title-sync';
+import { CRASH_KEY } from '../context/crash';
+import { MERGE_UNDO_KEY } from '../context/duplicates';
+import { TAG_OFFERS_KEY } from '../context/group-watch';
 import type { TaggedDb } from '../db';
+import { PRESET_MEMORY_PREFIX } from '../dev/presets';
+import { profileOrigin } from '../dev/profiles';
 import { RETRIEVAL_META_KEY } from '../retrieval/counter';
+import { MEANING_KEY, MODEL_STATUS_KEY } from '../search/settings';
+import { clearDerived } from '../search/store';
 import { SETTINGS_KEY } from '../settings';
 import { isHttpUrl, normalisedKey, stripCredentials } from '../url-key';
+import { LINKS_KEY, RECORDS_KEY, RENAMES_KEY, UNGROUPED_KEY } from '../workspaces/links';
 import { DATA_LOCK } from './import';
 
 /**
- * Reset (Settings > Data, type `reset`). Clears tags, pages, stashed groups, the Shelf log,
- * retrieval counts and the adopted-folder choice, and returns the settings to
+ * Reset (Settings > Data, type `reset`). Clears tags, pages, stashed groups, the Shelf log, login
+ * profiles, dev environments, query presets, workspaces, the search index and summaries, the local AI
+ * connection, retrieval counts and the adopted-folder choice, turns Meaning search off, and returns the settings to
  * their defaults (so Shelf ends up off).
  *
  * DATA SAFETY: no bookmark is deleted, moved or retitled by the reset itself. The one title write
@@ -26,6 +37,26 @@ import { DATA_LOCK } from './import';
 
 export const RESET_CONFIRM = 'reset';
 
+/**
+ * Every database table is in exactly one of these two lists (a test enumerates `db.tables`), so a
+ * new table cannot be forgotten. `meta` is kept as a table; some of its rows are deleted below.
+ */
+export const RESET_CLEARED = [
+  'tags',
+  'pages',
+  'stashedGroups',
+  'shelfLog',
+  'authProfiles',
+  'devEnvironments',
+  'queryPresets',
+  'workspaces',
+  'learned',
+  'embeddings',
+  'excerpts',
+  'summaries',
+] as const;
+export const RESET_KEPT = ['meta', 'pendingClose', 'snapshots', 'siteNotes', 'snoozes'] as const;
+
 export type ResetResult =
   | { status: 'reset'; pages: number; tags: number }
   | { status: 'blocked'; reason: 'close-in-progress'; rows: number; message: string };
@@ -35,6 +66,8 @@ export interface ResetDeps {
   db: TaggedDb;
   locks: LockManager;
   now?: () => number;
+  /** Stops and removes Meaning search. */
+  meaning?: { reset(): Promise<void> };
 }
 
 /**
@@ -85,29 +118,35 @@ export function resetData(deps: ResetDeps): Promise<ResetResult> {
           message: 'A close is in progress, so nothing was reset. Try again in a moment.',
         };
       }
+      await deps.meaning?.reset();
       if (await titleTagsEnabled(api)) await applyTitleTags(deps, false);
-      const counts = await db.transaction(
-        'rw',
-        db.tags,
-        db.pages,
-        db.stashedGroups,
-        db.shelfLog,
-        db.meta,
-        async () => {
-          const out = { pages: await db.pages.count(), tags: await db.tags.count() };
-          await Promise.all([
-            db.tags.clear(),
-            db.pages.clear(),
-            db.stashedGroups.clear(),
-            db.shelfLog.clear(),
-          ]);
-          // The folder-id rows stay: the Tagged folder and its bookmarks are kept.
-          await db.meta.bulkDelete([RETRIEVAL_META_KEY, NOTICE_KEY]);
-          return out;
-        }
-      );
-      await api.storage.local.remove(ADOPTED_KEY);
+      // Hosts added for profiles go back with the profiles that asked for them.
+      for (const { pattern } of await db.authProfiles.toArray()) {
+        if (!pattern.startsWith('https://')) continue;
+        await api.permissions.remove({ origins: [profileOrigin(pattern)] }).catch(() => false);
+      }
+      const tables = [...RESET_CLEARED, 'meta'].map((name) => db.table(name));
+      const counts = await db.transaction('rw', tables, async () => {
+        const out = { pages: await db.pages.count(), tags: await db.tags.count() };
+        await Promise.all(RESET_CLEARED.map((name) => db.table(name).clear()));
+        // The folder-id rows stay: the Tagged folder and its bookmarks are kept.
+        await db.meta.bulkDelete([RETRIEVAL_META_KEY, NOTICE_KEY, TIDY_UNDO_KEY, MERGE_UNDO_KEY]);
+        return out;
+      });
+      await api.storage.session.remove([LINKS_KEY, RENAMES_KEY, UNGROUPED_KEY, TAG_OFFERS_KEY]);
+      await api.storage.local.remove(CRASH_KEY);
+      await api.storage.local.remove([
+        RECORDS_KEY,
+        ADOPTED_KEY,
+        MEANING_KEY,
+        MODEL_STATUS_KEY,
+        AI_KEY,
+      ]);
+      // Also bumps the index generation, so a late embed cannot write into the emptied tables.
+      await clearDerived(db);
       await api.storage.sync.remove(SETTINGS_KEY);
+      const session = Object.keys(await api.storage.session.get());
+      await api.storage.session.remove(session.filter((k) => k.startsWith(PRESET_MEMORY_PREFIX)));
       await reindexTaggedTree(deps, deps.now ?? Date.now);
       return { status: 'reset', ...counts };
     })

@@ -1,3 +1,6 @@
+import { type RecogniseOptions, workObjectMatchKey } from '@tag-manager/url';
+import type { AiService } from '../domain/ai/service';
+import { undoTidyStash } from '../domain/ai/tidy-undo';
 import {
   ADOPT_LOCK,
   type AdoptedSelection,
@@ -19,10 +22,19 @@ import {
   isValidCommandId,
   listCommands,
   MAX_RESTORE_GROUPS_IN_PALETTE,
+  openThreadCommandId,
   type PaletteCommandId,
   type PaletteCommandItem,
+  parseOpenDeviceId,
+  parseOpenThreadId,
+  parseOpenWorkspaceId,
   parseRestoreGroupId,
 } from '../domain/commands';
+import type { FetchLike } from '../domain/context/dead-links';
+import { hasSessions, listDeviceTabs, openDeviceTab } from '../domain/context/devices';
+import { groupWithChildren } from '../domain/context/group-tree';
+import { applyTagRules, learnedRuleFor } from '../domain/context/learned';
+import { descendantsOf, openedFrom } from '../domain/context/lineage';
 import {
   buildExport,
   type ImportOutcome,
@@ -32,6 +44,28 @@ import {
   resetData,
 } from '../domain/data';
 import type { TagColor, TaggedDb } from '../domain/db';
+import { compareEnvironments, openBeside } from '../domain/dev/compare';
+import { DevInputError, type Environment, swapOrigin } from '../domain/dev/environments';
+import { presetMemoryKey, type QueryPreset, togglePreset } from '../domain/dev/presets';
+import {
+  type AuthProfile,
+  applyProfile,
+  type ProfileCookie,
+  pickCookieFields,
+  profileOrigin,
+} from '../domain/dev/profiles';
+import {
+  type CookieInput,
+  deleteEnvironment,
+  deletePreset,
+  deleteProfile,
+  listEnvironments,
+  listPresets,
+  listProfiles,
+  saveEnvironment,
+  savePreset,
+  saveProfile,
+} from '../domain/dev/store';
 import {
   flaggedDuplicateIds,
   type NoTwinsState,
@@ -61,6 +95,7 @@ import {
   type PerformanceView,
 } from '../domain/performance';
 import { clearRetrievals, type RetrievalStats, readRetrievalStats } from '../domain/retrieval';
+import type { MeaningService, MeaningStatus } from '../domain/search/service';
 import type {
   GroupSettings,
   PerformancePatch,
@@ -86,7 +121,15 @@ import {
   validatePerformancePatch,
   validateSectionPatch,
   validateShelfPatch,
+  workCollapseOptions,
 } from '../domain/settings';
+import {
+  type DeveloperSettings,
+  type DeveloperSettingsPatch,
+  readDeveloperSettings,
+  updateDeveloperSettings,
+  validateDeveloperPatch,
+} from '../domain/settings/developer-settings';
 import {
   dismissGroupsNotice,
   moveFirstSeen,
@@ -105,6 +148,7 @@ import {
 import { syncShelfAlarm } from '../domain/shelf/schedule';
 import {
   compileSitePattern,
+  createDefaultTagsFor,
   createSiteRegistry,
   InvalidSiteRuleError,
   MAX_PATTERN_LENGTH,
@@ -113,7 +157,6 @@ import {
   type SiteResolution,
   validateSitePattern,
 } from '../domain/sites';
-import { siteStashOptions } from '../domain/sites/stash-options';
 import type { SiteRule } from '../domain/sites/types';
 import { MAX_DESCRIPTION } from '../domain/sites/types';
 import {
@@ -132,7 +175,22 @@ import {
 import { restoreStashedGroup, stashGroup, stashTabs, stashWindow } from '../domain/stash';
 import { type SuspendSkipReason, summariseSuspend, suspendTabs } from '../domain/suspend';
 import { siteOf, suggestTags, suggestTagsForUrl, tagPage } from '../domain/tags';
-import { normalisedKey } from '../domain/url-key';
+import { colorForName, fold } from '../domain/tags/names';
+import { normalisedKey, pageIdentityKeys } from '../domain/url-key';
+import { chipOf } from '../domain/work/chip';
+import { chatLink } from '../domain/work/copy';
+import { workOptions } from '../domain/work/options';
+import { mentions, parseRef, refId, refName, resolveRef, type ThreadRef } from '../domain/work/ref';
+import { planReview } from '../domain/work/review';
+import { githubRepos, recentFirst, urlOf, usableTabs } from '../domain/work/tabs';
+import {
+  type Elsewhere,
+  listWorkspaces,
+  openWorkspace,
+  saveGroupAsWorkspace,
+  syncLinks,
+} from '../domain/workspaces';
+import { THREAD_PREFIX } from '../domain/workspaces/links';
 import {
   type ChromeApi,
   PRIVATE_WINDOW_MESSAGE,
@@ -150,6 +208,10 @@ import {
   runSort,
 } from './bulk';
 import { jumpToPreviousTab, stashSummaryDetails, summariseStash } from './commands';
+import { meaningRows } from './meaning';
+import { type AiMessages, createAiHandlers } from './messages.ai';
+import { type ContextMessages, createContextHandlers } from './messages.context';
+import { createWorkspaceHandlers, type WorkspaceMessages } from './messages.workspaces';
 import { openArchivePage } from './open';
 import {
   getPopoverCapability,
@@ -197,7 +259,18 @@ export interface PopoverContext {
   refusal?: string;
 }
 
-export interface MessageMap {
+export interface MessageMap extends WorkspaceMessages, AiMessages, ContextMessages {
+  /** Meaning search (M4). `query` answers any palette page; the rest only the full tab. */
+  'meaning.query': {
+    args: { input: string; chips?: string[] };
+    result: { results: RankedResult[]; terms: string[] };
+  };
+  'meaning.status': { args: Record<string, never>; result: MeaningStatus | null };
+  'meaning.set': { args: { enabled?: boolean; indexAll?: boolean }; result: MeaningStatus | null };
+  'meaning.model': {
+    args: { action: 'retry' | 'cancel' | 'remove' | 'deleteText' };
+    result: MeaningStatus | null;
+  };
   'palette.query': {
     args: { input: string; chips?: string[] };
     result: {
@@ -288,8 +361,12 @@ export interface MessageMap {
     result: { noTwins: { installed: boolean; dedupeEnabled: boolean; version?: string } };
   };
   'tags.defaultsForPage': {
-    /** The tags a site rule pre-fills for this page (empty for a private page or when no rule has any). */
-    args: { url: string };
+    /**
+     * The tags a site rule pre-fills for this page (empty for a private page or when no rule
+     * has any). `title` rides along so a title-keyed ticket (`ENG-142` in the tab title) shows
+     * in the palette exactly as the subsequent stash will apply it (§7.17, review #5).
+     */
+    args: { url: string; title?: string };
     result: { tags: string[] };
   };
   'tabs.suspend': {
@@ -303,7 +380,8 @@ export interface MessageMap {
   };
   'commands.run': {
     /** `confirm` answers a `confirm` prompt of an earlier reply (its `token`). */
-    args: { id: PaletteCommandId; confirm?: string };
+    /** `add`: "Add them" on a thread's group. */
+    args: { id: PaletteCommandId; confirm?: string; add?: boolean };
     result: {
       summary: string;
       clipboardText?: string;
@@ -312,12 +390,88 @@ export interface MessageMap {
       confirm?: BulkCommandReply['confirm'];
       /** After a bulk close: Undo (`tabs.bulkUndo`) brings exactly those tabs back. */
       undo?: BulkCommandReply['undo'];
+      /** `>open`: matches left where they are, and how many "Add them" would bring in. */
+      elsewhere?: Elsewhere[];
+      more?: number;
     };
   };
   'tabs.bulkUndo': {
     args: { id: string };
     result: { summary: string; restored: number };
   };
+  'dev.list': {
+    /** The `!` palette rows (§7.6): stored environments, presets and profiles by folded name. */
+    args: { filter: string };
+    result: {
+      items: Array<{
+        /** `pr` is computed for `!pr 482`, never stored. */
+        kind: 'environment' | 'preset' | 'profile' | 'pr';
+        id: string;
+        name: string;
+        /** Origin / params / pattern, for the row's second line. */
+        detail: string;
+        /** Profiles only: the host permission it needs, and whether it also sets cookies. */
+        origin?: string;
+        cookies?: boolean;
+      }>;
+    };
+  };
+  'dev.run': {
+    /** Applies the highlighted `!` row to the tab the palette was opened over. */
+    args: { kind: 'environment' | 'preset' | 'profile' | 'pr'; id: string };
+    result: {
+      summary: string;
+      outcome:
+        | 'switched'
+        | 'on'
+        | 'off'
+        | 'applied'
+        | 'partial'
+        | 'failed'
+        | 'page-changed'
+        | 'no-match'
+        | 'denied'
+        | 'refused';
+      /** Set on `denied`: which optional permission is missing (§7.2). */
+      missing?: 'host' | 'cookies';
+    };
+  };
+  'dev.compare': {
+    /** Same path, two environments side by side (§7.13, §7.15). */
+    args: { id: string };
+    result: { summary: string; mode: 'split' | 'tiled' | 'window' | 'refused' };
+  };
+  'dev.profiles.save': {
+    /** Create (no `id`) or update. Full tab only. A `null` or absent value keeps the stored one. */
+    args: {
+      id?: string;
+      name: string;
+      pattern: string;
+      port?: number;
+      localStorage?: Record<string, string | null>;
+      cookies?: CookieInput[];
+    };
+    /** Never carries values. */
+    result: { profile?: ProfileView; error?: string };
+  };
+  /** One profile for the editor: names and flags, no values. Full tab only. */
+  'dev.profiles.get': { args: { id: string }; result: { profile: ProfileView } };
+  /** Reads ONE stored value, on the person's click. Full tab only. */
+  'dev.profiles.reveal': {
+    args: { id: string; kind: 'localStorage' | 'cookie'; key: string };
+    result: { value: string };
+  };
+  'dev.profiles.delete': { args: { id: string }; result: { deleted: boolean } };
+  'dev.environments.save': {
+    args: { id?: string; label: string; origin: string };
+    result: { environment?: Environment; error?: string };
+  };
+  'dev.environments.delete': { args: { id: string }; result: { deleted: boolean } };
+  'dev.presets.save': {
+    args: { id?: string; name: string; params: Record<string, string> };
+    result: { preset?: QueryPreset; error?: string };
+  };
+  'dev.presets.delete': { args: { id: string }; result: { deleted: boolean } };
   'snooze.presets': {
     args: { locale?: string };
     result: { presets: SnoozePreset[]; badge: number };
@@ -380,6 +534,12 @@ export interface MessageMap {
   'shelf.settings.set': {
     args: { patch: Partial<ShelfSettings> };
     result: { settings: ShelfSettings };
+  };
+  /** The Developer section (§7.9): switches, providers and ticket prefixes. */
+  'developer.get': { args: Record<string, never>; result: { settings: DeveloperSettings } };
+  'developer.set': {
+    args: { patch: DeveloperSettingsPatch };
+    result: { settings: DeveloperSettings };
   };
   'settings.get': {
     args: Record<string, never>;
@@ -551,6 +711,13 @@ export interface MessageDeps {
   sites: SiteRegistry;
   /** Memory, low power and the offscreen battery document. The worker passes its own; tests get a default. */
   performance?: PerformanceRuntime;
+  /** The dead-link check's network (tests inject both). */
+  fetch?: FetchLike;
+  online?: () => boolean;
+  /** Meaning search. Absent: its operations answer as if the feature were off. */
+  meaning?: MeaningService;
+  /** On-device help. Absent: its operations answer as if nothing were available. */
+  ai?: AiService;
 }
 
 /**
@@ -558,9 +725,14 @@ export interface MessageDeps {
  * stash through `deps` itself (it is passed as the stash options), so a new stash path cannot
  * forget them.
  */
-type FullDeps = Required<MessageDeps> & {
+type FullDeps = Required<Omit<MessageDeps, 'meaning' | 'ai' | 'fetch' | 'online'>> & {
+  fetch?: FetchLike;
+  online?: () => boolean;
+  meaning?: MeaningService;
+  ai?: AiService;
   isPrivate: (url: string) => boolean;
-  defaultTagsFor: (url: string) => readonly string[];
+  /** The site rule’s defaults plus §7.17 auto-tags; async (it reads the Developer settings). */
+  defaultTagsFor: (url: string, title?: string) => Promise<readonly string[]>;
 };
 
 const MAX_INPUT = 10_000;
@@ -619,11 +791,13 @@ async function onlyOpenPrivately(deps: FullDeps, url: string) {
   return same.length > 0 && same.every((t) => t.incognito === true);
 }
 
+async function privatelyAsked(deps: FullDeps, ctx: HandlerContext | undefined, url: string) {
+  return (await inPrivateWindow(deps, ctx)) || (await onlyOpenPrivately(deps, url));
+}
+
 /** Refuses a write that would keep something from a private window. */
 async function refusePrivate(deps: FullDeps, ctx: HandlerContext | undefined, url: string) {
-  if ((await inPrivateWindow(deps, ctx)) || (await onlyOpenPrivately(deps, url))) {
-    throw new PrivateWindow();
-  }
+  if (await privatelyAsked(deps, ctx, url)) throw new PrivateWindow();
 }
 
 /** Commands that save, tag or carry a page off the tab they act on. */
@@ -631,10 +805,15 @@ const SAVING_COMMANDS: ReadonlySet<string> = new Set([
   'stash-tab',
   'stash-window',
   'stash-group',
+  'stash-tree',
+  'group-tree',
   'snooze-tab',
   'snooze-group',
   'mark-site-private',
   'add-site-rule',
+  'save-group-workspace',
+  // Opens the page's URL as new tabs, which a normal window would put in its history.
+  'review-pr',
 ]);
 
 async function syncArchive(deps: FullDeps) {
@@ -811,6 +990,153 @@ async function markHostPrivate(
 
 const groupLabel = (title: string) => title.trim() || 'Untitled group';
 
+const DEV_OFF = 'Developer features are off. Turn them on in Settings → Developer.';
+
+/** The developer commands this palette can offer (§7.17): `>copy`, `>review PR`, `>open KEY`. */
+async function developerCommands(
+  deps: FullDeps,
+  target: Tab | undefined,
+  filter: string
+): Promise<{
+  dev?: { copyForChat: boolean; review?: string };
+  open: PaletteCommandItem[];
+}> {
+  const work = await workOptions(deps.api);
+  if (!work) return { open: [] };
+  await deps.sites.ready();
+  const [all, mru] = await Promise.all([deps.api.tabs.query({}), deps.mru.order()]);
+  const tabs = recentFirst(usableTabs(all, deps.isPrivate), mru);
+  const current = target && target.incognito !== true ? urlOf(target) : '';
+  const review = planReview(target ? [target, ...tabs].filter((t) => usable(deps, t)) : tabs, work);
+  const dev = {
+    copyForChat: chatLink(current, target?.title ?? '', work) !== undefined,
+    ...(review ? { review: review.label } : {}),
+  };
+  const typed = parseRef(/^\s*open\s+(\S+)\s*$/i.exec(filter)?.[1] ?? '');
+  if (!typed) return { dev, open: [] };
+  await syncArchive(deps);
+  const ref = resolveRef(
+    typed,
+    reposInView(deps, all, mru, work).map((r) => r.repo)
+  );
+  if (!ref) return { dev, open: [] };
+  return {
+    dev,
+    open: [
+      {
+        id: openThreadCommandId(refId(ref)),
+        title: `Open ${refName(ref)} as a tab group`,
+        subtitle: 'its pages together; run it again to jump there',
+      },
+    ],
+  };
+}
+
+const usable = (deps: FullDeps, tab: Tab) => usableTabs([tab], deps.isPrivate).length > 0;
+
+/** `>open ENG-142` (§7.17): the workspaces group machinery with the thread as the query. */
+async function runOpenThread(
+  deps: FullDeps,
+  id: string,
+  windowId: number | undefined,
+  confirm: string | undefined,
+  add: boolean
+): Promise<MessageMap['commands.run']['result']> {
+  const work = await workOptions(deps.api);
+  if (!work) return { summary: DEV_OFF };
+  const typed = parseRef(id);
+  const ref = typed && resolveRef(typed, []);
+  if (!ref) throw new BadRequest();
+  const name = refName(ref);
+  const at = deps.now();
+  const workspaceId = `${THREAD_PREFIX}${refId(ref)}`;
+  const r = await openWorkspace(
+    deps,
+    workspaceId,
+    { windowId, confirm, add },
+    {
+      workspace: {
+        id: workspaceId,
+        name,
+        key: fold(name),
+        color: colorForName(name),
+        include: [],
+        exclude: [],
+        createdAt: at,
+        updatedAt: at,
+      },
+      matches: (page) => mentions(page, ref, work),
+    }
+  );
+  if (r.status === 'confirm') {
+    return { summary: r.summary, confirm: { token: r.token, prompt: r.summary } };
+  }
+  const elsewhere = 'elsewhere' in r ? r.elsewhere : [];
+  const more = r.status === 'jumped' ? r.more : 0;
+  const undoId = r.status === 'opened' ? r.undoId : undefined;
+  // Stay open while there is something to say or take back.
+  const report = elsewhere.length > 0 || more > 0 || undoId !== undefined;
+  return {
+    summary: r.summary,
+    closeSurface: (r.status === 'opened' || r.status === 'jumped') && !report,
+    ...(report ? { elsewhere, more } : {}),
+    ...(undoId === undefined ? {} : { undo: { id: `${GROUP_UNDO_PREFIX}${undoId}` } }),
+  };
+}
+
+async function runCopyForChat(
+  deps: FullDeps,
+  tab: Tab | undefined
+): Promise<MessageMap['commands.run']['result']> {
+  const work = await workOptions(deps.api);
+  if (!work) return { summary: DEV_OFF };
+  const link =
+    tab && tab.incognito !== true ? chatLink(urlOf(tab), tab.title ?? '', work) : undefined;
+  if (!link) return { summary: 'This page is not a pull request, issue or ticket.' };
+  return { summary: 'Copied for chat', clipboardText: link };
+}
+
+const isSubPageOf = (url: string, base: string) =>
+  url === base || ['/', '?', '#'].some((c) => url.startsWith(`${base}${c}`));
+
+/** `>review PR` (§7.17): the Files page beside the dev server or preview (§7.15). */
+async function runReviewPr(
+  deps: FullDeps,
+  target: Tab | undefined
+): Promise<MessageMap['commands.run']['result']> {
+  const work = await workOptions(deps.api);
+  if (!work) return { summary: DEV_OFF };
+  await deps.sites.ready();
+  const [all, mru] = await Promise.all([deps.api.tabs.query({}), deps.mru.order()]);
+  const recent = recentFirst(all, mru);
+  const tabs = usableTabs(target ? [target, ...recent] : recent, deps.isPrivate);
+  const plan = planReview([...new Map(tabs.map((t) => [t.id, t])).values()], work);
+  if (!plan) return { summary: 'No open pull request to review.' };
+  // A review already set up is brought forward: no second Files tab, nothing resized again.
+  const files = tabs.find((t) => isSubPageOf(urlOf(t), plan.filesUrl));
+  if (files) {
+    if (plan.page) await focusTab(deps.api, plan.page.id);
+    await focusTab(deps.api, files.id);
+    return { summary: `Files of ${plan.label} is already open.`, closeSurface: true };
+  }
+  if (plan.unsure) {
+    return {
+      summary: `Not sure which preview belongs to ${plan.label}. Switch to the page to review against and run this again.`,
+    };
+  }
+  if (!plan.page) {
+    await deps.api.tabs.create({ url: plan.filesUrl, active: true });
+    return {
+      summary: `No localhost or preview page is open, so only Files of ${plan.label} opened.`,
+      closeSurface: true,
+    };
+  }
+  await focusTab(deps.api, plan.page.id);
+  const { mode } = await openBeside(deps.api, plan.page, plan.filesUrl);
+  const how = mode === 'split' ? 'side by side' : 'in its own window';
+  return { summary: `Reviewing ${plan.label} ${how}`, closeSurface: true };
+}
+
 async function runRestoreGroupCommand(
   deps: FullDeps,
   restoreGroupUuid: string,
@@ -827,7 +1153,10 @@ async function runRestoreGroupCommand(
   }
   const suffix = res.restoredCount === 1 ? '' : 's';
   return {
-    summary: `Restored group "${groupLabel(res.title)}" (${res.restoredCount} tab${suffix})`,
+    summary:
+      res.restoredCount === 0
+        ? `Group "${groupLabel(res.title)}" is already open`
+        : `Restored group "${groupLabel(res.title)}" (${res.restoredCount} tab${suffix})`,
     closeSurface: true,
   };
 }
@@ -1058,6 +1387,11 @@ function summariseSnooze(r: SnoozeResult): string {
 
 const snoozeReply = (result: SnoozeResult) => ({ summary: summariseSnooze(result), result });
 
+/** The open tabs `root` opened, never private or incognito ones. */
+async function childTabs(deps: FullDeps, root: Tab): Promise<Tab[]> {
+  return descendantsOf(await deps.api.tabs.query({}), root.id, deps.isPrivate);
+}
+
 async function runStaticCommand(
   id: PaletteCommandId,
   deps: FullDeps,
@@ -1078,13 +1412,55 @@ async function runStaticCommand(
       const result = await stashWindow(deps.api, deps.db, resolved.windowId, deps);
       return { summary: summariseStash(result) };
     }
+    case 'stash-tree': {
+      const root = resolved.targetTab;
+      if (!root) return { summary: 'No active tab to stash.' };
+      const children = await childTabs(deps, root);
+      if (children.length === 0) return { summary: 'This tab opened no tabs.' };
+      // `stashTabs` itself leaves tabs in shared groups open (§7.11).
+      const result = await stashTabs(deps.api, deps.db, [root, ...children], {
+        ...deps,
+        skipPinned: true,
+      });
+      return { summary: summariseStash(result) };
+    }
+    case 'group-tree': {
+      const root = resolved.targetTab;
+      if (!root || root.incognito === true) return { summary: 'This tab cannot be grouped.' };
+      const title = siteOf(root.url || root.pendingUrl) ?? '';
+      const r = await groupWithChildren(deps, root, deps.isPrivate, title);
+      return {
+        summary: r.summary,
+        ...(r.undoId ? { undo: { id: `${GROUP_UNDO_PREFIX}${r.undoId}` } } : {}),
+      };
+    }
+    case 'other-devices':
+      return runOpenTaggedTabCommand(deps, ctx?.policyOrigin, '#settings');
     case 'stash-group':
       return runStashGroupCommand(deps, resolved.targetTab);
+    case 'copy-chat':
+      return runCopyForChat(deps, resolved.targetTab);
+    case 'review-pr':
+      return runReviewPr(deps, resolved.targetTab);
+    case 'tidy-tabs':
+      return runOpenTaggedTabCommand(deps, ctx?.policyOrigin, '#tidy');
+    case 'open-workspaces':
+      return runOpenTaggedTabCommand(deps, ctx?.policyOrigin, '#workspaces');
+    case 'save-group-workspace': {
+      const groupId = resolved.targetTab?.groupId;
+      const r = await saveGroupAsWorkspace(deps, groupId, deps, confirm);
+      return r.confirm
+        ? { summary: r.summary, confirm: { token: r.confirm, prompt: r.summary } }
+        : { summary: r.summary };
+    }
+    case 'group-by-workspace':
     case 'group-by-tag':
     case 'group-by-site': {
       if (resolved.windowId === undefined) return { summary: 'No window to group.' };
-      const by = id === 'group-by-tag' ? 'tag' : 'site';
+      const by =
+        id === 'group-by-tag' ? 'tag' : id === 'group-by-site' ? 'site' : ('workspace' as const);
       const r = await groupUngroupedTabs(arrangeDeps(deps), resolved.windowId, by);
+      await syncLinks(deps);
       return {
         summary: summariseGrouping(r, by),
         ...(r.status === 'grouped' ? { undo: { id: `${GROUP_UNDO_PREFIX}${r.undoId}` } } : {}),
@@ -1216,6 +1592,166 @@ function requireShelfPage(ctx: HandlerContext | undefined): void {
   if (!ctx || !ctx.shelfPages.includes(ctx.pathname)) throw new BadRequest();
 }
 
+/** `{ id }` and nothing else, for the dev-item deletes. */
+/**
+ * Toggles a preset, remembering (in memory-only session storage) the query it replaced, so that
+ * toggling off puts it back. Keyed by the whole resulting URL without its hash, so one page's
+ * query is never restored onto another.
+ */
+async function toggleRemembered(api: ChromeApi, preset: QueryPreset, url: string) {
+  const storageKey = presetMemoryKey(preset.id);
+  const stored = (await api.storage.session.get(storageKey))[storageKey];
+  const memory = Array.isArray(stored) ? (stored as Array<{ at: string; before: string }>) : [];
+  const where = (href: string) => href.split('#')[0] as string;
+  const previous = memory.find((m) => m.at === where(url))?.before;
+  const toggled = togglePreset(url, preset.params, previous);
+  if (toggled.before !== undefined) {
+    const entry = { at: where(toggled.url), before: toggled.before };
+    const rest = memory.filter((m) => m.at !== entry.at).slice(-19);
+    await api.storage.session.set({ [storageKey]: [...rest, entry] });
+  }
+  return toggled;
+}
+
+const PRIVATE_DEV = 'Dev actions are not available in private windows.';
+
+const isOptionalId = (id: unknown) =>
+  id === undefined || (isString(id) && id.length > 0 && id.length <= 200);
+
+/** A profile without its values: all a reply may carry. */
+export type ProfileView = Pick<AuthProfile, 'id' | 'name' | 'pattern' | 'port'> & {
+  localStorage: string[];
+  cookies: Array<Omit<ProfileCookie, 'value'>>;
+};
+
+function profileView(p: AuthProfile): ProfileView {
+  return {
+    id: p.id,
+    name: p.name,
+    pattern: p.pattern,
+    ...(p.port === undefined ? {} : { port: p.port }),
+    localStorage: Object.keys(p.localStorage ?? {}),
+    cookies: (p.cookies ?? []).map((c) => {
+      const { value: _value, ...rest } = pickCookieFields(c);
+      return rest;
+    }),
+  };
+}
+
+/** Applies a profile and words the outcome. Never puts a value in the reply. */
+async function runProfile(
+  deps: FullDeps,
+  profile: AuthProfile,
+  tab: Tab
+): Promise<MessageMap['dev.run']['result']> {
+  let applied: Awaited<ReturnType<typeof applyProfile>>;
+  try {
+    applied = await applyProfile(deps.api, profile, tab, deps.now());
+  } catch (e) {
+    if (e instanceof DevInputError) return { summary: e.message, outcome: 'refused' };
+    throw e;
+  }
+  switch (applied.status) {
+    case 'no-match':
+      return {
+        summary: `The ${profile.name} profile does not cover this page (${profile.pattern}${
+          profile.port === undefined ? '' : `, port ${profile.port}`
+        }).`,
+        outcome: 'no-match',
+      };
+    case 'page-changed':
+      return { summary: 'Nothing was applied: the page changed.', outcome: 'page-changed' };
+    case 'denied':
+      return {
+        summary:
+          applied.missing === 'host'
+            ? `Tagged needs permission for ${profile.pattern}. Reconnect it in Settings → Developer.`
+            : `Applying ${profile.name} needs the cookies permission. Allow it in Settings → Developer.`,
+        outcome: 'denied',
+        missing: applied.missing,
+      };
+    case 'applied':
+      return {
+        summary: `Applied ${profile.name} to ${applied.origin} (${applied.localStorage} localStorage, ${applied.cookies} cookies).`,
+        outcome: 'applied',
+      };
+    default:
+      return {
+        summary: `${applied.localStorage + applied.cookies} of ${applied.total} applied: ${applied.failures.join(', ')} failed (${profile.name} on ${applied.origin}).`,
+        outcome: applied.status,
+      };
+  }
+}
+
+function parseDevId(raw: unknown): string {
+  const id = (raw as { id?: unknown } | null)?.id;
+  if (
+    !isPlainObject(raw) ||
+    Object.keys(raw).some((k) => k !== 'id') ||
+    !isString(id) ||
+    id.length === 0 ||
+    id.length > 200
+  ) {
+    throw new BadRequest();
+  }
+  return id;
+}
+
+/** `!pr 482`: pull request 482 of the current or last GitHub tab's repo. */
+/** Hosts the person typed into Settings, Developer: environments and https profiles. */
+async function addedHosts(deps: FullDeps): Promise<ReadonlySet<string>> {
+  const [environments, profiles] = await Promise.all([
+    listEnvironments(deps.db),
+    listProfiles(deps.db),
+  ]);
+  const urls = [
+    ...environments.map((e) => e.origin),
+    ...profiles.map((p) => p.pattern).filter((p) => p.startsWith('https://')),
+  ];
+  return new Set(urls.map((u) => new URL(u).hostname));
+}
+
+async function findPullRequest(deps: FullDeps, number: string) {
+  const work = await workOptions(deps.api);
+  if (!work || work.providers?.github === false) return undefined;
+  await deps.sites.ready();
+  await syncArchive(deps);
+  const [all, mru] = await Promise.all([deps.api.tabs.query({}), deps.mru.order()]);
+  // Only github.com or a host the person named: a lookalike tab must not choose where `!pr` goes.
+  const hosts = await addedHosts(deps);
+  const repo = reposInView(deps, all, mru, work).find((r) => {
+    const { hostname } = new URL(r.origin);
+    return hostname === 'github.com' || hosts.has(hostname);
+  });
+  if (!repo) return undefined;
+  const url = `${repo.origin}/${repo.repo}/pull/${Number(number)}`;
+  const identity = workObjectMatchKey(url, work);
+  const open = recentFirst(usableTabs(all, deps.isPrivate), mru).find(
+    (t) => workObjectMatchKey(urlOf(t), work) === identity
+  );
+  return { url, open, name: `PR #${Number(number)} · ${repo.repo.split('/').pop()}` };
+}
+
+async function pullRequestItem(deps: FullDeps, needle: string) {
+  const number = /^pr\s*#?([1-9]\d{0,8})$/.exec(needle)?.[1];
+  const found = number === undefined ? undefined : await findPullRequest(deps, number);
+  if (!number || !found) return [];
+  const detail = found.open ? `jump to ${urlOf(found.open)}` : found.url;
+  return [{ kind: 'pr' as const, id: number, name: found.name, detail }];
+}
+
+async function runPullRequest(
+  deps: FullDeps,
+  number: string
+): Promise<MessageMap['dev.run']['result']> {
+  if (!/^[1-9]\d{0,8}$/.test(number)) throw new BadRequest();
+  const found = await findPullRequest(deps, number);
+  if (!found) return { summary: 'No GitHub tab says which repo that is.', outcome: 'refused' };
+  if (found.open) await focusTab(deps.api, found.open.id);
+  else await deps.api.tabs.create({ url: found.url, active: true });
+  return { summary: `${found.open ? 'Jumped to' : 'Opened'} ${found.name}`, outcome: 'switched' };
+}
+
 type Handlers = {
   [K in MessageOp]: (
     args: unknown,
@@ -1237,17 +1773,68 @@ function parseTarget(raw: unknown): ResultTarget {
   throw new BadRequest();
 }
 
+/** `@ENG-142`, `@tags#482`: the thread `@` mode was asked for, if it is one. */
+function threadFor(
+  deps: FullDeps,
+  query: ParsedQuery,
+  tabs: readonly Tab[],
+  mru: readonly number[],
+  work: RecogniseOptions
+): ThreadRef | undefined {
+  const typed = query.mode === 'workspaces' ? parseRef(query.text) : undefined;
+  return (
+    typed &&
+    resolveRef(
+      typed,
+      reposInView(deps, tabs, mru, work).map((r) => r.repo)
+    )
+  );
+}
+
+/** GitHub repos, the current or last GitHub tab's first, then saved pages'. */
+function reposInView(
+  deps: FullDeps,
+  tabs: readonly Tab[],
+  mru: readonly number[],
+  work: RecogniseOptions
+) {
+  const open = recentFirst(usableTabs(tabs, deps.isPrivate), mru);
+  const saved = [...deps.archive.all()]
+    .sort((a, b) => b.input.page.updatedAt - a.input.page.updatedAt)
+    .map((e) => e.input.page.url)
+    .filter((url) => !deps.isPrivate(url));
+  return githubRepos(open, saved, work);
+}
+
+/** §7.17 chips: rows show `PR #482 · tags` rather than the long title. */
+function withChips(results: RankedResult[], work: RecogniseOptions): RankedResult[] {
+  return results.map((r) => {
+    if (r.kind === 'workspace') return r;
+    const page = r.kind === 'tab' ? r.tab : r.page;
+    const chip = chipOf(page.url, page.title, work);
+    return chip ? { ...r, work: chip } : r;
+  });
+}
+
 /**
  * The palette's query, shared by `palette.query` and the omnibox: parse, then rank open tabs
  * (MRU order) ahead of the archive. One ranker for every search surface.
  */
-export async function runPaletteQuery(deps: FullDeps, input: string, chips?: readonly string[]) {
+export async function runPaletteQuery(
+  deps: FullDeps,
+  input: string,
+  chips?: readonly string[],
+  /** Meaning search's candidates: every row the filters allow, whatever the typed words. */
+  anyWords = false
+) {
   await deps.sites.ready();
-  const [{ tags }, tabs, mruOrder, warnings] = await Promise.all([
+  const work = await workOptions(deps.api);
+  const [{ tags }, tabs, mruOrder, warnings, environments] = await Promise.all([
     syncArchive(deps),
     deps.api.tabs.query({}),
     deps.mru.order(),
     shelfWarnings(deps),
+    listEnvironments(deps.db),
   ]);
   const dups = await flaggedDuplicateIds(deps.api, tabs);
   const flagged = await flaggedTabIds(deps.api, tabs);
@@ -1255,8 +1842,10 @@ export async function runPaletteQuery(deps: FullDeps, input: string, chips?: rea
     committedChips: chips ? [...chips] : undefined,
     knownTags: new Set(tags.map((t) => t.key)),
   });
+  const thread = work && threadFor(deps, query, tabs, mruOrder, work);
+  const byId = new Map(tabs.map((t) => [t.id, t]));
   const results = rank({
-    query,
+    query: anyWords ? { ...query, terms: [] } : query,
     openTabs: tabs
       .filter((t) => !deps.isPrivate(t.url || t.pendingUrl || ''))
       .map((t) => ({
@@ -1269,16 +1858,34 @@ export async function runPaletteQuery(deps: FullDeps, input: string, chips?: rea
         suspended: t.discarded === true || t.status === 'unloaded',
         lastAccessed: t.lastAccessed,
         favIconUrl: t.favIconUrl,
+        ...openedFromOf(t, byId, deps.isPrivate),
         ...(warnings.has(t.id) ? { shelvesAt: warnings.get(t.id) } : {}),
         ...(dups.has(t.id) ? { duplicate: true } : {}),
         ...(flagged.has(t.id) ? { flagged: true } : {}),
       })),
     mruOrder,
     archive: deps.archive,
+    workspaces: (await listWorkspaces(deps.db)).map((w) => ({
+      id: w.id,
+      name: w.name,
+      tags: w.include,
+      color: w.color,
+    })),
     now: deps.now(),
-    limitPerGroup: 50,
+    ...(anyWords ? {} : { limitPerGroup: 50 }),
+    devOrigins: new Set(environments.map((e) => e.origin)),
+    ...(work ? { work, thread } : {}),
   });
-  return { tags, tabs, query, results };
+  return { tags, tabs, query, results: work ? withChips(results, work) : results };
+}
+
+function openedFromOf(
+  tab: Tab,
+  byId: ReadonlyMap<number, Tab>,
+  isPrivate: (url: string) => boolean
+): { openedFrom?: string } {
+  const from = openedFrom(tab, byId, isPrivate);
+  return from === undefined ? {} : { openedFrom: from };
 }
 
 function parseSnapshotId(raw: unknown): string {
@@ -1296,7 +1903,76 @@ function parseSnapshotId(raw: unknown): string {
 
 const lastAdopt = new WeakMap<TaggedDb, AdoptResult>();
 
+const MEANING_ACTIONS = ['retry', 'cancel', 'remove', 'deleteText'] as const;
+const isMeaningAction = (v: unknown): v is (typeof MEANING_ACTIONS)[number] =>
+  (MEANING_ACTIONS as readonly unknown[]).includes(v);
+
+const workspaceHandlers = createWorkspaceHandlers<HandlerContext>({
+  bad: () => new BadRequest(),
+  requireFullTab: requireShelfPage,
+  windowOf: async (deps, ctx) => (await resolveCommandTarget(deps as FullDeps, ctx)).windowId,
+});
+
+const aiHandlers = createAiHandlers<HandlerContext, FullDeps>({
+  bad: () => new BadRequest(),
+  requireFullTab: requireShelfPage,
+  windowOf: async (deps, ctx) => (await resolveCommandTarget(deps, ctx)).windowId,
+  fromPrivate: privatelyAsked,
+});
+
+const contextHandlers = createContextHandlers<HandlerContext>({
+  bad: () => new BadRequest(),
+  requireFullTab: requireShelfPage,
+  refusePopover: (ctx) => {
+    if (!ctx || ctx.popover) throw new BadRequest();
+  },
+  fromPrivate: (deps, ctx, url) => privatelyAsked(deps as FullDeps, ctx, url),
+});
+
 const handlers: Handlers = {
+  ...(aiHandlers as unknown as Pick<Handlers, keyof AiMessages>),
+  ...(contextHandlers as unknown as Pick<Handlers, keyof ContextMessages>),
+  ...(workspaceHandlers as unknown as Pick<Handlers, keyof WorkspaceMessages>),
+  async 'meaning.query'(raw, deps) {
+    const args = raw as Partial<MessageMap['meaning.query']['args']> | null;
+    if (!args || !isString(args.input) || args.input.length > MAX_INPUT) throw new BadRequest();
+    if (args.chips !== undefined && !isStringArray(args.chips, 20, 200)) throw new BadRequest();
+    const none = { results: [], terms: [] };
+    if (args.input.startsWith('>') || args.input.startsWith('!')) return none;
+    if (!(await deps.meaning?.active())) return none;
+    const { query, results } = await runPaletteQuery(deps, args.input, args.chips, true);
+    const words = query.terms.join(' ');
+    if (query.mode === 'workspaces' || words.length < 3) return none;
+    const matches = (await deps.meaning?.similar(words)) ?? [];
+    return { results: meaningRows(results, matches), terms: query.terms };
+  },
+
+  async 'meaning.status'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainEmptyObject(raw)) throw new BadRequest();
+    return (await deps.meaning?.status()) ?? null;
+  },
+
+  async 'meaning.set'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (
+      !isPlainObject(raw) ||
+      Object.entries(raw).some(
+        ([k, v]) => (k !== 'enabled' && k !== 'indexAll') || typeof v !== 'boolean'
+      )
+    ) {
+      throw new BadRequest();
+    }
+    return (await deps.meaning?.set(raw as MessageMap['meaning.set']['args'])) ?? null;
+  },
+
+  async 'meaning.model'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    const action = isPlainObject(raw) ? raw.action : undefined;
+    if (!isMeaningAction(action)) throw new BadRequest();
+    return (await deps.meaning?.[action]()) ?? null;
+  },
+
   async 'palette.query'(raw, deps, ctx) {
     const args = raw as Partial<MessageMap['palette.query']['args']> | null;
     if (!args || !isString(args.input) || args.input.length > MAX_INPUT) throw new BadRequest();
@@ -1428,18 +2104,32 @@ const handlers: Handlers = {
     if (!isPlainObject(args) || !isHttpUrl(args.url)) throw new BadRequest();
     const limit = args.limit ?? 5;
     if (!Number.isInteger(limit) || limit < 1 || limit > 10) throw new BadRequest();
-    // Never for a private page. Where a site rule gives default tags they replace the heuristic.
+    // Never for a private page. Where a site rule gives static default tags they replace the
+    // heuristic; the §7.17 auto-tags do not — they are computed for every provider page, so
+    // letting them suppress would switch the heuristic off everywhere it matters (review #6).
     if (deps.isPrivate(args.url)) return [];
-    if (deps.defaultTagsFor(args.url).length > 0) return [];
+    await deps.sites.ready();
+    if ((deps.sites.resolve(args.url).fields.defaultTags ?? []).length > 0) return [];
     if (!(await readSection(deps.api, 'tags')).domainSuggestions) return [];
-    const own = await deps.db.pages.get(normalisedKey(args.url));
-    const found = await suggestTagsForUrl(deps.db, args.url, own?.tagIds ?? [], limit);
-    return found.map(({ tag, count, scope }) => ({
+    // The page's own tags, unioned across its identity keys (§7.17): a `/files` tab is the
+    // PR whose base page carries the tags, and either record may hold tags the other lacks
+    // (review R2) — all of them count as the page's own, none come back as suggestions.
+    const collapse = await workCollapseOptions(deps.api);
+    const ownPages = (
+      await Promise.all(pageIdentityKeys(args.url, collapse).map((k) => deps.db.pages.get(k)))
+    ).filter((p) => p !== undefined);
+    const ownTagIds = [...new Set(ownPages.flatMap((p) => p.tagIds))];
+    const suggested = await suggestTagsForUrl(deps.db, args.url, ownTagIds, limit);
+    const found = suggested.map(({ tag, count, scope }) => ({
       name: tag.name,
       color: tag.color,
       count,
       scope,
     }));
+    const dropped = new Set(
+      (await learnedRuleFor(deps.db, args.url, deps.isPrivate)).dropTags.map(fold)
+    );
+    return found.filter((t) => !dropped.has(fold(t.name)));
   },
 
   async 'sites.list'(raw, deps, ctx) {
@@ -1591,12 +2281,19 @@ const handlers: Handlers = {
   },
 
   async 'tags.defaultsForPage'(raw, deps) {
-    const args = raw as { url?: unknown } | null;
-    if (!isPlainObject(args) || Object.keys(args).length !== 1 || !isHttpUrl(args.url)) {
+    const args = raw as { url?: unknown; title?: unknown } | null;
+    if (
+      !isPlainObject(args) ||
+      Object.keys(args).some((k) => k !== 'url' && k !== 'title') ||
+      !isHttpUrl(args.url) ||
+      (args.title !== undefined && (!isString(args.title) || args.title.length > 2000))
+    ) {
       throw new BadRequest();
     }
     if (deps.isPrivate(args.url)) return { tags: [] };
-    return { tags: [...deps.defaultTagsFor(args.url)] };
+    const title = typeof args.title === 'string' ? args.title : undefined;
+    const rules = await learnedRuleFor(deps.db, args.url, deps.isPrivate);
+    return { tags: applyTagRules(await deps.defaultTagsFor(args.url, title), rules) };
   },
 
   async 'tabs.suspend'(raw, deps) {
@@ -1647,9 +2344,28 @@ const handlers: Handlers = {
     // The bulk tab commands act on the tab the palette was opened over; a private window has none.
     const hostTab =
       targetTab && targetTab.incognito !== true
-        ? { site: siteOf(targetTab.url || targetTab.pendingUrl) }
+        ? {
+            site: siteOf(targetTab.url || targetTab.pendingUrl),
+            children: (await childTabs(deps, targetTab)).length,
+          }
         : undefined;
-    return { commands: listCommands({ activeGroup, hostTab, stashedGroups }, raw.filter) };
+    const devices = (await hasSessions(deps.api))
+      ? await listDeviceTabs(deps.api, deps.isPrivate)
+      : undefined;
+    const workspaces = await listWorkspaces(deps.db);
+    const developer = await developerCommands(deps, targetTab, raw.filter);
+    const commands = listCommands(
+      {
+        activeGroup,
+        hostTab,
+        stashedGroups,
+        workspaces,
+        dev: developer.dev,
+        ...(devices ? { devices } : {}),
+      },
+      raw.filter
+    );
+    return { commands: [...developer.open, ...commands] };
   },
 
   async 'commands.run'(raw, deps, ctx) {
@@ -1662,6 +2378,7 @@ const handlers: Handlers = {
     ) {
       throw new BadRequest();
     }
+    if (raw.add !== undefined && typeof raw.add !== 'boolean') throw new BadRequest();
     const resolved = await resolveCommandTarget(deps, ctx);
     if (
       SAVING_COMMANDS.has(raw.id) &&
@@ -1669,11 +2386,335 @@ const handlers: Handlers = {
     ) {
       return { summary: PRIVATE_WINDOW_MESSAGE };
     }
+    const deviceTab = parseOpenDeviceId(raw.id);
+    if (deviceTab !== null) {
+      return openDeviceTab(deps.api, deps.isPrivate, deviceTab, resolved.windowId);
+    }
+    const thread = parseOpenThreadId(raw.id);
+    if (thread !== null) {
+      return runOpenThread(deps, thread, resolved.windowId, raw.confirm, raw.add === true);
+    }
     const restoreGroupUuid = parseRestoreGroupId(raw.id);
     if (restoreGroupUuid !== null) {
       return runRestoreGroupCommand(deps, restoreGroupUuid, resolved.windowId);
     }
+    const workspaceId = parseOpenWorkspaceId(raw.id);
+    if (workspaceId) {
+      const r = await openWorkspace(deps, workspaceId, {
+        windowId: resolved.windowId,
+        confirm: raw.confirm,
+      });
+      if (r.status === 'confirm') {
+        return { summary: r.summary, confirm: { token: r.token, prompt: r.summary } };
+      }
+      return {
+        summary: r.summary,
+        closeSurface: r.status === 'opened' || r.status === 'jumped',
+      };
+    }
     return runStaticCommand(raw.id, deps, resolved, ctx, raw.confirm);
+  },
+
+  async 'dev.list'(raw, deps, ctx) {
+    if (
+      !isPlainObject(raw) ||
+      Object.keys(raw).some((k) => k !== 'filter') ||
+      !isString(raw.filter) ||
+      raw.filter.length > MAX_COMMAND_FILTER
+    ) {
+      throw new BadRequest();
+    }
+    const [environments, presets, profiles] = await Promise.all([
+      listEnvironments(deps.db),
+      listPresets(deps.db),
+      // The in-page popover sits on a web page: it gets no profiles.
+      ctx?.popover ? [] : listProfiles(deps.db),
+    ]);
+    // Kind order (environment, preset, profile), creation order inside each kind. A typed
+    // filter ranks a name prefix above a substring match, like `commands.list` does.
+    const items = [
+      ...environments.map((e) => ({
+        kind: 'environment' as const,
+        id: e.id,
+        name: e.label,
+        detail: e.origin,
+      })),
+      ...presets.map((p) => ({
+        kind: 'preset' as const,
+        id: p.id,
+        name: p.name,
+        detail: new URLSearchParams(p.params).toString(),
+      })),
+      ...profiles.map((p) => ({
+        kind: 'profile' as const,
+        id: p.id,
+        name: p.name,
+        detail: p.port === undefined ? p.pattern : `${p.pattern} (port ${p.port})`,
+        origin: profileOrigin(p.pattern),
+        cookies: (p.cookies?.length ?? 0) > 0,
+      })),
+    ];
+    const needle = fold(raw.filter).trim();
+    if (needle.length === 0) return { items };
+    const pr = await pullRequestItem(deps, needle);
+    const ranked = items
+      .map((item, index) => ({
+        item,
+        index,
+        rank: fold(item.name).startsWith(needle) ? 0 : fold(item.name).includes(needle) ? 1 : 2,
+      }))
+      .filter((entry) => entry.rank < 2)
+      .sort((a, b) => a.rank - b.rank || a.index - b.index);
+    return { items: [...pr, ...ranked.map((entry) => entry.item)] };
+  },
+
+  async 'dev.run'(raw, deps, ctx) {
+    const kind = (raw as { kind?: unknown } | null)?.kind;
+    const id = (raw as { id?: unknown } | null)?.id;
+    if (
+      !isPlainObject(raw) ||
+      Object.keys(raw).some((k) => k !== 'kind' && k !== 'id') ||
+      (kind !== 'environment' && kind !== 'preset' && kind !== 'profile' && kind !== 'pr') ||
+      !isString(id) ||
+      id.length === 0 ||
+      id.length > 200
+    ) {
+      throw new BadRequest();
+    }
+    // The target tab comes from the SENDER (popover host, popup active tab, full-tab MRU);
+    // the client never names a tab id (§7.16 sender checks).
+    const { targetTab } = await resolveCommandTarget(deps, ctx);
+    if (kind === 'pr' && targetTab?.incognito !== true) return runPullRequest(deps, id);
+    if (!targetTab) throw new NotFound();
+    if (targetTab.incognito === true) {
+      return { summary: PRIVATE_DEV, outcome: 'refused' as const };
+    }
+    if (kind === 'profile' && ctx?.popover) {
+      return {
+        summary: 'Profiles cannot be applied from the in-page palette. Use the toolbar popup.',
+        outcome: 'refused' as const,
+      };
+    }
+    // A navigation in flight owns the tab: `pendingUrl` is the URL the tab is going to,
+    // while `url` still holds the previous page until the load commits.
+    const pageUrl = targetTab.pendingUrl || targetTab.url || '';
+
+    if (kind === 'environment') {
+      const environment = await deps.db.devEnvironments.get(id);
+      if (!environment) throw new NotFound();
+      let next: string;
+      try {
+        next = swapOrigin(pageUrl, environment.origin);
+      } catch (e) {
+        if (e instanceof DevInputError) return { summary: e.message, outcome: 'refused' as const };
+        throw e;
+      }
+      await deps.api.tabs.update(targetTab.id, { url: next });
+      return {
+        summary: `Switched to ${environment.label} (${environment.origin})`,
+        outcome: 'switched' as const,
+      };
+    }
+
+    if (kind === 'preset') {
+      const preset = await deps.db.queryPresets.get(id);
+      if (!preset) throw new NotFound();
+      let toggled: { url: string; applied: boolean };
+      try {
+        toggled = await toggleRemembered(deps.api, preset, pageUrl);
+      } catch (e) {
+        if (e instanceof DevInputError) return { summary: e.message, outcome: 'refused' as const };
+        throw e;
+      }
+      await deps.api.tabs.update(targetTab.id, { url: toggled.url });
+      return {
+        summary: `${preset.name} ${toggled.applied ? 'on' : 'off'}`,
+        outcome: (toggled.applied ? 'on' : 'off') as 'on' | 'off',
+      };
+    }
+
+    const profile = await deps.db.authProfiles.get(id);
+    if (!profile) throw new NotFound();
+    return runProfile(deps, profile, targetTab);
+  },
+
+  async 'dev.compare'(raw, deps, ctx) {
+    const id = (raw as { id?: unknown } | null)?.id;
+    if (
+      !isPlainObject(raw) ||
+      Object.keys(raw).some((k) => k !== 'id') ||
+      !isString(id) ||
+      id.length === 0 ||
+      id.length > 200
+    ) {
+      throw new BadRequest();
+    }
+    const environment = await deps.db.devEnvironments.get(id);
+    if (!environment) throw new NotFound();
+    const { targetTab } = await resolveCommandTarget(deps, ctx);
+    if (!targetTab) throw new NotFound();
+    if (targetTab.incognito === true) return { summary: PRIVATE_DEV, mode: 'refused' as const };
+    try {
+      const result = await compareEnvironments(deps.api, {
+        tab: targetTab,
+        targetOrigin: environment.origin,
+      });
+      const how = {
+        split: 'side by side',
+        tiled: 'in tiled windows',
+        window: 'in a new window (Chrome would not tile it here)',
+      }[result.mode];
+      return {
+        summary: `Comparing with ${environment.label} ${how}`,
+        mode: result.mode,
+      };
+    } catch (e) {
+      if (e instanceof DevInputError) return { summary: e.message, mode: 'refused' as const };
+      throw e;
+    }
+  },
+
+  async 'dev.profiles.save'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (
+      !isPlainObject(raw) ||
+      Object.keys(raw).some(
+        (k) => !['id', 'name', 'pattern', 'port', 'localStorage', 'cookies'].includes(k)
+      ) ||
+      !isString(raw.name) ||
+      raw.name.length === 0 ||
+      raw.name.length > 200 ||
+      !isString(raw.pattern) ||
+      raw.pattern.length === 0 ||
+      raw.pattern.length > 500 ||
+      (raw.id !== undefined && (!isString(raw.id) || raw.id.length === 0 || raw.id.length > 200)) ||
+      (raw.localStorage !== undefined &&
+        (!isPlainObject(raw.localStorage) || Array.isArray(raw.localStorage))) ||
+      (raw.cookies !== undefined && !Array.isArray(raw.cookies))
+    ) {
+      throw new BadRequest();
+    }
+    try {
+      const profile = await saveProfile(
+        deps.db,
+        {
+          ...(raw.id === undefined ? {} : { id: raw.id }),
+          name: raw.name,
+          pattern: raw.pattern,
+          ...(raw.port === undefined ? {} : { port: raw.port as number }),
+          ...(raw.localStorage === undefined
+            ? {}
+            : { localStorage: raw.localStorage as Record<string, string | null> }),
+          ...(raw.cookies === undefined ? {} : { cookies: raw.cookies as CookieInput[] }),
+        },
+        deps.now
+      );
+      return { profile: profileView(profile) };
+    } catch (e) {
+      if (e instanceof DevInputError) return { error: e.message };
+      throw e;
+    }
+  },
+
+  async 'dev.profiles.get'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    const profile = await deps.db.authProfiles.get(parseDevId(raw));
+    if (!profile) throw new NotFound();
+    return { profile: profileView(profile) };
+  },
+
+  async 'dev.profiles.reveal'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (
+      !isPlainObject(raw) ||
+      Object.keys(raw).some((k) => !['id', 'kind', 'key'].includes(k)) ||
+      !isString(raw.id) ||
+      (raw.kind !== 'localStorage' && raw.kind !== 'cookie') ||
+      !isString(raw.key)
+    ) {
+      throw new BadRequest();
+    }
+    const profile = await deps.db.authProfiles.get(raw.id);
+    const key = raw.key;
+    const stored = profile?.localStorage ?? {};
+    const value =
+      raw.kind === 'cookie'
+        ? profile?.cookies?.find((c) => c.name === key)?.value
+        : Object.hasOwn(stored, key)
+          ? stored[key]
+          : undefined;
+    if (value === undefined) throw new NotFound();
+    return { value };
+  },
+
+  async 'dev.profiles.delete'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    return { deleted: await deleteProfile(deps.db, parseDevId(raw)) };
+  },
+
+  async 'dev.environments.save'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (
+      !isPlainObject(raw) ||
+      Object.keys(raw).some((k) => k !== 'id' && k !== 'label' && k !== 'origin') ||
+      !isOptionalId(raw.id) ||
+      !isString(raw.label) ||
+      raw.label.length > 200 ||
+      !isString(raw.origin) ||
+      raw.origin.length > 500
+    ) {
+      throw new BadRequest();
+    }
+    try {
+      const input = { id: raw.id as string | undefined, label: raw.label, origin: raw.origin };
+      return { environment: await saveEnvironment(deps.db, input, deps.now) };
+    } catch (e) {
+      if (e instanceof DevInputError) return { error: e.message };
+      throw e;
+    }
+  },
+
+  async 'dev.environments.delete'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    return { deleted: await deleteEnvironment(deps.db, parseDevId(raw)) };
+  },
+
+  async 'dev.presets.save'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (
+      !isPlainObject(raw) ||
+      Object.keys(raw).some((k) => k !== 'id' && k !== 'name' && k !== 'params') ||
+      !isOptionalId(raw.id) ||
+      !isString(raw.name) ||
+      raw.name.length > 200 ||
+      !isPlainObject(raw.params)
+    ) {
+      throw new BadRequest();
+    }
+    try {
+      const input = {
+        id: raw.id as string | undefined,
+        name: raw.name,
+        params: raw.params as Record<string, string>,
+      };
+      const preset = await savePreset(deps.db, input, deps.now);
+      // The remembered query belongs to the preset as it was: an edit forgets it, as delete does.
+      if (input.id !== undefined) {
+        await deps.api.storage.session.remove(presetMemoryKey(preset.id));
+      }
+      return { preset };
+    } catch (e) {
+      if (e instanceof DevInputError) return { error: e.message };
+      throw e;
+    }
+  },
+
+  async 'dev.presets.delete'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    const id = parseDevId(raw);
+    const deleted = await deletePreset(deps.db, id);
+    await deps.api.storage.session.remove(presetMemoryKey(id));
+    return { deleted };
   },
 
   async 'snooze.presets'(raw, deps) {
@@ -1816,7 +2857,9 @@ const handlers: Handlers = {
             restored: r.ungrouped,
           };
     }
-    return runBulkUndo(snapshotDeps(deps), raw.id);
+    const reply = await runBulkUndo(snapshotDeps(deps), raw.id);
+    const tidied = await undoTidyStash(deps, raw.id);
+    return tidied ? { ...reply, summary: `${reply.summary} · ${tidied}` } : reply;
   },
 
   async 'snapshots.list'(raw, deps, ctx) {
@@ -2007,6 +3050,27 @@ const handlers: Handlers = {
     // Reschedule now; the storage.onChanged listener does the same for other devices.
     await syncShelfAlarm(deps.api, settings, deps.now).catch(() => undefined);
     return { settings };
+  },
+
+  async 'developer.get'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainEmptyObject(raw)) throw new BadRequest();
+    return { settings: (await readDeveloperSettings(deps.api)).settings };
+  },
+
+  async 'developer.set'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainObject(raw) || Object.keys(raw).join() !== 'patch') throw new BadRequest();
+    let patch: DeveloperSettingsPatch;
+    try {
+      patch = validateDeveloperPatch(raw.patch);
+    } catch (e) {
+      if (e instanceof InvalidSettingsError) throw new BadRequest();
+      throw e;
+    }
+    return deps.locks.request('tagged-settings', async () => ({
+      settings: await updateDeveloperSettings(deps.api, patch),
+    }));
   },
 
   async 'settings.get'(raw, deps, ctx) {
@@ -2259,7 +3323,7 @@ export function createMessageRouter(deps: MessageDeps, policy: SenderPolicy): Me
         sites,
         ...(deps.extensionOrigin === undefined ? {} : { extensionOrigin: deps.extensionOrigin }),
       }),
-    defaultTagsFor: (url) => (sites.isPrivateUrl(url) ? [] : sites.resolve(url).fields.defaultTags),
+    defaultTagsFor: createDefaultTagsFor({ api: deps.api, sites }),
   };
   return {
     async search(input) {

@@ -168,7 +168,8 @@ describe('DataCard export, import, reset', () => {
 
   it('reset stays disabled until the word "reset" is typed, then sends it', async () => {
     const { t, calls } = make({ 'data.reset': () => ({ status: 'reset', pages: 1, tags: 1 }) });
-    render(<DataCard transport={t} />);
+    const onReset = vi.fn();
+    render(<DataCard transport={t} onReset={onReset} />);
     const button = (await screen.findByRole('button', {
       name: 'Reset Tagged data',
     })) as HTMLButtonElement;
@@ -185,6 +186,7 @@ describe('DataCard export, import, reset', () => {
     await waitFor(() =>
       expect(screen.getByTestId('data-note').textContent).toContain('bookmarks were not touched')
     );
+    expect(onReset).toHaveBeenCalledTimes(1);
   });
 
   it('a blocked reset says a close is in progress', async () => {

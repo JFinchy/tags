@@ -56,6 +56,13 @@ export interface ExportedSite {
   updatedAt?: number;
 }
 
+export interface ExportedWorkspace {
+  name: string;
+  color: TagColor;
+  include: string[];
+  exclude: string[];
+}
+
 export interface TaggedExport {
   format: typeof EXPORT_FORMAT;
   version: typeof EXPORT_VERSION;
@@ -69,6 +76,8 @@ export interface TaggedExport {
   adoptedFolders?: Array<{ title: string; path: string }>;
   /** Added after v1 shipped, optional: a v1 file without it imports as before. */
   sites?: ExportedSite[];
+  /** Optional, like `sites`. */
+  workspaces?: ExportedWorkspace[];
 }
 
 export type { PageMeta, StashedGroup, Tag };

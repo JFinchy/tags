@@ -13,9 +13,12 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:manifest": "vitest run --config vitest.manifest.config.ts",
+    "check:model": "node scripts/check-real-model.mjs",
+    "check:local-ai": "node scripts/check-local-ai.mjs",
     "postinstall": "wxt prepare"
   },
   "dependencies": {
+    "@huggingface/transformers": "4.3.2",
     "@tag-manager/url": "workspace:*",
     "cmdk": "^1.1.1",
     "dexie": "^4.4.7",

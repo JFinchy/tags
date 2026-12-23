@@ -157,7 +157,7 @@ export async function handleCommand(command: string, deps: BackgroundDeps): Prom
   const result = await stashTabs(deps.api, deps.db, [current], {
     now: deps.now,
     locks: deps.locks,
-    ...siteStashOptions(deps.sites),
+    ...siteStashOptions(deps.sites, deps.api),
   });
   const summary = summariseStash(result);
   deps.report?.(summary);

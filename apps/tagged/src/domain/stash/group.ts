@@ -1,6 +1,8 @@
 import type { ChromeApi, TabGroup } from '../../platform/chrome-api';
 import type { PageMeta, StashedGroup, TagColor, TaggedDb } from '../db';
 import { MAX_TAG_NAME_LENGTH, normaliseTagName, tagPage } from '../tags';
+import { normalisedKey } from '../url-key';
+import { ownGroups } from '../workspaces/links';
 import { type StashOptions, type StashResult, stashTabs } from './stash';
 
 export type StashGroupResult =
@@ -115,6 +117,44 @@ export async function stashGroup(
   };
 }
 
+/** An unshared, non-private group with the saved title and colour that holds some of the pages. */
+async function openGroupLike(
+  api: ChromeApi,
+  record: { title: string; color: TabGroup['color'] },
+  pages: readonly PageMeta[],
+  windowId: number | undefined
+) {
+  const wanted = new Set(pages.map((p) => p.key));
+  const groups = (await ownGroups(api))
+    .filter((g) => (g.title ?? '') === record.title && g.color === record.color)
+    // The intended window first.
+    .sort((a, b) => Number(b.windowId === windowId) - Number(a.windowId === windowId));
+  for (const group of groups) {
+    const keys = new Set(
+      (await api.tabs.query({ windowId: group.windowId }))
+        .filter((t) => t.groupId === group.id)
+        .flatMap((t) => [t.url, t.pendingUrl].flatMap((u) => (u ? [normalisedKey(u)] : [])))
+    );
+    if ([...wanted].some((k) => keys.has(k))) return { group, keys };
+  }
+  return undefined;
+}
+
+/** Opening a stashed group is a retrieval of its pages, whether or not tabs had to be made. */
+async function countRetrieval(
+  db: TaggedDb,
+  pages: PageMeta[],
+  isPrivate: (url: string) => boolean
+): Promise<void> {
+  const keys = pages.filter((p) => !isPrivate(p.url)).map((p) => p.key);
+  await db.transaction('rw', db.pages, async () => {
+    for (const key of keys) {
+      const current = await db.pages.get(key);
+      if (current) await db.pages.update(key, { retrievals: current.retrievals + 1 });
+    }
+  });
+}
+
 /**
  * Reopens a previously stashed tab group in the focused window (or `options.windowId`), groups
  * the new tabs with the saved title and colour, and increments `retrievals` in Dexie.
@@ -148,6 +188,30 @@ export async function restoreStashedGroup(
   if (targetWindowId === undefined) {
     const [active] = await api.tabs.query({ active: true, lastFocusedWindow: true });
     targetWindowId = active?.windowId;
+  }
+
+  // The group may be open already (restored twice, or by Chrome): join it, never make a twin.
+  const existing = await openGroupLike(api, record, resolved, targetWindowId);
+  if (existing) {
+    const missing = resolved.filter((p) => !existing.keys.has(p.key));
+    const added: number[] = [];
+    for (const page of missing) {
+      added.push(
+        (await api.tabs.create({ url: page.url, active: false, windowId: existing.group.windowId }))
+          .id
+      );
+    }
+    if (added.length > 0) await api.tabs.group({ tabIds: added, groupId: existing.group.id });
+    await api.windows.update(existing.group.windowId, { focused: true });
+    await countRetrieval(db, resolved, options.isPrivate);
+    return {
+      status: 'restored',
+      groupId: existing.group.id,
+      title: existing.group.title ?? '',
+      color: existing.group.color,
+      tabIds: added,
+      restoredCount: added.length,
+    };
   }
 
   const tabIds: number[] = [];
@@ -185,15 +249,7 @@ export async function restoreStashedGroup(
     throw error;
   }
 
-  const uniqueKeys = resolved.filter((p) => !options.isPrivate(p.url)).map((p) => p.key);
-  await db.transaction('rw', db.pages, async () => {
-    for (const key of uniqueKeys) {
-      const current = await db.pages.get(key);
-      if (current) {
-        await db.pages.update(key, { retrievals: current.retrievals + 1 });
-      }
-    }
-  });
+  await countRetrieval(db, resolved, options.isPrivate);
 
   return {
     status: 'restored',

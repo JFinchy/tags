@@ -1,3 +1,12 @@
+export { autoTagNames, createDefaultTagsFor, repoTagName } from './auto-tags';
+export {
+  AUTO_TAGS_RULE_ID,
+  AUTO_TAGS_RULE_NAME,
+  BUILTIN_SITE_RULE,
+  BUILTIN_SITE_RULES,
+  isBuiltinSiteRule,
+  withBuiltinSiteRules,
+} from './builtins';
 export {
   createMemoryKeeper,
   MEMORY_CLAIMS_KEY,

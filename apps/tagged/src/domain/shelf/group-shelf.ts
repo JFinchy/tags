@@ -1,7 +1,7 @@
 import type { ChromeApi, Tab } from '../../platform/chrome-api';
 import type { ShelfLogEntry, StashedGroup, TagColor, TaggedDb } from '../db';
 import { readEffectiveShelfSettings } from '../performance/shelf-scale';
-import type { ShelfSettings } from '../settings';
+import { type ShelfSettings, workCollapseOptions } from '../settings';
 import type { SiteLookup } from '../sites/registry';
 import { isSamePage } from '../stash/close';
 import { ensureShelfSubfolder, groupFolderTitle } from '../stash/folder';
@@ -136,6 +136,8 @@ export async function shelveGroup(
     );
     if (tabs.length === 0) return { status: 'left-open', reason: 'the group is empty' };
     const activations = await deps.mru.activations();
+    // One read for the whole group, not one per member (review R2).
+    const collapse = await workCollapseOptions(api);
     // The real pending-close check, as the sweep does it: a member the journal is closing keeps the group.
     const pending = new Set((await db.pendingClose.toArray()).map((r) => r.key));
     const members: GroupMember[] = [];
@@ -143,7 +145,7 @@ export async function shelveGroup(
       members.push({
         tab,
         ctx: {
-          tagged: await isTaggedUrl(db, tab.url),
+          tagged: await isTaggedUrl(db, tab.url, collapse),
           hasPendingClose: pending.has(`${deps.sessionId}|${tab.id}`),
           lastActivated: activations.get(tab.id),
           firstSeen: deps.firstSeen.get(tab.id),

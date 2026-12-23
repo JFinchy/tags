@@ -1,6 +1,9 @@
 import type { ChromeApi } from '../../platform/chrome-api';
 import type { LockManager } from '../../platform/locks';
 import { purgePrivateUndo } from '../bulk/purge';
+import { purgePrivateMergeUndo } from '../context/duplicates';
+import { readTagOffers, writeTagOffers } from '../context/group-watch';
+import { purgePrivateLearned } from '../context/learned';
 import type { TaggedDb } from '../db';
 import type { MruTracker } from '../mru';
 import { purgePrivateActivity } from '../shelf/activity';
@@ -45,6 +48,13 @@ export async function purgePrivateState(deps: {
     const isPrivate = (url: string) => deps.sites.isPrivateUrl(url);
     await purgePrivateSnapshots(deps, isPrivate);
     await purgePrivateUndo(deps, isPrivate);
+    await purgePrivateLearned(deps.db, isPrivate);
+    await purgePrivateMergeUndo(deps.db, isPrivate);
+    const offers = await readTagOffers(deps.api);
+    await writeTagOffers(
+      deps.api,
+      offers.filter((o) => !isPrivate(o.url))
+    );
     await purgePrivateClaims(deps.api, (url) => deps.sites.isPrivateUrl(url));
   } catch (e) {
     console.error('[tagged] could not purge private state', e);

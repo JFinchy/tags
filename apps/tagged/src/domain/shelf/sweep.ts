@@ -4,7 +4,7 @@ import { getOrCreateSessionId } from '../../platform/session';
 import type { TaggedDb } from '../db';
 import type { MruTracker } from '../mru';
 import { readEffectiveShelfSettings } from '../performance/shelf-scale';
-import { readShelfSettings, type ShelfSettings } from '../settings';
+import { readShelfSettings, type ShelfSettings, workCollapseOptions } from '../settings';
 import type { SiteLookup } from '../sites/registry';
 import { ensureSafetySnapshot } from '../snapshots/store';
 import { ensureShelfFolder } from '../stash/folder';
@@ -152,7 +152,18 @@ async function sweepLocked(deps: ShelfDeps): Promise<ShelfSweepResult> {
 
   const sessionId = await getOrCreateSessionId(api);
   const at = now();
-  const evaluation = await evaluateTabs(api, db, deps.mru, sessionId, settings, at, deps.sites);
+  // One read per sweep, passed to every tagged lookup below (review R2: not per tab).
+  const collapse = await workCollapseOptions(api);
+  const evaluation = await evaluateTabs(
+    api,
+    db,
+    deps.mru,
+    sessionId,
+    settings,
+    at,
+    deps.sites,
+    collapse
+  );
 
   const lastSweep = await readLastSweep(api);
   const wake = wakeGraceReason(lastSweep, at, settings.sweepIntervalMin);
@@ -272,7 +283,7 @@ async function sweepLocked(deps: ShelfDeps): Promise<ShelfSweepResult> {
     const again = shelfDecision(
       fresh,
       {
-        tagged: await isTaggedUrl(db, fresh.url),
+        tagged: await isTaggedUrl(db, fresh.url, collapse),
         hasPendingClose: false,
         lastActivated: (await deps.mru.activations()).get(fresh.id),
         firstSeen: evaluation.activity.firstSeen.get(fresh.id),
@@ -411,6 +422,7 @@ export function shelveOneTab(deps: ShelfDeps, tabId: number): Promise<ShelveOneR
         return { status: 'not-found' };
       }
       const sessionId = await getOrCreateSessionId(api);
+      const collapse = await workCollapseOptions(api);
       const pending = (await db.pendingClose.toArray()).some(
         (r) => r.key === `${sessionId}|${tab.id}`
       );
@@ -418,7 +430,7 @@ export function shelveOneTab(deps: ShelfDeps, tabId: number): Promise<ShelveOneR
       const verdict = shelfDecision(
         tab,
         {
-          tagged: await isTaggedUrl(db, tab.url),
+          tagged: await isTaggedUrl(db, tab.url, collapse),
           hasPendingClose: pending,
           lastActivated: 1,
           firstSeen: 1,

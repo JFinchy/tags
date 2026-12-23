@@ -31,6 +31,12 @@ export interface SiteRule {
   shelf?: ShelfOverride;
   memory?: MemoryMode;
   private?: boolean;
+  /**
+   * Compute work-object auto-tags (`#pr`, `#repo/{owner}/{repo}`, ticket keys — §7.17) for
+   * matching pages on top of `defaultTags`. The built-in rule pack ships this on; a rule that
+   * sets it to false opts that site out, field by field like every other field.
+   */
+  autoTags?: boolean;
   createdAt: number;
   updatedAt: number;
   /** Keys this version does not know, preserved on write. */
@@ -54,6 +60,7 @@ const KNOWN_KEYS = new Set([
   'shelf',
   'memory',
   'private',
+  'autoTags',
   'createdAt',
   'updatedAt',
 ]);
@@ -133,6 +140,7 @@ export function parseSiteRule(raw: unknown, idHint?: string): SiteRule | undefin
   if (oneOf(SHELF_OVERRIDES, raw.shelf)) rule.shelf = raw.shelf;
   if (oneOf(MEMORY_MODES, raw.memory)) rule.memory = raw.memory;
   if (typeof raw.private === 'boolean') rule.private = raw.private;
+  if (typeof raw.autoTags === 'boolean') rule.autoTags = raw.autoTags;
   const extra = Object.fromEntries(Object.entries(raw).filter(([k]) => !KNOWN_KEYS.has(k)));
   if (Object.keys(extra).length > 0) rule.extra = extra;
   return rule;
@@ -149,6 +157,7 @@ export function serialiseSiteRule(rule: SiteRule): Record<string, unknown> {
   if (rule.shelf !== undefined) out.shelf = rule.shelf;
   if (rule.memory !== undefined) out.memory = rule.memory;
   if (rule.private !== undefined) out.private = rule.private;
+  if (rule.autoTags !== undefined) out.autoTags = rule.autoTags;
   out.createdAt = rule.createdAt;
   out.updatedAt = rule.updatedAt;
   return out;
@@ -230,6 +239,11 @@ export function validateSiteRuleInput(
     if (typeof raw.private !== 'boolean')
       throw new InvalidSiteRuleError('Private must be true or false.');
     out.private = raw.private;
+  }
+  if (raw.autoTags !== undefined) {
+    if (typeof raw.autoTags !== 'boolean')
+      throw new InvalidSiteRuleError('Auto-tags must be true or false.');
+    out.autoTags = raw.autoTags;
   }
   return out;
 }

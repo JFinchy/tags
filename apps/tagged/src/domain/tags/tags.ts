@@ -15,7 +15,14 @@ function stripCredentials(url: string): string {
   }
 }
 
-import { colorForName, MAX_TAG_NAME_LENGTH, normaliseTagName, tagKey } from './names';
+import { renameWorkspaceTag } from '../workspaces/store';
+import {
+  colorForName,
+  MAX_TAG_NAME_LENGTH,
+  naturalCompare,
+  normaliseTagName,
+  tagKey,
+} from './names';
 
 /**
  * The tags model (reset proposal §5.2): tags, and page metadata keyed by STRICT normalised URL.
@@ -90,7 +97,7 @@ export async function getTag(db: TaggedDb, name: string): Promise<Tag | undefine
 }
 
 export async function listTags(db: TaggedDb): Promise<Tag[]> {
-  return (await db.tags.toArray()).sort((a, b) => a.key.localeCompare(b.key));
+  return (await db.tags.toArray()).sort((a, b) => naturalCompare(a.key, b.key));
 }
 
 export interface TagPageInput {
@@ -211,13 +218,14 @@ export async function renameTag(
   clock: Clock
 ): Promise<RenameResult> {
   const newName = validName(to);
-  return db.transaction('rw', db.tags, db.pages, async () => {
+  return db.transaction('rw', db.tags, db.pages, db.workspaces, async () => {
     const source = await tagByName(db, from);
     if (!source) return { status: 'missing' } as const;
     const target = await tagByName(db, newName);
     if (!target || target.id === source.id) {
       const tag: Tag = { ...source, name: newName, key: tagKey(newName) };
       await db.tags.put(tag);
+      await renameWorkspaceTag(db, source.key, tag.name, clock.now());
       return { status: 'renamed', tag } as const;
     }
     const now = clock.now();
@@ -227,6 +235,7 @@ export async function renameTag(
       await db.pages.put({ ...page, tagIds, updatedAt: now });
     }
     await db.tags.delete(source.id);
+    await renameWorkspaceTag(db, source.key, target.name, now);
     return { status: 'merged', tag: target, pagesChanged: affected.length } as const;
   });
 }
@@ -316,7 +325,7 @@ export async function suggestTags(
     }))
   );
   return counted
-    .sort((a, b) => b.count - a.count || a.tag.key.localeCompare(b.tag.key))
+    .sort((a, b) => b.count - a.count || naturalCompare(a.tag.key, b.tag.key))
     .slice(0, limit);
 }
 
@@ -392,7 +401,7 @@ export async function suggestTagsForUrl(
         return tag ? [{ tag, count: t.pages, newest: t.newest, scope }] : [];
       })
       .sort(
-        (a, b) => b.count - a.count || b.newest - a.newest || a.tag.key.localeCompare(b.tag.key)
+        (a, b) => b.count - a.count || b.newest - a.newest || naturalCompare(a.tag.key, b.tag.key)
       );
   const first = ranked(hostTally, 'host');
   const taken = new Set(first.map((s) => s.tag.id));

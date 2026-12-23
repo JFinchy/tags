@@ -12,9 +12,13 @@ import {
   updateShelfSettings,
   validateShelfPatch,
 } from '../settings';
+import { BUILTIN_SITE_RULE, isBuiltinSiteRule } from '../sites/builtins';
 import type { SiteRegistry } from '../sites/registry';
+import { validateSiteRuleInput } from '../sites/types';
 import { colorForName, tagKey } from '../tags/names';
 import { isHttpUrl, normalisedKey, stripCredentials } from '../url-key';
+import { findByName, saveWorkspace } from '../workspaces/store';
+import { MAX_WORKSPACES } from '../workspaces/types';
 import { mergePage, mergeTag, pagesEqual } from './merge';
 import {
   ERROR_TEXT,
@@ -36,6 +40,14 @@ export interface ImportReport {
   groupsAdded: number;
   /** Site rules added (a rule whose pattern already exists here is kept as it is). */
   sitesAdded: number;
+  /** Rules here that differ from the file's and were left as they are. */
+  sitesKept: number;
+  /** Workspaces added (one whose name exists here is kept as it is). */
+  workspacesAdded: number;
+  /** Local workspaces that kept their definition because the name clashed. */
+  workspacesKept: number;
+  /** Valid ones not added because of the limit (invalid ones are in `rejected.workspaces`). */
+  workspacesOverLimit: number;
   /** Pages bound to an existing bookmark after the import. */
   rebound: number;
   rejected: ImportRejects;
@@ -69,7 +81,13 @@ export async function mergeIntoDb(
 ): Promise<
   Omit<
     ImportReport,
-    'ok' | 'rebound' | 'rejected' | 'settingsApplied' | 'adoptedFolderCount' | 'sitesAdded'
+    | 'ok'
+    | 'rebound'
+    | 'rejected'
+    | 'settingsApplied'
+    | 'adoptedFolderCount'
+    | 'sitesAdded'
+    | 'sitesKept'
   >
 > {
   const out = {
@@ -79,8 +97,25 @@ export async function mergeIntoDb(
     pagesMerged: 0,
     pagesUnchanged: 0,
     groupsAdded: 0,
+    workspacesAdded: 0,
+    workspacesKept: 0,
+    workspacesOverLimit: 0,
   };
-  await db.transaction('rw', db.tags, db.pages, db.stashedGroups, db.meta, async () => {
+  const tables = [db.tags, db.pages, db.stashedGroups, db.meta, db.workspaces];
+  await db.transaction('rw', tables, async () => {
+    // ---- workspaces: local wins; only names we do not have are added ----
+    for (const w of data.workspaces) {
+      if (await findByName(db, w.name)) {
+        out.workspacesKept += 1;
+        continue;
+      }
+      if ((await db.workspaces.count()) >= MAX_WORKSPACES) {
+        out.workspacesOverLimit += 1;
+        continue;
+      }
+      await saveWorkspace(db, w, Date.now());
+      out.workspacesAdded += 1;
+    }
     // ---- tags ----
     const byKey = new Map<string, Tag>((await db.tags.toArray()).map((t) => [t.key, t]));
     const ids = new Set([...byKey.values()].map((t) => t.id));
@@ -244,6 +279,10 @@ async function applySettings(api: ChromeApi, data: ValidatedExport): Promise<str
   return applied;
 }
 
+/** Whether the editable fields of two rules match. */
+const sameRule = (a: unknown, b: unknown) =>
+  JSON.stringify(validateSiteRuleInput(a)) === JSON.stringify(validateSiteRuleInput(b));
+
 /**
  * Site rules (§7.10). A rule whose pattern already exists here is kept as it is (local wins, like
  * every other merge). Rules that change behaviour (Shelf, duplicate actions, memory, default tags)
@@ -254,13 +293,32 @@ async function importSites(
   deps: ImportDeps,
   data: ValidatedExport,
   includeSettings: boolean
-): Promise<number> {
-  if (data.sites.length === 0) return 0;
+): Promise<{ sitesAdded: number; sitesKept: number }> {
+  if (data.sites.length === 0) return { sitesAdded: 0, sitesKept: 0 };
   await deps.sites.ready();
   const have = new Set(deps.sites.rules().map((r) => r.pattern));
   let added = 0;
+  let kept = 0;
   for (const site of data.sites) {
-    if (have.has(site.rule.pattern)) continue;
+    // The built-in rule is always there; one nobody edited gives way to the file's version.
+    const untouched = deps.sites
+      .rules()
+      .find((r) => r.pattern === site.rule.pattern && isBuiltinSiteRule(r.id) && r.updatedAt === 0);
+    if (untouched) {
+      // Writing an identical rule would still mark ours as edited.
+      if (includeSettings && !sameRule(site.rule, untouched)) {
+        await deps.sites.update(untouched.id, site.rule);
+        if (site.description) await deps.sites.setNote(untouched.id, site.description);
+      }
+      continue;
+    }
+    if (have.has(site.rule.pattern)) {
+      const mine = deps.sites.rules().find((r) => r.pattern === site.rule.pattern);
+      // A built-in nobody edited in the file's world is not a version of ours to report.
+      const edited = site.rule.pattern !== BUILTIN_SITE_RULE.pattern || site.updatedAt > 0;
+      if (edited && mine && !sameRule(site.rule, mine)) kept += 1;
+      continue;
+    }
     const rule = includeSettings
       ? site.rule
       : site.rule.private === true
@@ -283,7 +341,7 @@ async function importSites(
     have.add(rule.pattern);
     added += 1;
   }
-  return added;
+  return { sitesAdded: added, sitesKept: kept };
 }
 
 /**
@@ -300,14 +358,14 @@ export async function importExport(
   const data = parsed.data;
   return deps.locks.request(DATA_LOCK, async () => {
     // Site rules first: if anything below fails, the privacy rules are already in force.
-    const sitesAdded = await importSites(deps, data, options.includeSettings);
+    const siteCounts = await importSites(deps, data, options.includeSettings);
     const merged = await mergeIntoDb(deps.db, data);
     const keys = new Set(data.pages.map((p) => p.key));
     const rebound = await rebindBookmarks(deps, keys);
     const report: ImportReport = {
       ok: true,
       ...merged,
-      sitesAdded,
+      ...siteCounts,
       rebound,
       rejected: data.rejected,
       settingsApplied: [],

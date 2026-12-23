@@ -1,5 +1,6 @@
 import { browser } from 'wxt/browser';
 import { handleCommand } from '@/src/background/commands';
+import { createDescriber } from '@/src/background/meaning';
 import {
   createMessageRouter,
   DEFAULT_ALLOWED_PAGES,
@@ -11,23 +12,36 @@ import { createOmniboxHandlers, setOmniboxDefaultSuggestion } from '@/src/backgr
 import { registerPopoverCleanup } from '@/src/background/popover';
 import { handleInstalled, registerShelf } from '@/src/background/shelf';
 import { observeMruReady } from '@/src/background/startup';
+import type { BuiltinGlobals } from '@/src/domain/ai/builtin';
+import { createAiService } from '@/src/domain/ai/service';
 import { createBookmarkSync, subscribeBookmarkSync } from '@/src/domain/bookmarks';
+import { registerCrashRecovery } from '@/src/domain/context/crash';
+import { registerGroupWatch } from '@/src/domain/context/group-watch';
+import { createMoveMarkers } from '@/src/domain/context/own-moves';
 import { TaggedDb } from '@/src/domain/db';
 import { createOpenMarkers, refreshNoTwins, registerDuplicates } from '@/src/domain/duplicates';
 import { registerCollapsedGroups } from '@/src/domain/groups';
 import { createMruTracker } from '@/src/domain/mru';
 import {
   BATTERY_MESSAGE_TYPE,
+  createOffscreenManager,
   createPerformanceRuntime,
   isOffscreenSender,
   parseBatteryMessage,
 } from '@/src/domain/performance';
+import { createCapture, setBeforeClose } from '@/src/domain/search/capture';
+import { createFakeHost } from '@/src/domain/search/fake-host';
+import { MODEL_MESSAGE_TYPE, type ModelStatus, OFFSCREEN_TARGET } from '@/src/domain/search/model';
+import { createOffscreenHost } from '@/src/domain/search/offscreen-host';
+import { createMeaningService, type MeaningService } from '@/src/domain/search/service';
 import { grandfatherShelfGroups } from '@/src/domain/settings';
 import { moveFirstSeen } from '@/src/domain/shelf';
 import { createSiteRegistry, registerMemory, registerPrivatePurge } from '@/src/domain/sites';
 import { registerSnapshots, scheduleStartupSnapshot } from '@/src/domain/snapshots';
 import { recoverPendingSnoozes, registerSnooze } from '@/src/domain/snooze';
 import { replayJournal } from '@/src/domain/stash';
+import { registerTicketLearning } from '@/src/domain/work/learn';
+import { registerWorkspaceGroups, scheduleRelink } from '@/src/domain/workspaces';
 import { createRealChromeApi } from '@/src/platform/chrome-api.real';
 import { createLockManager, STASH_LOCK } from '@/src/platform/locks';
 import {
@@ -47,7 +61,9 @@ export default defineBackground(() => {
   // Every page Tagged opens itself (restore, Undo, reopen) goes through `api`, which marks it so
   // the duplicate engine leaves it alone (§7.10).
   const markers = createOpenMarkers({ api: realApi, now });
-  const api = markers.wrap(realApi);
+  // Tab-group changes Tagged makes itself are marked, so they never read as the person's.
+  const moves = createMoveMarkers({ now });
+  const api = moves.wrap(markers.wrap(realApi));
   // The MRU tracker and popover capability cleanup subscribe synchronously at top level.
   // The site rules (§7.10): one cached registry, shared by every path that must respect them.
   // `subscribe()` listens to `storage.onChanged` (another device's rules) from the first tick.
@@ -110,7 +126,14 @@ export default defineBackground(() => {
   // document. Subscribed here, synchronously; `start()` then brings alarms and state in line. An
   // e2e build may override what `system.memory` and `system.cpu` report (compiled out otherwise).
   const systemOverrides = import.meta.env.MODE === 'e2e' ? createSystemOverrides() : undefined;
-  const performance = createPerformanceRuntime({
+  // The one offscreen document, shared by the battery check and the search model (§7.16 rule 9).
+  const offscreen = createOffscreenManager(api, (reason) => {
+    if (reason !== 'BATTERY_STATUS') return;
+    browser.runtime
+      .sendMessage({ target: OFFSCREEN_TARGET, op: 'battery-report' })
+      .catch(() => undefined);
+  });
+  const performanceDeps = {
     api: systemOverrides ? systemOverrides.wrap(api) : api,
     db,
     mru,
@@ -118,17 +141,60 @@ export default defineBackground(() => {
     now,
     sites,
     extensionOrigin: deps.extensionOrigin,
-    onReplaced: (oldId, newId) => locks.request(STASH_LOCK, () => moveFirstSeen(api, oldId, newId)),
-  });
+    onReplaced: (oldId: number, newId: number) =>
+      locks.request(STASH_LOCK, () => moveFirstSeen(api, oldId, newId)),
+  };
+  const performance = createPerformanceRuntime(performanceDeps, { offscreen });
   performance.register();
   void performance.start();
+
+  // Meaning search (M4). An e2e build swaps the model for a fake: tests never download it.
+  let meaning: MeaningService | undefined;
+  meaning = createMeaningService({
+    api,
+    db,
+    locks,
+    now,
+    sites,
+    host:
+      import.meta.env.MODE === 'e2e'
+        ? createFakeHost(() => meaning)
+        : createOffscreenHost(offscreen, (m) => browser.runtime.sendMessage(m)),
+    isLowPower: () => performance.isLowPower(),
+    describe: createDescriber(sites, now),
+  });
+  void meaning.register();
+  setBeforeClose(db, createCapture({ api, db, now, isPrivate: (u) => sites.isPrivateUrl(u) }));
+  // On-device help (M4-3a): a local model server, Chrome's built-in AI, or neither.
+  const ai = createAiService({
+    api,
+    db,
+    sites,
+    now,
+    fetch: (url, init) => fetch(url, init),
+    builtin: globalThis as unknown as BuiltinGlobals,
+    meaning,
+  });
+  // Model download progress comes from our offscreen page only.
+  browser.runtime.onMessage.addListener((message, sender) => {
+    const { type, ...status } = (message ?? {}) as { type?: unknown } & ModelStatus;
+    if (type !== MODEL_MESSAGE_TYPE) return false;
+    const policy = { extensionId: browser.runtime.id, origin: deps.extensionOrigin ?? '' };
+    if (isOffscreenSender(sender, policy)) {
+      meaning?.onModelStatus(status).catch((e) => console.error('[tagged] model status failed', e));
+    }
+    return false;
+  });
 
   // The offscreen page reports the battery. Only OUR offscreen page may (its own sender policy,
   // separate from the page API's), and only the documented shape is accepted.
   browser.runtime.onMessage.addListener((message, sender) => {
     if ((message as { type?: unknown } | null)?.type !== BATTERY_MESSAGE_TYPE) return false;
     const report = parseBatteryMessage(message);
+    // An e2e build ignores the host's real battery, like its memory and CPU: a laptop running low
+    // would otherwise turn low power on under any test.
     if (
+      import.meta.env.MODE !== 'e2e' &&
       report &&
       isOffscreenSender(sender, {
         extensionId: browser.runtime.id,
@@ -178,6 +244,9 @@ export default defineBackground(() => {
     scheduleStartupSnapshot(api).catch((e) =>
       console.error('[tagged] could not schedule the startup snapshot', e)
     );
+    scheduleRelink(api).catch((e) =>
+      console.error('[tagged] could not schedule the workspace relink', e)
+    );
   });
   browser.runtime.onInstalled.addListener((details) => {
     handleInstalled(api, details, deps.runtimeUrl).catch((e) =>
@@ -198,6 +267,17 @@ export default defineBackground(() => {
   });
   subscribeBookmarkSync(api, bookmarkSync);
   bookmarkSync.checkFolders().catch((e) => console.error('[tagged] folder check failed', e));
+
+  // Workspaces (M4-1): tab-group renames become offers; links are rebuilt by title.
+  registerWorkspaceGroups({ api, db, locks, now });
+  // Developer integrations (§7.9): ticket prefixes are learned from the tickets you open.
+  registerTicketLearning({ api, locks, sites });
+
+  // M4-3b: hand moves between groups (learned rules, tag on drag) and the crash banner.
+  registerGroupWatch({ api, db, sites, now, isOwnMove: moves.isOwn });
+  registerCrashRecovery({ api, db, sites, locks, now }, (listener) =>
+    browser.runtime.onStartup.addListener(listener)
+  );
 
   registerPopoverCleanup(api);
   const senderPolicy: SenderPolicy = {
@@ -220,6 +300,8 @@ export default defineBackground(() => {
       now,
       sites,
       performance,
+      meaning,
+      ai,
       appVersion: browser.runtime.getManifest().version,
     },
     senderPolicy

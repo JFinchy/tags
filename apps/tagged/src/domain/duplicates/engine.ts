@@ -1,11 +1,17 @@
-import { findDuplicateTab, isHttpUrl, strategyForMatchMode } from '@tag-manager/url';
+import {
+  findDuplicateTab,
+  isHttpUrl,
+  strategyForMatchMode,
+  type UrlMatchStrategy,
+  workObjectMatchKey,
+} from '@tag-manager/url';
 import type { ChromeApi, Tab, TabChangeInfo } from '../../platform/chrome-api';
 import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
 import type { TaggedDb } from '../db';
 import { inSharedGroup, sharedGroupIdsOrUnknown } from '../groups/shared';
 import { focusTab } from '../mru';
-import { readDuplicateSettings } from '../settings';
+import { readDuplicateSettings, workCollapseOptions } from '../settings';
 import type { SiteLookup } from '../sites/registry';
 import { ensureSafetySnapshot } from '../snapshots/store';
 import { normalisedKey } from '../url-key';
@@ -277,14 +283,33 @@ export function createDuplicateEngine(deps: DuplicateEngineDeps): DuplicateEngin
     let action = resolved.duplicateAction;
     const closes = action === 'jump' || action === 'close-old';
     if (closes && (await inStartupGrace())) action = 'flag';
-    const strategy = strategyForMatchMode(resolved.duplicateMatch);
+    // "One PR = one page" (§7.17): with the Developer toggle on (§7.9, default), work-object
+    // URLs compare by their provider-aware match key, so `/pull/482` and `/pull/482/files` are
+    // one page — unless a provider is switched off (§7.9), which leaves its sub-pages distinct
+    // exactly like its chips and auto-tags. The Shelf reads and the archive-reopen jump resolve
+    // the same options from `workCollapseOptions`, so the surfaces can never split apart. The
+    // match mode still decides everything else.
+    const collapseOptions = await workCollapseOptions(deps.api);
+    const strategy: UrlMatchStrategy = {
+      ...strategyForMatchMode(resolved.duplicateMatch),
+      workObjectKey:
+        collapseOptions === undefined
+          ? undefined
+          : (url) => workObjectMatchKey(url, collapseOptions),
+    };
     const candidates = (await api.tabs.query({})).filter(
       (t) =>
         t.incognito !== true &&
         t.id !== tab.id &&
         !deps.sites.isPrivateUrl(t.url ?? '') &&
-        // A fragment that is a route (`#/x`) makes a different page: never close over it.
-        !(closes && strategy.ignoreHash && routedHashDiffers(tab.url, t.url ?? ''))
+        // A fragment that is a route (`#/x`) makes a different page: never close over it. The
+        // collapse key drops the hash on purpose, so the guard runs whenever either the match
+        // mode ignores the hash or the collapse key is on (§7.16 rule 7, exact mode included).
+        !(
+          closes &&
+          (strategy.ignoreHash || strategy.workObjectKey !== undefined) &&
+          routedHashDiffers(tab.url, t.url ?? '')
+        )
     );
     const existing = findDuplicateTab({ id: tab.id, url: tab.url }, candidates, strategy);
     if (!existing) return;

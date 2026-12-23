@@ -120,7 +120,7 @@ describe('built manifest (production, chrome-mv3)', () => {
     expect(manifest.name).toBe('Tagged');
   });
 
-  it('requests exactly the M2b-3 permissions: M2 plus system.memory, system.cpu and offscreen (none warns)', () => {
+  it('requests exactly the M2b-3 permissions: M2b-3 plus unlimitedStorage for M4 (none warns)', () => {
     expect([...(manifest.permissions ?? [])].sort()).toEqual([
       'activeTab',
       'alarms',
@@ -132,18 +132,33 @@ describe('built manifest (production, chrome-mv3)', () => {
       'system.memory',
       'tabGroups',
       'tabs',
+      'unlimitedStorage',
     ]);
   });
 
-  it('has exactly one optional permission, notifications (snooze wake-up), and no optional hosts', () => {
-    // Optional: nothing is asked at install, and the install-time list above is unchanged. The
-    // permission is requested only from the settings toggle's click handler (§7.2, M2b-2).
-    expect(manifest.optional_permissions).toEqual(['notifications']);
+  it('has optional cookies and localhost hosts only, all optional (M3 profiles), plus notifications', () => {
+    // Optional: nothing is asked at install, and the install-time list above is unchanged. Each
+    // is requested only from a user gesture — the settings toggles' click handlers (§7.2).
+    // The hosts are exactly the default scoped hosts of a profile pattern (§7.2): no wildcard,
+    // no user-added hosts here; those arrive through `permissions.request` at runtime.
+    // M4-3b: `sessions` (tabs from other devices), requested from the Settings click.
+    expect([...(manifest.optional_permissions ?? [])].sort()).toEqual([
+      'cookies',
+      'notifications',
+      'sessions',
+    ]);
+    expect(manifest.permissions ?? []).not.toContain('sessions');
+    expect(manifest.permissions ?? []).not.toContain('cookies');
     expect(manifest.permissions ?? []).not.toContain('notifications');
-    expect(manifest.optional_host_permissions).toBeUndefined();
+    expect(manifest.optional_host_permissions).toEqual([
+      'http://localhost/*',
+      'http://127.0.0.1/*',
+      // M4: "index the text of every stashed page", asked from that checkbox's click.
+      '<all_urls>',
+    ]);
   });
 
-  it('has no host permissions and no content scripts', () => {
+  it('has no install-time host permissions and no content scripts', () => {
     expect(manifest.host_permissions).toBeUndefined();
     expect(manifest.content_scripts).toBeUndefined();
   });
@@ -177,12 +192,15 @@ describe('built manifest (production, chrome-mv3)', () => {
     }
   });
 
-  it('has no externally_connectable, key, incognito override or CSP override', () => {
+  it('has no externally_connectable, key, incognito override or CSP beyond bundled WASM', () => {
     expect(manifest.externally_connectable).toBeUndefined();
     expect(manifest.key).toBeUndefined();
     expect(manifest.incognito).toBeUndefined();
-    // Absent means MV3's default (script-src 'self'), with no 'unsafe-eval' or remote scripts.
-    expect(manifest.content_security_policy).toBeUndefined();
+    // Exactly this, approved for the on-device search model: WebAssembly may compile; no remote
+    // script and no JavaScript eval. Any looser string must fail here.
+    expect(manifest.content_security_policy).toEqual({
+      extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';",
+    });
   });
 
   it('declares the four commands with no suggested key (defaults are an open question, §8 Q2)', () => {

@@ -1,3 +1,5 @@
+import { createRequire } from 'node:module';
+import path from 'node:path';
 import { defineConfig } from 'wxt';
 // Side-effect import so the module's `declare module 'wxt'` augmentation
 // (which adds the `react` config key below) is picked up by tsc.
@@ -13,7 +15,35 @@ const WEB_ACCESSIBLE_RESOURCES = [
   },
 ];
 
+// Meaning search's runtime: the WASM-only build of ONNX Runtime, shipped inside the package.
+const transformers = createRequire(
+  createRequire(import.meta.url).resolve('@huggingface/transformers')
+);
+const ORT_DIST = path.dirname(transformers.resolve('onnxruntime-web/wasm'));
+const ORT_FILES = ['ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm'];
+
+/**
+ * transformers.js defaults its runtime to a CDN. Tagged always sets `wasmPaths` to the package, and
+ * this takes the remote URL out of the shipped code as well (the build test asserts it).
+ */
+const noRemoteRuntime = {
+  name: 'tagged-no-remote-runtime',
+  enforce: 'pre' as const,
+  transform(code: string, id: string) {
+    if (!id.includes('transformers.web')) return undefined;
+    const remote = `https://cdn.jsdelivr.net/npm/onnxruntime-web@\${ONNX_ENV.versions.web}/dist/`;
+    if (!code.includes(remote)) throw new Error('transformers.js changed: check its remote URLs');
+    return code.replace(remote, '/ort/');
+  },
+};
+
 export default defineConfig({
+  vite: () => ({
+    resolve: {
+      alias: { 'onnxruntime-web/webgpu': path.join(ORT_DIST, 'ort.wasm.min.mjs') },
+    },
+    plugins: [noRemoteRuntime],
+  }),
   modules: ['@wxt-dev/module-react'],
   react: {
     vite: {
@@ -27,6 +57,11 @@ export default defineConfig({
     },
   },
   hooks: {
+    'build:publicAssets'(_wxt, files) {
+      for (const name of ORT_FILES) {
+        files.push({ absoluteSrc: path.join(ORT_DIST, name), relativeDest: `ort/${name}` });
+      }
+    },
     // The e2e harness page exists only in `wxt build --mode e2e`. Dropping the entrypoint here
     // (with the `import.meta.env.MODE` checks in the worker and the page) keeps every test hook
     // out of the production build; tests/build-artefacts.test.ts asserts it.
@@ -47,6 +82,9 @@ export default defineConfig({
         // `popover.html` and `popover/*`. The full tab and popup keep their entry chunks in chunks/
         // but load the shared code from popover/ too.
         manualChunks(id: string) {
+          // The model runtime is loaded only by the offscreen page's dynamic import: it must not
+          // ride along in the shared chunk every page (and web-accessible popover/) loads.
+          if (/@huggingface|onnxruntime/.test(id)) return undefined;
           if (
             id.includes('node_modules') ||
             id.includes('/src/ui/') ||
@@ -97,10 +135,26 @@ export default defineConfig({
       // offscreen: the one offscreen document reads navigator.getBattery for low power (a worker
       // has no battery API); M4 shares it for embedding workers (§7.16 rule 9).
       'offscreen',
+      // M4: the archive index and its vectors must not be evicted under storage pressure.
+      // No install warning.
+      'unlimitedStorage',
     ],
+    // M4: bundled WASM for the search model. `wasm-unsafe-eval` allows compiling WebAssembly only:
+    // no remote script, no JavaScript `eval`. Approved by the user; nothing may be added to it.
+    content_security_policy: {
+      extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';",
+    },
     // M2b-2: a notification when snoozed tabs come back. OPTIONAL, so the install warning list is
     // unchanged; the settings toggle requests it from its click handler.
-    optional_permissions: ['notifications'],
+    // M3: `cookies` for auth profiles (§3.8), also optional and also requested from a click
+    // (the Developer card's profile-access toggle, §7.2). Sorted like the snapshot test.
+    // M4-3b: `sessions` lists tabs from the person's other devices, asked from its Settings click.
+    optional_permissions: ['cookies', 'notifications', 'sessions'],
+    // M3: the default scoped hosts of a profile pattern (§7.2) — localhost and 127.0.0.1 only,
+    // portless so every port is covered. Optional: no install warning, requested from the same
+    // click as `cookies`. User-added dev hosts are requested at runtime, never declared here.
+    // M4 adds all sites, only for "index the text of every stashed page", asked from its click.
+    optional_host_permissions: ['http://localhost/*', 'http://127.0.0.1/*', '<all_urls>'],
     // No suggested_key yet: the default bindings are an open question (proposal §8 Q2).
     commands: {
       'open-palette': { description: 'Open the Tagged palette' },

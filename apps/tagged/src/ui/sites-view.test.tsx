@@ -144,3 +144,35 @@ describe('SitesView', () => {
     ).toBe('Private: yes (your global setting)');
   });
 });
+
+describe('the built-in auto-tags rule', () => {
+  const builtin = {
+    id: 'builtin-auto-tags',
+    pattern: '*.*',
+    autoTags: true,
+    description: '',
+    createdAt: 0,
+    updatedAt: 0,
+  };
+  it('Delete does not claim success; it offers to turn it off', async () => {
+    const { t, calls } = transport([builtin as never]);
+    const real = t.send.bind(t);
+    t.send = (async (op: MessageOp, args: never) =>
+      op === 'sites.delete' ? { deleted: false } : real(op, args)) as typeof t.send;
+    render(<SitesView transport={t} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+    await screen.findByText(/cannot be deleted/);
+    expect(screen.queryByText(/Removed the rule/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Turn auto-tags off' }));
+    await screen.findByText(/is off/);
+    expect(calls.find((c) => c.op === 'sites.save')?.args).toMatchObject({
+      id: 'builtin-auto-tags',
+      rule: { pattern: '*.*', autoTags: false },
+    });
+  });
+  it('editing a rule keeps its autoTags opt-out', () => {
+    expect(ruleOf(draftOf({ ...builtin, autoTags: false } as never))).toMatchObject({
+      autoTags: false,
+    });
+  });
+});

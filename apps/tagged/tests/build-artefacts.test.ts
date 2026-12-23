@@ -48,7 +48,8 @@ describe('production build has no test hooks', () => {
       const text = readFileSync(join(PROD, file), 'utf8');
       expect(text, file).not.toContain(TEST_HOOKS_SENTINEL);
       // A leftover `import.meta.env.MODE` check would mean the mode was not replaced at build time.
-      expect(text, file).not.toContain('import.meta');
+      // (ONNX Runtime has a plain `import.meta` feature probe, which is fine.)
+      expect(text, file).not.toContain('import.meta.env');
     }
   });
 
@@ -87,5 +88,49 @@ describe('e2e build', () => {
       'chunks/harness-[hash].js',
       'harness.html',
     ]);
+  });
+});
+
+describe('meaning search ships everything it runs (no remote code, one model host)', () => {
+  const scripts = () =>
+    filesIn(PROD)
+      .filter((f) => /\.(m?js|html)$/.test(f))
+      .map((f) => [f, readFileSync(join(PROD, f), 'utf8')] as const);
+
+  it('ships the WASM runtime, one build of it, inside the package', () => {
+    expect(filesIn(PROD).filter((f) => f.endsWith('.wasm'))).toEqual([
+      join('ort', 'ort-wasm-simd-threaded.wasm'),
+    ]);
+    expect(existsSync(join(PROD, 'ort', 'ort-wasm-simd-threaded.mjs'))).toBe(true);
+  });
+
+  it('references no remote script or WASM URL', () => {
+    for (const [file, text] of scripts()) {
+      const remote = text.match(/https?:\/\/[^"'`\s)]+\.(m?js|wasm)\b/g) ?? [];
+      // Documentation links in error messages, named "transformers.js": nothing loads them.
+      expect(
+        remote.filter((u) => !/(github\.com\/huggingface|huggingface\.co\/docs)\//.test(u)),
+        file
+      ).toEqual([]);
+      expect(text, file).not.toMatch(/cdn\.jsdelivr|unpkg\.com|cdnjs/);
+      expect(text, file).not.toMatch(/<script[^>]+src="https?:/);
+    }
+  });
+
+  it('points the runtime at the package and keeps the blob-URL factory cache off', () => {
+    const host = scripts().find(([f]) => /chunks.host-/.test(f))?.[1] ?? '';
+    expect(host).toContain('ort/ort-wasm-simd-threaded.wasm');
+    expect(host).toContain('ort/ort-wasm-simd-threaded.mjs');
+    expect(host).toMatch(/useWasmCache=(!1|false)/);
+  });
+
+  it('keeps the model runtime out of the shared chunk and the web-accessible folder', () => {
+    for (const [file, text] of scripts()) {
+      if (file.startsWith('popover')) expect(text, file).not.toContain('InferenceSession');
+    }
+  });
+
+  it('has no fake model', () => {
+    for (const [file, text] of scripts()) expect(text, file).not.toContain('airfare');
   });
 });

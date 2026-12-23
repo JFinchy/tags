@@ -2,6 +2,7 @@ import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
 import type { MessageMap, PopoverTagTarget } from '../background/messages';
 import type { TagColor } from '../domain/db';
 import { normaliseTagName, tagKey } from '../domain/tags/names';
+import { AiPageHelp } from './AiPageHelp';
 import { cachedSend, type PaletteTransport } from './runtime-client';
 
 type Suggestions = MessageMap['tags.suggest']['result'];
@@ -45,6 +46,8 @@ export function TagEditor({
   const [draft, setDraft] = useState('');
   const [suggestions, setSuggestions] = useState<Suggestions>([]);
   const [optionIndex, setOptionIndex] = useState(0);
+  /** The person moved to an option themselves. */
+  const picked = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const requestId = useRef(0);
 
@@ -104,15 +107,19 @@ export function TagEditor({
   // Site-rule default tags (§7.10): pre-filled as chips the user can remove. They replace the
   // domain-suggestion heuristic for a site that has a rule (the worker returns no suggestions then).
   const [defaults, setDefaults] = useState<string[]>([]);
+  const [offered, setOffered] = useState<string[]>([]);
   useEffect(() => {
     let alive = true;
     setDefaults([]);
+    setOffered([]);
     if (!single) return;
-    transport.send('tags.defaultsForPage', { url: single.url }).then(
+    transport.send('tags.defaultsForPage', { url: single.url, title: single.title }).then(
       (r) => {
         if (!alive) return;
         const own = new Set(single.tagNames.map(tagKey));
-        setDefaults((Array.isArray(r?.tags) ? r.tags : []).filter((t) => !own.has(tagKey(t))));
+        const fresh = (Array.isArray(r?.tags) ? r.tags : []).filter((t) => !own.has(tagKey(t)));
+        setDefaults(fresh);
+        setOffered(fresh);
       },
       () => undefined
     );
@@ -156,8 +163,28 @@ export function TagEditor({
   const existingTags = [...new Set(targets.flatMap((target) => target.tagNames))];
   const activeOption = options[optionIndex];
   const submitName = activeOption?.name ?? cleanDraft;
+  // A pre-filled tag the person took off is a correction: the same one twice offers a rule.
+  const reportRemoved = (added?: string) => {
+    if (!single) return;
+    for (const removed of offered.filter((t) => !defaults.includes(t))) {
+      void transport
+        .send('learned.tagCorrection', {
+          url: single.url,
+          removed,
+          ...(added ? { added } : {}),
+        })
+        ?.catch(() => undefined);
+    }
+  };
+  // A tag the person clicked, not typed.
+  const choose = (name: string) => {
+    reportRemoved(name);
+    void onAdd(name);
+  };
   // Every remaining default chip, then the typed or chosen tag, one after another.
   const submit = async (name: string) => {
+    // With nothing typed or picked, the highlighted suggestion is not what they chose instead.
+    reportRemoved(cleanDraft || picked.current ? name : undefined);
     const names = [...defaults, ...(name ? [name] : [])].filter(
       (n, i, all) => all.findIndex((m) => tagKey(m) === tagKey(n)) === i
     );
@@ -176,6 +203,7 @@ export function TagEditor({
     if (delta !== 0) {
       event.preventDefault();
       if (options.length > 0) {
+        picked.current = true;
         setOptionIndex((old) => (old + delta + options.length) % options.length);
       }
       return;
@@ -211,6 +239,7 @@ export function TagEditor({
         value={draft}
         onChange={(event) => {
           setOptionIndex(0);
+          picked.current = false;
           setDraft(event.target.value);
           onClearError?.();
         }}
@@ -244,12 +273,21 @@ export function TagEditor({
               className={`tg tg-${tag.color}`}
               disabled={busy}
               title={tag.scope === 'host' ? 'Used on this site' : 'Used on this domain'}
-              onClick={() => void onAdd(tag.name)}
+              onClick={() => choose(tag.name)}
             >
               #{tag.name}
             </button>
           ))}
         </fieldset>
+      ) : null}
+      {single ? (
+        <AiPageHelp
+          key={single.url}
+          page={single}
+          transport={transport}
+          busy={busy}
+          onAdd={onAdd}
+        />
       ) : null}
       {error ? (
         <p role="alert" className="tagged-editor-error">
@@ -274,7 +312,7 @@ export function TagEditor({
               className="tagged-editor-option"
               disabled={busy}
               onPointerMove={() => setOptionIndex(index)}
-              onClick={() => void onAdd(option.name)}
+              onClick={() => choose(option.name)}
             >
               <span className={`tg tg-${option.color}`}>
                 {option.kind === 'create' ? `Create #${option.name}` : `#${option.name}`}

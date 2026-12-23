@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { RETRIEVAL_META_KEY, readRetrievalStats, sanitiseCounter } from '../domain/retrieval';
-import { readSection, SETTINGS_KEY } from '../domain/settings';
+import { readSection, SETTINGS_KEY, updateDeveloperSettings } from '../domain/settings';
 import { tagPage } from '../domain/tags';
 import { normalisedKey } from '../domain/url-key';
 import { makeShelfEnv, type ShelfEnv } from '../test-support/shelf-env';
@@ -185,6 +185,54 @@ describe('tags.suggestForPage', () => {
   it('suggests the site’s tags minus the page’s own, from any palette surface', async () => {
     const r = await call('tags.suggestForPage', { url: 'https://docs.example.com/new' }, popup);
     expect(r).toMatchObject({ ok: true, value: [{ name: 'docs', count: 1, scope: 'host' }] });
+  });
+
+  it('auto-tags do not suppress the heuristic; a static site-rule default still does (review #6)', async () => {
+    // A provider page with auto-tags on (the default) has default tags from §7.17 — but those
+    // are computed per page, not the rule's static defaults, so the host heuristic still runs.
+    await tagPage(e.db, { url: 'https://github.com/ledger/ledger/pull/1' }, ['review'], e.deps);
+    const onProvider = await call(
+      'tags.suggestForPage',
+      { url: 'https://github.com/ledger/ledger/pull/2' },
+      popup
+    );
+    expect(onProvider).toMatchObject({
+      ok: true,
+      value: [{ name: 'review', count: 1, scope: 'host' }],
+    });
+    // A rule that sets static defaultTags still replaces the heuristic (§7.10).
+    await value('sites.save', { rule: { pattern: 'docs.test', defaultTags: ['work'] } });
+    expect(await value('tags.suggestForPage', { url: 'https://docs.test/x' })).toEqual([]);
+    // …and switching auto-tags off changes nothing about the heuristic either way.
+    await updateDeveloperSettings(e.api, { autoTags: false });
+    expect(
+      await value('tags.suggestForPage', { url: 'https://github.com/ledger/ledger/pull/3' })
+    ).toMatchObject([{ name: 'review', count: 1, scope: 'host' }]);
+  });
+
+  it('a sub-page’s suggestions exclude the tags its identity-keyed record already carries (§7.17)', async () => {
+    const PR = 'https://github.com/ledger/ledger/pull/482';
+    await tagPage(e.db, { url: PR, title: 'Fix stash' }, ['review'], e.deps);
+    // Same page under one PR = one page: `review` is already its own tag, not a suggestion.
+    expect(await value('tags.suggestForPage', { url: `${PR}/files` })).toEqual([]);
+    // Another PR on the host still suggests it.
+    expect(
+      await value('tags.suggestForPage', { url: 'https://github.com/ledger/ledger/pull/7' })
+    ).toMatchObject([{ name: 'review', count: 1, scope: 'host' }]);
+  });
+
+  it('own tags union EVERY identity record, so a sibling record’s tags are not re-suggested (review R2)', async () => {
+    const PR = 'https://github.com/ledger/ledger/pull/900';
+    await tagPage(e.db, { url: PR, title: 'Base' }, ['review'], e.deps);
+    await tagPage(e.db, { url: `${PR}/files`, title: 'Files' }, ['docs'], e.deps);
+    // Both records are this page's own (one PR = one page): `review` on the base record must
+    // not come back as a host suggestion for the sub-page.
+    expect(await value('tags.suggestForPage', { url: `${PR}/files` })).toEqual([]);
+    // A different PR on the host still suggests both (they are other pages' tags).
+    const other = await value('tags.suggestForPage', {
+      url: 'https://github.com/ledger/ledger/pull/901',
+    });
+    expect(other.map((s: { name: string }) => s.name).sort()).toEqual(['docs', 'review']);
   });
 
   it('returns nothing when domain suggestions are off', async () => {

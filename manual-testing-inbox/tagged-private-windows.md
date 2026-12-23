@@ -1,6 +1,6 @@
 # Tagged: nothing from private windows
 
-Branch: `feat/tagged-m2b-3` (ported from `feat/tagged-m3-3`)
+Branch: `feat/tagged-m4` (from `feat/tagged-m3-3`, ported to `feat/tagged-m2b-3`)
 Files changed: see `git log` on the branch.
 
 ## What to verify

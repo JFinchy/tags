@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { NoticeBanner } from './NoticeBanner';
+import { OffersBanner } from './OffersBanner';
 import { PerformanceView } from './PerformanceView';
 import { getDefaultExtensionTransport, type PaletteTransport } from './runtime-client';
 import { SettingsView } from './SettingsView';
@@ -8,6 +9,8 @@ import { SitesView } from './SitesView';
 import { SnapshotsView } from './SnapshotsView';
 import { SnoozedView } from './SnoozedView';
 import { TaggedApp } from './TaggedApp';
+import { TidyView } from './TidyView';
+import { WorkspacesView } from './WorkspacesView';
 
 type Route =
   | 'search'
@@ -16,6 +19,8 @@ type Route =
   | 'snoozed'
   | 'snapshots'
   | 'sites'
+  | 'workspaces'
+  | 'tidy'
   | 'settings'
   | 'welcome';
 
@@ -26,6 +31,8 @@ const TAB_LABEL = {
   snoozed: 'Snoozed',
   snapshots: 'Snapshots',
   sites: 'Sites',
+  workspaces: 'Workspaces',
+  tidy: 'Tidy',
   settings: 'Settings',
 } as const;
 
@@ -35,6 +42,8 @@ export function routeOf(hash: string): Route {
   if (hash === '#snoozed') return 'snoozed';
   if (hash === '#snapshots') return 'snapshots';
   if (hash === '#sites' || hash.startsWith('#sites?')) return 'sites';
+  if (hash === '#workspaces') return 'workspaces';
+  if (hash === '#tidy') return 'tidy';
   if (hash === '#settings') return 'settings';
   if (hash === '#welcome') return 'welcome';
   return 'search';
@@ -88,7 +97,17 @@ export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
     <>
       <div className="tabs tabs-border px-6 pt-3" role="tablist" aria-label="Tagged views">
         {(
-          ['search', 'shelf', 'performance', 'snoozed', 'snapshots', 'sites', 'settings'] as const
+          [
+            'search',
+            'shelf',
+            'performance',
+            'snoozed',
+            'snapshots',
+            'sites',
+            'workspaces',
+            'tidy',
+            'settings',
+          ] as const
         ).map((id) => (
           <button
             key={id}
@@ -103,6 +122,7 @@ export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
         ))}
       </div>
       <NoticeBanner transport={shared} />
+      <OffersBanner transport={shared} />
       {route === 'shelf' ? <ShelfView transport={shared} /> : null}
       {route === 'performance' ? <PerformanceView transport={shared} /> : null}
       {route === 'snoozed' ? <SnoozedView transport={shared} /> : null}
@@ -111,6 +131,8 @@ export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
       {route === 'sites' ? (
         <SitesView transport={shared} initialPattern={sitePatternOf(window.location.hash)} />
       ) : null}
+      {route === 'workspaces' ? <WorkspacesView transport={shared} /> : null}
+      {route === 'tidy' ? <TidyView transport={shared} /> : null}
       {route === 'settings' ? <SettingsView transport={shared} /> : null}
       {route === 'search' ? (
         <TaggedApp key={find.n} transport={shared} initialQuery={find.q} />

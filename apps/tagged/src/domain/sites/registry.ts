@@ -2,6 +2,7 @@ import type { ChromeApi } from '../../platform/chrome-api';
 import type { LockManager } from '../../platform/locks';
 import type { TaggedDb } from '../db';
 import { isHttpUrl } from '../url-key';
+import { isBuiltinSiteRule, withBuiltinSiteRules } from './builtins';
 import { resolveSiteRules, type SiteResolution, type SiteSettings } from './resolve';
 import { DEFAULT_SITE_SETTINGS } from './settings';
 import {
@@ -102,7 +103,9 @@ export function createSiteRegistry(deps: RegistryDeps): SiteRegistry {
 
   const apply = (result: LoadedRules) => {
     const before = new Map(rules);
-    rules = new Map(result.rules.map((r) => [r.id, r]));
+    // Built-ins (the auto-tags pack) join the stored rules under their own ids; a stored edit
+    // with the same id wins, so `withBuiltinSiteRules` only fills the gaps.
+    rules = new Map(withBuiltinSiteRules(result.rules).map((r) => [r.id, r]));
     pending = new Set(result.localOnly);
     syncOk = result.syncOk;
     invalidLoaded = result.invalid;
@@ -197,6 +200,8 @@ export function createSiteRegistry(deps: RegistryDeps): SiteRegistry {
     },
     async remove(id) {
       await registry.ready();
+      // The built-in pack is visible and editable but not deletable (§7.10 pick; see builtins.ts).
+      if (isBuiltinSiteRule(id)) return false;
       if (!rules.has(id)) return false;
       await deps.locks.request(SITES_LOCK, () => deleteSiteRule(api, id));
       rules.delete(id);
@@ -220,6 +225,9 @@ export function createSiteRegistry(deps: RegistryDeps): SiteRegistry {
           else rules.delete(id);
           pending.delete(id);
         }
+        // A wipe from elsewhere (reset, an older build) may have dropped a built-in: put it back
+        // before anyone resolves a URL from this cache.
+        rules = new Map(withBuiltinSiteRules([...rules.values()]).map((r) => [r.id, r]));
         stale = true; // the next ready() re-reads to settle local-only copies
         notify(changes.map((c) => c.id));
       });

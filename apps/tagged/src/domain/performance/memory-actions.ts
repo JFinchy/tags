@@ -1,7 +1,7 @@
 import { TAB_GROUP_ID_NONE, type Tab } from '../../platform/chrome-api';
 import { STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
-import type { MemorySettings } from '../settings';
+import { type MemorySettings, workCollapseOptions } from '../settings';
 import { isTaggedUrl } from '../shelf/evaluate';
 import { shelfMode } from '../shelf/sweep';
 import { ensureSafetySnapshot } from '../snapshots/store';
@@ -206,6 +206,8 @@ export async function shelveUntagged(
     };
     const pending = new Set((await db.pendingClose.toArray()).map((r) => r.key));
     const split = activeSplitIds(await api.tabs.query({}));
+    // One settings read for the whole run of picks, not one per pick (review R2).
+    const collapse = await workCollapseOptions(api);
     for (const pick of picks) {
       let fresh: Tab;
       try {
@@ -218,7 +220,12 @@ export async function shelveUntagged(
         exemptionContext(deps, fresh, pending, sessionId, split)
       );
       const grouped = fresh.groupId !== undefined && fresh.groupId !== TAB_GROUP_ID_NONE;
-      if (exempt || grouped || fresh.url === undefined || (await isTaggedUrl(db, fresh.url))) {
+      if (
+        exempt ||
+        grouped ||
+        fresh.url === undefined ||
+        (await isTaggedUrl(db, fresh.url, collapse))
+      ) {
         result.notShelved += 1;
         continue;
       }

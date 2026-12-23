@@ -15,7 +15,7 @@ describe('the offscreen manager (one document, shared by reasons)', () => {
     await mgr.ensure('BATTERY_STATUS');
     expect(api.fake.offscreenDocument).toEqual({
       url: 'offscreen.html',
-      reasons: ['BATTERY_STATUS'],
+      reasons: ['BATTERY_STATUS', 'WORKERS'],
     });
   });
 
@@ -42,10 +42,10 @@ describe('the offscreen manager (one document, shared by reasons)', () => {
     const a = createOffscreenManager(api);
     const b = createOffscreenManager(api);
     await Promise.all([a.ensure('BATTERY_STATUS'), b.ensure('BATTERY_STATUS')]);
-    expect(api.fake.offscreenDocument?.reasons).toEqual(['BATTERY_STATUS']);
+    expect(api.fake.offscreenDocument?.reasons).toEqual(['BATTERY_STATUS', 'WORKERS']);
   });
 
-  it('two reasons share it: a second reason recreates it with both, never two documents', async () => {
+  it('two reasons share it: a second reason joins the same document, never two documents', async () => {
     const { api, mgr } = setup();
     await mgr.ensure('BATTERY_STATUS');
     await mgr.ensure('WORKERS');
@@ -84,7 +84,7 @@ describe('the offscreen manager (one document, shared by reasons)', () => {
       justification: 'left over',
     });
     await mgr.ensure('BATTERY_STATUS');
-    expect(api.fake.offscreenDocument?.reasons).toEqual(['BATTERY_STATUS']);
+    expect(api.fake.offscreenDocument?.reasons).toEqual(['BATTERY_STATUS', 'WORKERS']);
   });
 
   it('a stray document with nothing wanted is closed by reconcile', async () => {
@@ -103,14 +103,14 @@ describe('the offscreen manager (one document, shared by reasons)', () => {
     await mgr.ensure('BATTERY_STATUS');
     await api.offscreen.closeDocument();
     await mgr.reconcile();
-    expect(api.fake.offscreenDocument?.reasons).toEqual(['BATTERY_STATUS']);
+    expect(api.fake.offscreenDocument?.reasons).toEqual(['BATTERY_STATUS', 'WORKERS']);
   });
 
   it('survives a garbage record in session storage', async () => {
     const { api, mgr } = setup();
     await api.storage.session.set({ [OFFSCREEN_REASONS_KEY]: 'nope' });
     await mgr.ensure('BATTERY_STATUS');
-    expect(api.fake.offscreenDocument?.reasons).toEqual(['BATTERY_STATUS']);
+    expect(api.fake.offscreenDocument?.reasons).toEqual(['BATTERY_STATUS', 'WORKERS']);
   });
 
   it('a failing create is reported and does not leave the reason wrongly recorded as created', async () => {
@@ -118,6 +118,21 @@ describe('the offscreen manager (one document, shared by reasons)', () => {
     api.fake.failNext('offscreen.createDocument', 'boom');
     await expect(mgr.ensure('BATTERY_STATUS')).rejects.toThrow('boom');
     await mgr.reconcile(); // the wanted reason was not recorded as created, so this creates it
+    expect(api.fake.offscreenDocument).toBeUndefined();
+  });
+
+  it('tells the caller when a reason joins the existing document, so it can re-report', async () => {
+    const { api } = setup();
+    const joined: string[] = [];
+    const mgr = createOffscreenManager(api, (r) => joined.push(r));
+    await mgr.ensure('WORKERS');
+    await mgr.ensure('BATTERY_STATUS');
+    await mgr.ensure('BATTERY_STATUS');
+    expect(joined).toEqual(['BATTERY_STATUS']);
+    expect(created(api)).toBe(1);
+    await mgr.release('BATTERY_STATUS');
+    expect(api.fake.offscreenDocument).toBeDefined();
+    await mgr.release('WORKERS');
     expect(api.fake.offscreenDocument).toBeUndefined();
   });
 });

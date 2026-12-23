@@ -18,11 +18,14 @@ export function completionAtCursor(
 }
 
 type QueryReply = MessageMap['palette.query']['result'];
+type MeaningReply = MessageMap['meaning.query']['result'];
 type Suggestions = MessageMap['tags.suggest']['result'];
+type DevItems = MessageMap['dev.list']['result']['items'];
 
 interface QueryState {
   reply?: QueryReply;
   commands?: PaletteCommandItem[];
+  devItems?: DevItems;
   loading: boolean;
   error?: string;
   /** Only a current reply can drive Enter, pointer actions or bulk operations. */
@@ -54,18 +57,26 @@ export function usePaletteQuery(
   const stableChips = useMemo(() => JSON.parse(chipsKey) as string[], [chipsKey]);
   const isCommandMode = input.startsWith('>');
   const commandFilter = isCommandMode ? input.slice(1).trim() : '';
-  const queryInput = isCommandMode ? '' : input;
+  const isDevMode = input.startsWith('!');
+  const devFilter = isDevMode ? input.slice(1) : '';
+  const queryInput = isCommandMode || isDevMode ? '' : input;
   const effectiveChips = isCommandMode ? EMPTY_CHIPS : stableChips;
   const requestKey = isCommandMode
     ? JSON.stringify(['commands', commandFilter, nonce])
-    : JSON.stringify(['palette', queryInput, chipsKey, nonce]);
+    : isDevMode
+      ? JSON.stringify(['dev', devFilter, nonce])
+      : JSON.stringify(['palette', queryInput, chipsKey, nonce]);
 
   useEffect(() => {
     const own = ++generation.current;
     let alive = true;
-    if (isCommandMode && commandFilter.length > 200) {
+    if ((isCommandMode && commandFilter.length > 200) || (isDevMode && devFilter.length > 200)) {
       setSuggestions((prev) => (prev.length === 0 ? prev : []));
-      setState({ commands: [], loading: false, current: true });
+      setState(
+        isDevMode
+          ? { devItems: [], loading: false, current: true }
+          : { commands: [], loading: false, current: true }
+      );
       return () => {
         alive = false;
       };
@@ -75,6 +86,7 @@ export function usePaletteQuery(
       !prev.current &&
       prev.reply === undefined &&
       prev.commands === undefined &&
+      prev.devItems === undefined &&
       prev.error === undefined
         ? prev
         : { loading: true, current: false }
@@ -106,6 +118,25 @@ export function usePaletteQuery(
         );
         return;
       }
+      if (isDevMode) {
+        const request = cachedSend(transport, 'dev.list', { filter: devFilter }, requestKey);
+        void request.then(
+          (reply) => {
+            if (!alive || generation.current !== own) return;
+            mark('tagged:palette:results');
+            setState({ devItems: reply.items, loading: false, current: true });
+          },
+          () => {
+            if (!alive || generation.current !== own) return;
+            setState({
+              loading: false,
+              current: true,
+              error: 'Tagged could not load your dev items.',
+            });
+          }
+        );
+        return;
+      }
       const request = cachedSend(
         transport,
         'palette.query',
@@ -132,8 +163,36 @@ export function usePaletteQuery(
       alive = false;
       clearTimeout(timer);
     };
-  }, [transport, isCommandMode, commandFilter, queryInput, effectiveChips, requestKey]);
+  }, [
+    transport,
+    isCommandMode,
+    commandFilter,
+    isDevMode,
+    devFilter,
+    queryInput,
+    effectiveChips,
+    requestKey,
+  ]);
 
+  // Meaning matches, asked for beside the keyword query and tied to the same request: they join
+  // when they arrive. Failure or "off" answers nothing, and the keyword list stands alone.
+  const [meaning, setMeaning] = useState<{ key: string; reply: MeaningReply } | undefined>();
+  useEffect(() => {
+    if (queryInput.trim().length < 3) return;
+    let alive = true;
+    const timer = setTimeout(() => {
+      transport.send('meaning.query', { input: queryInput, chips: effectiveChips }).then(
+        (reply) => {
+          if (alive && reply?.results?.length) setMeaning({ key: requestKey, reply });
+        },
+        () => undefined
+      );
+    }, 120);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [transport, queryInput, effectiveChips, requestKey]);
   const effectiveCursor = cursor ?? input.length;
   const cursorCompletion = useMemo(
     () => (isCommandMode ? null : completionAtCursor(input, effectiveCursor, stableChips)),
@@ -166,6 +225,7 @@ export function usePaletteQuery(
       query: state.reply?.query as ParsedQuery | undefined,
       results: (state.current ? state.reply?.results : undefined) as RankedResult[] | undefined,
       commands: (state.current ? state.commands : undefined) as PaletteCommandItem[] | undefined,
+      devItems: (state.current ? state.devItems : undefined) as DevItems | undefined,
       tagColors: (state.current ? state.reply?.tagColors : undefined) as
         | Record<string, TagColor>
         | undefined,
@@ -176,10 +236,11 @@ export function usePaletteQuery(
       loading: state.loading,
       error: state.error,
       current: state.current,
+      meaning: state.current && meaning?.key === requestKey ? meaning.reply : undefined,
       suggestions,
       refresh: () => setNonce((n) => n + 1),
     }),
-    [state, suggestions]
+    [state, suggestions, meaning, requestKey]
   );
   return value;
 }

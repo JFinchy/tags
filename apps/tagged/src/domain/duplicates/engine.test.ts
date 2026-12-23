@@ -4,7 +4,7 @@ import { createFakeChromeApi, type FakeChromeApi } from '../../platform/chrome-a
 import { createInMemoryLockManager } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
 import { TaggedDb } from '../db';
-import { updateDuplicateSettings } from '../settings';
+import { updateDeveloperSettings, updateDuplicateSettings } from '../settings';
 import { createSiteRegistry, type SiteRegistry } from '../sites';
 import {
   DUPLICATE_CLOSED_KEY,
@@ -637,5 +637,84 @@ describe('No Twins pause', () => {
     await userOpens(URL_A, { active: false });
     const t = await userOpens(URL_A);
     expect((await flagged()).has(t.id)).toBe(true);
+  });
+});
+
+describe('one PR = one page (§7.17 sub-pages-as-one)', () => {
+  const PR = 'https://github.com/ledger/ledger/pull/482';
+
+  it('flags a PR sub-page opened next to the PR itself', async () => {
+    const base = await userOpens(PR, { active: false });
+    const files = await userOpens(`${PR}/files`);
+    const flaggedNow = await flagged();
+    expect(flaggedNow.has(base.id)).toBe(true);
+    expect(flaggedNow.has(files.id)).toBe(true);
+  });
+
+  it('a different PR, or another repo’s PR, is not a duplicate of it', async () => {
+    const base = await userOpens(PR, { active: false });
+    await userOpens(`${PR}/commits`);
+    const otherNumber = await userOpens('https://github.com/ledger/ledger/pull/483');
+    const otherRepo = await userOpens('https://github.com/other/repo/pull/482');
+    const flaggedNow = await flagged();
+    expect(flaggedNow.has(base.id)).toBe(true); // its own sub-page DID collapse onto it
+    expect(flaggedNow.has(otherNumber.id)).toBe(false);
+    expect(flaggedNow.has(otherRepo.id)).toBe(false);
+  });
+
+  it('the Developer “Treat PR sub-pages as one page” toggle turns the collapse off', async () => {
+    await updateDeveloperSettings(raw, { subPagesAsOne: false });
+    const base = await userOpens(PR, { active: false });
+    const files = await userOpens(`${PR}/files`);
+    expect(await flagged()).toEqual(new Set());
+    expect(await exists(base.id)).toBe(true);
+    expect(await exists(files.id)).toBe(true);
+  });
+
+  it('the Developer master switch turns it off too', async () => {
+    await updateDeveloperSettings(raw, { enabled: false });
+    await userOpens(PR, { active: false });
+    await userOpens(`${PR}/files`);
+    expect(await flagged()).toEqual(new Set());
+  });
+
+  it('non-PR URLs on the same host are untouched by the collapse', async () => {
+    await userOpens('https://github.com/ledger/ledger', { active: false });
+    await userOpens('https://github.com/ledger/ledger/pull/482');
+    await userOpens('https://github.com/ledger/ledger/actions/runs/1');
+    expect(await flagged()).toEqual(new Set());
+  });
+
+  it('the collapse still respects the match mode for non-work pages', async () => {
+    await setAction('flag');
+    await userOpens('https://docs.test/page?a=1', { active: false });
+    await userOpens('https://docs.test/page?a=2');
+    // default match mode is ignore-hash: the query still splits them
+    expect(await flagged()).toEqual(new Set());
+  });
+
+  it('a switched-off provider does not collapse its sub-pages (§7.9, review #3)', async () => {
+    await updateDeveloperSettings(raw, { providers: { github: false } });
+    const base = await userOpens(PR, { active: false });
+    const files = await userOpens(`${PR}/files`);
+    expect(await flagged()).toEqual(new Set());
+    expect(await exists(base.id)).toBe(true);
+    expect(await exists(files.id)).toBe(true);
+    // …while an enabled provider still collapses beside them.
+    const mr = 'https://gitlab.com/g/p/-/merge_requests/1';
+    await userOpens(mr, { active: false });
+    await userOpens(`${mr}/diffs`);
+    expect((await flagged()).size).toBe(2);
+  });
+
+  it('the routed-hash guard holds when the collapse key is on in exact mode (§7.16 rule 7, review #7)', async () => {
+    await setAction('jump');
+    await sites.create({ pattern: 'github.com', duplicates: { match: 'exact' } });
+    const routed = await userOpens(`${PR}#/route-one`, { active: false });
+    const fresh = await userOpens(`${PR}#/route-two`);
+    // `jump` would have closed the new tab across the `#/route` boundary; the guard must keep it.
+    expect(await exists(fresh.id)).toBe(true);
+    expect(await exists(routed.id)).toBe(true);
+    expect(await flagged()).toEqual(new Set());
   });
 });

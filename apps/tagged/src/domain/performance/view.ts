@@ -1,6 +1,10 @@
 import type { Tab } from '../../platform/chrome-api';
 import { flaggedDuplicateIds } from '../duplicates';
-import { type PerformanceSettings, readPerformanceSettings } from '../settings';
+import {
+  type PerformanceSettings,
+  readPerformanceSettings,
+  workCollapseOptions,
+} from '../settings';
 import { isTaggedUrl } from '../shelf/evaluate';
 import { isStashableUrl } from '../stash/stash';
 import { gatherCandidates, type PerformanceDeps } from './candidates';
@@ -101,13 +105,15 @@ export async function buildPerformanceView(
   });
 
   const flaggedRows: FlaggedRow[] = [];
+  // One settings read for the whole list, not one per flagged tab (review R2).
+  const collapse = await workCollapseOptions(api);
   for (const t of gathered.tabs) {
     const reasons = flagState.flags[String(t.id)];
     if (!reasons || isDiscarded(t) || !visible(t)) continue;
     flaggedRows.push({
       ...row(t),
       reasons,
-      tagged: await isTaggedUrl(db, t.url),
+      tagged: await isTaggedUrl(db, t.url, collapse),
     });
   }
   const loaded = gathered.tabs.filter((t) => !isDiscarded(t) && visible(t));

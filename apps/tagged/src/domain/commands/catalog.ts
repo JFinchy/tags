@@ -8,6 +8,8 @@ export const STATIC_COMMAND_IDS = [
   'previous-tab',
   'suspend-tab',
   'suspend-others',
+  'copy-chat',
+  'review-pr',
   'copy-url',
   'copy-markdown',
   'copy-group-markdown',
@@ -33,11 +35,26 @@ export const STATIC_COMMAND_IDS = [
   'move-site-window',
   'add-site-rule',
   'mark-site-private',
+  'open-workspaces',
+  'tidy-tabs',
+  'save-group-workspace',
+  'group-by-workspace',
+  'stash-tree',
+  'group-tree',
+  'other-devices',
 ] as const;
 
 export type StaticCommandId = (typeof STATIC_COMMAND_IDS)[number];
 export type RestoreGroupCommandId = `restore-group:${string}`;
-export type PaletteCommandId = StaticCommandId | RestoreGroupCommandId;
+export type OpenWorkspaceCommandId = `open-workspace:${string}`;
+export type OpenThreadCommandId = `open-thread:${string}`;
+export type OpenDeviceCommandId = `open-device:${string}`;
+export type PaletteCommandId =
+  | StaticCommandId
+  | RestoreGroupCommandId
+  | OpenWorkspaceCommandId
+  | OpenThreadCommandId
+  | OpenDeviceCommandId;
 
 export interface PaletteCommandItem {
   id: PaletteCommandId;
@@ -60,6 +77,8 @@ export interface ActiveGroupContext {
 export interface HostTabContext {
   /** Its site (`github.com`), when it is a web page. The "from {site}" commands need one. */
   site?: string;
+  /** How many open tabs it opened, directly or not. */
+  children?: number;
 }
 
 export interface CommandCatalogContext {
@@ -67,6 +86,11 @@ export interface CommandCatalogContext {
   /** Absent when there is no tab to act on: the bulk tab commands are then left out. */
   hostTab?: HostTabContext;
   stashedGroups: readonly StashedGroup[];
+  workspaces?: ReadonlyArray<{ id: string; name: string; color: TagColor }>;
+  /** Developer commands (§7.17): the tab can be copied for chat, a pull request can be reviewed. */
+  dev?: { copyForChat: boolean; review?: string };
+  /** Tabs from other devices; `undefined` when the `sessions` permission is off. */
+  devices?: ReadonlyArray<{ sessionId: string; title: string; url: string; device: string }>;
 }
 
 const STATIC_COMMAND_SET = new Set<string>(STATIC_COMMAND_IDS);
@@ -87,7 +111,64 @@ export function parseRestoreGroupId(id: string): string | null {
 /** Strict allowlist validator for `commands.run` ids received over runtime messaging. */
 export function isValidCommandId(id: unknown): id is PaletteCommandId {
   if (typeof id !== 'string') return false;
-  return STATIC_COMMAND_SET.has(id) || parseRestoreGroupId(id) !== null;
+  return (
+    STATIC_COMMAND_SET.has(id) ||
+    parseRestoreGroupId(id) !== null ||
+    parseOpenDeviceId(id) !== null ||
+    parseOpenWorkspaceId(id) !== null ||
+    parseOpenThreadId(id) !== null
+  );
+}
+
+const OPEN_DEVICE_PREFIX = 'open-device:';
+export const openDeviceCommandId = (sessionId: string): OpenDeviceCommandId =>
+  `${OPEN_DEVICE_PREFIX}${sessionId}`;
+export function parseOpenDeviceId(id: string): string | null {
+  if (!id.startsWith(OPEN_DEVICE_PREFIX)) return null;
+  const raw = id.slice(OPEN_DEVICE_PREFIX.length);
+  return /^[\w.:-]{1,100}$/.test(raw) ? raw : null;
+}
+
+const OPEN_WORKSPACE_PREFIX = 'open-workspace:';
+export const openWorkspaceCommandId = (id: string): OpenWorkspaceCommandId =>
+  `${OPEN_WORKSPACE_PREFIX}${id}`;
+export function parseOpenWorkspaceId(id: string): string | null {
+  if (!id.startsWith(OPEN_WORKSPACE_PREFIX)) return null;
+  const raw = id.slice(OPEN_WORKSPACE_PREFIX.length);
+  return UUID_RE.test(raw) ? raw : null;
+}
+
+const OPEN_THREAD_PREFIX = 'open-thread:';
+const THREAD_ID = /^(?:[A-Z][A-Z0-9]{0,15}-\d{1,9}|[\w.-]+\/[\w.-]+#\d{1,9})$/;
+export const openThreadCommandId = (ref: string): OpenThreadCommandId =>
+  `${OPEN_THREAD_PREFIX}${ref}`;
+/** The thread a command id names (`ENG-142`, `owner/repo#482`). */
+export function parseOpenThreadId(id: string): string | null {
+  if (!id.startsWith(OPEN_THREAD_PREFIX) || id.length > 200) return null;
+  const raw = id.slice(OPEN_THREAD_PREFIX.length);
+  return THREAD_ID.test(raw) ? raw : null;
+}
+
+/** The developer commands the tab makes possible, ahead of the plain copy ones. */
+function devCommands(dev: CommandCatalogContext['dev']): PaletteCommandItem[] {
+  const out: PaletteCommandItem[] = [];
+  if (dev?.copyForChat) {
+    out.push({
+      id: 'copy-chat',
+      title: 'Copy for chat',
+      subtitle: 'a short Markdown link for this pull request, issue or ticket',
+      keywords: ['clipboard', 'markdown', 'slack', 'link'],
+    });
+  }
+  if (dev?.review) {
+    out.push({
+      id: 'review-pr',
+      title: 'Review PR beside localhost or preview',
+      subtitle: `Files of ${dev.review}, side by side`,
+      keywords: ['pull request', 'diff', 'split', 'compare'],
+    });
+  }
+  return out;
 }
 
 /**
@@ -163,6 +244,7 @@ export function buildCommandCatalog(ctx: CommandCatalogContext): PaletteCommandI
       subtitle: 'keeps this tab, pinned and audible tabs loaded',
       keywords: ['discard', 'sleep', 'memory', 'unload', 'background'],
     },
+    ...devCommands(ctx.dev),
     {
       id: 'copy-url',
       title: 'Copy URL',
@@ -286,7 +368,85 @@ export function buildCommandCatalog(ctx: CommandCatalogContext): PaletteCommandI
     }
   }
 
+  for (const w of ctx.workspaces ?? []) {
+    items.push({
+      id: openWorkspaceCommandId(w.id),
+      title: `Open workspace @${w.name}`,
+      subtitle: 'as a tab group, or jump to it',
+      color: w.color,
+      keywords: ['workspace', 'group', 'jump', w.name],
+    });
+  }
+  items.push({
+    id: 'tidy-tabs',
+    title: 'Tidy my tabs',
+    subtitle: 'preview groups for loose tabs; nothing moves until you say',
+    keywords: ['tidy', 'organise', 'organize', 'cluster', 'group', 'ai'],
+  });
+  items.push({
+    id: 'open-workspaces',
+    title: 'Open Workspaces',
+    subtitle: 'create and edit saved tag queries',
+    keywords: ['workspace', 'new', 'edit'],
+  });
+  if (group && !group.shared) {
+    items.push({
+      id: 'save-group-workspace',
+      title: 'Save group as workspace',
+      subtitle: groupTabsLabel,
+      color: group.color,
+      keywords: ['workspace', 'group', 'tag'],
+    });
+  }
+  if (ctx.hostTab) {
+    items.push({
+      id: 'group-by-workspace',
+      title: 'Group tabs by workspace',
+      subtitle: 'ungrouped tabs in this window',
+      keywords: ['organise', 'organize', 'tab group', 'bulk'],
+    });
+  }
+
+  const children = ctx.hostTab?.children ?? 0;
+  if (children > 0) {
+    const opened = `${children} opened ${children === 1 ? 'tab' : 'tabs'}`;
+    items.push(
+      {
+        id: 'stash-tree',
+        title: 'Stash this tab and the tabs it opened',
+        subtitle: opened,
+        keywords: ['lineage', 'children', 'bookmark', 'close', 'opened from'],
+      },
+      {
+        id: 'group-tree',
+        title: 'Group this tab with the tabs it opened',
+        subtitle: opened,
+        keywords: ['lineage', 'children', 'tab group', 'opened from'],
+      }
+    );
+  }
   return items;
+}
+
+/** Remote tabs are listed only for a typed filter, so they never bury the commands. */
+function deviceCommands(ctx: CommandCatalogContext, filter: string): PaletteCommandItem[] {
+  if (!ctx.devices) {
+    return [
+      {
+        id: 'other-devices',
+        title: 'Turn on tabs from other devices',
+        subtitle: 'in Settings; reads what Chrome sync already has',
+        keywords: ['phone', 'laptop', 'sync', 'remote', 'sessions'],
+      },
+    ];
+  }
+  if (!filter.trim()) return [];
+  return ctx.devices.map((t) => ({
+    id: openDeviceCommandId(t.sessionId),
+    title: t.title,
+    subtitle: `open tab on ${t.device}`,
+    keywords: ['other device', 'remote', t.url],
+  }));
 }
 
 function bulkCommands(host: HostTabContext): PaletteCommandItem[] {
@@ -376,5 +536,5 @@ export function filterCommands(
 }
 
 export function listCommands(ctx: CommandCatalogContext, filter: string): PaletteCommandItem[] {
-  return filterCommands(buildCommandCatalog(ctx), filter);
+  return filterCommands([...buildCommandCatalog(ctx), ...deviceCommands(ctx, filter)], filter);
 }

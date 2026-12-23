@@ -10,6 +10,7 @@ import {
 } from '../settings';
 import type { SiteLookup } from '../sites/registry';
 import { loadSiteRules } from '../sites/store';
+import { listWorkspaces } from '../workspaces/store';
 import {
   EXPORT_FORMAT,
   EXPORT_VERSION,
@@ -62,6 +63,7 @@ async function exportSites(api: ChromeApi, db: TaggedDb): Promise<ExportedSite[]
     ...(r.shelf === undefined ? {} : { shelf: r.shelf }),
     ...(r.memory === undefined ? {} : { memory: r.memory }),
     ...(r.private === undefined ? {} : { private: r.private }),
+    ...(r.autoTags === undefined ? {} : { autoTags: r.autoTags }),
     ...(notes.get(r.id) ? { description: notes.get(r.id) as string } : {}),
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
@@ -150,6 +152,15 @@ export async function buildExport(
   };
   const sites = await exportSites(api, db);
   if (sites.length > 0) file.sites = sites;
+  const workspaces = await listWorkspaces(db);
+  if (workspaces.length > 0) {
+    file.workspaces = workspaces.map(({ name, color, include, exclude }) => ({
+      name,
+      color,
+      include,
+      exclude,
+    }));
+  }
   const adopted = await adoptedFolderPaths(api);
   if (adopted.length > 0) file.adoptedFolders = adopted;
   return {

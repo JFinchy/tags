@@ -50,6 +50,7 @@ function transport(initial: Stats = stats()) {
           progress: { state: 'idle', done: 0, total: 0 },
         } as never;
       }
+      if (op === 'dev.list') return { items: [] } as never;
       if (op === 'retrieval.clear') {
         current = stats({ thisWeek: 0, streak: 0 });
         return { cleared: true } as never;

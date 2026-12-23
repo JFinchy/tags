@@ -3,6 +3,7 @@ import type { LockManager } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
 import type { TaggedDb } from '../db';
 import type { MruTracker } from '../mru';
+import { workCollapseOptions } from '../settings';
 import { idleBaseline } from '../shelf/decide';
 import { isTaggedUrl } from '../shelf/evaluate';
 import type { SiteLookup } from '../sites/registry';
@@ -71,6 +72,8 @@ export async function gatherCandidates(
   ]);
   const pending = new Set(journal.map((r) => r.key));
   const split = activeSplitIds(tabs);
+  // One settings read for the whole sweep of tabs, not one per tab (review R2).
+  const collapse = options.withTagged ? await workCollapseOptions(api) : undefined;
   const candidates: Candidate[] = [];
   const exemptions = new Map<number, Exemption>();
   const idle = new Map<number, number>();
@@ -91,7 +94,7 @@ export async function gatherCandidates(
       tab,
       idleMs,
       suspendFirst: deps.sites.resolve(tab.url ?? '').fields.memory === 'suspend-first',
-      tagged: options.withTagged ? await isTaggedUrl(db, tab.url) : false,
+      tagged: options.withTagged ? await isTaggedUrl(db, tab.url, collapse) : false,
     });
   }
   return {

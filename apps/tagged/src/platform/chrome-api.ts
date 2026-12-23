@@ -46,6 +46,8 @@ export interface Tab {
    * the feature and the tab is not in a split.
    */
   splitViewId?: number;
+  /** The tab that opened this one, while that tab is still open. */
+  openerTabId?: number;
 }
 
 /** `tabs.SPLIT_VIEW_ID_NONE`: a tab that is not in a split view. */
@@ -103,6 +105,7 @@ export interface TabCreateProps {
   active?: boolean;
   pinned?: boolean;
   index?: number;
+  openerTabId?: number;
 }
 
 export interface TabUpdateProps {
@@ -125,6 +128,8 @@ export interface TabChangeInfo {
   muted?: boolean;
   /** The tab started or stopped playing sound. */
   audible?: boolean;
+  /** The tab joined or left a group (`TAB_GROUP_ID_NONE` when it left). */
+  groupId?: number;
 }
 
 export interface BrowserWindow {
@@ -135,6 +140,14 @@ export interface BrowserWindow {
   /** `normal` is a regular browser window; the rest (popup, devtools, app) are not session material. */
   type?: string;
   state?: 'normal' | 'minimized' | 'maximized' | 'fullscreen' | 'locked-fullscreen';
+  /**
+   * Bounds in screen coordinates (absent when the adapter does not report them). `windows.update`
+   * accepts the same four to position windows (M3 compare-environments fallback, §7.15).
+   */
+  left?: number;
+  top?: number;
+  width?: number;
+  height?: number;
 }
 
 export interface BookmarkNode {
@@ -216,7 +229,25 @@ export interface OmniboxSuggestResult {
 
 export type OmniboxDisposition = 'currentTab' | 'newForegroundTab' | 'newBackgroundTab';
 
+/** An open tab on another of the person's signed-in devices. */
+export interface DeviceTab {
+  sessionId: string;
+  url: string;
+  title: string;
+  /** Ms since epoch. */
+  lastModified: number;
+}
+
+export interface Device {
+  deviceName: string;
+  tabs: DeviceTab[];
+}
+
 export interface ChromeApi {
+  /** Behind the OPTIONAL `sessions` permission: rejects without the grant. */
+  sessions: {
+    getDevices(): Promise<Device[]>;
+  };
   tabs: {
     query(query: TabQuery): Promise<Tab[]>;
     /** Rejects when the tab does not exist. */
@@ -250,6 +281,14 @@ export interface ChromeApi {
     }): Promise<number>;
     /** Removes one or more tabs from their groups, dropping empty groups automatically. */
     ungroup(tabIds: number | number[]): Promise<void>;
+    /**
+     * `tabs.createSplit` (Chrome 155+): the tabs must be adjacent, unsplit, and share window,
+     * pinned state and group (§7.15). ABSENT unless the browser has it — feature-detect with
+     * `typeof api.tabs.createSplit === 'function'` (§7.16 rule 10), never a version check.
+     * Resolves once the split exists; the return shape of Chrome's call is deliberately not
+     * modelled (M3 never reads it, and Chrome 155 is not available to verify against).
+     */
+    createSplit?(tabIds: [number, number]): Promise<void>;
   };
   tabGroups: {
     /** Rejects when the group does not exist. */
@@ -271,7 +310,22 @@ export interface ChromeApi {
     /** Every window of the profile, including private ones (when allowed) and non-normal types. */
     getAll(): Promise<BrowserWindow[]>;
     create(props?: { url?: string; focused?: boolean }): Promise<BrowserWindow>;
-    update(windowId: number, props: { focused?: boolean }): Promise<BrowserWindow>;
+    /**
+     * `state: 'normal'` plus `left`/`top`/`width`/`height` positions and sizes the window
+     * (Chrome's own combination for tiling, §7.15). Bounds are ignored while the window is
+     * maximised or fullscreen; pass `state: 'normal'` with them, as the compare fallback does.
+     */
+    update(
+      windowId: number,
+      props: {
+        focused?: boolean;
+        left?: number;
+        top?: number;
+        width?: number;
+        height?: number;
+        state?: 'normal' | 'minimized' | 'maximized';
+      }
+    ): Promise<BrowserWindow>;
     remove(windowId: number): Promise<void>;
     /** `WINDOW_ID_NONE` when focus leaves every browser window (devtools, popups, other apps). */
     onFocusChanged: Subscribe<[windowId: number]>;
@@ -303,10 +357,10 @@ export interface ChromeApi {
   /** Fixed worker-owned injection functions only; callers never supply source text. */
   scripting: {
     executeScript<Args extends unknown[], Result>(injection: {
-      target: { tabId: number };
+      target: { tabId: number; documentIds?: string[] };
       func: (...args: Args) => Result;
       args?: Args;
-    }): Promise<Array<{ result?: Result }>>;
+    }): Promise<Array<{ result?: Result; documentId?: string }>>;
   };
   action: {
     openPopup(): Promise<void>;
@@ -341,12 +395,37 @@ export interface ChromeApi {
   /**
    * Optional permissions (§7.2). `request` must run inside a user gesture (a click handler in an
    * extension page), so the contract suite can only check `contains`: a request needs a person.
+   * `origins` are match patterns (`http://localhost/*`); Chrome reports a held host permission by
+   * subsuming the requested pattern (a granted `http://localhost/*` covers `http://localhost:8080/*`).
    */
   permissions: {
-    contains(request: { permissions: string[] }): Promise<boolean>;
-    request(request: { permissions: string[] }): Promise<boolean>;
+    contains(request: { permissions?: string[]; origins?: string[] }): Promise<boolean>;
+    request(request: { permissions?: string[]; origins?: string[] }): Promise<boolean>;
     /** Resolves whether the permissions were removed. */
-    remove(request: { permissions: string[] }): Promise<boolean>;
+    remove(request: { permissions?: string[]; origins?: string[] }): Promise<boolean>;
+  };
+  /**
+   * Cookies, behind the OPTIONAL `cookies` permission (§7.2, M3 profiles). Without the grant the
+   * browser has no such API: `set` and `remove` reject, as `notifications.create` does. The
+   * domain's profile applier checks `permissions.contains` first and fails with a clear message.
+   */
+  cookies: {
+    /** `domain`/`path` default to the ones `url` implies, as in Chrome. */
+    set(props: {
+      url: string;
+      name: string;
+      value: string;
+      domain?: string;
+      path?: string;
+      secure?: boolean;
+      httpOnly?: boolean;
+      sameSite?: 'lax' | 'strict' | 'no_restriction';
+      expirationDate?: number;
+    }): Promise<void>;
+    /** Resolves `removed: false` when no cookie matched (Chrome's own answer). */
+    remove(props: { url: string; name: string; domain?: string; path?: string }): Promise<{
+      removed: boolean;
+    }>;
   };
   /**
    * Desktop notifications, behind the OPTIONAL `notifications` permission. Without the grant the

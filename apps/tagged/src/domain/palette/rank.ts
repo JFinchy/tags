@@ -1,7 +1,11 @@
+import { type RecogniseOptions, recogniseWorkObject, type WorkObject } from '@tag-manager/url';
 import MiniSearch from 'minisearch';
-import type { PageMeta, Tag } from '../db';
-import { fold } from '../tags/names';
+import type { PageMeta, Tag, TagColor } from '../db';
+import { pageOrigin } from '../dev/environments';
+import { fold, naturalCompare } from '../tags/names';
 import { normalisedKey } from '../url-key';
+import type { WorkChip } from '../work/chip';
+import { mentions, parseRef, resolveRef, type ThreadPage, type ThreadRef } from '../work/ref';
 import type { ParsedQuery } from './parse';
 
 /**
@@ -25,8 +29,14 @@ import type { ParsedQuery } from './parse';
  *  - A tag id that no longer exists (deleted, or from another device) is dropped by
  *    `resolveArchive`: the page shows up untagged.
  *  - A trailing `#au` (the parser's partial tag) filters to pages having a tag that starts with it.
- *  - Scopes `pr`, `issue`, `ticket` and the `repo:` / `key:` filters are accepted and ignored until
- *    M3 provides the data. `shelved` matches archive items flagged `shelved` (M2).
+ *  - Scopes `pr`, `issue`, `ticket` and the `repo:` / `key:` filters come from the URL and title
+ *    (§7.17); without `work` (Developer features off) they are accepted and ignored. `shelved`
+ *    matches archive items flagged `shelved` (M2).
+ *  - With `thread` (`@ENG-142`, `@tags#482`), `@` mode also lists the tabs and saved pages of
+ *    the thread, ahead of the workspaces.
+ *  - `#dev` membership (M3, §3.8): the tag `dev` OR the page's origin being one of `devOrigins`
+ *    (the stored environment origins). Widening one tag only — no second index — and it applies
+ *    to `-#dev` as well. Without `devOrigins` the tag alone decides, as before M3.
  *  - Workspaces are matched by name (terms and negated terms) and by their tags (include tags must
  *    all be in the workspace definition; exclude tags must not be). A scope or kv filter hides
  *    them: those describe pages.
@@ -45,6 +55,8 @@ export interface OpenTab {
   favIconUrl?: string;
   /** Shelf will close this tab at this time (set only inside the warning window, §7.9). */
   shelvesAt?: number;
+  /** The title of the tab that opened this one (lineage). */
+  openedFrom?: string;
   /** Another open tab has the same page (§7.10 duplicates, action `flag`): `is:dup` matches it. */
   duplicate?: boolean;
   /** Tagged flagged it for memory or tab-budget pressure (§7.12): `is:flagged` matches it. */
@@ -54,8 +66,9 @@ export interface OpenTab {
 export interface WorkspaceStub {
   id: string;
   name: string;
-  /** Tag names defining the workspace (stub until M4). */
+  /** The workspace's include tags. */
   tags: string[];
+  color?: TagColor;
 }
 
 export interface ArchiveInput {
@@ -77,6 +90,9 @@ export type RankedResult =
       archived: boolean;
       page?: PageMeta;
       tagNames: string[];
+      work?: WorkChip;
+      /** Joined by meaning only: listed with the saved pages (see `search/merge.ts`). */
+      viaMeaning?: boolean;
     }
   | {
       kind: 'archive';
@@ -86,6 +102,7 @@ export type RankedResult =
       shelved: boolean;
       snoozed?: boolean;
       score: number;
+      work?: WorkChip;
     }
   | { kind: 'workspace'; key: string; workspace: WorkspaceStub };
 
@@ -99,6 +116,12 @@ export interface RankInput {
   now: number;
   /** Cap per group; default unlimited. */
   limitPerGroup?: number;
+  /** Stored dev-environment origins (`http://localhost:3000`): widens `#dev` membership (M3). */
+  devOrigins?: ReadonlySet<string>;
+  /** What recognises work objects; absent when Developer features are off (§7.9). */
+  work?: RecogniseOptions;
+  /** `@` mode only: also list this thread's tabs and saved pages. */
+  thread?: ThreadRef;
 }
 
 /** Joins pages with their tag names. Unknown tag ids are dropped, and so are ghost records (see below). */
@@ -250,10 +273,40 @@ interface Filterable {
   open: boolean;
   duplicate: boolean;
   flagged: boolean;
+  /** In `#dev`: carries the tag, or sits on a stored dev-environment origin (M3). */
+  dev: boolean;
+  page: ThreadPage;
 }
 
-/** Whether a scope is true of the item; `undefined` for reserved scopes that have no data yet. */
-function scopeHolds(f: Filterable, scope: string): boolean | undefined {
+/** In `#dev`: carries the tag, or the page's origin is a stored dev environment (M3). */
+function isDevPage(
+  url: string,
+  tagKeys: readonly string[],
+  devOrigins: ReadonlySet<string> | undefined
+): boolean {
+  if (tagKeys.includes('dev')) return true;
+  if (devOrigins === undefined || devOrigins.size === 0) return false;
+  const origin = pageOrigin(url);
+  return origin !== undefined && devOrigins.has(origin);
+}
+
+const KINDS: Record<string, readonly WorkObject['kind'][]> = {
+  pr: ['pr', 'mr'],
+  issue: ['issue', 'sentry-issue'],
+  ticket: ['ticket', 'story', 'task'],
+};
+
+const objectOf = (f: Filterable, work: RecogniseOptions) =>
+  recogniseWorkObject(f.page.url, f.page.title, work);
+
+/** Whether a scope is true of the item; `undefined` when there is no data to tell. */
+function scopeHolds(f: Filterable, scope: string, work?: RecogniseOptions): boolean | undefined {
+  const kinds = KINDS[scope];
+  if (kinds) {
+    if (!work) return undefined;
+    const object = objectOf(f, work);
+    return object !== undefined && kinds.includes(object.kind);
+  }
   switch (scope) {
     case 'pinned':
       return f.pinned;
@@ -276,21 +329,51 @@ function scopeHolds(f: Filterable, scope: string): boolean | undefined {
   }
 }
 
-function matches(f: Filterable, q: ParsedQuery): boolean {
+/** `repo:tags` or `repo:owner/tags`; `key:ENG-142` or `key:tags#482`. */
+function kvHolds(f: Filterable, key: string, value: string, work: RecogniseOptions): boolean {
+  const repo = objectOf(f, work)?.repo?.toLowerCase();
+  if (key === 'repo') {
+    return repo !== undefined && (repo === value || repo.split('/').pop() === value);
+  }
+  const typed = parseRef(value);
+  const ref = typed && resolveRef(typed, repo ? [repo] : []);
+  return ref !== undefined && mentions(f.page, ref, work);
+}
+
+function workHolds(f: Filterable, input: RankInput): boolean {
+  const { work, thread, query } = input;
+  if (!work) return true;
+  if (thread && !mentions(f.page, thread, work)) return false;
+  if (query.negKv.some(([k, v]) => kvHolds(f, k, v, work))) return false;
+  return query.kv.every(([k, v]) => kvHolds(f, k, v, work));
+}
+
+function matches(f: Filterable, input: RankInput): boolean {
+  const q = input.query;
   const include = q.include;
   const prefix =
     q.partialToken?.kind === 'tag' && !q.partialToken.negated && q.completion
       ? q.completion.prefix
       : '';
+  // `dev` is membership of the widened `#dev` set (tag or dev origin); other tags are the page's own.
+  const has = (t: string) => (t === 'dev' ? f.dev : f.tagKeys.includes(t));
   // Exclude wins, so test it first.
-  if (q.exclude.some((t) => f.tagKeys.includes(t))) return false;
-  if (include.some((t) => !f.tagKeys.includes(t))) return false;
-  if (prefix && !f.tagKeys.some((t) => t.startsWith(prefix))) return false;
+  if (q.exclude.some((t) => has(t))) return false;
+  if (include.some((t) => !has(t))) return false;
+  // The token being typed is a tag PREFIX; `#dev` must reach dev-origin pages even when no `dev`
+  // tag exists yet (knownTags then keeps the token partial), so the widened set counts here too.
+  if (
+    prefix &&
+    !f.tagKeys.some((t) => t.startsWith(prefix)) &&
+    !(f.dev && 'dev'.startsWith(prefix))
+  ) {
+    return false;
+  }
   if (q.negTerms.some((t) => f.titleUrl.includes(t))) return false;
   if (q.terms.some((t) => !f.hay.includes(t))) return false;
-  for (const s of q.scopes) if (scopeHolds(f, s) === false) return false;
-  for (const s of q.negScopes) if (scopeHolds(f, s) === true) return false;
-  return true;
+  for (const s of q.scopes) if (scopeHolds(f, s, input.work) === false) return false;
+  for (const s of q.negScopes) if (scopeHolds(f, s, input.work) === true) return false;
+  return workHolds(f, input);
 }
 
 const DAY = 86_400_000;
@@ -307,9 +390,10 @@ function rankOpenTabs(input: RankInput, archived: Map<string, ArchiveInput>): Ra
     const page = archived.get(key);
     const tagNames = page?.tagNames ?? [];
     const titleUrl = fold(`${tab.title} ${tab.url}`);
+    const tagKeys = tagNames.map(fold);
     const ok = matches(
       {
-        tagKeys: tagNames.map(fold),
+        tagKeys,
         hay: fold(`${titleUrl} ${tagNames.join(' ')} ${page?.page.note ?? ''}`),
         titleUrl,
         pinned: tab.pinned ?? false,
@@ -319,8 +403,10 @@ function rankOpenTabs(input: RankInput, archived: Map<string, ArchiveInput>): Ra
         open: true,
         duplicate: tab.duplicate ?? false,
         flagged: tab.flagged ?? false,
+        dev: isDevPage(tab.url, tagKeys, input.devOrigins),
+        page: { url: tab.url, title: tab.title, tagNames },
       },
-      q
+      input
     );
     if (!ok) continue;
     out.push({
@@ -364,8 +450,10 @@ function rankArchive(input: RankInput, openKeys: ReadonlySet<string>): RankedRes
         open: false,
         duplicate: false,
         flagged: false,
+        dev: isDevPage(e.input.page.url, e.tagKeys, input.devOrigins),
+        page: { url: e.input.page.url, title: e.input.page.title, tagNames: e.input.tagNames },
       },
-      q
+      input
     );
     if (ok) passing.push(e);
   }
@@ -404,7 +492,7 @@ function rankArchive(input: RankInput, openKeys: ReadonlySet<string>): RankedRes
 function rankWorkspaces(input: RankInput): RankedResult[] {
   const q = input.query;
   const workspaceMode = q.mode === 'workspaces';
-  if (!workspaceMode && (q.scopes.length > 0 || q.negScopes.length > 0 || q.kv.length > 0))
+  if (!workspaceMode && q.scopes.length + q.negScopes.length + q.kv.length + q.negKv.length > 0)
     return [];
   const terms = q.terms;
   const out: Array<{ w: WorkspaceStub; starts: number }> = [];
@@ -420,7 +508,8 @@ function rankWorkspaces(input: RankInput): RankedResult[] {
     out.push({ w, starts: terms.length > 0 && terms.every((t) => name.startsWith(t)) ? 0 : 1 });
   }
   out.sort(
-    (a, b) => a.starts - b.starts || a.w.name.localeCompare(b.w.name) || (a.w.id < b.w.id ? -1 : 1)
+    (a, b) =>
+      a.starts - b.starts || naturalCompare(a.w.name, b.w.name) || (a.w.id < b.w.id ? -1 : 1)
   );
   return out.map(({ w }) => ({ kind: 'workspace' as const, key: `ws:${w.id}`, workspace: w }));
 }
@@ -434,8 +523,16 @@ export function rank(input: RankInput): RankedResult[] {
   if (q.mode === 'commands' || q.mode === 'dev') return [];
   const cap = <T>(list: T[]) =>
     input.limitPerGroup === undefined ? list : list.slice(0, input.limitPerGroup);
-  if (q.mode === 'workspaces') return cap(rankWorkspaces(input));
+  if (q.mode === 'workspaces') {
+    const workspaces = cap(rankWorkspaces(input));
+    if (!input.thread) return workspaces;
+    // The typed words are the thread itself, matched by `mentions`, not as a keyword.
+    return [...rankPages({ ...input, query: { ...q, terms: [] } }, cap), ...workspaces];
+  }
+  return [...rankPages(input, cap), ...cap(rankWorkspaces(input))];
+}
 
+function rankPages(input: RankInput, cap: <T>(list: T[]) => T[]): RankedResult[] {
   const archivedOpen = new Map<string, ArchiveInput>();
   for (const tab of input.openTabs) {
     const entry = input.archive.get(normalisedKey(tab.url));
@@ -443,5 +540,5 @@ export function rank(input: RankInput): RankedResult[] {
   }
   const tabs = rankOpenTabs(input, archivedOpen);
   const openKeys = new Set(archivedOpen.keys());
-  return [...cap(tabs), ...cap(rankArchive(input, openKeys)), ...cap(rankWorkspaces(input))];
+  return [...cap(tabs), ...cap(rankArchive(input, openKeys))];
 }

@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MessageMap } from '../background/messages';
+import { AiCard } from './AiCard';
+import { ContextCard } from './ContextCard';
 import { DataCard } from './DataCard';
+import { DeveloperCard } from './DeveloperCard';
 import { DuplicatesCard } from './DuplicatesCard';
 import { GroupsCard } from './GroupsCard';
 import { PerformanceCard } from './PerformanceCard';
 import type { PaletteTransport } from './runtime-client';
+import { SearchCard } from './SearchCard';
+import { WorkspacesCard } from './WorkspacesCard';
 
 type Stats = MessageMap['retrieval.stats']['result'];
 type Settings = MessageMap['settings.get']['result'];
@@ -28,6 +33,8 @@ export function SettingsView({ transport }: { transport: PaletteTransport }) {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const alive = useRef(true);
+  // Bumped by Reset: remounting the Developer card rereads it and drops open editors.
+  const [resets, setResets] = useState(0);
   // Clear is two clicks: the first arms it for CLEAR_CONFIRM_MS, the second (while armed) clears.
   const [clearArmed, setClearArmed] = useState(false);
   const disarm = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -166,6 +173,7 @@ export function SettingsView({ transport }: { transport: PaletteTransport }) {
           <h2 id="settings-search" className="card-title text-base">
             Search
           </h2>
+          <SearchCard transport={transport} />
           <label className="flex items-center gap-3 cursor-pointer">
             <input
               type="checkbox"
@@ -206,13 +214,21 @@ export function SettingsView({ transport }: { transport: PaletteTransport }) {
         </div>
       </section>
 
+      <AiCard transport={transport} />
+
       <DuplicatesCard transport={transport} />
 
       <PerformanceCard transport={transport} />
 
       <GroupsCard transport={transport} />
 
-      <DataCard transport={transport} />
+      <WorkspacesCard transport={transport} />
+
+      <ContextCard key={`context-${resets}`} transport={transport} />
+
+      <DataCard transport={transport} onReset={() => setResets((n) => n + 1)} />
+
+      <DeveloperCard key={resets} transport={transport} />
 
       <output aria-live="polite" className="text-sm min-h-5 block">
         {message}

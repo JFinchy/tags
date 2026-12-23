@@ -195,7 +195,9 @@ describe('private sites: every path consults the guard', () => {
     expect(JSON.stringify(await router.search('secret'))).not.toContain('secret.test');
     // Hidden, not deleted: the page record is still there, and comes back with the rule gone.
     expect(await e.db.pages.get('https://secret.test/archived')).toBeDefined();
-    const rule = sites.rules()[0];
+    // The built-in pack sorts first and cannot be removed; find the private rule itself.
+    const rule = sites.rules().find((r: { pattern: string }) => r.pattern === 'secret.test');
+    expect(rule).toBeDefined();
     await sites.remove((rule as { id: string }).id);
     expect(JSON.stringify((await value('palette.query', { input: '' })).results)).toContain(
       'secret.test'

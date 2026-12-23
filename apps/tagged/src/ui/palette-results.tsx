@@ -5,6 +5,7 @@ import type { TagColor } from '../domain/db';
 import type { RankedResult } from '../domain/palette';
 import { colorForName } from '../domain/tags/names';
 import { formatShelvesIn } from './shelf-format';
+import { WorkTitle } from './work-chip';
 
 export function resultTitle(result: RankedResult): string {
   if (result.kind === 'tab') return result.tab.title || result.tab.url || 'Untitled tab';
@@ -107,7 +108,7 @@ export function ResultRow({
   const domain = domainOf(url);
   const showDomain = domain.length > 0 && !title.toLowerCase().includes(domain.toLowerCase());
   const tags = result.kind === 'workspace' ? result.workspace.tags : result.tagNames;
-  const unavailable = result.kind === 'workspace';
+  const isWorkspace = result.kind === 'workspace';
   return (
     <div
       className="prow tagged-result-row"
@@ -115,20 +116,12 @@ export function ResultRow({
       data-picked={picked}
       data-result-key={result.key}
     >
-      <Command.Item
-        asChild
-        value={result.key}
-        disabled={unavailable}
-        onSelect={() => {
-          if (!unavailable) onOpen(false);
-        }}
-      >
+      <Command.Item asChild value={result.key} onSelect={() => onOpen(false)}>
         <div
           id={resultDomId(result.key)}
           role="option"
           tabIndex={-1}
-          aria-label={`${title}${unavailable ? ' — workspace opening is not available yet' : ''}`}
-          aria-disabled={unavailable}
+          aria-label={isWorkspace ? `Workspace ${title}` : title}
           aria-selected={picked}
           className="tagged-result-main"
           onMouseDown={(event) => event.preventDefault()}
@@ -152,7 +145,11 @@ export function ResultRow({
               {result.kind === 'tab' && result.tab.suspended ? (
                 <span title="Suspended">◌</span>
               ) : null}
-              {title}
+              {result.kind !== 'workspace' && result.work ? (
+                <WorkTitle work={result.work} />
+              ) : (
+                title
+              )}
             </span>
             <span className="tagged-result-meta">
               {result.kind === 'tab'
@@ -182,6 +179,9 @@ export function ResultRow({
               {formatShelvesIn(result.tab.shelvesAt - (now ?? Date.now()))}
             </span>
           ) : null}
+          {result.kind === 'tab' && result.tab.openedFrom ? (
+            <span className="tagged-muted">opened from {result.tab.openedFrom}</span>
+          ) : null}
           {result.kind === 'tab' && result.tab.duplicate ? (
             <span
               className="badge badge-xs badge-soft badge-info gap-1 tagged-dup"
@@ -201,7 +201,7 @@ export function ResultRow({
           <span className="tagged-result-age">{resultAge(result)}</span>
         </div>
       </Command.Item>
-      {!unavailable ? (
+      {!isWorkspace ? (
         <button
           type="button"
           className="tagged-row-action"

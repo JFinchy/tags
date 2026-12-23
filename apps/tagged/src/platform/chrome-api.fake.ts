@@ -6,6 +6,7 @@ import {
   type BookmarkNode,
   type BrowserWindow,
   type ChromeApi,
+  type Device,
   type OmniboxDisposition,
   type OmniboxSuggestResult,
   OTHER_BOOKMARKS_FALLBACK_ID,
@@ -24,7 +25,7 @@ import {
   type TabQuery,
   WINDOW_ID_NONE,
 } from './chrome-api';
-import { matchesMatchPattern } from './match-pattern';
+import { isValidMatchPattern, matchesMatchPattern } from './match-pattern';
 
 /**
  * In-memory ChromeApi with Chrome-like semantics, for L1/L2 tests. Behaviour is pinned to the
@@ -105,8 +106,15 @@ export interface FakeControls {
   completeLoad(tabId: number): void;
   /** Create a tab with a known title (the page title is not settable through the real API). */
   addTab(props?: TabCreateProps & { title?: string; loading?: boolean; favIconUrl?: string }): Tab;
-  /** `type` makes a popup or app window (default `normal`). */
-  addWindow(props?: { focused?: boolean; type?: string }): BrowserWindow;
+  /** `type` makes a popup or app window (default `normal`); bounds default to a 1280x720 screen rect. */
+  addWindow(props?: {
+    focused?: boolean;
+    type?: string;
+    left?: number;
+    top?: number;
+    width?: number;
+    height?: number;
+  }): BrowserWindow;
   setTabTitle(tabId: number, title: string): void;
   /** Emits a same-document SPA history update (`changeInfo.url` without `status: 'loading'`). */
   pushStateUrl(tabId: number, url: string): void;
@@ -122,10 +130,24 @@ export interface FakeControls {
   ): TabGroup;
   /** Toggle `shared` on an existing fake tab group. */
   setGroupShared(groupId: number, shared: boolean): void;
+  /** What `sessions.getDevices` returns once the permission is granted. */
+  setDevices(devices: Device[]): void;
   /** What `permissions.request` answers (the person's choice in the prompt). Default: granted. */
   setPermissionAnswer(grant: boolean): void;
-  /** Grant or revoke a permission directly (as the browser's own settings page can). */
+  /**
+   * Grant or revoke a permission directly (as the browser's own settings page can). A value that
+   * is a match pattern (`http://localhost/*`, `<all_urls>`) grants or revokes that HOST
+   * permission instead of a named one (M3 profiles).
+   */
   setPermission(name: string, granted: boolean): void;
+  /** Every cookie `cookies.set` has stored, for assertions (M3 profiles). */
+  readonly cookies: { all(): Array<{ url: string; name: string; value: string }> };
+  /**
+   * Whether the browser has `tabs.createSplit` (Chrome 155+, §7.15): `'absent'` (default, so
+   * feature detection fails), `'ok'` (validates Chrome's adjacency rules), or `'throws'` (the
+   * method exists but always refuses, for the fallback branch).
+   */
+  setCreateSplit(mode: 'absent' | 'ok' | 'throws'): void;
   /** Notifications currently shown, and a click on one (fires `notifications.onClicked`). */
   readonly notifications: {
     shown(): Array<{ id: string; title: string; message: string }>;
@@ -141,6 +163,14 @@ export interface FakeControls {
   setAudible(tabId: number, audible: boolean): void;
   /** Move a tab to a window that is flagged incognito (only the flag; the fake has no profiles). */
   setIncognito(tabId: number, incognito: boolean): void;
+  /** Stand in for the page: what `executeScript` resolves. Default: one empty result. */
+  setInjectionHandler(
+    handler: (injection: {
+      target: { tabId: number; documentIds?: string[] };
+      func: (...args: never[]) => unknown;
+      args?: readonly unknown[];
+    }) => Promise<Array<{ result?: unknown; documentId?: string }>>
+  ): void;
   /** Fixed injection calls. Arguments are available to assertions but deliberately absent from logs. */
   readonly scriptingCalls: readonly {
     tabId: number;
@@ -237,6 +267,8 @@ export function createFakeChromeApi(
   const autoLoad = options.autoLoad ?? true;
   const allowScripting = options.allowScripting ?? false;
   const grantedScriptingTabs = new Set<number>();
+  /** `tabs.createSplit` presence (Chrome 155+); absent unless a test asks for it. */
+  let createSplitMode: 'absent' | 'ok' | 'throws' = 'absent';
   const log: LogEntry[] = [];
   const scriptingCalls: Array<{
     tabId: number;
@@ -528,6 +560,17 @@ export function createFakeChromeApi(
     pruneEmptyGroups();
     return group;
   }
+  /** Chrome reports a changed `groupId` through `tabs.onUpdated`. */
+  function emitGroupChanges<T>(change: () => T): T {
+    const before = new Map([...tabs.values()].map((t) => [t.id, t.groupId]));
+    const out = change();
+    for (const t of tabs.values()) {
+      if (before.has(t.id) && before.get(t.id) !== t.groupId) {
+        tabUpdated.emit(t.id, { groupId: t.groupId ?? TAB_GROUP_ID_NONE }, snapshot(t));
+      }
+    }
+    return out;
+  }
   function syncFocusFlags() {
     for (const w of windows.values()) w.focused = w.id === focusedWindowId;
   }
@@ -539,6 +582,11 @@ export function createFakeChromeApi(
       incognito: false,
       type: 'normal',
       state: 'normal',
+      // A plausible screen rect, so the compare fallback can tile without a display API.
+      left: 0,
+      top: 0,
+      width: 1280,
+      height: 720,
     };
     windows.set(w.id, w);
     const takesFocus = focused || focusedWindowId === null;
@@ -598,6 +646,7 @@ export function createFakeChromeApi(
       incognito: siblings.length > 0 && siblings.every((t) => t.incognito === true),
       discarded: false,
       autoDiscardable: true,
+      ...(props.openerTabId === undefined ? {} : { openerTabId: props.openerTabId }),
       muted: false,
     };
     if (props.title !== undefined) pendingTitles.set(tab.id, props.title);
@@ -790,7 +839,7 @@ export function createFakeChromeApi(
     ),
     group: op(
       'tabs.group',
-      (options) => groupTabsInternal(options.tabIds, options).id,
+      (options) => emitGroupChanges(() => groupTabsInternal(options.tabIds, options).id),
       (options) => options
     ),
     ungroup: op(
@@ -799,11 +848,42 @@ export function createFakeChromeApi(
         const ids = [tabIds].flat();
         if (ids.length === 0) throw new Error('No tabs specified.');
         const resolved = ids.map(mustTab);
-        for (const tab of resolved) tab.groupId = TAB_GROUP_ID_NONE;
-        pruneEmptyGroups();
+        emitGroupChanges(() => {
+          for (const tab of resolved) tab.groupId = TAB_GROUP_ID_NONE;
+          pruneEmptyGroups();
+        });
       },
       (tabIds) => ({ tabIds: [tabIds].flat() })
     ),
+    // A getter, so `setCreateSplit` can add the API after construction: `typeof
+    // api.tabs.createSplit === 'function'` is the §7.16 rule 10 feature detection.
+    get createSplit(): ChromeApi['tabs']['createSplit'] {
+      if (createSplitMode === 'absent') return undefined;
+      return async (tabIds: [number, number]) => {
+        if (createSplitMode === 'throws') throw new Error('tabs.createSplit refused');
+        const a = mustTab(tabIds[0]);
+        const b = mustTab(tabIds[1]);
+        if (a.id === b.id) throw new Error('A tab cannot be split with itself.');
+        if (a.windowId !== b.windowId) throw new Error('Tabs must share a window.');
+        if (Math.abs(a.index - b.index) !== 1) throw new Error('Tabs must be adjacent.');
+        if (a.pinned !== b.pinned) throw new Error('Tabs must share their pinned state.');
+        if ((a.groupId ?? TAB_GROUP_ID_NONE) !== (b.groupId ?? TAB_GROUP_ID_NONE)) {
+          throw new Error('Tabs must share their group.');
+        }
+        if (
+          splitViewIds.has(a.id) ||
+          splitViewIds.has(b.id) ||
+          (a.splitViewId !== undefined && a.splitViewId !== SPLIT_VIEW_ID_NONE) ||
+          (b.splitViewId !== undefined && b.splitViewId !== SPLIT_VIEW_ID_NONE)
+        ) {
+          throw new Error('Tabs must not already be in a split view.');
+        }
+        const id = nextSplitViewId++;
+        splitViewEnabled = true;
+        splitViewIds.set(a.id, id);
+        splitViewIds.set(b.id, id);
+      };
+    },
   };
 
   const tabGroupsApi: ChromeApi['tabGroups'] = {
@@ -887,13 +967,31 @@ export function createFakeChromeApi(
     ),
     update: op(
       'windows.update',
-      (id: number, props: { focused?: boolean }) => {
-        mustWindow(id);
+      (
+        id: number,
+        props: {
+          focused?: boolean;
+          left?: number;
+          top?: number;
+          width?: number;
+          height?: number;
+          state?: 'normal' | 'minimized' | 'maximized';
+        }
+      ) => {
+        const w = mustWindow(id);
         if (props.focused) {
           const changed = focusedWindowId !== id;
           focusedWindowId = id;
           syncFocusFlags();
           if (changed) focusChanged.emit(id);
+        }
+        // Bounds apply in `normal` state, as in Chrome (a maximised window ignores them).
+        if (props.state !== undefined) w.state = props.state;
+        if (w.state === 'normal') {
+          if (props.left !== undefined) w.left = props.left;
+          if (props.top !== undefined) w.top = props.top;
+          if (props.width !== undefined) w.width = props.width;
+          if (props.height !== undefined) w.height = props.height;
         }
         return { ...mustWindow(id) };
       },
@@ -1246,9 +1344,12 @@ export function createFakeChromeApi(
     },
   };
 
+  let injectionHandler: Parameters<FakeControls['setInjectionHandler']>[0] | undefined;
+
   // ---- permissions and notifications -----------------------------------------------------
 
-  // What the manifest grants at install time. `notifications` is optional: absent until requested.
+  // What the manifest grants at install time. `notifications` and `cookies` are optional:
+  // absent until requested; the localhost/127.0.0.1 hosts are OPTIONAL host permissions (M3).
   const granted = new Set<string>([
     'tabs',
     'bookmarks',
@@ -1261,20 +1362,67 @@ export function createFakeChromeApi(
     'system.cpu',
     'offscreen',
   ]);
+  const grantedOrigins = new Set<string>();
+  let otherDevices: Device[] = [];
+  const sessionsApi: ChromeApi['sessions'] = {
+    getDevices: async () => {
+      if (!granted.has('sessions')) throw new Error('The sessions permission is not granted');
+      return structuredClone(otherDevices);
+    },
+  };
   let permissionAnswer = true;
   const shown = new Map<string, { title: string; message: string }>();
   const notificationClicked = emitter<[string]>('notifications.onClicked');
 
+  const isOriginPattern = (name: string) => name === '<all_urls>' || name.includes('://');
+
+  /**
+   * Whether a granted host pattern covers a REQUESTED pattern (Chrome's `contains` subsumption):
+   * the request becomes a probe URL and the granted pattern is matched against it, so a granted
+   * `http://localhost/*` covers `http://localhost:8080/*` (match patterns ignore the port).
+   */
+  function originCovers(grantedPattern: string, requested: string): boolean {
+    if (requested === '<all_urls>') return grantedPattern === '<all_urls>';
+    if (grantedPattern === '<all_urls>') return isValidMatchPattern(requested);
+    const probe = requested.replace(/\*+$/, '__probe');
+    try {
+      return matchesMatchPattern(grantedPattern, probe);
+    } catch {
+      return grantedPattern === requested;
+    }
+  }
+
+  /** Whether a granted host pattern covers a concrete page URL (scripting host access). */
+  function originCoversUrl(grantedPattern: string, url: string): boolean {
+    try {
+      return matchesMatchPattern(grantedPattern, url);
+    } catch {
+      return false;
+    }
+  }
+
   const permissionsApi: ChromeApi['permissions'] = {
-    contains: async (request) => request.permissions.every((p) => granted.has(p)),
+    contains: async (request) => {
+      if (!(request.permissions ?? []).every((p) => granted.has(p))) return false;
+      return (request.origins ?? []).every((o) =>
+        [...grantedOrigins].some((g) => originCovers(g, o))
+      );
+    },
     request: async (request) => {
       if (!permissionAnswer) return false;
-      for (const p of request.permissions) granted.add(p);
+      for (const p of request.permissions ?? []) granted.add(p);
+      for (const o of request.origins ?? []) grantedOrigins.add(o);
       return true;
     },
     remove: async (request) => {
       let removed = false;
-      for (const p of request.permissions) removed = granted.delete(p) || removed;
+      for (const p of request.permissions ?? []) removed = granted.delete(p) || removed;
+      // As in Chrome: every granted host the requested pattern contains goes, held or not.
+      for (const o of request.origins ?? []) {
+        for (const g of [...grantedOrigins]) {
+          if (g === o || originCovers(o, g)) removed = grantedOrigins.delete(g) || removed;
+        }
+      }
       return removed;
     },
   };
@@ -1288,6 +1436,24 @@ export function createFakeChromeApi(
     },
     clear: async (id) => shown.delete(id),
     onClicked: notificationClicked.subscribe,
+  };
+
+  // ---- cookies (optional `cookies` permission, M3 profiles) --------------------------------
+
+  const cookieStore = new Map<string, { url: string; name: string; value: string }>();
+  const cookiesApi: ChromeApi['cookies'] = {
+    set: async (props) => {
+      if (!granted.has('cookies')) throw new Error('The cookies permission is not granted');
+      cookieStore.set(`${props.url}|${props.name}`, {
+        url: props.url,
+        name: props.name,
+        value: props.value,
+      });
+    },
+    remove: async (props) => {
+      if (!granted.has('cookies')) throw new Error('The cookies permission is not granted');
+      return { removed: cookieStore.delete(`${props.url}|${props.name}`) };
+    },
   };
 
   // ---- alarms ----------------------------------------------------------------------------
@@ -1355,6 +1521,9 @@ export function createFakeChromeApi(
   // ---- controls --------------------------------------------------------------------------
 
   const fake: FakeControls = {
+    setInjectionHandler: (handler) => {
+      injectionHandler = handler;
+    },
     log,
     scriptingCalls,
     ops: () => log.filter((e) => e.outcome === 'ok').map((e) => e.op),
@@ -1385,6 +1554,10 @@ export function createFakeChromeApi(
     addWindow(props) {
       const w = newWindow(props?.focused ?? true);
       if (props?.type !== undefined) w.type = props.type;
+      if (props?.left !== undefined) w.left = props.left;
+      if (props?.top !== undefined) w.top = props.top;
+      if (props?.width !== undefined) w.width = props.width;
+      if (props?.height !== undefined) w.height = props.height;
       insertTab({ windowId: w.id });
       return { ...mustWindow(w.id) };
     },
@@ -1432,12 +1605,26 @@ export function createFakeChromeApi(
     setIncognito(tabId, incognito) {
       mustTab(tabId).incognito = incognito;
     },
+    setDevices(devices) {
+      otherDevices = devices;
+    },
     setPermissionAnswer(grant) {
       permissionAnswer = grant;
     },
     setPermission(name, isGranted) {
+      if (isOriginPattern(name)) {
+        if (isGranted) grantedOrigins.add(name);
+        else grantedOrigins.delete(name);
+        return;
+      }
       if (isGranted) granted.add(name);
       else granted.delete(name);
+    },
+    cookies: {
+      all: () => [...cookieStore.values()].map((c) => ({ ...c })),
+    },
+    setCreateSplit(mode) {
+      createSplitMode = mode;
     },
     notifications: {
       shown: () => [...shown].map(([id, n]) => ({ id, ...n })),
@@ -1511,12 +1698,15 @@ export function createFakeChromeApi(
       executeScript: op(
         'scripting.executeScript',
         (injection: {
-          target: { tabId: number };
+          target: { tabId: number; documentIds?: string[] };
           func: (...args: never[]) => unknown;
           args?: readonly unknown[];
         }) => {
-          mustTab(injection.target.tabId);
-          if (!allowScripting && !grantedScriptingTabs.has(injection.target.tabId)) {
+          const tab = mustTab(injection.target.tabId);
+          const hostUrl = tab.url || tab.pendingUrl || '';
+          const hostGranted =
+            hostUrl !== '' && [...grantedOrigins].some((g) => originCoversUrl(g, hostUrl));
+          if (!allowScripting && !grantedScriptingTabs.has(tab.id) && !hostGranted) {
             throw new Error('Missing host permission for the tab');
           }
           scriptingCalls.push({
@@ -1524,7 +1714,13 @@ export function createFakeChromeApi(
             func: injection.func,
             args: injection.args,
           });
-          return [{ result: undefined }];
+          if (injectionHandler) return injectionHandler(injection);
+          // A document is replaced by navigation, so its id follows the URL.
+          const documentId = `${tab.id}:${tab.pendingUrl || tab.url}`;
+          if (injection.target.documentIds?.includes(documentId) === false) {
+            throw new Error('No document with that id');
+          }
+          return [{ result: undefined, documentId }];
         },
         (injection) => ({ tabId: injection.target.tabId })
       ) as ChromeApi['scripting']['executeScript'],
@@ -1555,6 +1751,8 @@ export function createFakeChromeApi(
       },
     },
     permissions: permissionsApi,
+    sessions: sessionsApi,
+    cookies: cookiesApi,
     notifications: notificationsApi,
     system: systemApi,
     offscreen: offscreenApi,

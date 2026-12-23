@@ -1,9 +1,32 @@
 import { describe, expect, it } from 'vitest';
 import { TAB_GROUP_ID_NONE } from './chrome-api';
-import { runChromeApiContract } from './chrome-api.contract';
+import {
+  chromeApiContractCases,
+  createAssert,
+  createContext,
+  FAKE_CONTRACT_SITES,
+  runChromeApiContract,
+} from './chrome-api.contract';
 import { createFakeChromeApi } from './chrome-api.fake';
 
 runChromeApiContract('in-memory fake', () => createFakeChromeApi(), { describe, it });
+
+// The shipped manifest holds no host access, so the run above only sees the refusal. Real Chrome
+// covers this path in tests/tagged-m3-dev.spec.ts, on the build with access granted.
+describe('documentId with host access', () => {
+  it('passes the contract case', async () => {
+    const api = createFakeChromeApi();
+    api.fake.setPermission(`${new URL(FAKE_CONTRACT_SITES.a).origin}/*`, true);
+    const found = chromeApiContractCases.find((c) => c.name.includes('one documentId'));
+    const { ctx, teardown } = createContext();
+    try {
+      await found?.run(api, createAssert(), ctx);
+    } finally {
+      await teardown();
+    }
+    expect(found).toBeDefined();
+  });
+});
 
 describe('fake-only controls', () => {
   it('tabs.group without createProperties puts a new group in the last-focused window (worker semantics)', async () => {
@@ -78,7 +101,7 @@ describe('fake-only controls', () => {
     api.fake.grantActiveTab(tab.id);
     await expect(
       api.scripting.executeScript({ target: { tabId: tab.id }, func: () => true })
-    ).resolves.toEqual([{ result: undefined }]);
+    ).resolves.toEqual([{ result: undefined, documentId: expect.any(String) }]);
 
     api.fake.revokeActiveTab(tab.id);
     await expect(

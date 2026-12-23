@@ -11,11 +11,14 @@ import {
 } from 'react';
 import type { MessageMap, PopoverTagTarget } from '../background/messages';
 import type { PaletteCommandId, PaletteCommandItem } from '../domain/commands';
+import { parseOpenThreadId, parseOpenWorkspaceId } from '../domain/commands';
 import type { TagColor } from '../domain/db';
 import { formatMarkdownLinks } from '../domain/markdown';
 import type { RankedResult } from '../domain/palette';
 import { backspaceTarget, type CommitResult, commit, commitOnKey } from '../domain/palette/parse';
+import { mergeMeaning } from '../domain/search/merge';
 import { colorForName, normaliseTagName } from '../domain/tags/names';
+import type { Elsewhere } from '../domain/workspaces/open';
 import { PerformanceChip } from './PerformanceChip';
 import { ResultRow, resultDomId, resultTarget, resultTitle, resultUrl } from './palette-results';
 import { getDefaultExtensionTransport, type PaletteTransport } from './runtime-client';
@@ -100,6 +103,7 @@ type SnoozeTarget =
   | { kind: 'scope'; scope: 'tab' | 'group'; label: string };
 type SnoozePresetItem = MessageMap['snooze.presets']['result']['presets'][number];
 type PaletteMode = 'all' | 'commands' | 'workspaces' | 'dev';
+type DevItem = MessageMap['dev.list']['result']['items'][number];
 type ActionItem = { id: ActionId; label: string; hint?: string };
 type ResultGroup = { kind: 'tab' | 'archive' | 'workspace'; label: string; items: RankedResult[] };
 
@@ -120,13 +124,15 @@ function computeEmptyMessage(opts: {
   hasChips: boolean;
 }): string {
   if (opts.loading) {
-    return opts.mode === 'commands' ? 'Loading commands…' : 'Searching open tabs and saved pages…';
+    if (opts.mode === 'commands') return 'Loading commands…';
+    if (opts.mode === 'dev') return 'Loading dev items…';
+    return 'Searching open tabs and saved pages…';
   }
   if (opts.error) return opts.error;
   if (opts.mode === 'commands') return 'No matching commands';
-  if (opts.mode === 'dev') return 'Developer commands are not available yet. No command was run.';
+  if (opts.mode === 'dev') return 'No matching dev items';
   if (opts.mode === 'workspaces') {
-    return 'No saved workspaces yet. Workspace execution arrives in a later milestone.';
+    return 'No matching workspaces. Create one in the Workspaces view.';
   }
   return opts.hasChips
     ? 'Nothing matches. Backspace removes the last chip.'
@@ -369,6 +375,123 @@ function CommandPaletteList({
   );
 }
 
+function DevPaletteList({
+  items,
+  activeItem,
+  loading,
+  error,
+  emptyMessage,
+  onRefresh,
+  onSelectIndex,
+  onRun,
+}: {
+  items: readonly DevItem[];
+  activeItem: DevItem | undefined;
+  loading: boolean;
+  error?: string;
+  emptyMessage: string;
+  onRefresh: () => void;
+  onSelectIndex: (index: number) => void;
+  onRun: (item: DevItem) => void;
+}) {
+  if (items.length === 0) {
+    return (
+      <div
+        id="tagged-results-list"
+        role="listbox"
+        aria-label="Dev items"
+        aria-busy={loading}
+        className="tagged-results"
+      >
+        <output className="tagged-empty">
+          {emptyMessage}
+          {error ? (
+            <button type="button" className="btn btn-xs" onClick={onRefresh}>
+              Retry
+            </button>
+          ) : null}
+        </output>
+      </div>
+    );
+  }
+  const icon: Record<DevItem['kind'], string> = {
+    environment: '⇄',
+    preset: '≡',
+    profile: '🔑',
+    pr: '↗',
+  };
+  const kindLabel: Record<DevItem['kind'], string> = {
+    environment: 'Environment',
+    preset: 'Query preset',
+    profile: 'Profile',
+    pr: 'Pull request',
+  };
+  const itemValue = (item: DevItem) => `${item.kind}:${item.id}`;
+  return (
+    <Command
+      shouldFilter={false}
+      vimBindings={false}
+      disablePointerSelection
+      value={activeItem ? itemValue(activeItem) : ''}
+      onValueChange={(value) => {
+        const idx = items.findIndex((item) => itemValue(item) === value);
+        if (idx >= 0) onSelectIndex(idx);
+      }}
+      label="Tagged dev items"
+      className="tagged-command"
+    >
+      <div
+        id="tagged-results-list"
+        role="listbox"
+        aria-label="Dev items"
+        aria-busy={loading}
+        className="tagged-results"
+      >
+        <Command.Group heading="Dev" className="tagged-result-group">
+          {items.map((item, index) => {
+            const value = itemValue(item);
+            const isActive = activeItem !== undefined && itemValue(activeItem) === value;
+            return (
+              <div
+                key={value}
+                className="prow tagged-result-row"
+                data-active={isActive}
+                data-dev-kind={item.kind}
+                data-dev-id={item.id}
+              >
+                <Command.Item asChild value={value} onSelect={() => onRun(item)}>
+                  <div
+                    id={resultDomId(`dev:${value}`)}
+                    role="option"
+                    tabIndex={-1}
+                    aria-selected={isActive}
+                    className="tagged-result-main tagged-cmd-main"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onPointerMove={() => onSelectIndex(index)}
+                  >
+                    <span className="tagged-cmd-icon" aria-hidden="true">
+                      {icon[item.kind]}
+                    </span>
+                    <span className="tagged-result-copy">
+                      <span className="tagged-result-title">{item.name}</span>
+                      <span className="tagged-result-meta">
+                        {kindLabel[item.kind]} · {item.detail}
+                      </span>
+                    </span>
+                    {item.kind === 'environment' ? (
+                      <kbd className="tagged-cmd-hint">⌘↵ compare</kbd>
+                    ) : null}
+                  </div>
+                </Command.Item>
+              </div>
+            );
+          })}
+        </Command.Group>
+      </div>
+    </Command>
+  );
+}
+
 function ResultsPaletteList({
   results,
   groups,
@@ -473,7 +596,7 @@ function ResultsPaletteList({
 const MODE_PLACEHOLDERS: Record<PaletteMode, string> = {
   all: 'Search tabs and saved pages…',
   commands: 'Run a command…',
-  dev: 'Developer commands (not available yet)',
+  dev: '! Switch environment, toggle preset, apply profile…',
   workspaces: 'Workspaces',
 };
 
@@ -481,11 +604,14 @@ function computeActiveDomId(
   panel: Panel,
   mode: PaletteMode,
   activeCommand: PaletteCommandItem | undefined,
-  activeResult: RankedResult | undefined
+  activeResult: RankedResult | undefined,
+  activeDev?: DevItem
 ): string | undefined {
   if (panel !== 'results') return undefined;
   if (mode === 'commands')
     return activeCommand ? resultDomId(`cmd:${activeCommand.id}`) : undefined;
+  if (mode === 'dev')
+    return activeDev ? resultDomId(`dev:${activeDev.kind}:${activeDev.id}`) : undefined;
   return activeResult ? resultDomId(activeResult.key) : undefined;
 }
 
@@ -611,6 +737,13 @@ export function TaggedApp({
     null
   );
   const [undo, setUndo] = useState<{ id: string } | null>(null);
+  // What the last workspace open found outside its group: rows to jump to, and pages to add.
+  const [found, setFound] = useState<{
+    id: string;
+    input: string;
+    elsewhere: Elsewhere[];
+    more: number;
+  } | null>(null);
   const [snoozeTarget, setSnoozeTarget] = useState<SnoozeTarget | null>(null);
   const [snoozePresets, setSnoozePresets] = useState<SnoozePresetItem[]>([]);
   const [snoozeCustom, setSnoozeCustom] = useState<string | null>(null);
@@ -648,18 +781,38 @@ export function TaggedApp({
   const cursorForSuggest =
     pendingCursorRef.current ?? inputRef.current?.selectionStart ?? cursor ?? input.length;
   const palette = usePaletteQuery(transport, input, chips, cursorForSuggest);
+  const activeIndexRef = useRef(0);
+  activeIndexRef.current = activeIndex;
   const groups = useMemo(() => {
-    const raw = palette.results ?? [];
+    const keyword = palette.results ?? [];
+    // Merged once, when an answer arrives: the rows down to the selected one stay where they are.
+    const raw = palette.meaning
+      ? mergeMeaning(
+          keyword,
+          palette.meaning.results,
+          palette.meaning.terms,
+          activeIndexRef.current
+        )
+      : keyword;
     const labels = { tab: 'Open tabs', archive: 'Saved pages', workspace: 'Workspaces' } as const;
     return (['tab', 'archive', 'workspace'] as const)
-      .map((kind) => ({ kind, label: labels[kind], items: raw.filter((r) => r.kind === kind) }))
+      .map((kind) => ({
+        kind,
+        label: labels[kind],
+        // A tab found by meaning alone is listed with the saved pages, below the open tabs.
+        items: raw.filter((r) => (r.kind === 'tab' && r.viaMeaning ? 'archive' : r.kind) === kind),
+      }))
       .filter((group) => group.items.length > 0);
-  }, [palette.results]);
+  }, [palette.results, palette.meaning]);
   const results = useMemo(() => groups.flatMap((group) => group.items), [groups]);
   const mode = modeOf(input);
   const commands = useMemo(
     () => (mode === 'commands' ? (palette.commands ?? []) : []),
     [mode, palette.commands]
+  );
+  const devItems = useMemo(
+    () => (mode === 'dev' ? (palette.devItems ?? []) : []),
+    [mode, palette.devItems]
   );
 
   const actionableRef = useRef<RankedResult[]>([]);
@@ -673,7 +826,11 @@ export function TaggedApp({
           | PaletteCommandItem
           | undefined)
       : undefined;
-  const activeDomId = computeActiveDomId(panel, mode, activeCommand, activeResult);
+  const activeDev =
+    mode === 'dev'
+      ? (devItems[Math.min(activeIndex, Math.max(0, devItems.length - 1))] as DevItem | undefined)
+      : undefined;
+  const activeDomId = computeActiveDomId(panel, mode, activeCommand, activeResult, activeDev);
 
   useEffect(() => {
     // Moving to another command withdraws a pending confirmation.
@@ -699,14 +856,15 @@ export function TaggedApp({
 
   useEffect(() => {
     if (!palette.current) return;
-    const count = mode === 'commands' ? commands.length : results.length;
+    const count =
+      mode === 'commands' ? commands.length : mode === 'dev' ? devItems.length : results.length;
     if (activeIndex >= count) setActiveIndex(Math.max(0, count - 1));
     const keys = new Set(results.map((result) => result.key));
     setSelected((old) => {
       const next = new Set([...old].filter((key) => keys.has(key)));
       return next.size === old.size ? old : next;
     });
-  }, [results, commands.length, mode, activeIndex, palette.current]);
+  }, [results, commands.length, devItems.length, mode, activeIndex, palette.current]);
 
   useEffect(() => {
     if (!palette.current || pendingNavRef.current.length === 0) return;
@@ -797,13 +955,37 @@ export function TaggedApp({
     }
   };
 
+  // ⌘↵ opens a workspace in a new window; above 20 tabs a second Enter confirms.
+  const openWorkspaceResult = async (id: string, newWindow: boolean, add = false) => {
+    await perform(async () => {
+      const commandId = `open-workspace:${id}` as const;
+      const token = confirm?.commandId === commandId ? confirm.token : undefined;
+      const reply = await transport.send('workspaces.open', {
+        id,
+        ...(newWindow ? { where: 'window' as const } : {}),
+        ...(token ? { confirm: token } : {}),
+        ...(add ? { add } : {}),
+      });
+      if (!mounted.current) return;
+      setStatus(reply.summary);
+      setConfirm(reply.status === 'confirm' ? { commandId, token: reply.token } : null);
+      const elsewhere = 'elsewhere' in reply ? reply.elsewhere : [];
+      const more = reply.status === 'jumped' ? reply.more : 0;
+      const report = elsewhere.length > 0 || more > 0;
+      if (reply.status !== 'confirm') {
+        setFound(report ? { id, input, elsewhere, more } : null);
+      }
+      const done = reply.status === 'opened' || reply.status === 'jumped';
+      // Stay open while there is something to say: a closed popup would lose the jump rows.
+      if (done && !report && surface !== 'full-tab') await closeSurface();
+    });
+  };
+
   const openResult = async (result: RankedResult | undefined, newTab = false) => {
     if (!result || !actionableRef.current.some((item) => item.key === result.key)) return;
+    if (result.kind === 'workspace') return openWorkspaceResult(result.workspace.id, newTab);
     const target = resultTarget(result);
-    if (!target) {
-      setStatus('Workspace opening is not available yet.');
-      return;
-    }
+    if (!target) return;
     await perform(async () => {
       const opened = await transport.send('results.open', { target, newTab });
       if (!mounted.current) return;
@@ -988,8 +1170,11 @@ export function TaggedApp({
     return false;
   };
 
-  const runCommand = async (cmd: PaletteCommandItem | undefined) => {
-    if (!cmd || !palette.current) return;
+  const runCommand = async (cmd: PaletteCommandItem | undefined, add = false) => {
+    // "Add them" is a button of its own, not a row that may be stale.
+    if (!cmd || !(add || palette.current)) return;
+    const workspaceId = parseOpenWorkspaceId(cmd.id);
+    if (workspaceId) return openWorkspaceResult(workspaceId, false);
     if (cmd.id === 'snooze-tab' || cmd.id === 'snooze-group') {
       await openSnoozePanel({
         kind: 'scope',
@@ -1004,9 +1189,45 @@ export function TaggedApp({
       const reply = await transport.send('commands.run', {
         id: cmd.id,
         ...(answering === undefined ? {} : { confirm: answering }),
+        ...(add ? { add } : {}),
       });
       if (!mounted.current) return;
+      if (!reply.confirm) {
+        const { elsewhere = [], more = 0 } = reply;
+        const report = elsewhere.length > 0 || more > 0;
+        setFound(report ? { id: cmd.id, input, elsewhere, more } : null);
+      }
       closing = await applyCommandReply(reply, cmd.id);
+    });
+    if (!closing && mounted.current) {
+      inputRef.current?.focus();
+    }
+  };
+
+  /**
+   * Applies the highlighted `!` row. A successful switch/toggle/apply closes the surface (like a
+   * command jump); a refusal, no-match or missing permission keeps the palette open so the
+   * message is readable. Cmd/Ctrl+Enter compares on an environment row (§7.15); on any other
+   * row it just runs it.
+   */
+  const runDev = async (item: DevItem | undefined, compare = false) => {
+    if (!item || !palette.current) return;
+    const comparing = compare && item.kind === 'environment';
+    let closing = false;
+    await perform(async () => {
+      const reply = comparing
+        ? await transport.send('dev.compare', { id: item.id })
+        : await transport.send('dev.run', { kind: item.kind, id: item.id });
+      if (!mounted.current) return;
+      setStatus(reply.summary);
+      const succeeded =
+        'mode' in reply
+          ? reply.mode !== 'refused'
+          : ['switched', 'on', 'off', 'applied'].includes(reply.outcome);
+      if (succeeded && surface !== 'full-tab') {
+        await closeSurface();
+        closing = true;
+      }
     });
     if (!closing && mounted.current) {
       inputRef.current?.focus();
@@ -1235,6 +1456,46 @@ export function TaggedApp({
     }
   };
 
+  const handleDevModeKeyDown = async (
+    event: KeyboardEvent<HTMLInputElement>,
+    mod: boolean,
+    down: boolean,
+    up: boolean
+  ) => {
+    const keyLower = event.key.toLowerCase();
+    if (mod && (keyLower === 'k' || keyLower === 'e')) {
+      event.preventDefault();
+      return;
+    }
+    if (down || up) {
+      event.preventDefault();
+      if (devItems.length === 0 || !palette.current) return;
+      setActiveIndex((activeIndex + (down ? 1 : -1) + devItems.length) % devItems.length);
+      return;
+    }
+    if (event.key === 'Home' || event.key === 'End') {
+      if (devItems.length > 0) {
+        event.preventDefault();
+        setActiveIndex(event.key === 'Home' ? 0 : devItems.length - 1);
+      }
+      return;
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      if (palette.current) await runDev(activeDev, mod);
+      return;
+    }
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (input) updateInput('', 0);
+      else await closeSurface();
+    }
+  };
+
   const handleResultsNavigationKey = (
     event: KeyboardEvent<HTMLInputElement>,
     down: boolean,
@@ -1351,6 +1612,10 @@ export function TaggedApp({
     const up = event.key === 'ArrowUp' || (event.ctrlKey && event.key.toLowerCase() === 'p');
     if (mode === 'commands') {
       await handleCommandModeKeyDown(event, mod, down, up);
+      return;
+    }
+    if (mode === 'dev') {
+      await handleDevModeKeyDown(event, mod, down, up);
       return;
     }
     await handleSearchKeyDown(event, mod, down, up);
@@ -1510,7 +1775,18 @@ export function TaggedApp({
               </button>
             </div>
           ) : null}
-          {mode === 'commands' ? (
+          {mode === 'dev' ? (
+            <DevPaletteList
+              items={devItems}
+              activeItem={activeDev}
+              loading={palette.loading}
+              error={palette.error}
+              emptyMessage={emptyMessage}
+              onRefresh={palette.refresh}
+              onSelectIndex={setActiveIndex}
+              onRun={(item) => void runDev(item)}
+            />
+          ) : mode === 'commands' ? (
             <CommandPaletteList
               commands={commands}
               activeCommand={activeCommand}
@@ -1636,9 +1912,14 @@ export function TaggedApp({
               <kbd>↑↓</kbd> move
             </span>
             <span>
-              <kbd>↵</kbd> {mode === 'commands' ? 'run' : 'jump / reopen'}
+              <kbd>↵</kbd>{' '}
+              {mode === 'commands' ? 'run' : mode === 'dev' ? 'apply' : 'jump / reopen'}
             </span>
-            {mode !== 'commands' ? (
+            {mode === 'dev' ? (
+              <span>
+                <kbd>⌘/Ctrl ↵</kbd> compare
+              </span>
+            ) : mode !== 'commands' ? (
               <>
                 <span>
                   <kbd>⌘/Ctrl ↵</kbd> new tab
@@ -1671,6 +1952,41 @@ export function TaggedApp({
               </button>
             ) : null}
           </output>
+          {found && found.input === input ? (
+            <div className="tagged-status">
+              {found.elsewhere.map((e) => (
+                <button
+                  key={e.tabId}
+                  type="button"
+                  className="tagged-undo"
+                  onClick={() =>
+                    void perform(async () => {
+                      await transport.send('results.open', {
+                        target: { kind: 'tab', tabId: e.tabId },
+                      });
+                      if (surface !== 'full-tab') await closeSurface();
+                    })
+                  }
+                >
+                  {e.title}: open in {e.place} → jump
+                </button>
+              ))}
+              {found.more > 0 ? (
+                <button
+                  type="button"
+                  className="tagged-undo"
+                  onClick={() => {
+                    // A thread's rows come from a command; a workspace's from its result row.
+                    void (parseOpenThreadId(found.id) !== null
+                      ? runCommand({ id: found.id } as PaletteCommandItem, true)
+                      : openWorkspaceResult(found.id, false, true));
+                  }}
+                >
+                  Add them ({found.more})
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
         {panel === 'tags' ? (
           <TagEditor

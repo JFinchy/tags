@@ -103,6 +103,12 @@ class FakeTransport implements PaletteTransport {
   queryHandler?: (args: QueryArgs) => QueryResult | Promise<QueryResult>;
   hostTab?: { site?: string };
   badge = 0;
+  devItems: MessageMap['dev.list']['result']['items'] = [
+    { kind: 'environment', id: 'e-local', name: 'local', detail: 'http://localhost:3000' },
+    { kind: 'environment', id: 'e-staging', name: 'staging', detail: 'https://staging.test' },
+    { kind: 'preset', id: 'p-debug', name: 'debug', detail: 'debug=1' },
+    { kind: 'profile', id: 'a-admin', name: 'admin', detail: 'http://localhost/*' },
+  ];
   commandRunHandler?: (args: {
     id: PaletteCommandId;
     confirm?: string;
@@ -253,6 +259,28 @@ class FakeTransport implements PaletteTransport {
       } else {
         value = { summary: `Ran ${req.id}` };
       }
+    } else if (op === 'dev.list') {
+      const { filter } = args as MessageMap['dev.list']['args'];
+      const needle = filter.toLowerCase();
+      value = {
+        items: this.devItems.filter(
+          (item) => needle.length === 0 || item.name.toLowerCase().includes(needle)
+        ),
+      };
+    } else if (op === 'dev.run') {
+      const req = args as MessageMap['dev.run']['args'];
+      value =
+        req.kind === 'profile'
+          ? {
+              summary:
+                'Tagged needs permission for http://localhost/*. Allow it in Settings → Developer.',
+              outcome: 'denied',
+              missing: 'host',
+            }
+          : { summary: `Ran ${req.kind}:${req.id}`, outcome: 'switched' };
+    } else if (op === 'dev.compare') {
+      const req = args as MessageMap['dev.compare']['args'];
+      value = { summary: `Compared ${req.id}`, mode: 'tiled' };
     }
     return value as MessageMap[K]['result'];
   }
@@ -1083,6 +1111,92 @@ describe('TaggedApp palette', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
+  const UUID = '00000000-0000-4000-8000-000000000001';
+  const workspacePalette = async (
+    replies: MessageMap['workspaces.open']['result'][],
+    input = '@auth',
+    surface: PaletteSurface = 'full-tab'
+  ) => {
+    const transport = new FakeTransport();
+    transport.workspaces = [{ id: 'ws1', name: 'auth', tags: ['work'] }];
+    const real = transport.send.bind(transport);
+    const opens: unknown[] = [];
+    transport.send = (async (op: MessageOp, args: never) => {
+      if (op === 'commands.list') {
+        const commands = buildCommandCatalog({
+          stashedGroups: [],
+          workspaces: [{ id: UUID, name: 'auth', color: 'blue' }],
+        } as never);
+        return { commands: filterCommands(commands, (args as { filter: string }).filter) };
+      }
+      if (op !== 'workspaces.open') return real(op, args);
+      opens.push(args);
+      return replies.shift();
+    }) as typeof transport.send;
+    renderPalette(transport, surface);
+    const box = await ready();
+    fireEvent.change(box, { target: { value: input } });
+    await screen.findByRole('option', { name: /auth/ });
+    await waitFor(() => expect(box.getAttribute('aria-busy')).toBe('false'));
+    return { box, opens };
+  };
+
+  it('a workspace over the limit needs a second Enter; Cmd+Enter asks for a new window', async () => {
+    const { box, opens } = await workspacePalette([
+      { status: 'confirm', summary: 'Open 30 tabs for @auth?', token: 'tok' },
+      { status: 'opened', summary: 'Opened @auth', opened: 30, elsewhere: [] },
+    ]);
+    fireEvent.keyDown(box, { key: 'Enter', metaKey: true });
+    await screen.findByText('Open 30 tabs for @auth?');
+    fireEvent.keyDown(box, { key: 'Enter', metaKey: true });
+    await screen.findByText('Opened @auth');
+    expect(opens).toEqual([
+      { id: 'ws1', where: 'window' },
+      { id: 'ws1', where: 'window', confirm: 'tok' },
+    ]);
+  });
+
+  it('shows where open pages are, and adds new matches only when asked', async () => {
+    const { box, opens } = await workspacePalette([
+      {
+        status: 'jumped',
+        summary: 'Jumped to the @auth group',
+        elsewhere: [{ tabId: 9, title: 'Docs', place: 'A' }],
+        more: 3,
+      },
+      { status: 'opened', summary: 'Added', opened: 3, elsewhere: [] },
+    ]);
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await screen.findByRole('button', { name: /Docs: open in A → jump/ });
+    expect(opens).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Add them (3)' }));
+    await screen.findByText('Added');
+    expect(opens[1]).toEqual({ id: 'ws1', add: true });
+  });
+
+  const report = {
+    status: 'jumped' as const,
+    summary: 'Jumped to the @auth group',
+    elsewhere: [{ tabId: 9, title: 'Docs', place: 'A' }],
+    more: 0,
+  };
+
+  it('the popup stays open while there is something to report', async () => {
+    const closeSpy = vi.spyOn(window, 'close').mockImplementation(() => undefined);
+    const { box } = await workspacePalette([report], '@auth', 'popup');
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await screen.findByRole('button', { name: /Docs: open in A/ });
+    expect(closeSpy).not.toHaveBeenCalled();
+    closeSpy.mockRestore();
+  });
+
+  it('a > command opens a workspace through the workspace path, with its rows', async () => {
+    const { box, opens } = await workspacePalette([report], '>auth');
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await screen.findByRole('button', { name: /Docs: open in A/ });
+    expect(opens).toEqual([{ id: UUID }]);
+  });
+
   it('resets Favicon error state when favIconUrl changes (m13)', async () => {
     const transport = new FakeTransport();
     transport.openTabs = [
@@ -1121,8 +1235,8 @@ describe('TaggedApp palette', () => {
   });
 
   it.each([
-    ['!danger', 'Developer commands are not available yet. No command was run.'],
-    ['@work', 'No saved workspaces yet. Workspace execution arrives in a later milestone.'],
+    ['!danger', 'No matching dev items'],
+    ['@work', 'No matching workspaces. Create one in the Workspaces view.'],
   ])('keeps unavailable mode %s honest', async (value, message) => {
     const transport = new FakeTransport();
     renderPalette(transport);
@@ -1132,6 +1246,7 @@ describe('TaggedApp palette', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(transport.callsFor('results.open')).toHaveLength(0);
     expect(transport.callsFor('stash.tabs')).toHaveLength(0);
+    expect(transport.callsFor('dev.run')).toHaveLength(0);
   });
 
   it('lists, filters, navigates, and executes commands in > mode with clipboard and surface close handling', async () => {
@@ -1254,7 +1369,7 @@ describe('TaggedApp palette', () => {
 
     fireEvent.change(input, { target: { value: '>' } });
     const firstCmd = await screen.findByRole('option', { name: /Stash current tab/ });
-    const lastCmd = screen.getByRole('option', { name: /Undo last bulk close/ });
+    const lastCmd = screen.getByRole('option', { name: /Open Workspaces/ });
     expect(screen.queryByRole('button', { name: 'Flip #work' })).toBeNull();
 
     // Kill M27: End / Home navigate to last and first command options.
@@ -1597,11 +1712,177 @@ describe('TaggedApp snooze (§7.13)', () => {
   });
 });
 
+describe('TaggedApp ! dev mode (§7.6)', () => {
+  beforeEach(() => {
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('lists stored dev items, filters by prefix and Enter runs the highlighted one', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport, 'full-tab');
+    const input = await ready();
+
+    fireEvent.change(input, { target: { value: '!' } });
+    await screen.findByRole('option', { name: /^local / });
+    expect(screen.getAllByRole('option')).toHaveLength(4);
+    expect(transport.callsFor('dev.list')).toHaveLength(1);
+    expect(transport.callsFor('palette.query')).toHaveLength(1); // the initial render only
+
+    fireEvent.change(input, { target: { value: '!sta' } });
+    const stagingOpt = await screen.findByRole('option', { name: /staging/ });
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+    expect(input.getAttribute('aria-activedescendant')).toBe(stagingOpt.id);
+
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() =>
+      expect(transport.callsFor('dev.run')).toEqual([{ kind: 'environment', id: 'e-staging' }])
+    );
+    await screen.findByText('Ran environment:e-staging');
+  });
+
+  it('shows an honest empty state when nothing matches', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport, 'full-tab');
+    const input = await ready();
+    fireEvent.change(input, { target: { value: '!zzz' } });
+    await screen.findByText('No matching dev items');
+  });
+
+  it('Cmd/Ctrl+Enter compares on an environment row', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport, 'full-tab');
+    const input = await ready();
+    fireEvent.change(input, { target: { value: '!staging' } });
+    await screen.findByRole('option', { name: /staging/ });
+    fireEvent.keyDown(input, { key: 'Enter', metaKey: true });
+    await waitFor(() => expect(transport.callsFor('dev.compare')).toEqual([{ id: 'e-staging' }]));
+    await screen.findByText('Compared e-staging');
+    // Cmd+Enter on a preset falls back to running it, not comparing.
+    fireEvent.change(input, { target: { value: '!debug' } });
+    await screen.findByRole('option', { name: /debug/ });
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+    await waitFor(() =>
+      expect(transport.callsFor('dev.run')).toEqual([{ kind: 'preset', id: 'p-debug' }])
+    );
+  });
+
+  it('a denied profile keeps the palette open so the message is readable', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport, 'popover');
+    const input = await ready();
+    fireEvent.change(input, { target: { value: '!admin' } });
+    const opt = await screen.findByRole('option', { name: /admin/ });
+    expect(opt).toBeTruthy();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await screen.findByText(/needs permission/);
+    expect(transport.callsFor('popover.close')).toHaveLength(0);
+  });
+
+  it('moves the highlight with the arrow keys and wraps', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport, 'full-tab');
+    const input = await ready();
+    fireEvent.change(input, { target: { value: '!' } });
+    const first = await screen.findByRole('option', { name: /^local / });
+    expect(input.getAttribute('aria-activedescendant')).toBe(first.id);
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    await waitFor(() => expect(input.getAttribute('aria-activedescendant')).not.toBe(first.id));
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    await waitFor(() => expect(input.getAttribute('aria-activedescendant')).toBe(first.id));
+  });
+});
+
+describe('TaggedApp meaning results', () => {
+  const saved = (name: string) => ({
+    kind: 'archive' as const,
+    key: `page:${name}`,
+    page: {
+      key: name,
+      url: `https://x.example/${name}`,
+      title: name,
+      tagIds: [],
+      createdAt: 1,
+      updatedAt: 1,
+      retrievals: 0,
+    },
+    tagNames: [],
+    shelved: false,
+    score: 0,
+  });
+
+  /** Keyword rows for every query; meaning rows only for the queries named. */
+  function setupMeaning(answers: Record<string, string[]>) {
+    const transport = new FakeTransport();
+    transport.queryHandler = (args) => ({
+      ...transport.query(args),
+      results: [saved('first'), saved('second')],
+    });
+    const send = transport.send.bind(transport);
+    transport.send = (async (op: MessageOp, args: { input: string }) => {
+      if (op !== 'meaning.query') return send(op, args as never);
+      const found = answers[args.input];
+      if (!found) return new Promise(() => {});
+      return { results: found.map(saved), terms: args.input.split(' ') };
+    }) as never;
+    render(<TaggedApp transport={transport} />);
+    return screen.getByRole('combobox');
+  }
+  const rows = () => screen.queryAllByRole('option').map((o) => o.textContent);
+  const row = (name: string) => rows().findIndex((t) => t?.includes(name));
+  const picked = () =>
+    document.getElementById(
+      screen.getByRole('combobox').getAttribute('aria-activedescendant') ?? ''
+    );
+
+  it('keeps the selected row first when meaning results arrive', async () => {
+    const input = setupMeaning({ zzz: ['second', 'third'] });
+    fireEvent.change(input, { target: { value: 'zzz' } });
+    await waitFor(() => expect(row('third')).toBeGreaterThanOrEqual(0));
+    expect(row('first')).toBeLessThan(row('second'));
+    expect(picked()?.textContent).toContain('first');
+  });
+
+  it('drops the meaning results of an earlier query', async () => {
+    const input = setupMeaning({ zzz: ['third'] });
+    fireEvent.change(input, { target: { value: 'zzz' } });
+    await waitFor(() => expect(row('third')).toBeGreaterThanOrEqual(0));
+    fireEvent.change(input, { target: { value: 'zzzq' } });
+    await waitFor(() => expect(picked()).not.toBeNull());
+    await new Promise((done) => setTimeout(done, 200));
+    expect(row('third')).toBe(-1);
+  });
+});
+
 describe('the popover on a private-window page', () => {
   it('says why there is nothing to tag', async () => {
     const transport = new FakeTransport();
     transport.popoverContext = { mode: 'tag', tabId: 1, refusal: 'Not from a private window.' };
     render(<TaggedApp surface="popover" transport={transport} />);
     expect(await screen.findByText('Not from a private window.')).toBeTruthy();
+  });
+});
+
+describe('a thread group with more matches', () => {
+  it('offers "Add them" and runs the same command with add', async () => {
+    const transport = new FakeTransport();
+    const sent: unknown[] = [];
+    const id = 'open-thread:a/b#1';
+    const send = transport.send.bind(transport);
+    transport.send = (async (op: MessageOp, args: never) => {
+      if (op === 'commands.list') {
+        return { commands: [{ id, title: 'Open b#1 as a tab group' }] };
+      }
+      if (op === 'commands.run') {
+        sent.push(args);
+        return { summary: 'Jumped', elsewhere: [], more: 2 };
+      }
+      return send(op, args);
+    }) as typeof transport.send;
+    render(<TaggedApp transport={transport} initialQuery=">open" />);
+    fireEvent.click(await screen.findByText('Open b#1 as a tab group'));
+    const more = await screen.findByRole('button', { name: 'Add them (2)' });
+    await screen.findByText('Jumped');
+    fireEvent.click(more);
+    await waitFor(() => expect(sent).toEqual([{ id }, { id, add: true }]));
   });
 });

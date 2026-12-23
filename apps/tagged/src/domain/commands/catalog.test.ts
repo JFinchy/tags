@@ -47,6 +47,8 @@ describe('command catalog & validation', () => {
       'open-snapshots',
       'restore-last-snapshot',
       'undo-bulk-close',
+      'tidy-tabs',
+      'open-workspaces',
     ]);
   });
 

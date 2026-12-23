@@ -24,6 +24,7 @@ describe('resolveSiteRules: defaults', () => {
       shelf: 'default',
       memory: 'chrome',
       private: false,
+      autoTags: true, // §7.9 default: auto-tags on until a rule opts out
     });
     expect(Object.values(r.sources).every((s) => s === null)).toBe(true);
     expect(r.matched).toEqual([]);
@@ -39,6 +40,40 @@ describe('resolveSiteRules: defaults', () => {
     expect(r.sources.duplicateAction).toBeNull();
     expect(r.fields.duplicateMatch).toBe('exact');
     expect(r.sources.duplicateMatch).toBe('a');
+  });
+});
+
+describe('resolveSiteRules: the autoTags field (§7.17 rule pack)', () => {
+  it('is on by default (§7.9) with no rules at all', () => {
+    const r = resolveSiteRules('https://github.com/a/b/pull/1', [], SETTINGS);
+    expect(r.fields.autoTags).toBe(true);
+    expect(r.sources.autoTags).toBeNull();
+  });
+
+  it('the most specific matching rule decides, and explicit false beats a broader true', () => {
+    const broad = rule('github.com', { id: 'broad', autoTags: true });
+    const off = rule('github.com/ledger', { id: 'off', autoTags: false });
+    const offFirst = resolveSiteRules(
+      'https://github.com/ledger/ledger/pull/1',
+      [broad, off],
+      SETTINGS
+    );
+    expect(offFirst.fields.autoTags).toBe(false);
+    expect(offFirst.sources.autoTags).toBe('off');
+    const on = resolveSiteRules('https://github.com/other/repo/pull/1', [broad, off], SETTINGS);
+    expect(on.fields.autoTags).toBe(true);
+    expect(on.sources.autoTags).toBe('broad');
+  });
+
+  it('a rule without the field leaves it to the next matching rule, else the default', () => {
+    const broad = rule('example.com', { id: 'broad', autoTags: false });
+    const quiet = rule('example.com/docs', { id: 'quiet', name: 'Docs' });
+    const r = resolveSiteRules('https://example.com/docs/x', [broad, quiet], SETTINGS);
+    expect(r.fields.autoTags).toBe(false);
+    expect(r.sources.autoTags).toBe('broad');
+    const alone = resolveSiteRules('https://other.test/page', [broad, quiet], SETTINGS);
+    expect(alone.fields.autoTags).toBe(true);
+    expect(alone.sources.autoTags).toBeNull();
   });
 });
 

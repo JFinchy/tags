@@ -29,6 +29,13 @@ export interface ResolvedFields {
   shelf: ShelfOverride;
   memory: MemoryMode;
   private: boolean;
+  /**
+   * Whether work-object auto-tags (§7.17) may apply to this URL. Defaults to ON (§7.9
+   * "Auto-tags for PRs and tickets: On"): a rule sets `autoTags: false` to opt its site out,
+   * field by field, and the Developer settings toggle is the master switch the consumer also
+   * consults. With no rules the answer is on, so a first-run stash tags its PRs.
+   */
+  autoTags: boolean;
 }
 
 export type FieldName = keyof ResolvedFields;
@@ -39,6 +46,7 @@ export const FIELD_NAMES: readonly FieldName[] = [
   'shelf',
   'memory',
   'private',
+  'autoTags',
 ];
 
 /** The rule id that supplied each field, or `null` when Settings (or the built-in default) did. */
@@ -103,6 +111,7 @@ export function resolveSiteRules(
     shelf: 'default',
     memory: 'chrome',
     private: false,
+    autoTags: true,
   };
   const sources: FieldSources = {
     defaultTags: null,
@@ -111,6 +120,7 @@ export function resolveSiteRules(
     shelf: null,
     memory: null,
     private: null,
+    autoTags: null,
   };
   const pick = <K extends FieldName>(
     name: K,
@@ -133,5 +143,8 @@ export function resolveSiteRules(
   pick('shelf', (r) => r.shelf);
   pick('memory', (r) => r.memory);
   pick('private', (r) => r.private);
+  // `autoTags` resolves like the other optionals; pick() keeps an explicit `false` (it only
+  // skips `undefined`), so a rule that opts a site out beats a broader rule that turns it on.
+  pick('autoTags', (r) => r.autoTags);
   return { fields, sources, matched };
 }

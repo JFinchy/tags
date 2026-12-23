@@ -50,7 +50,8 @@ export interface UndoRecord {
   closedAt: number;
   /** The browser session it belongs to: window and group ids mean nothing in another one. */
   sessionId?: string;
-  snapshotId: string;
+  /** The safety snapshot of a bulk close. Tidy's stash has bookmarks instead. */
+  snapshotId?: string;
   tabs: ClosedTab[];
 }
 

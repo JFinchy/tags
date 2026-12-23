@@ -3,11 +3,23 @@ import { createInMemoryLockManager, STASH_LOCK } from '../../platform/locks';
 import { indexOfOp, tabExists } from '../../test-support/env';
 import { noSites } from '../../test-support/no-sites';
 import { makeShelfEnv, type ShelfEnv } from '../../test-support/shelf-env';
-import { DAY_MS, HOUR_MS, readShelfSettings, updateShelfSettings } from '../settings';
+import {
+  DAY_MS,
+  HOUR_MS,
+  readShelfSettings,
+  updateDeveloperSettings,
+  updateShelfSettings,
+} from '../settings';
 import { replayJournal, stashTabs } from '../stash';
 import { tagPage } from '../tags';
 import { SEEN_LOCAL_KEY } from './activity';
-import { SHELF_BATCH_LIMIT, saveActivity, shelveOneTab, summariseSweep } from './index';
+import {
+  SHELF_BATCH_LIMIT,
+  saveActivity,
+  shelfPreview,
+  shelveOneTab,
+  summariseSweep,
+} from './index';
 import { syncShelfAlarm } from './schedule';
 
 let e: ShelfEnv;
@@ -969,5 +981,81 @@ describe('the snapshot before a sweep (M2-3)', () => {
       'QuotaExceededError'
     );
     vi.restoreAllMocks();
+  });
+});
+
+describe('one PR = one page on the Shelf read side (§7.17, review #1)', () => {
+  const PR = 'https://github.com/ledger/ledger/pull/482';
+
+  it('a stashed PR base keeps an open sub-page on the tagged tier, not the untagged one', async () => {
+    await tagPage(e.db, { url: PR, title: 'Fix stash' }, ['keepme'], { now: e.now });
+    const t = e.idleTab(`${PR}/files`, 10 * DAY_MS);
+    await e.pastGrace();
+    e.clock.t += 4 * DAY_MS; // past the untagged 24 h, well inside the tagged 7 d
+    expect(await e.sweep()).toMatchObject({ status: 'ok', shelved: 0, due: 0 });
+    expect(await tabExists(e.api, t.id)).toBe(true);
+  });
+
+  it('the preview carries the sub-page as tagged, with the base page’s tags', async () => {
+    await tagPage(e.db, { url: PR, title: 'Fix stash' }, ['keepme'], { now: e.now });
+    e.idleTab(`${PR}/commits`, 10 * DAY_MS);
+    await e.pastGrace();
+    e.clock.t += 7 * DAY_MS - HOUR_MS; // inside the tagged tier’s 2 h warning window
+    const preview = await shelfPreview(e.deps);
+    const row = preview.upcoming.find((u) => u.url === `${PR}/commits`);
+    expect(row).toMatchObject({ tagged: true, tagNames: ['keepme'] });
+  });
+
+  it('the “Treat PR sub-pages as one page” toggle turns the read-side identity off', async () => {
+    await updateDeveloperSettings(e.api, { subPagesAsOne: false });
+    await tagPage(e.db, { url: PR, title: 'Fix stash' }, ['keepme'], { now: e.now });
+    e.idleTab(`${PR}/files`, 10 * DAY_MS);
+    await e.pastGrace();
+    e.clock.t += 4 * DAY_MS;
+    expect(await e.sweep()).toMatchObject({ status: 'ok', shelved: 1 });
+  });
+
+  it('a switched-off provider loses the read-side identity too (§7.9)', async () => {
+    await updateDeveloperSettings(e.api, { providers: { github: false } });
+    await tagPage(e.db, { url: PR, title: 'Fix stash' }, ['keepme'], { now: e.now });
+    e.idleTab(`${PR}/files`, 10 * DAY_MS);
+    await e.pastGrace();
+    e.clock.t += 4 * DAY_MS;
+    expect(await e.sweep()).toMatchObject({ status: 'ok', shelved: 1 });
+  });
+
+  it('the master switch turns it off as well', async () => {
+    await updateDeveloperSettings(e.api, { enabled: false });
+    await tagPage(e.db, { url: PR, title: 'Fix stash' }, ['keepme'], { now: e.now });
+    e.idleTab(`${PR}/files`, 10 * DAY_MS);
+    await e.pastGrace();
+    e.clock.t += 4 * DAY_MS;
+    expect(await e.sweep()).toMatchObject({ status: 'ok', shelved: 1 });
+  });
+
+  it('an issue-stashed record keeps an open PR tab of the same number tagged (review R2)', async () => {
+    // GitHub numbers issues and PRs in one space, so the engine collapses `/issues/482` and
+    // `/pull/482`; the read side must answer for either form from either URL.
+    const ISSUE = 'https://github.com/ledger/ledger/issues/482';
+    await tagPage(e.db, { url: ISSUE, title: 'Ledger bug' }, ['keepme'], { now: e.now });
+    const t = e.idleTab(PR, 10 * DAY_MS);
+    await e.pastGrace();
+    e.clock.t += 4 * DAY_MS; // past the untagged 24 h, well inside the tagged 7 d
+    expect(await e.sweep()).toMatchObject({ status: 'ok', shelved: 0, due: 0 });
+    expect(await tabExists(e.api, t.id)).toBe(true);
+  });
+
+  it('a PR-stashed record keeps an open issue tab of the same number tagged (review R2)', async () => {
+    await tagPage(
+      e.db,
+      { url: 'https://github.com/ledger/ledger/pull/700', title: 'Fix' },
+      ['keepme'],
+      { now: e.now }
+    );
+    const t = e.idleTab('https://github.com/ledger/ledger/issues/700', 10 * DAY_MS);
+    await e.pastGrace();
+    e.clock.t += 4 * DAY_MS;
+    expect(await e.sweep()).toMatchObject({ status: 'ok', shelved: 0, due: 0 });
+    expect(await tabExists(e.api, t.id)).toBe(true);
   });
 });

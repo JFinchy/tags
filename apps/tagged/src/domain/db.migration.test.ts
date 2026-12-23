@@ -1,6 +1,6 @@
 import Dexie from 'dexie';
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createFakeChromeApi } from '../platform/chrome-api.fake';
 import { createInMemoryLockManager } from '../platform/locks';
 import { TaggedDb } from './db';
@@ -624,6 +624,274 @@ describe('Dexie v7 to v8 upgrade (M2b-2 snoozes)', () => {
     expect(
       result.completed + result.completedUnproven + result.needsAttention.length
     ).toBeGreaterThan(0);
+    db.close();
+  });
+});
+
+describe('Dexie v8 to v9 upgrade (M3 dev environments, presets, profiles)', () => {
+  async function v8Database() {
+    const idb = new IDBFactory();
+    const d = new Dexie('tagged', { indexedDB: idb, IDBKeyRange });
+    d.version(1).stores({ pendingClose: 'key, status, normalisedUrl', meta: 'key' });
+    d.version(2).stores({ tags: 'id, &key', pages: 'key, *tagIds, bookmarkId, updatedAt' });
+    d.version(3).stores({ stashedGroups: 'id, title, stashedAt' });
+    d.version(4).stores({ shelfLog: 'id, shelvedAt, bookmarkId' });
+    d.version(5).stores({ snapshots: 'id, takenAt, bytes' });
+    d.version(6).stores({ snapshots: 'id, takenAt, bytes, seq, restorable' });
+    d.version(7).stores({ siteNotes: 'id' });
+    d.version(8).stores({ snoozes: 'id, wakeAt, status' });
+    await d.table('tags').add({
+      id: 'tag-1',
+      name: 'Auth',
+      key: 'auth',
+      color: 'purple',
+      createdAt: 10,
+    });
+    await d.table('snoozes').put({
+      id: 'z1',
+      wakeAt: 300,
+      createdAt: 1,
+      items: [],
+      sessionId: 's',
+      status: 'sleeping',
+    });
+    await d.table('meta').put({ key: 'k', value: 'v' });
+    d.close();
+    return idb;
+  }
+
+  it('adds empty dev tables and leaves every earlier table untouched', async () => {
+    const idb = await v8Database();
+    const db = new TaggedDb('tagged', { indexedDB: idb, IDBKeyRange });
+    expect(await db.devEnvironments.count()).toBe(0);
+    expect(await db.queryPresets.count()).toBe(0);
+    expect(await db.authProfiles.count()).toBe(0);
+    expect((await db.tags.get('tag-1'))?.name).toBe('Auth');
+    expect((await db.snoozes.get('z1'))?.wakeAt).toBe(300);
+    expect((await db.meta.get('k'))?.value).toBe('v');
+    db.close();
+  });
+
+  it('the new tables are usable and survive a reopen', async () => {
+    const idb = await v8Database();
+    const first = new TaggedDb('tagged', { indexedDB: idb, IDBKeyRange });
+    await first.devEnvironments.put({
+      id: 'e1',
+      label: 'local',
+      origin: 'http://localhost:3000',
+      createdAt: 1,
+    });
+    await first.queryPresets.put({ id: 'p1', name: 'debug', params: { debug: '1' }, createdAt: 1 });
+    await first.authProfiles.put({
+      id: 'a1',
+      name: 'admin',
+      pattern: 'http://localhost/*',
+      createdAt: 1,
+    });
+    first.close();
+    const again = new TaggedDb('tagged', { indexedDB: idb, IDBKeyRange });
+    expect((await again.devEnvironments.get('e1'))?.origin).toBe('http://localhost:3000');
+    expect((await again.queryPresets.get('p1'))?.params).toEqual({ debug: '1' });
+    expect((await again.authProfiles.get('a1'))?.pattern).toBe('http://localhost/*');
+    expect(await again.devEnvironments.where('label').equals('local').count()).toBe(1);
+    again.close();
+  });
+});
+
+describe('Dexie v9 to v10 upgrade (M4-1 workspaces)', () => {
+  it('keeps existing data and adds an empty workspaces table with a unique name key', async () => {
+    const idb = new IDBFactory();
+    const old = new Dexie('tagged', { indexedDB: idb, IDBKeyRange });
+    old.version(9).stores({
+      tags: 'id, &key',
+      pages: 'key, *tagIds, bookmarkId, updatedAt',
+      meta: 'key',
+    });
+    await old.open();
+    await old.table('tags').put({ id: 't', name: 'Auth', key: 'auth', color: 'red', createdAt: 1 });
+    await old.table('meta').put({ key: 'k', value: 'v' });
+    old.close();
+    const db = new TaggedDb('tagged', { indexedDB: idb, IDBKeyRange });
+    expect((await db.tags.get('t'))?.name).toBe('Auth');
+    expect((await db.meta.get('k'))?.value).toBe('v');
+    expect(await db.workspaces.count()).toBe(0);
+    const row = {
+      id: 'a',
+      name: 'W',
+      key: 'w',
+      color: 'red' as const,
+      include: [],
+      exclude: [],
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    await db.workspaces.add(row);
+    await expect(db.workspaces.add({ ...row, id: 'b' })).rejects.toThrow();
+    db.close();
+  });
+});
+
+describe('Dexie v9 to v11 upgrade (M4-2 meaning search)', () => {
+  it('adds empty derived tables and keeps the existing data', async () => {
+    const idb = new IDBFactory();
+    const d = new Dexie('tagged', { indexedDB: idb, IDBKeyRange });
+    d.version(1).stores({ pendingClose: 'key, status, normalisedUrl', meta: 'key' });
+    d.version(2).stores({ tags: 'id, &key', pages: 'key, *tagIds, bookmarkId, updatedAt' });
+    d.version(3).stores({ stashedGroups: 'id, title, stashedAt' });
+    d.version(4).stores({ shelfLog: 'id, shelvedAt, bookmarkId' });
+    d.version(5).stores({ snapshots: 'id, takenAt, bytes' });
+    d.version(6).stores({ snapshots: 'id, takenAt, bytes, seq, restorable' });
+    d.version(7).stores({ siteNotes: 'id' });
+    d.version(8).stores({ snoozes: 'id, wakeAt, status' });
+    d.version(9).stores({
+      devEnvironments: 'id, &label, createdAt',
+      queryPresets: 'id, &name, createdAt',
+      authProfiles: 'id, &name, createdAt',
+    });
+    await d.table('pages').put({ key: 'https://a.example/', title: 'A', tagIds: [], updatedAt: 1 });
+    await d.table('queryPresets').put({ id: 'p1', name: 'debug', params: {}, createdAt: 1 });
+    d.close();
+
+    const db = new TaggedDb('tagged', { indexedDB: idb, IDBKeyRange });
+    expect(await db.embeddings.count()).toBe(0);
+    expect(await db.excerpts.count()).toBe(0);
+    expect((await db.pages.get('https://a.example/'))?.title).toBe('A');
+    expect((await db.queryPresets.get('p1'))?.name).toBe('debug');
+    await db.excerpts.put({ key: 'https://a.example/', text: 'x', capturedAt: 1 });
+    await db.pages.delete('https://a.example/');
+    await vi.waitFor(async () => expect(await db.excerpts.count()).toBe(0));
+    db.close();
+  });
+});
+
+describe('Dexie v10 to v11 upgrade (M4-2 over M4-1)', () => {
+  it('keeps workspaces and adds empty derived tables', async () => {
+    const idb = new IDBFactory();
+    const old = new Dexie('tagged', { indexedDB: idb, IDBKeyRange });
+    old
+      .version(10)
+      .stores({ pages: 'key, *tagIds, bookmarkId, updatedAt', workspaces: 'id, &key' });
+    await old.table('workspaces').put({ id: 'w', name: 'W', key: 'w' });
+    await old.table('pages').put({ key: 'https://a.example/', title: 'A', tagIds: [] });
+    old.close();
+    const db = new TaggedDb('tagged', { indexedDB: idb, IDBKeyRange });
+    expect((await db.workspaces.get('w'))?.name).toBe('W');
+    expect((await db.pages.get('https://a.example/'))?.title).toBe('A');
+    expect(await db.embeddings.count()).toBe(0);
+    expect(await db.excerpts.count()).toBe(0);
+    db.close();
+  });
+});
+
+describe('Dexie v11 to v12 upgrade (M4-3a summaries)', () => {
+  it('keeps the derived rows and adds an empty summaries table', async () => {
+    const idb = new IDBFactory();
+    const old = new Dexie('tagged', { indexedDB: idb, IDBKeyRange });
+    old.version(11).stores({
+      pages: 'key, *tagIds, bookmarkId, updatedAt',
+      meta: 'key',
+      embeddings: 'key',
+      excerpts: 'key',
+    });
+    await old.table('pages').put({ key: 'https://a.example/', title: 'A', tagIds: [] });
+    await old.table('excerpts').put({ key: 'https://a.example/', text: 'x', capturedAt: 1 });
+    old.close();
+    const db = new TaggedDb('tagged', { indexedDB: idb, IDBKeyRange });
+    expect((await db.excerpts.get('https://a.example/'))?.text).toBe('x');
+    expect(await db.summaries.count()).toBe(0);
+    await db.summaries.put({ key: 'https://a.example/', text: 's', hash: 'h', createdAt: 1 });
+    await db.pages.delete('https://a.example/');
+    await vi.waitFor(async () => expect(await db.summaries.count()).toBe(0));
+    db.close();
+  });
+});
+
+describe('Dexie upgrade to v13 (M4-3b learned rules)', () => {
+  const v11 = (d: Dexie) => {
+    d.version(10).stores({
+      pages: 'key, *tagIds, bookmarkId, updatedAt',
+      tags: 'id, &key',
+      meta: 'key',
+      workspaces: 'id, &key',
+    });
+    d.version(11).stores({ embeddings: 'key', excerpts: 'key' });
+  };
+
+  it.each([
+    ['v11', v11],
+    [
+      'v12 (M4-3a summaries)',
+      (d: Dexie) => {
+        v11(d);
+        d.version(12).stores({ summaries: 'key' });
+      },
+    ],
+  ])('adds the learned table to %s and keeps the data', async (_n, declare) => {
+    const idb = new IDBFactory();
+    const old = new Dexie('tagged', { indexedDB: idb, IDBKeyRange });
+    declare(old);
+    await old.table('pages').put({ key: 'https://a.example/', title: 'A', tagIds: ['t'] });
+    await old.table('tags').put({ id: 't', key: 'x', name: 'x' });
+    await old.table('workspaces').put({ id: 'w', name: 'W', key: 'w' });
+    await old.table('meta').put({ key: 'm', value: 1 });
+    await old.table('excerpts').put({ key: 'https://a.example/', text: 'x', capturedAt: 1 });
+    old.close();
+
+    const db = new TaggedDb('tagged', { indexedDB: idb, IDBKeyRange });
+    expect(await db.learned.count()).toBe(0);
+    expect((await db.pages.get('https://a.example/'))?.tagIds).toEqual(['t']);
+    expect((await db.tags.get('t'))?.name).toBe('x');
+    expect((await db.workspaces.get('w'))?.name).toBe('W');
+    expect((await db.meta.get('m'))?.value).toBe(1);
+    expect(await db.excerpts.count()).toBe(1);
+    db.close();
+  });
+});
+
+describe('upgrade from v9 and v11 to the latest, with every older table filled', () => {
+  /** The full schema as it stood at v9; v10 and v11 add to it. */
+  const V9 = {
+    pendingClose: 'key, status, normalisedUrl',
+    meta: 'key',
+    tags: 'id, &key',
+    pages: 'key, *tagIds, bookmarkId, updatedAt',
+    stashedGroups: 'id, title, stashedAt',
+    shelfLog: 'id, shelvedAt, bookmarkId',
+    snapshots: 'id, takenAt, bytes, seq, restorable',
+    siteNotes: 'id',
+    snoozes: 'id, wakeAt, status',
+    devEnvironments: 'id, &label, createdAt',
+    queryPresets: 'id, &name, createdAt',
+    authProfiles: 'id, &name, createdAt',
+  };
+  const V11 = { ...V9, workspaces: 'id, &key', embeddings: 'key', excerpts: 'key' };
+  const row = (table: string) => ({
+    id: `${table}-id`,
+    key: `${table}-key`,
+    name: table,
+    label: table,
+    tagIds: [],
+    seq: 1,
+  });
+
+  it.each([
+    [9, V9],
+    [11, V11],
+  ])('keeps every row from v%i', async (version, stores) => {
+    const idb = new IDBFactory();
+    const old = new Dexie('tagged', { indexedDB: idb, IDBKeyRange });
+    old.version(version).stores(stores);
+    for (const table of Object.keys(stores)) await old.table(table).put(row(table));
+    old.close();
+
+    const db = new TaggedDb('tagged', { indexedDB: idb, IDBKeyRange });
+    await db.open();
+    expect(db.verno).toBe(13);
+    for (const table of db.tables.map((t) => t.name)) {
+      const rows = await db.table(table).toArray();
+      if (table in stores) expect(rows, table).toEqual([row(table)]);
+      else expect(rows, table).toEqual([]);
+    }
     db.close();
   });
 });

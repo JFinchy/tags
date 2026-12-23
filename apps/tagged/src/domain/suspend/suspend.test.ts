@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createFakeChromeApi } from '../../platform/chrome-api.fake';
 import { noSites } from '../../test-support/no-sites';
 import { createMruTracker } from '../mru';
@@ -144,10 +144,8 @@ describe('suspendTabs', () => {
     expect(before.slice(0, 2)).toEqual([a.id, b.id]);
     const result = await suspendTabs(api, [b.id]);
     const newId = result.suspended[0]?.newTabId as number;
-    await new Promise((r) => setTimeout(r, 10));
-    const after = await mru.order();
-    expect(after.slice(0, 2)).toEqual([a.id, newId]);
-    expect(after).not.toContain(b.id);
+    await vi.waitFor(async () => expect((await mru.order()).slice(0, 2)).toEqual([a.id, newId]));
+    expect(await mru.order()).not.toContain(b.id);
     mru.stop();
   });
 });

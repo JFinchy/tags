@@ -6,12 +6,16 @@ import {
 } from '../../platform/chrome-api';
 import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
-import { TAG_COLORS, type TagColor, type TaggedDb } from '../db';
+import { TAG_COLORS, type Tag, type TagColor, type TaggedDb } from '../db';
+import { workCollapseOptions } from '../settings';
 import type { SiteLookup } from '../sites/registry';
 import { cyrb53 } from '../snapshots/capture';
 import { fold } from '../tags/names';
 import { siteOf } from '../tags/site';
-import { isHttpUrl, normalisedKey } from '../url-key';
+import { isHttpUrl, normalisedKey, pageIdentityKeys } from '../url-key';
+import { setLink, syncLinks, WORKSPACE_LOCK } from '../workspaces/links';
+import { matchWorkspace } from '../workspaces/match';
+import { listWorkspaces } from '../workspaces/store';
 import { outsideGroups } from './reopen';
 import { inSharedGroup, isGrouped, sharedGroupIdsOrUnknown } from './shared';
 
@@ -38,7 +42,7 @@ export const GROUP_UNDO_META_KEY = 'groupUndo';
 export const GROUP_UNDO_MAX_AGE_MS = 60 * 60 * 1000;
 export const MIN_NEW_GROUP_TABS = 2;
 
-export type GroupBy = 'tag' | 'site';
+export type GroupBy = 'tag' | 'site' | 'workspace';
 
 export interface ArrangeDeps {
   api: ChromeApi;
@@ -63,6 +67,8 @@ export interface GroupPlanEntry {
   tabIds: number[];
   /** A group already in the window with this title; the tabs join it. */
   existingGroupId?: number;
+  /** Group-by-workspace only: the workspace this entry is for. */
+  workspaceId?: string;
 }
 
 /** A stable colour for a site: the same site gets the same colour on every device. */
@@ -79,7 +85,9 @@ export function colorForSite(site: string): TagColor {
  */
 export function planGrouping(
   candidates: readonly GroupCandidate[],
-  groups: readonly Pick<TabGroup, 'id' | 'title' | 'shared'>[]
+  groups: readonly Pick<TabGroup, 'id' | 'title' | 'shared'>[],
+  /** Workspaces join only their linked group, whatever the titles say. */
+  linkedGroupOf?: (key: string) => number | undefined
 ): GroupPlanEntry[] {
   const buckets = new Map<string, { entry: GroupPlanEntry; first: number }>();
   for (const c of [...candidates].sort((a, b) => a.index - b.index)) {
@@ -91,12 +99,15 @@ export function planGrouping(
     b.entry.tabIds.push(c.tabId);
   }
   const plan: GroupPlanEntry[] = [];
-  for (const { entry } of [...buckets.values()].sort((a, b) => a.first - b.first)) {
-    const existing = groups
-      .filter((g) => g.shared !== true && (g.title ?? '') === entry.title)
-      .sort((a, b) => a.id - b.id)[0];
-    if (existing) plan.push({ ...entry, existingGroupId: existing.id });
-    else if (entry.tabIds.length >= MIN_NEW_GROUP_TABS) plan.push(entry);
+  for (const [key, { entry }] of [...buckets].sort((a, b) => a[1].first - b[1].first)) {
+    const existing = linkedGroupOf
+      ? linkedGroupOf(key)
+      : groups
+          .filter((g) => g.shared !== true && (g.title ?? '') === entry.title)
+          .sort((a, b) => a.id - b.id)[0]?.id;
+    const planned = linkedGroupOf ? { ...entry, workspaceId: key } : entry;
+    if (existing !== undefined) plan.push({ ...planned, existingGroupId: existing });
+    else if (entry.tabIds.length >= MIN_NEW_GROUP_TABS) plan.push(planned);
   }
   return plan;
 }
@@ -111,6 +122,37 @@ export interface GroupUndoRecord {
   /** Every tab of the window before the run (pinned, grouped, shared too), left to right. */
   layout?: number[];
   tabs: Array<{ tabId: number; index: number; groupId: number }>;
+}
+
+/**
+ * Makes `>open`'s gathering undoable like a "Group tabs by": `before` is the window as it was,
+ * `gathered` the open tabs that went into `groupId`. Returns the undo id.
+ */
+export async function recordGathering(
+  deps: Pick<ArrangeDeps, 'api' | 'db' | 'now'>,
+  before: readonly Tab[],
+  gathered: readonly Tab[],
+  groupId: number
+): Promise<string | undefined> {
+  const ordered = [...before].sort((a, b) => a.index - b.index);
+  const ids = new Set(gathered.map((t) => t.id));
+  const record: GroupUndoRecord = {
+    id: `${deps.now()}-gather`,
+    sessionId: await getOrCreateSessionId(deps.api),
+    at: deps.now(),
+    windowId: gathered[0]?.windowId as number,
+    order: ordered.filter((t) => !t.pinned && !isGrouped(t)).map((t) => t.id),
+    layout: ordered.map((t) => t.id),
+    tabs: ordered
+      .filter((t) => ids.has(t.id))
+      .map((t) => ({ tabId: t.id, index: t.index, groupId })),
+  };
+  try {
+    await deps.db.meta.put({ key: GROUP_UNDO_META_KEY, value: record });
+    return record.id;
+  } catch {
+    return undefined;
+  }
 }
 
 export type GroupResult =
@@ -131,19 +173,21 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const isCandidateTab = (t: Tab): boolean =>
   !t.pinned && !isGrouped(t) && t.incognito !== true && isHttpUrl(t.url || t.pendingUrl);
 
-async function tagCandidates(
-  deps: ArrangeDeps,
-  tabs: readonly Tab[]
-): Promise<{ candidates: GroupCandidate[]; untagged: number }> {
+/** Each tab's live tags, in a stable order. */
+async function liveTags(deps: ArrangeDeps, tabs: readonly Tab[]): Promise<Tag[][]> {
+  // Identity keys through the shared resolver (§7.17, review R2), one settings read for the
+  // whole run: a sub-page tab groups by the tags its base record carries, and the union of a
+  // page's identity records' live tags is its own tag set.
+  const collapse = await workCollapseOptions(deps.api);
+  const keysOf = tabs.map((t) => pageIdentityKeys((t.url || t.pendingUrl) as string, collapse));
   const [allTags, pages] = await Promise.all([
     deps.db.tags.toArray(),
-    deps.db.pages.bulkGet(tabs.map((t) => normalisedKey((t.url || t.pendingUrl) as string))),
+    deps.db.pages.bulkGet([...new Set(keysOf.flat())]),
   ]);
   const byId = new Map(allTags.map((t) => [t.id, t]));
-  const candidates: GroupCandidate[] = [];
-  let untagged = 0;
-  tabs.forEach((tab, i) => {
-    const live = (pages[i]?.tagIds ?? [])
+  const byKey = new Map(pages.flatMap((p) => (p ? [[p.key, p] as const] : [])));
+  return tabs.map((_, i) =>
+    [...new Set(keysOf[i].flatMap((k) => byKey.get(k)?.tagIds ?? []))]
       .flatMap((id) => {
         const t = byId.get(id);
         return t ? [t] : [];
@@ -152,8 +196,19 @@ async function tagCandidates(
         (a, b) =>
           (fold(a.name) < fold(b.name) ? -1 : fold(a.name) > fold(b.name) ? 1 : 0) ||
           (a.key < b.key ? -1 : 1)
-      );
-    const first = live[0];
+      )
+  );
+}
+
+async function tagCandidates(
+  deps: ArrangeDeps,
+  tabs: readonly Tab[]
+): Promise<{ candidates: GroupCandidate[]; untagged: number }> {
+  const tags = await liveTags(deps, tabs);
+  const candidates: GroupCandidate[] = [];
+  let untagged = 0;
+  tabs.forEach((tab, i) => {
+    const first = tags[i]?.[0];
     if (!first) {
       untagged += 1;
       return;
@@ -167,6 +222,20 @@ async function tagCandidates(
     });
   });
   return { candidates, untagged };
+}
+
+/** A tab goes to the first workspace (by name) that matches it; a bumped tab stays where it is. */
+async function workspaceCandidates(
+  deps: ArrangeDeps,
+  tabs: readonly Tab[]
+): Promise<GroupCandidate[]> {
+  const tags = await liveTags(deps, tabs);
+  const workspaces = await listWorkspaces(deps.db);
+  return tabs.flatMap((tab, i) => {
+    const item = { tagNames: (tags[i] ?? []).map((t) => t.name) };
+    const w = workspaces.find((x) => matchWorkspace(x, [item]).matched.length > 0);
+    return w ? [{ tabId: tab.id, index: tab.index, key: w.id, title: w.name, color: w.color }] : [];
+  });
 }
 
 function siteCandidates(deps: ArrangeDeps, tabs: readonly Tab[]): GroupCandidate[] {
@@ -204,7 +273,7 @@ export function groupUngroupedTabs(
 }
 
 async function groupLocked(deps: ArrangeDeps, windowId: number, by: GroupBy): Promise<GroupResult> {
-  const { api, db } = deps;
+  const { api } = deps;
   await deps.sites.ready();
   const win = await api.windows.get(windowId).catch(() => undefined);
   if (!win) return { status: 'nothing', reason: 'no-window' };
@@ -220,10 +289,33 @@ async function groupLocked(deps: ArrangeDeps, windowId: number, by: GroupBy): Pr
 
   let candidates: GroupCandidate[];
   if (by === 'tag') candidates = (await tagCandidates(deps, eligible)).candidates;
+  else if (by === 'workspace') candidates = await workspaceCandidates(deps, eligible);
   else candidates = siteCandidates(deps, eligible);
-  const plan = planGrouping(candidates, groups);
+  let linked: ((key: string) => number | undefined) | undefined;
+  if (by === 'workspace') {
+    const links = await syncLinks(deps);
+    linked = (key) =>
+      groups.filter((g) => g.shared !== true && links[g.id] === key).sort((a, b) => a.id - b.id)[0]
+        ?.id;
+  }
+  const plan = planGrouping(candidates, groups, linked);
   if (plan.length === 0) return { status: 'nothing', reason: 'no-candidates' };
 
+  return applyGroupPlan(deps, windowId, tabs, plan, eligible.length);
+}
+
+/**
+ * Groups what `plan` says, with Undo recorded first. Call under `STASH_LOCK`; `tabs` is every tab
+ * of the window now.
+ */
+export async function applyGroupPlan(
+  deps: ArrangeDeps,
+  windowId: number,
+  tabs: readonly Tab[],
+  plan: readonly GroupPlanEntry[],
+  eligibleCount: number
+): Promise<GroupResult> {
+  const { api, db } = deps;
   // The state the undo has to restore, written BEFORE anything moves.
   const originals = new Map(tabs.map((t) => [t.id, t.index]));
   const sessionId = await getOrCreateSessionId(api);
@@ -265,7 +357,8 @@ async function groupLocked(deps: ArrangeDeps, windowId: number, by: GroupBy): Pr
       if (target !== undefined) {
         // The group may have been renamed, shared or closed since the plan.
         const g = await api.tabGroups.get(target).catch(() => undefined);
-        if (!g || g.shared === true || (g.title ?? '') !== entry.title) target = undefined;
+        const renamed = entry.workspaceId === undefined && (g?.title ?? '') !== entry.title;
+        if (!g || g.shared === true || renamed) target = undefined;
       }
       if (target === undefined && usable.length < MIN_NEW_GROUP_TABS) continue;
       const ids = usable.map((t) => t.id);
@@ -277,6 +370,12 @@ async function groupLocked(deps: ArrangeDeps, windowId: number, by: GroupBy): Pr
         groupId = await api.tabs.group({ tabIds: ids, createProperties: { windowId } });
         await api.tabGroups.update(groupId, { title: entry.title, color: entry.color });
         created += 1;
+        const { workspaceId } = entry;
+        if (workspaceId !== undefined) {
+          await deps.locks.request(WORKSPACE_LOCK, () =>
+            setLink(api, { id: groupId, title: entry.title, color: entry.color }, workspaceId)
+          );
+        }
       }
       grouped += ids.length;
       for (const t of usable) {
@@ -298,7 +397,7 @@ async function groupLocked(deps: ArrangeDeps, windowId: number, by: GroupBy): Pr
     tabs: grouped,
     groupsCreated: created,
     groupsJoined: joined,
-    left: eligible.length - grouped,
+    left: eligibleCount - grouped,
     undoId: undo.id,
   };
 }
@@ -412,9 +511,11 @@ export function summariseGrouping(r: GroupResult, by: GroupBy): string {
         ? 'Grouping is not available in private windows.'
         : r.reason === 'no-window'
           ? 'No window to group.'
-          : by === 'tag'
-            ? 'No ungrouped tabs with a tag to group (a new group needs two tabs).'
-            : 'No ungrouped tabs to group by site (a new group needs two tabs from one site).';
+          : by === 'workspace'
+            ? 'No ungrouped tabs match a workspace (a new group needs two tabs).'
+            : by === 'tag'
+              ? 'No ungrouped tabs with a tag to group (a new group needs two tabs).'
+              : 'No ungrouped tabs to group by site (a new group needs two tabs from one site).';
     case 'refused':
     case 'failed':
       return r.status === 'refused' ? r.error : `Could not group: ${r.error}`;

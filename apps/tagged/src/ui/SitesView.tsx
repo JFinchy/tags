@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MessageMap } from '../background/messages';
+import { AUTO_TAGS_RULE_NAME, isBuiltinSiteRule } from '../domain/sites/builtins';
 import type { PaletteTransport } from './runtime-client';
 
 type Listed = MessageMap['sites.list']['result'];
@@ -16,6 +17,8 @@ interface Draft {
   shelf: '' | 'default' | 'fast' | 'slow' | 'never';
   memory: '' | 'chrome' | 'keep-loaded' | 'suspend-first';
   private: boolean;
+  /** Not edited here, only carried through: an opt-out must survive an edit. */
+  autoTags?: boolean;
 }
 
 const EMPTY: Draft = {
@@ -42,6 +45,7 @@ export function draftOf(rule: Rule): Draft {
     shelf: rule.shelf ?? '',
     memory: rule.memory ?? '',
     private: rule.private === true,
+    ...(rule.autoTags === undefined ? {} : { autoTags: rule.autoTags }),
   };
 }
 
@@ -63,6 +67,7 @@ export function ruleOf(d: Draft): Record<string, unknown> {
     ...(d.shelf ? { shelf: d.shelf } : {}),
     ...(d.memory ? { memory: d.memory } : {}),
     ...(d.private ? { private: true } : {}),
+    ...(d.autoTags === undefined ? {} : { autoTags: d.autoTags }),
   };
 }
 
@@ -83,6 +88,8 @@ export function SitesView({
   );
   const [count, setCount] = useState<{ ok: boolean; error?: string; count: number }>();
   const [message, setMessage] = useState('');
+  /** A rule that could not be deleted and can be turned off instead. */
+  const [kept, setKept] = useState<Rule>();
   const [probe, setProbe] = useState('');
   const [probed, setProbed] = useState<MessageMap['sites.resolve']['result']>();
   const [probeError, setProbeError] = useState('');
@@ -148,8 +155,31 @@ export function SitesView({
 
   const remove = async (rule: Rule) => {
     try {
-      await transport.send('sites.delete', { id: rule.id });
-      setMessage(`Removed the rule for ${rule.pattern}`);
+      const { deleted } = await transport.send('sites.delete', { id: rule.id });
+      const builtin = !deleted && isBuiltinSiteRule(rule.id);
+      setKept(builtin ? rule : undefined);
+      setMessage(
+        deleted
+          ? `Removed the rule for ${rule.pattern}`
+          : builtin
+            ? `${AUTO_TAGS_RULE_NAME} is built in and cannot be deleted. You can turn it off instead.`
+            : 'Nothing was removed.'
+      );
+      await load();
+    } catch {
+      setMessage('That did not work. Nothing was changed.');
+    }
+  };
+
+  const turnOff = async (rule: Rule) => {
+    try {
+      await transport.send('sites.save', {
+        id: rule.id,
+        rule: ruleOf({ ...draftOf(rule), autoTags: false }),
+        description: rule.description,
+      });
+      setKept(undefined);
+      setMessage(`${AUTO_TAGS_RULE_NAME} is off.`);
       await load();
     } catch {
       setMessage('That did not work. Nothing was changed.');
@@ -214,8 +244,12 @@ export function SitesView({
                 data-testid="site-rule"
               >
                 <div className="flex items-center gap-2">
-                  <strong>{r.name ?? r.pattern}</strong>
-                  {r.name ? <code className="opacity-70">{r.pattern}</code> : null}
+                  <strong>
+                    {r.name ?? (isBuiltinSiteRule(r.id) ? AUTO_TAGS_RULE_NAME : r.pattern)}
+                  </strong>
+                  {r.name || isBuiltinSiteRule(r.id) ? (
+                    <code className="opacity-70">{r.pattern}</code>
+                  ) : null}
                   {r.private ? <span className="badge badge-sm badge-warning">private</span> : null}
                   {data?.localOnly.includes(r.id) ? (
                     <span className="badge badge-sm" title="Chrome Sync could not store this rule">
@@ -405,6 +439,11 @@ export function SitesView({
       <output aria-live="polite" className="text-sm min-h-5 block">
         {message}
       </output>
+      {kept ? (
+        <button type="button" className="btn btn-sm" onClick={() => void turnOff(kept)}>
+          Turn auto-tags off
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -445,6 +484,7 @@ function summaryOf(r: Rule): string {
   if (r.duplicates?.match) parts.push(`match: ${r.duplicates.match}`);
   if (r.shelf) parts.push(`shelf: ${r.shelf}`);
   if (r.memory) parts.push(`memory: ${r.memory}`);
+  if (r.autoTags !== undefined) parts.push(`auto-tags: ${r.autoTags ? 'on' : 'off'}`);
   return parts.length > 0 ? parts.join(' · ') : 'No settings changed';
 }
 

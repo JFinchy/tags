@@ -483,8 +483,7 @@ describe('notifications', () => {
     await wakeDueSnoozes(deps);
     const shown = env.api.fake.notifications.shown()[0];
     env.api.fake.notifications.click(shown?.id as string);
-    await new Promise((r) => setTimeout(r, 10));
-    expect((await env.api.windows.get(w.id)).focused).toBe(true);
+    await vi.waitFor(async () => expect((await env.api.windows.get(w.id)).focused).toBe(true));
     stop();
   });
 });

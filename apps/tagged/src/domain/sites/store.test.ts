@@ -12,7 +12,13 @@ import {
   retryLocalOnly,
   saveSiteRule,
 } from './store';
-import { InvalidSiteRuleError, MAX_RULE_BYTES, ruleItemBytes, type SiteRule } from './types';
+import {
+  InvalidSiteRuleError,
+  MAX_RULE_BYTES,
+  ruleItemBytes,
+  type SiteRule,
+  validateSiteRuleInput,
+} from './types';
 
 const rule = (id: string, pattern: string, extra: Partial<SiteRule> = {}): SiteRule => ({
   id,
@@ -81,6 +87,36 @@ describe('site rule storage: one item per rule in storage.sync', () => {
       futureField: { n: 1 },
       name: 'A',
     });
+  });
+
+  it('round-trips the autoTags field and drops a corrupt one', async () => {
+    const api = createFakeChromeApi();
+    await api.storage.sync.set({
+      'site:on': { id: 'on', pattern: 'github.com', autoTags: true, createdAt: 1, updatedAt: 1 },
+      'site:bad': {
+        id: 'bad',
+        pattern: 'gitlab.com',
+        autoTags: 'yes',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    });
+    const { rules } = await loadSiteRules(api);
+    expect(rules.find((r) => r.id === 'on')?.autoTags).toBe(true);
+    expect(rules.find((r) => r.id === 'bad')?.autoTags).toBeUndefined();
+    // Written back by the store, it survives (an edit to the built-in pack is a normal rule write).
+    await saveSiteRule(api, { ...(rules.find((r) => r.id === 'on') as SiteRule), autoTags: false });
+    expect(((await api.storage.sync.get('site:on'))['site:on'] as SiteRule).autoTags).toBe(false);
+  });
+
+  it('validates the autoTags field strictly on the way in', () => {
+    expect(validateSiteRuleInput({ pattern: 'github.com', autoTags: true }).autoTags).toBe(true);
+    expect(validateSiteRuleInput({ pattern: 'github.com' }).autoTags).toBeUndefined();
+    for (const bad of ['yes', 1, null]) {
+      expect(() => validateSiteRuleInput({ pattern: 'github.com', autoTags: bad })).toThrow(
+        InvalidSiteRuleError
+      );
+    }
   });
 
   it('keeps a malformed rule that says private as a private-only rule, and drops an unusable pattern', async () => {

@@ -133,6 +133,8 @@ describe('writes', () => {
     'snooze-tab',
     'mark-site-private',
     'add-site-rule',
+    'save-group-workspace',
+    'review-pr',
   ])('%s from a private window refuses', async (id) => {
     await inPrivate();
     const before = (await e.api.tabs.query({ includePrivate: true })).length;

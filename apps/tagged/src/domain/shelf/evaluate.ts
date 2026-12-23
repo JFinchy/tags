@@ -1,3 +1,4 @@
+import type { RecogniseOptions } from '@tag-manager/url';
 import {
   type ChromeApi,
   TAB_GROUP_ID_NONE,
@@ -9,7 +10,7 @@ import type { MruTracker } from '../mru';
 import type { ShelfSettings } from '../settings';
 import type { SiteLookup } from '../sites/registry';
 import { isStashableUrl } from '../stash/stash';
-import { normalisedKey } from '../url-key';
+import { pageIdentityKeys } from '../url-key';
 import { type ActivitySnapshot, loadActivity } from './activity';
 import {
   type GroupMember,
@@ -54,11 +55,22 @@ export interface Evaluation {
   allTabs: Tab[];
 }
 
-/** Keys of pages that have at least one tag that still exists. */
-async function taggedKeys(db: TaggedDb, tabs: readonly Tab[]): Promise<Set<string>> {
+/**
+ * Keys of pages that have at least one tag that still exists. A tab's identity keys are its
+ * strict key plus, under "one PR = one page" (§7.17), the work-object base's key — so a page
+ * stashed from the PR base counts for an open `/files` tab, and the Shelf puts it on the
+ * tagged tier instead of the untagged one (review #1).
+ */
+async function taggedKeys(
+  db: TaggedDb,
+  tabs: readonly Tab[],
+  options: RecogniseOptions | undefined
+): Promise<Set<string>> {
   const keys = new Set<string>();
   for (const tab of tabs) {
-    if (isStashableUrl(tab.url)) keys.add(normalisedKey(tab.url));
+    if (isStashableUrl(tab.url)) {
+      for (const key of pageIdentityKeys(tab.url, options)) keys.add(key);
+    }
   }
   if (keys.size === 0) return new Set();
   const [pages, tags] = await Promise.all([db.pages.bulkGet([...keys]), db.tags.toArray()]);
@@ -70,18 +82,30 @@ async function taggedKeys(db: TaggedDb, tabs: readonly Tab[]): Promise<Set<strin
   return tagged;
 }
 
-/** Whether this one URL's page carries a tag that still exists, read now. */
-export async function isTaggedUrl(db: TaggedDb, url: string | undefined): Promise<boolean> {
+/**
+ * Whether this one URL's page carries a tag that still exists, read now (identity keys, §7.17).
+ * `collapse` is the pre-read `workCollapseOptions`: callers read it once per sweep/loop rather
+ * than per tab (review R2), so this stays a pure read against `db`.
+ */
+export async function isTaggedUrl(
+  db: TaggedDb,
+  url: string | undefined,
+  collapse: RecogniseOptions | undefined
+): Promise<boolean> {
   if (!isStashableUrl(url)) return false;
-  const page = await db.pages.get(normalisedKey(url));
-  if (!page || page.tagIds.length === 0) return false;
-  const live = new Set((await db.tags.bulkGet(page.tagIds)).filter(Boolean).map((t) => t?.id));
-  return page.tagIds.some((id) => live.has(id));
+  for (const key of pageIdentityKeys(url, collapse)) {
+    const page = await db.pages.get(key);
+    if (!page || page.tagIds.length === 0) continue;
+    const live = new Set((await db.tags.bulkGet(page.tagIds)).filter(Boolean).map((t) => t?.id));
+    if (page.tagIds.some((id) => live.has(id))) return true;
+  }
+  return false;
 }
 
 /**
  * Reads the world and decides for every open tab. Reads only: nothing is written, so the
  * palette's warning and the sweep share it. A tab first seen here has first-seen = `now`.
+ * `collapse` is the pre-read Developer identity options (§7.17), read once by the caller.
  */
 export async function evaluateTabs(
   api: ChromeApi,
@@ -90,13 +114,14 @@ export async function evaluateTabs(
   sessionId: string,
   settings: ShelfSettings,
   now: number,
-  sites: SiteLookup
+  sites: SiteLookup,
+  collapse: RecogniseOptions | undefined
 ): Promise<Evaluation> {
   await sites.ready();
   const allTabs = await api.tabs.query({});
   const [activations, tagged, journal, activity] = await Promise.all([
     mru.activations(),
-    taggedKeys(db, allTabs),
+    taggedKeys(db, allTabs, collapse),
     db.pendingClose.toArray(),
     loadActivity(api, sessionId, allTabs, now),
   ]);
@@ -109,7 +134,8 @@ export async function evaluateTabs(
       groups.set(g.id, g);
   }
   const contextOf = (tab: Tab): ShelfContext => ({
-    tagged: isStashableUrl(tab.url) && tagged.has(normalisedKey(tab.url)),
+    tagged:
+      isStashableUrl(tab.url) && pageIdentityKeys(tab.url, collapse).some((key) => tagged.has(key)),
     hasPendingClose: pending.has(`${sessionId}|${tab.id}`),
     lastActivated: activations.get(tab.id),
     firstSeen: activity.firstSeen.get(tab.id),

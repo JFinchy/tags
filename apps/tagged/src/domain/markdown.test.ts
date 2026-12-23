@@ -109,3 +109,9 @@ describe('markdown link formatter', () => {
     ).toBe('- [First](https://example.com/1)\n- [Second \\[2\\]](<https://example.com/foo(2)>)');
   });
 });
+
+it('escapes HTML, autolinks and code spans in a title someone else wrote', () => {
+  expect(
+    formatMarkdownLink({ title: 'Bad <https://evil.example> <img src=x> `', url: 'https://a.b/' })
+  ).toBe('[Bad \\<https://evil.example\\> \\<img src=x\\> \\`](https://a.b/)');
+});

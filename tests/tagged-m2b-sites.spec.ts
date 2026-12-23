@@ -130,12 +130,16 @@ test('a rule resolves field by field: the most specific rule wins each field it 
   const r = await harness.request('sites.resolve', { url: a('/docs/page') });
   expect(r.fields).toMatchObject({ shelf: 'fast', defaultTags: ['site'], memory: 'keep-loaded' });
   expect(r.sources).toMatchObject({ shelf: narrow.rule.id, defaultTags: broad.rule.id });
-  expect(r.matched.map((m) => m.pattern)).toEqual(['127.0.0.1/docs', '127.0.0.1']);
+  expect(r.matched.map((m) => m.pattern)).toEqual(['127.0.0.1/docs', '127.0.0.1', '*.*']); // the built-in pack matches too
   const other = await harness.request('sites.resolve', { url: a('/elsewhere') });
   expect(other.fields.shelf).toBe('slow');
   const none = await harness.request('sites.resolve', { url: b('/x') });
   expect(none.fields.shelf).toBe('default');
-  expect((await harness.request('sites.list', {})).rules[0]?.description).toBeTruthy();
+  // The built-in pack sorts first (createdAt 0) and carries no description; the saved rule does.
+  const broadAgain = (await harness.request('sites.list', {})).rules.find(
+    (r: { pattern: string }) => r.pattern === '127.0.0.1'
+  );
+  expect(broadAgain?.description).toBeTruthy();
 });
 
 test('private site: stash window leaves it open and says so; it is absent from search, the omnibox and snapshots', async () => {

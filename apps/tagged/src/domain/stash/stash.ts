@@ -7,6 +7,7 @@ import {
 import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
 import type { PageMeta, PendingClose, TaggedDb } from '../db';
+import { beforeClose } from '../search/capture';
 import { tagPage } from '../tags';
 import { normalisedKey } from '../url-key';
 import { type CloseGuards, closeIfUnchanged } from './close';
@@ -45,7 +46,11 @@ export interface StashOptions {
    * Tags a site rule applies automatically to a page it stashes (§7.10 default tags). Failures are
    * ignored: the page is already safely bookmarked.
    */
-  defaultTagsFor?: (url: string) => readonly string[];
+  /**
+   * Tags to apply to the stashed page (a site rule's defaults plus §7.17 auto-tags). Gets the
+   * tab title too, so a custom ticket key in the title is tagged. May be async (settings read).
+   */
+  defaultTagsFor?: (url: string, title?: string) => Promise<readonly string[]>;
   /** Leave pinned tabs open (set when stashing a whole window). */
   skipPinned?: boolean;
   /** Tabs belonging to these group ids (e.g. `shared: true` Chrome groups) are left open. */
@@ -308,7 +313,7 @@ async function applyDefaultTags(
   page: StashedPage,
   options: StashOptions
 ): Promise<void> {
-  const tags = options.defaultTagsFor?.(page.url) ?? [];
+  const tags = (await options.defaultTagsFor?.(page.url, page.title)) ?? [];
   if (tags.length === 0) return;
   try {
     await tagPage(db, { url: page.url, title: page.title }, [...tags], { now: options.now });
@@ -385,6 +390,9 @@ export async function prepareStash(
   let key: string;
   let folder: FolderState;
   let row: PendingClose;
+
+  // Meaning search's text excerpt, while the tab is still open (never fails or blocks for long).
+  await beforeClose(db, tab, url, mode.reason);
 
   // 1. Journal row first. If this can't be written, nothing is touched.
   try {

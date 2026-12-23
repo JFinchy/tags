@@ -1,0 +1,135 @@
+/**
+ * What one Tidy stash created, so that Undo can take it away again: its bookmarks, the tags and
+ * page records, and the stashed groups. Only what is unchanged since is removed, and a bookmark
+ * only once its tab is confirmed open again.
+ */
+import type { ChromeApi } from '../../platform/chrome-api';
+import { type LockManager, STASH_LOCK } from '../../platform/locks';
+import { getOrCreateSessionId } from '../../platform/session';
+import { UNDO_MAX_AGE_MS } from '../bulk/undo';
+import type { PageMeta, StashedGroup, Tag, TaggedDb } from '../db';
+import { openKeys } from '../snapshots/restore';
+
+export const TIDY_UNDO_KEY = 'tagged.tidy.undo';
+
+export interface TidyPageMade {
+  key: string;
+  /** Absent: there was no record of the page before. */
+  before?: PageMeta;
+  after: PageMeta;
+  bookmark?: { id: string; title: string; url: string; parentId?: string };
+}
+
+export interface TidyMade {
+  id: string;
+  sessionId: string;
+  at: number;
+  pages: TidyPageMade[];
+  tags: Tag[];
+  groups: StashedGroup[];
+}
+
+export interface TidyUndoDeps {
+  api: ChromeApi;
+  db: TaggedDb;
+  locks: LockManager;
+  now: () => number;
+}
+
+/** Equal as data, whatever order the keys are in. */
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  const x = a as Record<string, unknown>;
+  const y = b as Record<string, unknown>;
+  const keys = new Set([...Object.keys(x), ...Object.keys(y)]);
+  return [...keys].every((k) => same(x[k], y[k]));
+}
+
+/** Without what changes by itself: reopening a page is not editing it. */
+function asEdited(page: PageMeta) {
+  const { updatedAt: _u, retrievals: _r, titleBase: _t, ...rest } = page;
+  return rest;
+}
+
+/** True when the page's part is finished with: removed, or edited and so kept. */
+async function undoPage(
+  { api, db }: TidyUndoDeps,
+  made: TidyPageMade,
+  tally: { removed: number; kept: number }
+): Promise<void> {
+  const page = await db.pages.get(made.key);
+  const { bookmark } = made;
+  const node = bookmark ? await api.bookmarks.get(bookmark.id).catch(() => undefined) : undefined;
+  const pageEdited = !page || !same(asEdited(page), asEdited(made.after));
+  const bookmarkEdited =
+    !!bookmark &&
+    !!node &&
+    (node.url !== bookmark.url ||
+      node.parentId !== bookmark.parentId ||
+      // `#tags` written into the title by Tagged itself are not an edit.
+      (node.title !== bookmark.title && page?.titleBase !== bookmark.title));
+  if (pageEdited || bookmarkEdited) {
+    tally.kept += 1;
+    return;
+  }
+  // The record first, so the bookmark's removal finds nothing to tidy up after.
+  if (made.before) await db.pages.put(made.before);
+  else await db.pages.delete(made.key);
+  if (node) await api.bookmarks.remove(node.id);
+  tally.removed += 1;
+}
+
+/** Called after the tabs were reopened. Says what it did, or `''` when this Undo was not Tidy's. */
+export function undoTidyStash(deps: TidyUndoDeps, id: string): Promise<string> {
+  const { api, db } = deps;
+  return deps.locks.request(STASH_LOCK, async () => {
+    const record = (await db.meta.get(TIDY_UNDO_KEY))?.value as TidyMade | undefined;
+    if (!record || record.id !== id) return '';
+    if (
+      record.sessionId !== (await getOrCreateSessionId(api)) ||
+      deps.now() - record.at > UNDO_MAX_AGE_MS
+    ) {
+      return '';
+    }
+    const open = await openKeys(api);
+    const tally = { removed: 0, kept: 0 };
+    const waiting: TidyPageMade[] = [];
+    for (const made of record.pages) {
+      if (open.has(made.key)) await undoPage(deps, made, tally);
+      else waiting.push(made);
+    }
+
+    const groups: StashedGroup[] = [];
+    for (const group of record.groups) {
+      const current = await db.stashedGroups.get(group.id);
+      if (!current) continue;
+      if (!same(current, group)) tally.kept += 1;
+      else if (group.pageKeys.every((key) => open.has(key))) {
+        await db.stashedGroups.delete(group.id);
+      } else groups.push(group);
+    }
+
+    const tags: Tag[] = [];
+    await db.transaction('rw', db.tags, db.pages, async () => {
+      const used = new Set((await db.pages.toArray()).flatMap((p) => p.tagIds));
+      for (const tag of record.tags) {
+        const current = await db.tags.get(tag.id);
+        if (!current) continue;
+        if (!used.has(tag.id) && same(current, tag)) await db.tags.delete(tag.id);
+        else if (waiting.length > 0) tags.push(tag);
+      }
+    });
+
+    if (waiting.length === 0) await db.meta.delete(TIDY_UNDO_KEY);
+    else {
+      const value: TidyMade = { ...record, pages: waiting, groups, tags };
+      await db.meta.put({ key: TIDY_UNDO_KEY, value });
+    }
+    const said: string[] = [];
+    if (tally.removed > 0) said.push('Removed what Tidy saved for the reopened tabs');
+    if (tally.kept > 0) said.push(`${tally.kept} edited since, so kept`);
+    if (waiting.length > 0) said.push(`${waiting.length} not open again, so kept`);
+    return said.join(' · ');
+  });
+}

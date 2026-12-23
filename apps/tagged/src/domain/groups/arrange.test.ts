@@ -111,6 +111,18 @@ describe('Group tabs by tag', () => {
     expect(await groupOf(none.id)).toBe(TAB_GROUP_ID_NONE);
   });
 
+  it('a sub-page tab groups by the tags on its base record (one PR = one page, review R2)', async () => {
+    const w = await win();
+    const PR = 'https://github.com/ledger/ledger/pull/482';
+    await tagIt(PR, 'alpha');
+    const a = tab(`${PR}/files`);
+    const b = tab(`${PR}/commits`);
+    const r = await groupUngroupedTabs(deps, w, 'tag');
+    expect(r).toMatchObject({ status: 'grouped', tabs: 2, groupsCreated: 1, left: 0 });
+    expect(await groupOf(a.id)).toBe(await groupOf(b.id));
+    expect((await env.api.tabGroups.get((await groupOf(a.id)) as number)).title).toBe('alpha');
+  });
+
   it('a tab with several tags goes to the alphabetically first, and the order is case-folded', async () => {
     const w = await win();
     const x = tab('https://x.example/1');

@@ -467,6 +467,32 @@ export const chromeApiContractCases: ContractCase[] = [
     },
   },
   {
+    name: 'windows.update sets bounds (left/top/width/height) for window tiling; windows.get reports them',
+    async run(api, assert, ctx) {
+      // M3 compare-environments fallback (§7.15): two windows side by side via bounds. The
+      // numbers sit well inside any screen so a real window manager has nothing to clamp.
+      const win = await api.windows.create({ url: ctx.pageUrl(ctx.unique('tile')), focused: true });
+      ctx.cleanup(() => api.windows.remove(win.id));
+      const bounds = { left: 120, top: 60, width: 500, height: 400 };
+      const updated = await api.windows.update(win.id, { state: 'normal', ...bounds });
+      assert.equal(updated.left, bounds.left, 'update echoes left');
+      assert.equal(updated.top, bounds.top, 'update echoes top');
+      assert.equal(updated.width, bounds.width, 'update echoes width');
+      assert.equal(updated.height, bounds.height, 'update echoes height');
+      const got = await api.windows.get(win.id);
+      assert.equal(got.left, bounds.left, 'get reports left');
+      assert.equal(got.top, bounds.top, 'get reports top');
+      assert.equal(got.width, bounds.width, 'get reports width');
+      assert.equal(got.height, bounds.height, 'get reports height');
+      assert.equal(got.state, 'normal');
+      await assert.rejects(
+        api.windows.update(999_999_999, { width: 100 }),
+        /No window with id/,
+        'a missing window rejects'
+      );
+    },
+  },
+  {
     name: 'action.openPopup resolves from an extension page, matching real Chrome',
     async run(api) {
       // Real Chrome permits this call from an extension page without a separate gesture; the
@@ -485,6 +511,36 @@ export const chromeApiContractCases: ContractCase[] = [
           func: () => 'must-not-run',
         })
       );
+    },
+  },
+  {
+    name: 'scripting.executeScript targets one documentId, which a navigation retires',
+    async run(api, assert, ctx) {
+      const tab = await newTab(api, ctx, { url: ctx.pageUrl(ctx.unique('doc-a')) });
+      const run = (documentIds?: string[]) =>
+        api.scripting.executeScript({
+          target: { tabId: tab.id, ...(documentIds ? { documentIds } : {}) },
+          func: () => 1,
+        });
+      // Without host access (the shipped manifest) nothing runs; a build holding it goes on.
+      if (!(await api.permissions.contains({ origins: [ctx.pattern('*')] }))) {
+        await assert.rejects(run(['no-such-document']));
+        return;
+      }
+      await ctx.waitFor(async () => (await api.tabs.get(tab.id)).status === 'complete');
+      const [first] = await run();
+      const documentId = first?.documentId as string;
+      assert.ok(documentId, 'a frame result names its document');
+      const [again] = await run([documentId]);
+      assert.equal(again?.documentId, documentId);
+
+      const next = ctx.pageUrl(ctx.unique('doc-b'));
+      await api.tabs.update(tab.id, { url: next });
+      await ctx.waitFor(async () => {
+        const t = await api.tabs.get(tab.id);
+        return t.url === next && t.status === 'complete';
+      });
+      await assert.rejects(run([documentId]));
     },
   },
   {
@@ -567,6 +623,36 @@ export const chromeApiContractCases: ContractCase[] = [
       const first = (await api.tabs.discard(tab.id)) as Tab;
       ctx.cleanup(() => api.tabs.remove(first.id));
       await assert.rejects(api.tabs.discard(first.id), /Cannot discard tab/);
+    },
+  },
+  {
+    name: 'tabs.create keeps openerTabId, and grouping and ungrouping report the new groupId',
+    async run(api, assert, ctx) {
+      const opener = await newTab(api, ctx, { url: ctx.pageUrl(ctx.unique('opener')) });
+      const child = await newTab(api, ctx, {
+        url: ctx.pageUrl(ctx.unique('child')),
+        openerTabId: opener.id,
+        active: false,
+      });
+      assert.equal((await api.tabs.get(child.id)).openerTabId, opener.id);
+      const seen: number[] = [];
+      const off = api.tabs.onUpdated((id, change) => {
+        if (id === child.id && change.groupId !== undefined) seen.push(change.groupId);
+      });
+      ctx.cleanup(off);
+      const groupId = await api.tabs.group({
+        tabIds: child.id,
+        createProperties: { windowId: child.windowId },
+      });
+      await ctx.waitFor(() => seen.includes(groupId), 'no onUpdated for joining a group');
+      await api.tabs.ungroup(child.id);
+      await ctx.waitFor(() => seen.includes(-1), 'no onUpdated for leaving a group');
+    },
+  },
+  {
+    name: 'sessions.getDevices rejects without the optional permission',
+    async run(api, assert) {
+      await assert.rejects(api.sessions.getDevices(), /sessions|permission/i);
     },
   },
   {
@@ -1252,6 +1338,38 @@ export const chromeApiContractCases: ContractCase[] = [
       );
       await assert.rejects(api.notifications.create('contract-n', { title: 't', message: 'm' }));
       assert.equal(await api.notifications.clear('contract-n'), false);
+    },
+  },
+  {
+    name: 'permissions.contains reports optional host permissions by origin (M3 profiles); none are held',
+    async run(api, assert) {
+      // The manifest lists `http://localhost/*` and `http://127.0.0.1/*` as OPTIONAL host
+      // permissions (§7.2): they are never held until the person allows them, so `contains`
+      // answers false for them and for the optional `cookies` permission.
+      assert.equal(await api.permissions.contains({ origins: ['http://localhost/*'] }), false);
+      assert.equal(await api.permissions.contains({ origins: ['http://127.0.0.1/*'] }), false);
+      assert.equal(await api.permissions.contains({ permissions: ['cookies'] }), false);
+      // A held install-time permission still reports true when asked for alongside a missing one.
+      assert.equal(
+        await api.permissions.contains({ permissions: ['tabs'], origins: ['http://localhost/*'] }),
+        false,
+        'all of them, not any'
+      );
+      assert.equal(await api.permissions.contains({ permissions: ['tabs'] }), true);
+    },
+  },
+  {
+    name: 'cookies.set and cookies.remove reject while the optional cookies permission is not held',
+    async run(api, assert, ctx) {
+      // Same shape as notifications: the API does not exist until the grant, so the refusal is
+      // what both the fake and real Chrome must answer with (the grant itself needs a gesture).
+      const url = ctx.pageUrl(ctx.unique('ck'));
+      await assert.rejects(api.cookies.set({ url, name: 'contract-ck', value: 'v' }), /cookie/i);
+      await assert.rejects(
+        api.cookies.remove({ url, name: 'contract-ck' }),
+        /cookie/i,
+        'remove rejects too'
+      );
     },
   },
   {

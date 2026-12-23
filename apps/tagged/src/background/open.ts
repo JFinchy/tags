@@ -1,8 +1,8 @@
 import type { TaggedDb } from '../domain/db';
 import { focusTab } from '../domain/mru';
 import { recordRetrieval } from '../domain/retrieval';
-import { readSection } from '../domain/settings';
-import { normalisedKey } from '../domain/url-key';
+import { readSection, workCollapseOptions } from '../domain/settings';
+import { pageIdentityKeys } from '../domain/url-key';
 import type { ChromeApi, Tab } from '../platform/chrome-api';
 
 /**
@@ -64,16 +64,6 @@ const isHttp = (url: string): boolean => {
   }
 };
 
-function keyOfTab(tab: Tab): string | undefined {
-  const url = tab.url || tab.pendingUrl;
-  if (!url) return undefined;
-  try {
-    return normalisedKey(url);
-  } catch {
-    return undefined;
-  }
-}
-
 export async function openArchivePage(
   deps: OpenDeps,
   key: string,
@@ -85,8 +75,19 @@ export async function openArchivePage(
   if (!page || deps.isPrivate(page.url)) return { status: 'not-found' };
   if (!isHttp(page.url)) return { status: 'unsupported' };
 
+  // "One PR = one page" (§7.17): jump when an open tab shares an identity key with the stored
+  // page — its strict key, or (with the Developer collapse on) the work-object base's key —
+  // so a stashed PR base finds an open `/files` tab instead of opening a second tab, and a
+  // stashed sub-page finds the open base or a sibling sub-page (review #2). The stored key is
+  // always in the set, so this is a strict superset of the old strict-key jump.
+  const collapse = await workCollapseOptions(api);
+  const pageKeys = new Set([page.key, ...pageIdentityKeys(page.url, collapse)]);
   const tabs = await api.tabs.query({});
-  const open = tabs.find((t) => keyOfTab(t) === page.key);
+  const open = tabs.find((t) => {
+    const url = t.url || t.pendingUrl;
+    if (!url) return false;
+    return pageIdentityKeys(url, collapse).some((k) => pageKeys.has(k));
+  });
   if (open) {
     if (options.active !== false) await focusTab(api, open.id);
     return { status: 'jumped', tabId: open.id, url: page.url };

@@ -47,3 +47,7 @@ export function colorForName(name: string): TagColor {
   }
   return TAG_COLORS[h % TAG_COLORS.length] as TagColor;
 }
+
+const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+/** Names as a person reads them: "Tab 2" before "Tab 10". */
+export const naturalCompare = (a: string, b: string): number => collator.compare(a, b);

@@ -14,11 +14,24 @@ import { InvalidSettingsError, SETTINGS_KEY } from './shelf-settings';
 export const COLLAPSED_SUSPEND_CHOICES = ['off', '10m', '1h'] as const;
 export type CollapsedSuspend = (typeof COLLAPSED_SUSPEND_CHOICES)[number];
 
+export const WORKSPACE_OPEN_CHOICES = ['group', 'window'] as const;
+
 export interface GroupSettings {
   suspendCollapsed: CollapsedSuspend;
+  /** Where "open workspace" puts the group (§7.9 "Tabs & groups"). */
+  workspaceOpen: (typeof WORKSPACE_OPEN_CHOICES)[number];
+  /** Collapse other workspaces' groups on open or jump. */
+  collapseOthers: boolean;
+  /** A group titled like a workspace is that workspace's group. */
+  linkByTitle: boolean;
 }
 
-export const DEFAULT_GROUP_SETTINGS: GroupSettings = { suspendCollapsed: 'off' };
+export const DEFAULT_GROUP_SETTINGS: GroupSettings = {
+  suspendCollapsed: 'off',
+  workspaceOpen: 'group',
+  collapseOthers: false,
+  linkByTitle: true,
+};
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -31,6 +44,9 @@ export function parseGroupSettings(stored: unknown): GroupSettings {
     )
       ? (raw.suspendCollapsed as CollapsedSuspend)
       : DEFAULT_GROUP_SETTINGS.suspendCollapsed,
+    workspaceOpen: raw.workspaceOpen === 'window' ? 'window' : 'group',
+    collapseOthers: raw.collapseOthers === true,
+    linkByTitle: raw.linkByTitle !== false,
   };
 }
 
@@ -57,6 +73,13 @@ export function validateGroupPatch(patch: unknown): Partial<GroupSettings> {
       (COLLAPSED_SUSPEND_CHOICES as readonly unknown[]).includes(value)
     ) {
       out.suspendCollapsed = value as CollapsedSuspend;
+    } else if (
+      key === 'workspaceOpen' &&
+      (WORKSPACE_OPEN_CHOICES as readonly unknown[]).includes(value)
+    ) {
+      out.workspaceOpen = value as GroupSettings['workspaceOpen'];
+    } else if ((key === 'collapseOthers' || key === 'linkByTitle') && typeof value === 'boolean') {
+      out[key] = value;
     } else {
       throw new InvalidSettingsError(`invalid groups setting: ${key}`);
     }

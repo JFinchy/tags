@@ -1,0 +1,241 @@
+import type { TagColor, TaggedDb } from '../domain/db';
+import type { SiteLookup } from '../domain/sites/registry';
+import type { tagPage } from '../domain/tags';
+import { fold } from '../domain/tags/names';
+import {
+  collectPages,
+  conflictingTags,
+  deleteWorkspace,
+  type Elsewhere,
+  findByName,
+  groupOfWorkspace,
+  InvalidWorkspaceError,
+  linkGroup,
+  listWorkspaces,
+  type MatchResult,
+  matchWorkspace,
+  type OpenWorkspaceResult,
+  openWorkspace,
+  ownGroups,
+  pendingRenames,
+  placeOf,
+  pushToGroups,
+  type RenameOffer,
+  readLinks,
+  resolveRename,
+  saveWorkspace,
+  syncLinks,
+  validateWorkspaceInput,
+  type Workspace,
+  type WorkspaceInput,
+  type WorkspacePage,
+} from '../domain/workspaces';
+import type { ChromeApi } from '../platform/chrome-api';
+import type { LockManager } from '../platform/locks';
+
+/** The `workspaces.*` runtime messages. Editing is full-tab only; opening is for the palette too. */
+export interface PreviewPage {
+  title: string;
+  url: string;
+  open: boolean;
+}
+
+export interface WorkspacePreview {
+  matched: PreviewPage[];
+  bumped: Array<PreviewPage & { because: string[] }>;
+  /** Tags in both lists. */
+  conflicts: string[];
+  /** There are more matches than the rows here. */
+  truncated: boolean;
+}
+
+export interface WorkspaceView extends Workspace {
+  preview: WorkspacePreview;
+  /** It has a tab group right now. */
+  grouped: boolean;
+  elsewhere: Elsewhere[];
+  /** Unlinked groups with this name, for "Link to workspace". */
+  linkable: number[];
+}
+
+export interface WorkspaceMessages {
+  'workspaces.list': {
+    args: Record<string, never>;
+    result: {
+      workspaces: WorkspaceView[];
+      renames: RenameOffer[];
+      tagColors: Record<string, TagColor>;
+    };
+  };
+  'workspaces.preview': {
+    args: { include: string[]; exclude: string[] };
+    result: WorkspacePreview;
+  };
+  'workspaces.save': { args: { id?: string } & WorkspaceInput; result: { id: string } };
+  'workspaces.delete': {
+    args: { id: string };
+    result: { deleted: boolean; groupIds: number[] };
+  };
+  'workspaces.open': {
+    args: { id: string; where?: 'group' | 'window'; confirm?: string; add?: boolean };
+    result: OpenWorkspaceResult;
+  };
+  'workspaces.link': { args: { id: string; groupId: number }; result: { linked: boolean } };
+  'workspaces.renameResolve': {
+    args: { groupId: number; action: 'rename' | 'unlink' };
+    result: { resolved: true };
+  };
+}
+
+export type TagDeps = Parameters<typeof tagPage>[3];
+
+export type WorkspaceHandlerDeps = TagDeps & {
+  api: ChromeApi;
+  db: TaggedDb;
+  locks: LockManager;
+  now: () => number;
+  sites: SiteLookup;
+};
+
+const PREVIEW_LIMIT = 200;
+
+const row = (p: WorkspacePage): PreviewPage => ({
+  title: p.title,
+  url: p.url,
+  open: p.tab !== undefined,
+});
+
+function previewOf(
+  def: Pick<WorkspaceInput, 'include' | 'exclude'>,
+  m: MatchResult<WorkspacePage>
+): WorkspacePreview {
+  return {
+    matched: m.matched.slice(0, PREVIEW_LIMIT).map(row),
+    bumped: m.bumped.slice(0, PREVIEW_LIMIT).map((b) => ({ ...row(b.item), because: b.because })),
+    conflicts: conflictingTags(def),
+    truncated: m.matched.length > PREVIEW_LIMIT,
+  };
+}
+
+const isId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 100;
+
+export function createWorkspaceHandlers<C extends { senderTabId?: number }>(guards: {
+  bad: () => Error;
+  requireFullTab: (ctx: C | undefined) => void;
+  /** The window the request came from. */
+  windowOf: (deps: WorkspaceHandlerDeps, ctx: C | undefined) => Promise<number | undefined>;
+}) {
+  const { bad, requireFullTab, windowOf } = guards;
+  const object = (raw: unknown): Record<string, unknown> => {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw bad();
+    return raw as Record<string, unknown>;
+  };
+  const invalid = (e: unknown): never => {
+    throw e instanceof InvalidWorkspaceError ? bad() : e;
+  };
+  return {
+    async 'workspaces.list'(_raw: unknown, deps: WorkspaceHandlerDeps, ctx?: C) {
+      requireFullTab(ctx);
+      const renames = await pendingRenames(deps);
+      const [all, pages, tags, windowId] = await Promise.all([
+        listWorkspaces(deps.db),
+        collectPages(deps.api, deps.db, deps.sites),
+        deps.db.tags.toArray(),
+        windowOf(deps, ctx),
+      ]);
+      const [groups, links] = await Promise.all([ownGroups(deps.api), readLinks(deps.api)]);
+      const workspaces: WorkspaceView[] = [];
+      for (const w of all) {
+        const m = matchWorkspace(w, pages);
+        const group = await groupOfWorkspace(deps, w);
+        workspaces.push({
+          ...w,
+          preview: previewOf(w, m),
+          grouped: group !== undefined,
+          linkable: group
+            ? []
+            : groups
+                .filter((g) => !links[g.id] && fold((g.title ?? '').trim()) === w.key)
+                .map((g) => g.id),
+          elsewhere: await placeOf(
+            deps,
+            m.matched.filter((p) => p.tab && p.tab.groupId !== group?.id),
+            windowId
+          ),
+        });
+      }
+      return {
+        workspaces,
+        renames,
+        tagColors: Object.fromEntries(tags.map((t) => [t.name, t.color])),
+      };
+    },
+    async 'workspaces.preview'(raw: unknown, deps: WorkspaceHandlerDeps, ctx?: C) {
+      requireFullTab(ctx);
+      const args = object(raw);
+      let def: WorkspaceInput;
+      try {
+        def = validateWorkspaceInput({ ...args, name: 'preview', color: 'grey' });
+      } catch (e) {
+        return invalid(e);
+      }
+      return previewOf(def, matchWorkspace(def, await collectPages(deps.api, deps.db, deps.sites)));
+    },
+    async 'workspaces.save'(raw: unknown, deps: WorkspaceHandlerDeps, ctx?: C) {
+      requireFullTab(ctx);
+      const args = object(raw);
+      if (args.id !== undefined && !isId(args.id)) throw bad();
+      let saved: Workspace;
+      const before = args.id === undefined ? undefined : await deps.db.workspaces.get(args.id);
+      try {
+        const input = validateWorkspaceInput(args);
+        const taken = await findByName(deps.db, input.name);
+        if (taken && taken.id !== args.id) throw bad();
+        saved = await saveWorkspace(deps.db, input, deps.now(), args.id as string | undefined);
+      } catch (e) {
+        return invalid(e);
+      }
+      if (before) await pushToGroups(deps, before, saved);
+      await syncLinks(deps);
+      return { id: saved.id };
+    },
+    async 'workspaces.delete'(raw: unknown, deps: WorkspaceHandlerDeps, ctx?: C) {
+      requireFullTab(ctx);
+      const { id } = object(raw);
+      if (!isId(id)) throw bad();
+      return deleteWorkspace(deps, id);
+    },
+    async 'workspaces.open'(raw: unknown, deps: WorkspaceHandlerDeps, ctx?: C) {
+      const { id, where, confirm, add } = object(raw);
+      if (!isId(id)) throw bad();
+      if (where !== undefined && where !== 'group' && where !== 'window') throw bad();
+      if (confirm !== undefined && !isId(confirm)) throw bad();
+      if (add !== undefined && typeof add !== 'boolean') throw bad();
+      return openWorkspace(deps, id, {
+        windowId: await windowOf(deps, ctx),
+        where,
+        confirm: confirm as string | undefined,
+        add: add as boolean | undefined,
+      });
+    },
+    async 'workspaces.link'(raw: unknown, deps: WorkspaceHandlerDeps, ctx?: C) {
+      requireFullTab(ctx);
+      const { id, groupId } = object(raw);
+      if (!isId(id) || !Number.isSafeInteger(groupId)) throw bad();
+      return { linked: await linkGroup(deps, id, groupId as number) };
+    },
+    async 'workspaces.renameResolve'(raw: unknown, deps: WorkspaceHandlerDeps, ctx?: C) {
+      requireFullTab(ctx);
+      const { groupId, action } = object(raw);
+      if (!Number.isSafeInteger(groupId) || (action !== 'rename' && action !== 'unlink')) {
+        throw bad();
+      }
+      try {
+        await resolveRename(deps, groupId as number, action);
+      } catch (e) {
+        return invalid(e);
+      }
+      return { resolved: true as const };
+    },
+  };
+}

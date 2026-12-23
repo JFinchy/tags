@@ -53,9 +53,34 @@ function FolderList({
     </ul>
   );
 }
+/** What happened to the file's workspaces: none of them is dropped silently. */
+function workspaceNote(r: {
+  workspacesAdded: number;
+  workspacesKept: number;
+  workspacesOverLimit: number;
+  rejected: { workspaces: number };
+}): string {
+  const parts = [
+    r.workspacesAdded ? `${r.workspacesAdded} added` : '',
+    r.workspacesKept ? `${r.workspacesKept} kept yours (name already used)` : '',
+    r.rejected.workspaces ? `${r.rejected.workspaces} rejected (invalid)` : '',
+    r.workspacesOverLimit ? `${r.workspacesOverLimit} rejected (workspace limit reached)` : '',
+  ].filter(Boolean);
+  return parts.length ? ` Workspaces: ${parts.join(', ')}.` : '';
+}
 
 /** Settings > Data: adopt bookmarks, export, import, reset. Everything goes through worker messages. */
-export function DataCard({ transport }: { transport: PaletteTransport }) {
+/** Checked against `RESET_CLEARED` / `RESET_KEPT` in `reset-wording.test.ts`. */
+export const RESET_WARNING =
+  'Reset deletes your tags, saved page records and their notes, stashed groups, the Shelf log, retrieval counts, workspaces, learned rules, the merge Undo history, the search index (captured page text and vectors), summaries, the local AI connection and its key, login profiles, environments, query presets and general settings. It turns Meaning search off and removes its downloaded model. It keeps snapshots, snoozed tabs (they still reopen), site rules and their notes. It never deletes a bookmark; bookmarks in the Tagged folder are listed again, without tags. Login profiles are not in exports, so they cannot be recovered.';
+
+export function DataCard({
+  transport,
+  onReset,
+}: {
+  transport: PaletteTransport;
+  onReset?: () => void;
+}) {
   const [folders, setFolders] = useState<Tree>([]);
   const [all, setAll] = useState(false);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
@@ -172,6 +197,8 @@ export function DataCard({ transport }: { transport: PaletteTransport }) {
         setDataNote(
           `Imported: ${fmt(out.pagesAdded)} new pages, ${fmt(out.pagesMerged)} merged, ${fmt(out.tagsAdded)} new tags.` +
             (bad ? ` ${fmt(bad)} invalid row${bad === 1 ? '' : 's'} skipped.` : '') +
+            (out.sitesKept ? ` Site rules: ${fmt(out.sitesKept)} kept yours.` : '') +
+            workspaceNote(out) +
             (out.settingsApplied.length ? ' Settings imported.' : '') +
             (out.settingsError ? ' Settings could not be saved.' : '')
         );
@@ -191,6 +218,7 @@ export function DataCard({ transport }: { transport: PaletteTransport }) {
       else {
         setDataNote('Tagged data was reset. Your bookmarks were not touched.');
         setConfirm('');
+        onReset?.();
       }
     } catch {
       setDataNote('Reset failed. Nothing was changed.');
@@ -298,9 +326,7 @@ export function DataCard({ transport }: { transport: PaletteTransport }) {
               Reset Tagged data
             </button>
           </div>
-          <p className="text-xs opacity-70">
-            Reset clears your tags, notes, counts and settings. It never deletes a bookmark.
-          </p>
+          <p className="text-xs opacity-70">{RESET_WARNING}</p>
           <output aria-live="polite" data-testid="data-note" className="text-sm min-h-5 block">
             {dataNote}
           </output>

@@ -23,6 +23,7 @@ const LISTENERS = [
   'registerMemory(',
   'registerPrivatePurge(',
   'registerDuplicates(',
+  'registerTicketLearning(',
   'registerShelf(',
   'registerSnapshots(',
   'browser.runtime.onStartup.addListener(',

@@ -2,10 +2,11 @@ import type { ChromeApi, OffscreenReason } from '../../platform/chrome-api';
 
 /**
  * The one offscreen document (§7.16 rule 9). Chrome allows ONE per extension and fixes its reasons
- * when it is created, so every user of it (the battery check now, embedding workers in M4) goes
- * through this manager:
- *  - `ensureOffscreen(reason)` records that the reason is wanted and makes sure a document exists
- *    that was created WITH every wanted reason (closing and recreating it if a new reason joins);
+ * when it is created, so every user of it (the battery check, the search model) goes through this
+ * manager:
+ *  - `ensureOffscreen(reason)` records that the reason is wanted and makes sure a document exists.
+ *    It is created WITH BOTH reasons whoever asks, so a second user joins without recreating it
+ *    (which would kill a model download);
  *  - `releaseOffscreen(reason)` drops the reason and closes the document only when no reason is
  *    left.
  * Calls are serialised in this context, so two callers racing to create it get one document, and a
@@ -46,7 +47,11 @@ export interface OffscreenManager {
   reconcile(): Promise<void>;
 }
 
-export function createOffscreenManager(api: ChromeApi): OffscreenManager {
+export function createOffscreenManager(
+  api: ChromeApi,
+  /** A reason joined a document that already existed (its page has not re-announced anything). */
+  onJoin?: (reason: OffscreenReason) => void
+): OffscreenManager {
   let chain: Promise<unknown> = Promise.resolve();
   const serial = <T>(fn: () => Promise<T>): Promise<T> => {
     const run = chain.then(fn, fn);
@@ -68,7 +73,8 @@ export function createOffscreenManager(api: ChromeApi): OffscreenManager {
   }
   const write = (r: Record_) => api.storage.session.set({ [OFFSCREEN_REASONS_KEY]: r });
 
-  async function create(reasons: OffscreenReason[]): Promise<void> {
+  async function create(): Promise<void> {
+    const reasons = [...REASONS];
     try {
       await api.offscreen.createDocument({
         url: OFFSCREEN_URL,
@@ -90,26 +96,29 @@ export function createOffscreenManager(api: ChromeApi): OffscreenManager {
       if (exists) await api.offscreen.closeDocument().catch(() => undefined);
       return { created: [], wanted: [] };
     }
-    const sameReasons =
-      record.created.length > 0 && wanted.every((r) => record.created.includes(r));
+    const sameReasons = REASONS.every((r) => record.created.includes(r));
     if (exists && sameReasons) return record;
     if (exists) await api.offscreen.closeDocument().catch(() => undefined);
     try {
-      await create(wanted);
+      await create();
     } catch (e) {
       if (!(e instanceof RecreateNeeded)) throw e;
       // It exists but we cannot tell what for: close it and make ours.
       await api.offscreen.closeDocument().catch(() => undefined);
-      await create(wanted);
+      await create();
     }
-    return { created: wanted, wanted };
+    return { created: [...REASONS], wanted };
   }
 
   const update = async (change: (wanted: OffscreenReason[]) => OffscreenReason[]) => {
     const record = await read();
     const wanted = REASONS.filter((r) => change(record.wanted).includes(r));
+    const existed = await api.offscreen.hasDocument().catch(() => false);
     const next = await converge({ created: record.created, wanted });
     await write(next);
+    if (existed && next.created === record.created) {
+      for (const r of wanted) if (!record.wanted.includes(r)) onJoin?.(r);
+    }
   };
 
   return {

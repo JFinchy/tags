@@ -241,3 +241,44 @@ describe('export and import of site rules', () => {
     }
   });
 });
+
+describe('importing the built-in rule', () => {
+  const builtin = async () => e.sites.rules().find((r) => r.pattern === '*.*');
+  const file = () =>
+    fileWith([
+      { pattern: '*.*', autoTags: true, shelf: 'slow', description: 'from file', updatedAt: 5 },
+    ]);
+
+  it('untouched here: takes the file’s edits only with "Import settings"', async () => {
+    await e.sites.ready();
+    const off = await importExport(deps(), file(), { includeSettings: false });
+    expect(off).toMatchObject({ ok: true, sitesKept: 0 });
+    expect((await builtin())?.shelf).toBeUndefined();
+    await importExport(deps(), fileWith([{ pattern: '*.*', autoTags: false }]), {
+      includeSettings: false,
+    });
+    expect((await builtin())?.autoTags).toBe(true);
+    const on = await importExport(deps(), file(), { includeSettings: true });
+    expect(on).toMatchObject({ ok: true, sitesKept: 0, sitesAdded: 0 });
+    expect(await builtin()).toMatchObject({ shelf: 'slow', autoTags: true });
+    expect((await e.db.siteNotes.get('builtin-auto-tags'))?.description).toBe('from file');
+  });
+
+  it('an unchanged one in the file does not mark ours as edited', async () => {
+    await e.sites.ready();
+    await importExport(deps(), fileWith([{ pattern: '*.*', autoTags: true }]), {
+      includeSettings: true,
+    });
+    expect((await builtin())?.updatedAt ?? 0).toBe(0);
+  });
+
+  it('edited here: never overwritten, and counted as kept', async () => {
+    await e.sites.ready();
+    await e.sites.update('builtin-auto-tags', { pattern: '*.*', autoTags: true, shelf: 'fast' });
+    for (const includeSettings of [true, false]) {
+      const out = await importExport(deps(), file(), { includeSettings });
+      expect(out).toMatchObject({ ok: true, sitesKept: 1 });
+    }
+    expect((await builtin())?.shelf).toBe('fast');
+  });
+});
