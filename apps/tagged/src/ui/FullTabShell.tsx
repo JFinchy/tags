@@ -4,6 +4,7 @@ import { NoticeBanner } from './NoticeBanner';
 import { OffersBanner } from './OffersBanner';
 import { PausedBanner } from './PausedBanner';
 import { PerformanceView } from './PerformanceView';
+import { ReadingView } from './ReadingView';
 import { getDefaultExtensionTransport, type PaletteTransport } from './runtime-client';
 import { SettingsView } from './SettingsView';
 import { ShelfView, WelcomeCard } from './ShelfView';
@@ -18,6 +19,7 @@ import { WorkspacesView } from './WorkspacesView';
 type Route =
   | 'search'
   | 'shelf'
+  | 'reading'
   | 'performance'
   | 'snoozed'
   | 'snapshots'
@@ -31,6 +33,7 @@ type Route =
 
 const TAB_LABEL = {
   search: 'Find',
+  reading: 'Reading',
   shelf: 'Shelf',
   performance: 'Performance',
   snoozed: 'Snoozed',
@@ -44,6 +47,7 @@ const TAB_LABEL = {
 
 export function routeOf(hash: string): Route {
   if (hash === '#shelf') return 'shelf';
+  if (hash === '#reading') return 'reading';
   if (hash === '#performance') return 'performance';
   if (hash === '#snoozed') return 'snoozed';
   if (hash === '#snapshots') return 'snapshots';
@@ -107,6 +111,7 @@ export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
         {(
           [
             'search',
+            'reading',
             'shelf',
             'performance',
             'snoozed',
@@ -133,6 +138,7 @@ export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
       <NoticeBanner transport={shared} />
       <OffersBanner transport={shared} />
       <PausedBanner transport={shared} />
+      {route === 'reading' ? <ReadingView transport={shared} /> : null}
       {route === 'shelf' ? <ShelfView transport={shared} /> : null}
       {route === 'performance' ? <PerformanceView transport={shared} /> : null}
       {route === 'snoozed' ? <SnoozedView transport={shared} /> : null}

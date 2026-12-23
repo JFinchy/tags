@@ -47,6 +47,7 @@ describe('command catalog & validation', () => {
       'open-snapshots',
       'restore-last-snapshot',
       'undo-bulk-close',
+      'open-reading',
       'do-this',
       'tidy-tabs',
       'open-workspaces',
@@ -202,4 +203,13 @@ it('says before stashing that one half of a split takes its partner along', () =
       ?.title;
   expect(title(true)).toBe('Stash current tab and its split partner');
   expect(title(false)).toBe('Stash current tab');
+});
+
+it('says that "Add to Reading and close" leaves a split partner open', () => {
+  const title = (split: boolean) =>
+    listCommands({ stashedGroups: [], hostTab: { split, site: 'a.example' } }, '').find(
+      (c) => c.id === 'add-reading-close'
+    )?.title;
+  expect(title(true)).toBe('Add to Reading and close (this pane only)');
+  expect(title(false)).toBe('Add to Reading and close');
 });

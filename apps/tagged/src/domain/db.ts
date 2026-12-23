@@ -4,6 +4,7 @@ import type { Environment } from './dev/environments';
 import type { QueryPreset } from './dev/presets';
 import type { AuthProfile } from './dev/profiles';
 import type { GithubItem } from './github/types';
+import type { ReadingRow } from './reading/types';
 import {
   type EmbeddingRow,
   type ExcerptRow,
@@ -353,6 +354,7 @@ export class TaggedDb extends Dexie {
   learned!: Table<LearnedRow, string>;
   splitPairs!: Table<SplitPairRow, string>;
   githubItems!: Table<GithubItem, string>;
+  reading!: Table<ReadingRow, string>;
 
   constructor(name = 'tagged', options?: DexieOptions) {
     super(name, options);
@@ -427,6 +429,8 @@ export class TaggedDb extends Dexie {
     // v17 (M4b-2; v14 to v16 belong to other milestones): pairs of pages that were in one split
     // view when Tagged closed them, so a restore can split them again. Cleared by reset, not exported.
     this.version(17).stores({ splitPairs: 'id, *keys, partnerTabId, at' });
+    // v18 (M4.5-1): the reading queue, keyed by the page's key. Additive: v1 to v17 carry over.
+    this.version(18).stores({ reading: 'key' });
     purgeWithPages(this);
   }
 }

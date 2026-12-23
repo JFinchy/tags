@@ -37,12 +37,12 @@ import { applyChange } from './subtree';
  *    NEW key. The old record is not migrated or merged; the stash/bookmark layer decides what to
  *    do about the old page. This is deliberate (§7.16 rule 7: never conflate different pages).
  *  - Tag operations on a name that does not exist create it (`tagPage`), or do nothing
- *    (`untagPage`, `setColor`, `deleteTag`, `renameTag` report `missing`).
+ *    (`untagPage`, `setColor`, `renameTag` report `missing`).
  *  - `pagesForTags`: every `include` tag must be on the page, no `exclude` tag may be, and
  *    exclude wins when a name is in both. An unknown include tag matches nothing; an unknown
  *    exclude tag excludes nothing.
  *  - `tagIds` can reference a tag that no longer exists (a deleted tag synced from another
- *    device). Readers must skip unknown ids; `deleteTag` itself cleans up locally.
+ *    device). Readers must skip unknown ids; deleting a tag (subtree.ts) cleans up locally.
  */
 
 export class InvalidTagNameError extends Error {
@@ -238,38 +238,23 @@ export async function renameTag(
   clock: Clock
 ): Promise<RenameResult> {
   const newName = validName(to);
-  return db.transaction('rw', [db.tags, db.pages, db.workspaces, db.learned, db.meta], async () => {
-    const done = await applyChange(
-      db,
-      { op: 'rename', name: normaliseTagName(from), to: newName },
-      clock.now()
-    );
-    if (!done) return { status: 'missing' } as const;
-    const first = done.moved[0]!;
-    const tag = (await db.tags.get(first.finalId as string)) as Tag;
-    return first.finalId === first.before.id
-      ? ({ status: 'renamed', tag } as const)
-      : ({ status: 'merged', tag, pagesChanged: done.pagesChanged } as const);
-  });
-}
-
-/** Deletes a tag and removes it from every page that referenced it. Returns the pages changed, or -1 if missing. */
-export async function deleteTag(db: TaggedDb, name: string, clock: Clock): Promise<number> {
-  return db.transaction('rw', db.tags, db.pages, async () => {
-    const tag = await tagByName(db, name);
-    if (!tag) return -1;
-    const affected = await db.pages.where('tagIds').equals(tag.id).toArray();
-    const now = clock.now();
-    for (const page of affected) {
-      await db.pages.put({
-        ...page,
-        tagIds: page.tagIds.filter((id) => id !== tag.id),
-        updatedAt: now,
-      });
+  return db.transaction(
+    'rw',
+    [db.tags, db.pages, db.workspaces, db.learned, db.meta, db.reading],
+    async () => {
+      const done = await applyChange(
+        db,
+        { op: 'rename', name: normaliseTagName(from), to: newName },
+        clock.now()
+      );
+      if (!done) return { status: 'missing' } as const;
+      const first = done.moved[0]!;
+      const tag = (await db.tags.get(first.finalId as string)) as Tag;
+      return first.finalId === first.before.id
+        ? ({ status: 'renamed', tag } as const)
+        : ({ status: 'merged', tag, pagesChanged: done.pagesChanged } as const);
     }
-    await db.tags.delete(tag.id);
-    return affected.length;
-  });
+  );
 }
 
 export async function setColor(db: TaggedDb, name: string, color: TagColor): Promise<boolean> {

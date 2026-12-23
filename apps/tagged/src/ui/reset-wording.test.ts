@@ -28,6 +28,7 @@ const NAMED: Record<Table, string | null> = {
   snapshots: 'snapshots',
   siteNotes: 'site rules and their notes',
   snoozes: 'snoozed tabs',
+  reading: 'your reading list',
 };
 
 describe('the Reset warning', () => {

@@ -13,6 +13,7 @@ import { purgePrivateOpenings } from '../duplicates/opened';
 import { purgePrivateGithub } from '../github/store';
 import { purgePrivatePairs } from '../layouts/pairs';
 import type { MruTracker } from '../mru';
+import { purgePrivateReading } from '../reading/store';
 import { purgePrivateRecent } from '../retrieval/counter';
 import { purgePrivateDerived } from '../search/store';
 import { purgePrivateActivity } from '../shelf/activity';
@@ -34,6 +35,8 @@ export type PrivateStore = { purge: (c: PurgeContext) => unknown } | { exempt: s
 
 // One function per purge: several stores can share it, and it then runs once.
 const mru = (c: PurgeContext) => c.mru.flush();
+// One transaction for the queue and its Undo record.
+const reading = (c: PurgeContext) => purgePrivateReading(c.db, c.isPrivate);
 const derived = (c: PurgeContext) => purgePrivateDerived(c.db, c.isPrivate, Date.now());
 const shelfUndo = (c: PurgeContext) => purgePrivateShelfUndo(c, c.isPrivate);
 
@@ -71,6 +74,10 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   'db:embeddings': { purge: derived },
   'db:excerpts': { purge: derived },
   'db:summaries': { purge: derived },
+
+  'db:reading': { purge: reading },
+  'meta:reading.undo': { purge: reading },
+  'local:tagged.reading': none,
 
   'db:splitPairs': { purge: (c) => purgePrivatePairs(c.db, c.isPrivate) },
 

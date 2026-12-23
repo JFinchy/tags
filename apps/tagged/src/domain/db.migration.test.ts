@@ -849,7 +849,7 @@ describe('Dexie upgrade to v13 (M4-3b learned rules)', () => {
   });
 });
 
-describe('upgrade from v9, v11, v13 and v16 to the latest, with every older table filled', () => {
+describe('upgrade from v9, v11, v13, v16 and v17 to the latest, with every older table filled', () => {
   /** The full schema as it stood at v9; v10 and v11 add to it. */
   const V9 = {
     pendingClose: 'key, status, normalisedUrl',
@@ -868,6 +868,7 @@ describe('upgrade from v9, v11, v13 and v16 to the latest, with every older tabl
   const V11 = { ...V9, workspaces: 'id, &key', embeddings: 'key', excerpts: 'key' };
   const V13 = { ...V11, summaries: 'key', learned: 'id' };
   const V16 = { ...V13, githubItems: 'key' };
+  const V17 = { ...V16, splitPairs: 'id, *keys, partnerTabId, at' };
   const row = (table: string) => ({
     id: `${table}-id`,
     key: `${table}-key`,
@@ -882,6 +883,7 @@ describe('upgrade from v9, v11, v13 and v16 to the latest, with every older tabl
     [11, V11],
     [13, V13],
     [16, V16],
+    [17, V17],
   ])('keeps every row from v%i', async (version, stores) => {
     const idb = new IDBFactory();
     const old = new Dexie('tagged', { indexedDB: idb, IDBKeyRange });
@@ -891,7 +893,7 @@ describe('upgrade from v9, v11, v13 and v16 to the latest, with every older tabl
 
     const db = new TaggedDb('tagged', { indexedDB: idb, IDBKeyRange });
     await db.open();
-    expect(db.verno).toBe(17);
+    expect(db.verno).toBe(18);
     for (const table of db.tables.map((t) => t.name)) {
       const rows = await db.table(table).toArray();
       if (table in stores) expect(rows, table).toEqual([row(table)]);
@@ -917,7 +919,7 @@ describe('upgrade from v9, v11, v13 and v16 to the latest, with every older tabl
 
     const db = new TaggedDb('tagged', { indexedDB: idb, IDBKeyRange });
     await db.open();
-    expect(db.verno).toBe(17);
+    expect(db.verno).toBe(18);
     expect(await db.tags.orderBy('key').toArray()).toEqual(
       [...tags].sort((a, b) => (a.key < b.key ? -1 : 1))
     );

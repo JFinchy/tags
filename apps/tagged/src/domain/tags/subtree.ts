@@ -2,6 +2,8 @@ import type { MergeUndo } from '../context/duplicates';
 import type { LearnedRow } from '../context/learned';
 import { MERGE_UNDO_KEY } from '../context/merge-undo-key';
 import type { PageMeta, Tag, TaggedDb } from '../db';
+import type { ReadingUndo } from '../reading/store';
+import { READING_UNDO_KEY, type ReadingRow } from '../reading/types';
 import { cyrb53 } from '../snapshots/capture';
 import type { Workspace } from '../workspaces/types';
 import { movedName, sameTag, tagCovers } from './match';
@@ -59,6 +61,14 @@ interface PageUndo {
   kept: string[];
 }
 
+type Offer = NonNullable<ReadingRow['suggested']>[number];
+
+/** Suggestions on one article that a change rewrote, by their place in the list. */
+interface OfferUndo {
+  h: string;
+  moves: Array<{ at: number; from: Offer; to: Offer }>;
+}
+
 interface Lists {
   include: string[];
   exclude: string[];
@@ -79,8 +89,9 @@ export interface UndoRecord {
   at: number;
   tags: MovedTag[];
   pages: PageUndo[];
-  /** The page records that duplicate-merge Undos held, each under a name of its own. */
+  /** The page records that other Undos held (merge, Reading), each under a name of its own. */
   snapshots?: PageUndo[];
+  offers?: OfferUndo[];
   workspaces: Array<{ id: string; before: Lists; after: Lists }>;
   rules: RuleEdit[];
   learned: Array<{ h: string; before: Words; after: Words }>;
@@ -271,25 +282,108 @@ async function writeLearned(db: TaggedDb, row: LearnedRow, words: Words): Promis
 }
 
 /**
- * A duplicate-merge Undo writes page records back, so a tag change reaches them too. `rewrite` gets
- * each one with a name that stays its own; `folded` marks a page that is not live by itself.
+ * Tags offered on Reading follow the rename or merge. A deleted one keeps its old id, so it is
+ * not shown, and comes back if the delete is undone.
  */
-async function rewriteMergeUndos(
-  db: TaggedDb,
-  rewrite: (page: PageMeta, slot: string, folded: boolean) => PageMeta
-): Promise<void> {
-  const list = (await db.meta.get(MERGE_UNDO_KEY))?.value as MergeUndo[] | undefined;
-  if (!list) return;
-  const value = list.map((u) => ({
-    ...u,
-    keeperBefore: rewrite(u.keeperBefore, pageHash(`${u.id} keeper`), false),
-    merged: rewrite(u.merged, pageHash(`${u.id} merged`), false),
-    losers: u.losers.map((p) => rewrite(p, pageHash(`${u.id} ${p.key}`), true)),
-  }));
-  await db.meta.put({ key: MERGE_UNDO_KEY, value });
+const followOffers =
+  (moved: readonly MovedTag[]) =>
+  (row: ReadingRow): ReadingRow =>
+    row.suggested
+      ? {
+          ...row,
+          suggested: row.suggested.map((s) => {
+            const m = moved.find((m) =>
+              s.id === undefined ? sameTag(s.name, m.before.name) : s.id === m.before.id
+            );
+            return m ? { name: m.finalName ?? m.before.name, id: m.finalId ?? m.before.id } : s;
+          }),
+        }
+      : row;
+
+const sameOffer = (a: Offer, b: Offer) => a.id === b.id && a.name === b.name;
+
+/** `follow`, noting what it rewrote, the first time each article is seen. */
+function noting(follow: (row: ReadingRow) => ReadingRow, into: Map<string, OfferUndo['moves']>) {
+  return (row: ReadingRow): ReadingRow => {
+    const next = follow(row);
+    const moves = (row.suggested ?? []).flatMap((from, at) => {
+      const to = next.suggested?.[at] as Offer;
+      return sameOffer(from, to) ? [] : [{ at, from, to }];
+    });
+    const h = pageHash(row.key);
+    if (moves.length > 0 && !into.has(h)) into.set(h, moves);
+    return next;
+  };
 }
 
-const TABLES = (db: TaggedDb) => [db.tags, db.pages, db.workspaces, db.learned, db.meta];
+/** Suggestions the change rewrote, as they were. `restore` says where each old tag id lives now. */
+function unfollowOffers(record: UndoRecord, restore: ReadonlyMap<string, string>) {
+  const byHash = new Map((record.offers ?? []).map((o) => [o.h, o.moves]));
+  return (row: ReadingRow): ReadingRow => {
+    const moves = byHash.get(pageHash(row.key));
+    if (!moves || !row.suggested) return row;
+    const suggested = [...row.suggested];
+    const done = new Set<number>();
+    for (const { at, from, to } of moves) {
+      const is = (s: Offer | undefined, i: number) => !done.has(i) && !!s && sameOffer(s, to);
+      const i = is(suggested[at], at) ? at : suggested.findIndex(is);
+      if (i < 0) continue;
+      const id = from.id === undefined ? undefined : (restore.get(from.id) ?? from.id);
+      suggested[i] = { name: from.name, ...(id === undefined ? {} : { id }) };
+      done.add(i);
+    }
+    return { ...row, suggested };
+  };
+}
+
+/**
+ * The Undo of a duplicate merge, or of removing from Reading, writes page records and queue rows
+ * back, so a tag change reaches them too. `rewrite` gets each page with a name that stays its own;
+ * `folded` marks a page that is not live by itself.
+ */
+async function rewriteHeldByUndos(
+  db: TaggedDb,
+  rewrite: (page: PageMeta, slot: string, folded: boolean) => PageMeta,
+  offers: (row: ReadingRow) => ReadingRow = (row) => row
+): Promise<void> {
+  const merges = (await db.meta.get(MERGE_UNDO_KEY))?.value as MergeUndo[] | undefined;
+  if (merges) {
+    const value = merges.map((u) => ({
+      ...u,
+      keeperBefore: rewrite(u.keeperBefore, pageHash(`${u.id} keeper`), false),
+      merged: rewrite(u.merged, pageHash(`${u.id} merged`), false),
+      losers: u.losers.map((p) => rewrite(p, pageHash(`${u.id} ${p.key}`), true)),
+      ...(u.reading
+        ? {
+            reading: {
+              gone: u.reading.gone.map(offers),
+              ...(u.reading.given ? { given: offers(u.reading.given) } : {}),
+            },
+          }
+        : {}),
+    }));
+    await db.meta.put({ key: MERGE_UNDO_KEY, value });
+  }
+  const held = (await db.meta.get(READING_UNDO_KEY))?.value as ReadingUndo | undefined;
+  if (!held) return;
+  await db.meta.put({
+    key: READING_UNDO_KEY,
+    value: {
+      ...held,
+      removed: held.removed.map((p) => rewrite(p, pageHash(`${held.id} ${p.key}`), true)),
+      rows: held.rows.map(([key, row]) => [key, row && offers(row)]),
+    },
+  });
+}
+
+const TABLES = (db: TaggedDb) => [
+  db.tags,
+  db.pages,
+  db.workspaces,
+  db.learned,
+  db.meta,
+  db.reading,
+];
 
 export interface Applied {
   moved: MovedTag[];
@@ -361,20 +455,29 @@ export async function applyChange(
     await db.tags.bulkAdd(plan.writes);
     await db.tags.bulkPut(plan.recolour);
     await db.pages.bulkPut(writes);
+    const offerMoves = new Map<string, OfferUndo['moves']>();
+    const offers = noting(followOffers(plan.moved), offerMoves);
+    await db.reading.toCollection().modify((row) => {
+      Object.assign(row, offers(row));
+    });
 
     const snapshots: PageUndo[] = [];
     const recorded = new Set(undoPages.map((p) => p.h));
-    await rewriteMergeUndos(db, (page, slot, folded) => {
-      const { tagIds, undo } = move(page, slot);
-      snapshots.push(undo);
-      // Should the merge be undone first, this page is live again when the change is taken back.
-      const h = pageHash(page.key);
-      if (folded && undo.had.length > 0 && !recorded.has(h)) {
-        recorded.add(h);
-        undoPages.push({ ...undo, h });
-      }
-      return { ...page, tagIds };
-    });
+    await rewriteHeldByUndos(
+      db,
+      (page, slot, folded) => {
+        const { tagIds, undo } = move(page, slot);
+        snapshots.push(undo);
+        // Should that Undo run first, this page is live again when the change is taken back.
+        const h = pageHash(page.key);
+        if (folded && undo.had.length > 0 && !recorded.has(h)) {
+          recorded.add(h);
+          undoPages.push({ ...undo, h });
+        }
+        return { ...page, tagIds };
+      },
+      offers
+    );
 
     const workspaces = planWorkspaces(await db.workspaces.toArray(), checked, tags, plan.moved);
     for (const w of workspaces) await db.workspaces.put({ ...w.row, ...w.after, updatedAt: now });
@@ -398,6 +501,7 @@ export async function applyChange(
         tags: plan.moved,
         pages: undoPages,
         snapshots,
+        offers: [...offerMoves].map(([h, moves]) => ({ h, moves })),
         workspaces: workspaces.map((w) => ({ id: w.row.id, before: w.before, after: w.after })),
         rules,
         learned,
@@ -563,13 +667,21 @@ async function restorePages(
     return unchanged ? [] : [{ ...page, tagIds, updatedAt: now }];
   });
   await db.pages.bulkPut(writes);
+  const offers = unfollowOffers(record, restore);
+  await db.reading.toCollection().modify((row) => {
+    Object.assign(row, offers(row));
+  });
 
   const bySlot = new Map((record.snapshots ?? []).map((p) => [p.h, p]));
-  await rewriteMergeUndos(db, (page, slot) => ({
-    ...page,
-    // A merge made since the change holds the page as the change left it.
-    tagIds: restored(page, bySlot.get(slot) ?? byHash.get(pageHash(page.key))),
-  }));
+  await rewriteHeldByUndos(
+    db,
+    (page, slot) => ({
+      ...page,
+      // A merge made since the change holds the page as the change left it.
+      tagIds: restored(page, bySlot.get(slot) ?? byHash.get(pageHash(page.key))),
+    }),
+    offers
+  );
 }
 
 async function restoreWorkspaces(

@@ -17,6 +17,8 @@ import { profileOrigin } from '../dev/profiles';
 import { forgetGithub } from '../github/store';
 import { GROUP_UNDO_META_KEY } from '../groups/arrange';
 import { LAYOUT_UNDO_KEY } from '../layouts/tile';
+import { READING_PREFS_KEY } from '../reading/prefs';
+import { READING_UNDO_KEY } from '../reading/store';
 import { RETRIEVAL_META_KEY } from '../retrieval/counter';
 import { MEANING_KEY, MODEL_STATUS_KEY } from '../search/settings';
 import { clearDerived } from '../search/store';
@@ -65,6 +67,7 @@ export const RESET_CLEARED = [
   'summaries',
   'splitPairs',
   'githubItems',
+  'reading',
 ] as const;
 export const RESET_KEPT = ['meta', 'pendingClose', 'snapshots', 'siteNotes', 'snoozes'] as const;
 
@@ -160,6 +163,7 @@ export function resetData(deps: ResetDeps): Promise<ResetResult> {
           UNDO_KEY,
           PENDING_KEY,
           NOTE_KEY,
+          READING_UNDO_KEY,
         ]);
         return out;
       });
@@ -179,6 +183,7 @@ export function resetData(deps: ResetDeps): Promise<ResetResult> {
         MODEL_STATUS_KEY,
         AI_KEY,
         CALM_SWITCHES_KEY,
+        READING_PREFS_KEY,
       ]);
       // Also bumps the index generation, so a late embed cannot write into the emptied tables.
       await clearDerived(db);

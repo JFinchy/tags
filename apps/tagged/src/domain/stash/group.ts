@@ -30,6 +30,8 @@ export type RestoreGroupResult =
       color: TagColor;
       tabIds: number[];
       restoredCount: number;
+      /** Pages of the group that are no longer saved, so could not be opened. */
+      missing: number;
     };
 
 function isHttpUrl(url: string): boolean {
@@ -258,6 +260,8 @@ export async function restoreStashedGroup(
     return { status: 'no-valid-pages', id: stashedGroupId, title: record.title };
   }
 
+  const missingPages = pages.filter((p) => !p).length;
+
   let targetWindowId = options.windowId;
   if (targetWindowId === undefined) {
     const [active] = await api.tabs.query({ active: true, lastFocusedWindow: true });
@@ -286,6 +290,7 @@ export async function restoreStashedGroup(
       color: existing.group.color,
       tabIds: added,
       restoredCount: added.length,
+      missing: missingPages,
     };
   }
 
@@ -334,5 +339,6 @@ export async function restoreStashedGroup(
     color: updated.color,
     tabIds,
     restoredCount: tabIds.length,
+    missing: missingPages,
   };
 }

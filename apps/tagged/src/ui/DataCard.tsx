@@ -53,6 +53,14 @@ function FolderList({
     </ul>
   );
 }
+function readingNote(r: { readingAdded?: number; rejected: { reading?: number } }): string {
+  const parts = [
+    r.readingAdded ? `${r.readingAdded} added` : '',
+    r.rejected.reading ? `${r.rejected.reading} rejected (invalid)` : '',
+  ].filter(Boolean);
+  return parts.length ? ` Reading: ${parts.join(', ')}.` : '';
+}
+
 /** What happened to the file's workspaces: none of them is dropped silently. */
 function workspaceNote(r: {
   workspacesAdded: number;
@@ -72,7 +80,7 @@ function workspaceNote(r: {
 /** Settings > Data: adopt bookmarks, export, import, reset. Everything goes through worker messages. */
 /** Checked against `RESET_CLEARED` / `RESET_KEPT` in `reset-wording.test.ts`. */
 export const RESET_WARNING =
-  'Reset deletes your tags, saved page records and their notes, stashed groups, the Shelf log, noted split pairs, retrieval counts, workspaces, learned rules, the merge Undo history, the search index (captured page text and vectors), summaries, the local AI connection and its key, login profiles, environments, query presets, the GitHub token and what was read with it, and general settings. It turns Meaning search off and removes its downloaded model. It keeps snapshots, snoozed tabs (they still reopen), site rules and their notes. It never deletes a bookmark; bookmarks in the Tagged folder are listed again, without tags. Login profiles are not in exports, so they cannot be recovered.';
+  'Reset deletes your tags, saved page records and their notes, your reading list, stashed groups, the Shelf log, noted split pairs, retrieval counts, workspaces, learned rules, the merge Undo history, the search index (captured page text and vectors), summaries, the local AI connection and its key, login profiles, environments, query presets, the GitHub token and what was read with it, and general settings. It turns Meaning search off and removes its downloaded model. It keeps snapshots, snoozed tabs (they still reopen), site rules and their notes. It never deletes a bookmark; bookmarks in the Tagged folder are listed again, without tags. Login profiles are not in exports, so they cannot be recovered.';
 
 export function DataCard({
   transport,
@@ -198,6 +206,7 @@ export function DataCard({
           `Imported: ${fmt(out.pagesAdded)} new pages, ${fmt(out.pagesMerged)} merged, ${fmt(out.tagsAdded)} new tags.` +
             (bad ? ` ${fmt(bad)} invalid row${bad === 1 ? '' : 's'} skipped.` : '') +
             (out.sitesKept ? ` Site rules: ${fmt(out.sitesKept)} kept yours.` : '') +
+            readingNote(out) +
             workspaceNote(out) +
             (out.settingsApplied.length ? ' Settings imported.' : '') +
             (out.settingsError ? ' Settings could not be saved.' : '')

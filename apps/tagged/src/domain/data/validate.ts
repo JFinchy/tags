@@ -1,4 +1,5 @@
 import { type StashedGroup, TAG_COLORS, type TagColor } from '../db';
+import { READING_STATUSES } from '../reading/types';
 import { parseYmd } from '../retrieval/weeks';
 import { MAX_DESCRIPTION, validateSiteRuleInput } from '../sites/types';
 import { MAX_TAG_NAME_LENGTH, normaliseTagName, tagKey } from '../tags/names';
@@ -9,6 +10,7 @@ import {
   EXPORT_FORMAT,
   EXPORT_VERSION,
   type ExportedPage,
+  type ExportedReading,
   type ExportedTag,
   MAX_IMPORT_CHARS,
 } from './format';
@@ -65,6 +67,8 @@ export interface ImportRejects {
   mergedDuplicates: number;
   sites: number;
   workspaces: number;
+  /** Present only when a reading row was dropped. */
+  reading?: number;
 }
 
 export interface ValidatedSite {
@@ -89,6 +93,7 @@ export interface ValidatedExport {
   /** Validated site rules (descriptions included). Absent from a v1 file written before M2b. */
   sites: ValidatedSite[];
   workspaces: WorkspaceInput[];
+  reading: ExportedReading[];
   rejected: ImportRejects;
 }
 
@@ -343,6 +348,9 @@ export function parseExport(text: unknown, colorForName: (n: string) => TagColor
     }
   }
 
+  // ---- the reading queue (optional) ----
+  const reading = readReading(own(root, 'reading'), rejected);
+
   // ---- retrieval weeks ----
   const weeks: Record<string, number> = {};
   const rawWeeks = own(root, 'retrievalWeeks');
@@ -365,12 +373,44 @@ export function parseExport(text: unknown, colorForName: (n: string) => TagColor
       settings: readSettings(own(root, 'settings')),
       sites,
       workspaces,
+      reading,
       adoptedFolderCount: Array.isArray(own(root, 'adoptedFolders'))
         ? (own(root, 'adoptedFolders') as unknown[]).length
         : 0,
       rejected,
     },
   };
+}
+
+/** A row is kept by the page key its address normalises to; a bad one is counted and dropped. */
+function readReading(raw: unknown, rejected: ImportRejects): ExportedReading[] {
+  if (raw === undefined) return [];
+  const out = new Map<string, ExportedReading>();
+  let bad = Array.isArray(raw) ? Math.max(0, raw.length - MAX_PAGES) : 1;
+  for (const row of Array.isArray(raw) ? raw.slice(0, MAX_PAGES) : []) {
+    const url = isObj(row) ? str(own(row, 'key'), MAX_URL) : undefined;
+    const status = isObj(row) ? READING_STATUSES.find((s) => s === own(row, 'status')) : undefined;
+    if (!isObj(row) || url === undefined || !isHttpUrl(url) || !status) {
+      bad += 1;
+      continue;
+    }
+    const key = normalisedKey(stripCredentials(url));
+    const openedAt = clampDate(own(row, 'openedAt'));
+    const finishedAt = clampDate(own(row, 'finishedAt'));
+    const progress = own(row, 'progress');
+    const words = count(own(row, 'words'));
+    out.set(key, {
+      key,
+      status,
+      addedAt: clampDate(own(row, 'addedAt')) ?? 0,
+      ...(openedAt === undefined ? {} : { openedAt }),
+      ...(finishedAt === undefined || status !== 'finished' ? {} : { finishedAt }),
+      ...(typeof progress === 'number' && progress >= 0 && progress <= 1 ? { progress } : {}),
+      ...(words > 0 ? { words } : {}),
+    });
+  }
+  if (bad > 0) rejected.reading = bad;
+  return [...out.values()];
 }
 
 const BOOL_FIELDS = {

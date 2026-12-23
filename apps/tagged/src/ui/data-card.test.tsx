@@ -153,6 +153,31 @@ describe('DataCard export, import, reset', () => {
     });
   });
 
+  it('the import report says what happened to the reading rows', async () => {
+    const { t } = make({
+      'data.import': () => ({
+        ok: true,
+        pagesAdded: 1,
+        pagesMerged: 0,
+        tagsAdded: 0,
+        readingAdded: 2,
+        workspacesAdded: 0,
+        workspacesKept: 0,
+        workspacesOverLimit: 0,
+        rejected: { pages: 0, tags: 0, groups: 0, workspaces: 0, reading: 1 },
+        settingsApplied: [],
+      }),
+    });
+    render(<DataCard transport={t} />);
+    const input = await screen.findByLabelText('Import file');
+    fireEvent.change(input, { target: { files: [new File(['{}'], 'e.json')] } });
+    await waitFor(() =>
+      expect(screen.getByTestId('data-note').textContent).toContain(
+        'Reading: 2 added, 1 rejected (invalid).'
+      )
+    );
+  });
+
   it('a file over 50 MB is refused in the page without sending anything', async () => {
     const { t, calls } = make();
     render(<DataCard transport={t} />);

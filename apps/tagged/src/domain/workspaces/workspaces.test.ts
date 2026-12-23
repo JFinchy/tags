@@ -5,7 +5,8 @@ import { groupUngroupedTabs, undoGrouping } from '../groups';
 import { updateGroupSettings } from '../settings';
 import { createSiteRegistry, type SiteRegistry } from '../sites';
 import { setCommitPolls } from '../snapshots';
-import { deleteTag, renameTag, tagPage } from '../tags';
+import { renameTag, tagPage } from '../tags';
+import { applyChange } from '../tags/subtree';
 import {
   collectPages,
   deleteWorkspace,
@@ -80,7 +81,7 @@ describe('store and tag changes', () => {
     await expect(ws('work', ['b'])).rejects.toThrow('taken');
     expect((await listWorkspaces(env.db))[0]?.include).toEqual(['a']);
   });
-  it('a tag rename and a merge rewrite it; a delete keeps the name', async () => {
+  it('a tag rename and a merge rewrite it; a delete takes the term out', async () => {
     await tagIt(A, 'auth');
     await tagIt(B, 'login');
     await ws('w', ['auth', 'login'], ['auth']);
@@ -94,8 +95,8 @@ describe('store and tag changes', () => {
       include: ['login'],
       exclude: ['login'],
     });
-    await deleteTag(env.db, 'login', { now });
-    expect((await listWorkspaces(env.db))[0]?.include).toEqual(['login']);
+    await applyChange(env.db, { op: 'delete', name: 'login', scope: 'only' }, now());
+    expect((await listWorkspaces(env.db))[0]).toMatchObject({ include: [], exclude: [] });
   });
 });
 

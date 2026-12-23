@@ -14,7 +14,7 @@ import {
   TagMoveError,
   undoChange,
 } from './subtree';
-import { deleteTag, getTag, setColor, tagPage, untagPage } from './tags';
+import { getTag, setColor, tagPage, untagPage } from './tags';
 
 let db: TaggedDb;
 let n = 0;
@@ -254,7 +254,7 @@ describe('undo keeps edits made since', () => {
   it('does not bring back a tag deleted since', async () => {
     await add('1', 'a');
     await rename('a', 'b');
-    await deleteTag(db, 'b', clock);
+    await applyChange(db, { op: 'delete', name: 'b', scope: 'only' }, clock.now());
     await undo();
     expect(await state()).toEqual({ '1': [] });
   });

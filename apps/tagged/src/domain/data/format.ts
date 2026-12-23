@@ -1,4 +1,5 @@
 import type { PageMeta, StashedGroup, Tag, TagColor } from '../db';
+import type { ReadingRow } from '../reading/types';
 
 /**
  * The `tagged-export` v1 file (reset proposal §7.9 Data).
@@ -66,6 +67,8 @@ export interface ExportedWorkspace {
   exclude: string[];
 }
 
+export type ExportedReading = Omit<ReadingRow, 'suggested'>;
+
 export interface TaggedExport {
   format: typeof EXPORT_FORMAT;
   version: typeof EXPORT_VERSION;
@@ -81,6 +84,8 @@ export interface TaggedExport {
   sites?: ExportedSite[];
   /** Optional, like `sites`. */
   workspaces?: ExportedWorkspace[];
+  /** The reading queue (M4.5-1): reading state only; the page is in `pages`. */
+  reading?: ExportedReading[];
 }
 
 export type { PageMeta, StashedGroup, Tag };

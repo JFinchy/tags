@@ -2,6 +2,7 @@ import { type BookmarkNode, bookmarkNodeExists, type ChromeApi } from '../../pla
 import type { LockManager } from '../../platform/locks';
 import { mergePage } from '../data/merge';
 import type { PageMeta, TaggedDb } from '../db';
+import { carryReading } from '../reading/store';
 import type { SiteLookup } from '../sites/registry';
 import { getStoredShelfFolderId, getStoredTaggedFolderId } from '../stash/folder';
 import { sameTag } from '../tags/match';
@@ -126,10 +127,12 @@ async function bookmarkResolves(api: ChromeApi, id: string): Promise<boolean> {
 
 /** Clears the pointer of every record that points at `id`; deletes an adopted record that holds nothing. */
 export async function detachBookmark(db: TaggedDb, id: string): Promise<number> {
-  return db.transaction('rw', db.pages, async () => {
+  return db.transaction('rw', db.pages, db.reading, async () => {
     const pointing = await db.pages.where('bookmarkId').equals(id).toArray();
     for (const page of pointing) {
-      if (page.source === 'adopted' && isEmptyRecord(page)) await db.pages.delete(page.key);
+      // A page in Reading is something of the person's too: it stays.
+      const empty = isEmptyRecord(page) && !(await db.reading.get(page.key));
+      if (page.source === 'adopted' && empty) await db.pages.delete(page.key);
       else await db.pages.put({ ...page, bookmarkId: undefined });
     }
     return pointing.length;
@@ -138,7 +141,8 @@ export async function detachBookmark(db: TaggedDb, id: string): Promise<number> 
 
 /** Moves a record to a new key after its bookmark's URL was edited, merging into one that already exists there. */
 async function rekeyPage(db: TaggedDb, from: PageMeta, key: string, url: string): Promise<void> {
-  await db.transaction('rw', db.pages, async () => {
+  await db.transaction('rw', db.pages, db.reading, async () => {
+    await carryReading(db, [from.key], key);
     const target = await db.pages.get(key);
     const moved: PageMeta = { ...from, key, url };
     await db.pages.delete(from.key);

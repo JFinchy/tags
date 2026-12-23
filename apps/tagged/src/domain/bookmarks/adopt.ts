@@ -204,7 +204,8 @@ export async function runAdoption(
  * with the pointer cleared (it has tags, a note or retrievals, which are the user's).
  */
 export async function pruneAdopted(db: TaggedDb, inScope: ReadonlySet<string>): Promise<number> {
-  return db.transaction('rw', db.pages, async () => {
+  return db.transaction('rw', db.pages, db.reading, async () => {
+    const queued = new Set((await db.reading.toCollection().primaryKeys()) as string[]);
     const stale = await db.pages
       .filter(
         (p) => p.source === 'adopted' && (p.bookmarkId === undefined || !inScope.has(p.bookmarkId))
@@ -213,7 +214,7 @@ export async function pruneAdopted(db: TaggedDb, inScope: ReadonlySet<string>): 
     const del: string[] = [];
     const keep: PageMeta[] = [];
     for (const p of stale) {
-      if (isEmptyRecord(p)) del.push(p.key);
+      if (isEmptyRecord(p) && !queued.has(p.key)) del.push(p.key);
       else if (p.bookmarkId !== undefined) keep.push({ ...p, bookmarkId: undefined });
     }
     if (del.length > 0) await db.pages.bulkDelete(del);

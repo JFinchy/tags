@@ -51,7 +51,6 @@ export {
 export {
   applyTitleTags,
   composeTitle,
-  deleteTagAndSync,
   deriveTitleBase,
   desiredTitle,
   isUnwritableTag,

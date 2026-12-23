@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type Env, makeEnv, OTHER_BOOKMARKS } from '../../test-support/env';
 import { updateSection } from '../settings';
 import { ensureTaggedFolder } from '../stash/folder';
-import { deleteTag, renameTag, tagPage, untagPage } from '../tags';
+import { renameTag, tagPage, untagPage } from '../tags';
+import { applyChange } from '../tags/subtree';
 import { normalisedKey } from '../url-key';
 import {
   applyTitleTags,
-  deleteTagAndSync,
   loadScope,
   pageKeysWithTag,
   renameTagAndSync,
@@ -137,7 +137,7 @@ describe('tag changes rewrite the affected titles while the setting is on', () =
   it('delete', async () => {
     const tag = await e.db.tags.where('key').equals('two').first();
     const keys = await pageKeysWithTag(e.db, tag?.id as string);
-    await deleteTag(e.db, 'two', e);
+    await applyChange(e.db, { op: 'delete', name: 'two', scope: 'only' }, e.now());
     await syncTitlesForPages(deps(), keys);
     expect(await titleOf(bm)).toBe('Doc #one');
   });
@@ -247,10 +247,6 @@ describe('untag, rename and delete keep the titles in step while the setting is 
   it('rename that merges into an existing tag', async () => {
     await renameTagAndSync(deps(), 'one', 'two', e);
     expect(await titleOf(bm)).toBe('Doc #two');
-  });
-  it('delete', async () => {
-    await deleteTagAndSync(deps(), 'two', e);
-    expect(await titleOf(bm)).toBe('Doc #one');
   });
   it('are plain no-ops on titles when the setting is off', async () => {
     await updateSection(e.api, 'tags', { titleTags: false });

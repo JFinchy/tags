@@ -82,18 +82,20 @@ export async function buildExport(
   }
 ): Promise<BuiltExport> {
   await options.sites.ready();
-  const [tags, pages, groups, weekly] = await db.transaction(
+  const [tags, pages, groups, weekly, reading] = await db.transaction(
     'r',
     db.tags,
     db.pages,
     db.stashedGroups,
     db.meta,
+    db.reading,
     () =>
       Promise.all([
         db.tags.toArray(),
         db.pages.toArray(),
         db.stashedGroups.toArray(),
         db.meta.get(RETRIEVAL_META_KEY),
+        db.reading.toArray(),
       ])
   );
   let stored: unknown;
@@ -102,12 +104,20 @@ export async function buildExport(
   } catch {
     stored = undefined;
   }
+  const queued = new Set(reading.map((r) => r.key));
   const nameOf = new Map(tags.map((t) => [t.id, t.name]));
   const exportedPages: ExportedPage[] = [];
   for (const p of pages) {
     if (options.sites.isPrivateUrl(p.url)) continue;
     // Adopted pages with nothing of the user's on them are re-derived from the bookmarks.
-    if (p.source === 'adopted' && p.tagIds.length === 0 && !p.note && p.retrievals === 0) continue;
+    if (
+      p.source === 'adopted' &&
+      p.tagIds.length === 0 &&
+      !p.note &&
+      p.retrievals === 0 &&
+      !queued.has(p.key)
+    )
+      continue;
     const ids = p.tagIds.filter((id) => nameOf.has(id));
     const row: ExportedPage = {
       key: p.key,
@@ -152,6 +162,11 @@ export async function buildExport(
     stashedGroups: exportedGroups,
     retrievalWeeks: sanitiseCounter(weekly?.value).weeks,
   };
+  const exportedKeys = new Set(exportedPages.map((p) => p.key));
+  const queue = reading
+    .filter((r) => exportedKeys.has(r.key))
+    .map(({ suggested: _, ...row }) => row);
+  if (queue.length > 0) file.reading = queue;
   const sites = await exportSites(api, db);
   if (sites.length > 0) file.sites = sites;
   const workspaces = await listWorkspaces(db);

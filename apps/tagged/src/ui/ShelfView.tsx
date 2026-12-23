@@ -85,6 +85,16 @@ export function ShelfView({ transport }: { transport: PaletteTransport }) {
         text: r.summary,
       };
     });
+  const readLater = (args: { tabIds: number[] } | { pages: { url: string; title: string }[] }) =>
+    act(async () => {
+      if ('tabIds' in args) {
+        const r = await transport.send('reading.add', args);
+        return { kind: r.added > 0 ? 'success' : 'info', text: r.summary };
+      }
+      const r = await transport.send('reading.addLinks', args);
+      const none = r.counts.already > 0 ? 'Already in Reading.' : 'Nothing was added to Reading.';
+      return { kind: r.added > 0 ? 'success' : 'info', text: r.summary || none };
+    });
   const shelveOne = (tabId: number) =>
     act(async () => {
       const r = await transport.send('shelf.shelve', { tabId });
@@ -293,6 +303,15 @@ export function ShelfView({ transport }: { transport: PaletteTransport }) {
                     type="button"
                     className="btn btn-xs"
                     disabled={busy}
+                    aria-label={`Read later ${row.tab.title}`}
+                    onClick={() => void readLater({ tabIds: [row.tab.tabId] })}
+                  >
+                    Read later
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    disabled={busy}
                     aria-label={`${row.tab.split ? 'Shelve both panes' : 'Shelve now'} ${row.tab.title}`}
                     onClick={() => void shelveOne(row.tab.tabId)}
                   >
@@ -339,6 +358,19 @@ export function ShelfView({ transport }: { transport: PaletteTransport }) {
                     ? 'interrupted, tab left open'
                     : 'restored'}
               </span>
+              {entry.interrupted || entry.groupStashId !== undefined ? null : (
+                <button
+                  type="button"
+                  className="btn btn-xs btn-ghost"
+                  disabled={busy}
+                  aria-label={`Read later ${entry.title}`}
+                  onClick={() =>
+                    void readLater({ pages: [{ url: entry.url, title: entry.title }] })
+                  }
+                >
+                  Read later
+                </button>
+              )}
               {entry.interrupted ? null : (
                 <button
                   type="button"

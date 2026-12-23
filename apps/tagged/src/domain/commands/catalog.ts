@@ -47,6 +47,9 @@ export const STATIC_COMMAND_IDS = [
   'other-devices',
   ...LAYOUT_COMMAND_IDS,
   'back-to-home',
+  'add-reading',
+  'add-reading-close',
+  'open-reading',
   'do-this',
 ] as const;
 
@@ -434,6 +437,30 @@ export function buildCommandCatalog(ctx: CommandCatalogContext): PaletteCommandI
       keywords: ['workspace', 'group', 'jump', w.name],
     });
   }
+  if (ctx.hostTab?.site !== undefined) {
+    items.push(
+      {
+        id: 'add-reading',
+        title: 'Add to Reading',
+        subtitle: 'read this page later; the tab stays open',
+        keywords: ['read later', 'article', 'queue', 'save'],
+      },
+      {
+        id: 'add-reading-close',
+        title: ctx.hostTab.split
+          ? 'Add to Reading and close (this pane only)'
+          : 'Add to Reading and close',
+        subtitle: 'bookmark this page, then close its tab',
+        keywords: ['read later', 'article', 'queue', 'stash'],
+      }
+    );
+  }
+  items.push({
+    id: 'open-reading',
+    title: 'Open Reading',
+    subtitle: 'articles you mean to read',
+    keywords: ['read later', 'article', 'queue'],
+  });
   items.push({
     id: 'do-this',
     title: 'Do this…',

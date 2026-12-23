@@ -4,7 +4,6 @@ import { TAG_COLORS } from '../db';
 import { normalisedKey } from '../url-key';
 import {
   colorForName,
-  deleteTag,
   getTag,
   InvalidTagNameError,
   listTags,
@@ -257,28 +256,6 @@ describe('renameTag', () => {
     expect((await renameTag(env.db, 'nope', 'x', clock())).status).toBe('missing');
     await tagPage(env.db, { url: A }, ['x'], clock());
     await expect(renameTag(env.db, 'x', '#', clock())).rejects.toBeInstanceOf(InvalidTagNameError);
-  });
-});
-
-describe('deleteTag', () => {
-  it('removes the tag from pages that reference it, leaving the pages', async () => {
-    await tagPage(env.db, { url: A }, ['gone', 'stay'], clock());
-    await tagPage(env.db, { url: B }, ['gone'], clock());
-    expect(await deleteTag(env.db, 'GONE', clock())).toBe(2);
-    expect(await getTag(env.db, 'gone')).toBeUndefined();
-    const pageB = await env.db.pages.get(normalisedKey(B));
-    expect(pageB).toBeDefined();
-    expect(pageB?.tagIds).toEqual([]);
-    const stay = await getTag(env.db, 'stay');
-    expect((await env.db.pages.get(normalisedKey(A)))?.tagIds).toEqual([stay?.id]);
-    expect(await deleteTag(env.db, 'gone', clock())).toBe(-1);
-  });
-
-  it('a name can be reused after deletion and starts clean', async () => {
-    await tagPage(env.db, { url: A }, ['t'], clock());
-    await deleteTag(env.db, 't', clock());
-    await tagPage(env.db, { url: B }, ['t'], clock());
-    expect((await pagesForTags(env.db, ['t'])).map((p) => p.url)).toEqual([B]);
   });
 });
 

@@ -4,7 +4,7 @@ import type { PageMeta, Tag, TaggedDb } from '../db';
 import { readSection } from '../settings';
 import { tagCovers } from '../tags/match';
 import { fold } from '../tags/names';
-import { type Clock, deleteTag, getTag, renameTag, untagPage } from '../tags/tags';
+import { type Clock, renameTag, untagPage } from '../tags/tags';
 import { isHttpUrl, normalisedKey, stripCredentials } from '../url-key';
 import { loadScope, type ScopeContext, scopeOfNode, taggedTreeBookmarks } from './scope';
 import {
@@ -312,16 +312,4 @@ export async function renameTagAndSync(
   const result = await renameTag(deps.db, from, to, clock);
   if (result.status !== 'missing') await syncQuietly(deps, keys);
   return result;
-}
-
-export async function deleteTagAndSync(
-  deps: TitleDeps,
-  name: string,
-  clock: Clock
-): Promise<number> {
-  const tag = await getTag(deps.db, name);
-  const keys = tag ? await pageKeysWithTag(deps.db, tag.id) : [];
-  const changed = await deleteTag(deps.db, name, clock);
-  if (changed >= 0) await syncQuietly(deps, keys);
-  return changed;
 }

@@ -102,7 +102,9 @@ type ActionId =
   | 'stash'
   | 'suspend'
   | 'snooze'
-  | 'tags';
+  | 'tags'
+  | 'reading'
+  | 'reading-close';
 
 /** What a snooze acts on: open tabs picked in the list, or the palette's own tab or its group. */
 type SnoozeTarget =
@@ -164,6 +166,29 @@ function computeEscHint(opts: {
   return idleHint;
 }
 
+/** "Add to Reading" for open tabs and saved pages; "and close" only when tabs are among them. */
+function readingActions(targets: readonly RankedResult[]): ActionItem[] {
+  const usable = targets.filter((r) => r.kind === 'tab' || r.kind === 'archive');
+  if (usable.length === 0) return [];
+  const count = usable.length;
+  const list: ActionItem[] = [
+    { id: 'reading', label: count > 1 ? `Add ${count} to Reading` : 'Add to Reading', hint: '' },
+  ];
+  const tabs = usable.flatMap((r) => (r.kind === 'tab' ? [r.tab] : []));
+  if (tabs.length > 0) {
+    // Unlike stashing, this closes only what it adds: a split partner stays.
+    const halves = tabs.filter((t) => t.split).length;
+    const only =
+      halves === 0
+        ? ''
+        : halves < tabs.length
+          ? ' (split partners stay open)'
+          : ` (${count > 1 ? 'selected panes' : 'this pane'} only)`;
+    list.push({ id: 'reading-close', label: `Add to Reading and close${only}`, hint: '' });
+  }
+  return list;
+}
+
 export function buildActions(
   activeResult: RankedResult | undefined,
   results: readonly RankedResult[],
@@ -196,6 +221,7 @@ export function buildActions(
           },
         ]
       : []),
+    ...readingActions(targets),
     {
       id: 'tags',
       label: count > 1 ? `Add tags to ${count} selected` : 'Add tags',
@@ -212,7 +238,7 @@ export function buildActions(
       : `Stash tab${halves ? ' and its split partner' : ''}`;
   if (activeResult.kind === 'tab' || pickedTabs.length > 0) {
     list.splice(
-      list.findIndex((a) => a.id === 'tags'),
+      list.findIndex((a) => a.id === 'reading' || a.id === 'tags'),
       0,
       {
         id: 'stash',
@@ -1142,6 +1168,20 @@ export function TaggedApp({
     });
   };
 
+  const readingResults = async (candidates: RankedResult[], close: boolean) => {
+    const tabIds = candidates.flatMap((r) => (r.kind === 'tab' ? [r.tab.id] : []));
+    const keys = candidates.flatMap((r) => (r.kind === 'archive' ? [r.key] : []));
+    if (tabIds.length + keys.length === 0) return;
+    await perform(async () => {
+      const reply = await transport.send('reading.add', { tabIds, keys, close });
+      if (!mounted.current) return;
+      setStatus(reply.summary);
+      setUndo(reply.undo ? { id: `reading:${reply.undo}` } : null);
+      setSelected(new Set());
+      palette.refresh();
+    });
+  };
+
   const addTagToTargets = async (targets: PopoverTagTarget[], rawName: string, preSkipped = 0) => {
     setTagEditorError('');
     const name = normaliseTagName(rawName);
@@ -1470,7 +1510,9 @@ export function TaggedApp({
     else if (id === 'stash') await stashResults(targetResults());
     else if (id === 'suspend') await suspendResults(targetResults());
     else if (id === 'tags') openTagEditor();
-    else if (id === 'snooze') {
+    else if (id === 'reading' || id === 'reading-close') {
+      await readingResults(targetResults(), id === 'reading-close');
+    } else if (id === 'snooze') {
       const tabs = targetResults().filter((r) => r.kind === 'tab');
       const tabIds = tabs.flatMap((r) => (r.kind === 'tab' ? [r.tab.id] : []));
       if (tabIds.length === 0) {

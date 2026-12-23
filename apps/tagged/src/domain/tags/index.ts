@@ -3,7 +3,6 @@ export { hostOf, isHostOnly, registrableDomain, siteOf } from './site';
 export {
   type Clock,
   type DomainTagSuggestion,
-  deleteTag,
   getTag,
   InvalidTagNameError,
   listTags,

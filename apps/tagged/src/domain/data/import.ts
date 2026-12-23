@@ -54,6 +54,8 @@ export interface ImportReport {
   settingsApplied: string[];
   settingsError?: string;
   adoptedFolderCount: number;
+  /** Present only when the file added something to Reading. */
+  readingAdded?: number;
 }
 export type ImportOutcome = ImportReport | { ok: false; error: ParseError; message: string };
 
@@ -100,8 +102,19 @@ export async function mergeIntoDb(
     workspacesAdded: 0,
     workspacesKept: 0,
     workspacesOverLimit: 0,
-  };
-  const tables = [db.tags, db.pages, db.stashedGroups, db.meta, db.workspaces];
+  } as {
+    [K in
+      | 'tagsAdded'
+      | 'tagsMerged'
+      | 'pagesAdded'
+      | 'pagesMerged'
+      | 'pagesUnchanged'
+      | 'groupsAdded'
+      | 'workspacesAdded'
+      | 'workspacesKept'
+      | 'workspacesOverLimit']: number;
+  } & { readingAdded?: number };
+  const tables = [db.tags, db.pages, db.stashedGroups, db.meta, db.workspaces, db.reading];
   await db.transaction('rw', tables, async () => {
     // ---- workspaces: local wins; only names we do not have are added ----
     for (const w of data.workspaces) {
@@ -193,6 +206,12 @@ export async function mergeIntoDb(
         }
       }
       if (puts.length > 0) await db.pages.bulkPut(puts);
+    }
+    // ---- the reading queue: local state wins; a row needs its page ----
+    for (const row of data.reading) {
+      if ((await db.reading.get(row.key)) || !(await db.pages.get(row.key))) continue;
+      await db.reading.add(row);
+      out.readingAdded = (out.readingAdded ?? 0) + 1;
     }
     // ---- stashed groups: add the ones we do not have ----
     for (const g of data.stashedGroups) {
@@ -362,6 +381,9 @@ export async function importExport(
   return deps.locks.request(DATA_LOCK, async () => {
     // Site rules first: if anything below fails, the privacy rules are already in force.
     const siteCounts = await importSites(deps, data, options.includeSettings);
+    // A private site's page is stored hidden, but never queued (§7.18).
+    await deps.sites.ready();
+    data.reading = data.reading.filter((r) => !deps.sites.isPrivateUrl(r.key));
     const merged = await mergeIntoDb(deps.db, data);
     const keys = new Set(data.pages.map((p) => p.key));
     const rebound = await rebindBookmarks(deps, keys);

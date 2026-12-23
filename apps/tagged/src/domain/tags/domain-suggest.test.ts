@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { makeEnv } from '../../test-support/env';
-import { deleteTag, suggestTagsForUrl, tagPage } from './index';
+import { suggestTagsForUrl, tagPage } from './index';
+import { applyChange } from './subtree';
 
 let env: ReturnType<typeof makeEnv>;
 afterEach(() => env?.close());
@@ -98,7 +99,7 @@ describe('suggestTagsForUrl', () => {
     env = makeEnv();
     await tag('https://example.com/a', ['mine', 'keep', 'gone']);
     await tag('https://example.com/b', ['gone']);
-    await deleteTag(env.db, 'gone', { now: () => 1 });
+    await applyChange(env.db, { op: 'delete', name: 'gone', scope: 'only' }, 1);
     await tag('https://example.com/self', ['mine', 'only-on-self']);
     // `mine` is already on the page; `gone` was deleted; `only-on-self` is on the page's own record.
     expect(await names('https://example.com/self', ['mine', 'only-on-self'])).toEqual([

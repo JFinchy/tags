@@ -6,6 +6,8 @@ import { retitleBookmark, TITLES_LOCK, titleTagsEnabled } from '../bookmarks/tit
 import { DATA_LOCK } from '../data/import';
 import { mergePage } from '../data/merge';
 import type { PageMeta, TaggedDb } from '../db';
+import { carryReading, sameReading } from '../reading/store';
+import type { ReadingRow } from '../reading/types';
 import { ensureTaggedFolder } from '../stash/folder';
 import { isHttpUrl } from '../url-key';
 import { MERGE_UNDO_KEY, type MergedText } from './merge-undo-key';
@@ -77,6 +79,8 @@ interface RemovedBookmark {
 }
 
 export interface MergeUndo {
+  /** The removed pages' places in Reading, and the one the kept page was given. */
+  reading?: { gone: ReadingRow[]; given?: ReadingRow };
   id: string;
   at: number;
   keeperBefore: PageMeta;
@@ -194,7 +198,7 @@ async function mergeLocked(deps: HealthDeps, keys: string[]): Promise<MergeResul
   // everything is decided from what the pages say inside the transaction that changes them.
   const written = await db.transaction(
     'rw',
-    [db.pages, db.stashedGroups, db.meta, db.excerpts, db.summaries],
+    [db.pages, db.stashedGroups, db.meta, db.excerpts, db.summaries, db.reading],
     () => writeMerge(deps, [keeper, ...losers], candidates, fallbackId)
   );
   if (!written) return refused('Those pages changed just now. Try again.');
@@ -259,6 +263,7 @@ async function writeMerge(
         ? candidates.filter((b) => byKey.get(b.pageKey)?.bookmarkId === b.id)
         : [],
     groups: groups.map((g) => ({ id: g.id, pageKeys: g.pageKeys })),
+    reading: await carryReading(db, [...loserKeys], keeper.key),
     text: await moveText(
       db,
       still.map((p) => p.key)
@@ -383,7 +388,7 @@ export function undoMerge(deps: HealthDeps, undoId: string): Promise<{ summary: 
       if (!undo.recordsDone) {
         const removed = new Set(undo.bookmarks.map((b) => b.id));
         const losers = new Set(undo.losers.map((p) => p.key));
-        const tables = [db.pages, db.stashedGroups, db.meta, db.excerpts, db.summaries];
+        const tables = [db.pages, db.stashedGroups, db.meta, db.excerpts, db.summaries, db.reading];
         await db.transaction('rw', tables, async () => {
           for (const p of undo.losers) {
             const existing = await db.pages.get(p.key);
@@ -403,6 +408,14 @@ export function undoMerge(deps: HealthDeps, undoId: string): Promise<{ summary: 
           }
           const kept = undo.merged.key;
           const { text } = undo;
+          // The row the kept page was given goes, unless it was read or marked since.
+          const given = undo.reading?.given;
+          if (given && sameReading(await db.reading.get(given.key), given)) {
+            await db.reading.delete(given.key);
+          }
+          for (const row of undo.reading?.gone ?? []) {
+            if (!(await db.reading.get(row.key))) await db.reading.put(row);
+          }
           if (text) {
             await restoreRows(db.excerpts, text.excerpts, text.keptExcerpt, kept);
             await restoreRows(db.summaries, text.summaries, text.keptSummary, kept);

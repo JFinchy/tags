@@ -230,6 +230,12 @@ import {
   runOpenReview,
 } from './messages.github';
 import { createLayoutHandlers, type LayoutMessages } from './messages.layouts';
+import {
+  addTabsAndKeys,
+  createReadingHandlers,
+  type ReadingMessages,
+  runReadingUndo,
+} from './messages.reading';
 import { createRequestHandlers, type RequestMessages } from './messages.request';
 import { createTagHandlers, type TagMessages } from './messages.tags';
 import { createWorkspaceHandlers, type WorkspaceMessages } from './messages.workspaces';
@@ -290,7 +296,8 @@ export interface MessageMap
     ContextMessages,
     GithubMessages,
     LayoutMessages,
-    RequestMessages {
+    RequestMessages,
+    ReadingMessages {
   /** Meaning search (M4). `query` answers any palette page; the rest only the full tab. */
   'meaning.query': {
     args: { input: string; chips?: string[] };
@@ -843,6 +850,8 @@ const SAVING_COMMANDS: ReadonlySet<string> = new Set([
   'group-tree',
   'snooze-tab',
   'snooze-group',
+  'add-reading',
+  'add-reading-close',
   'mark-site-private',
   'add-site-rule',
   'save-group-workspace',
@@ -1213,12 +1222,17 @@ async function runRestoreGroupCommand(
     return { summary: `No restorable http(s) pages in "${groupLabel(res.title)}"` };
   }
   const suffix = res.restoredCount === 1 ? '' : 's';
+  const short =
+    res.missing === 0
+      ? ''
+      : ` · ${res.missing} page${res.missing === 1 ? ' is' : 's are'} no longer saved`;
   return {
     summary:
-      res.restoredCount === 0
+      (res.restoredCount === 0
         ? `Group "${groupLabel(res.title)}" is already open`
-        : `Restored group "${groupLabel(res.title)}" (${res.restoredCount} tab${suffix})`,
-    closeSurface: true,
+        : `Restored group "${groupLabel(res.title)}" (${res.restoredCount} tab${suffix})`) + short,
+    // A short restore stays on screen to be read.
+    closeSurface: res.missing === 0,
   };
 }
 
@@ -1490,6 +1504,18 @@ async function runStaticCommand(
       const result = await stashTabs(deps.api, deps.db, unit, deps);
       return { summary: summariseStash(result) };
     }
+    case 'add-reading':
+    case 'add-reading-close': {
+      const tab = resolved.targetTab;
+      if (!tab) return { summary: 'No tab to add to Reading.' };
+      const r = await addTabsAndKeys(deps, [tab.id], [], id === 'add-reading-close');
+      return {
+        summary: r.summary,
+        ...(r.undo ? { undo: { id: `${READING_UNDO_PREFIX}${r.undo}` } } : {}),
+      };
+    }
+    case 'open-reading':
+      return runOpenTaggedTabCommand(deps, ctx?.policyOrigin, '#reading');
     case 'stash-window': {
       if (resolved.windowId === undefined) return { summary: 'No active window to stash.' };
       const result = await stashWindow(deps.api, deps.db, resolved.windowId, deps);
@@ -2103,7 +2129,21 @@ const requestHandlers = createRequestHandlers<HandlerContext, FullDeps>({
   summariseSnooze,
 });
 
+/** Marks a palette Undo id as Reading's. */
+const READING_UNDO_PREFIX = 'reading:';
+
+const readingHandlers = createReadingHandlers<HandlerContext, FullDeps>({
+  bad: () => new BadRequest(),
+  requireFullTab: requireShelfPage,
+  fromPrivate: inPrivateWindow,
+  open: async (deps, key) => {
+    const opened = await openArchivePage(deps, key);
+    return 'tabId' in opened ? opened : undefined;
+  },
+});
+
 const handlers: Handlers = {
+  ...(readingHandlers as unknown as Pick<Handlers, keyof ReadingMessages>),
   ...(tagHandlers as unknown as Pick<Handlers, keyof TagMessages>),
   ...(calmHandlers as unknown as Pick<Handlers, keyof CalmMessages>),
   ...(githubHandlers as unknown as Pick<Handlers, keyof GithubMessages>),
@@ -3073,6 +3113,10 @@ const handlers: Handlers = {
             summary: `Ungrouped ${r.ungrouped} ${r.ungrouped === 1 ? 'tab' : 'tabs'}`,
             restored: r.ungrouped,
           };
+    }
+    if (raw.id.startsWith(READING_UNDO_PREFIX)) {
+      const r = await runReadingUndo(deps, raw.id.slice(READING_UNDO_PREFIX.length));
+      return { summary: r.summary, restored: 0 };
     }
     const reply = await runBulkUndo(snapshotDeps(deps), raw.id);
     const tidied = await undoTidyStash(deps, raw.id);

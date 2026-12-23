@@ -12,6 +12,7 @@
 
 ## Important
 
+- [ ] Tagged M4.5-1 Reading page: add, read, filter, auto-tags, remove and Undo - see `tagged-m45-1-reading.md`
 - [ ] Tagged review fixes: long private addresses, snooze wake windows and duplicates, low power mutes across reload and restart, dev actions in shared groups - see `tagged-private-snooze-low-power.md`
 - [ ] Tagged M4 final fixes, tabs and low power: splits when shelving and de-duplicating, merge Undo after suspend, mutes across a reload, lost access - see `tagged-m4-final-fixes-b.md`
 - [ ] Tagged M4-4 Nested tags: rename, merge, delete and Undo of a subtree, search, workspaces, titles - see `tagged-m4-4-nested-tags.md`

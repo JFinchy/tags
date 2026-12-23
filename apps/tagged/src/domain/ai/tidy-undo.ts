@@ -61,7 +61,11 @@ async function undoPage(
   const page = await db.pages.get(made.key);
   const { bookmark } = made;
   const node = bookmark ? await api.bookmarks.get(bookmark.id).catch(() => undefined) : undefined;
-  const pageEdited = !page || !same(asEdited(page), asEdited(made.after));
+  // A page put in Reading since stays in any case, so tags the person added to it are not a
+  // reason to leave Tidy's on it.
+  const queued = !made.before && (await db.reading.get(made.key)) !== undefined;
+  const compared = (p: PageMeta) => ({ ...asEdited(p), ...(queued ? { tagIds: [] } : {}) });
+  const pageEdited = !page || !same(compared(page), compared(made.after));
   const bookmarkEdited =
     !!bookmark &&
     !!node &&
@@ -75,7 +79,16 @@ async function undoPage(
   }
   // The record first, so the bookmark's removal finds nothing to tidy up after.
   if (made.before) await db.pages.put(made.before);
-  else await db.pages.delete(made.key);
+  else {
+    // Put in Reading since: that is the person's too, so the page stays, without the bookmark
+    // and the tags Tidy gave it.
+    await db.transaction('rw', db.pages, db.reading, async () => {
+      if (await db.reading.get(made.key)) {
+        const tagIds = page.tagIds.filter((id) => !made.after.tagIds.includes(id));
+        await db.pages.update(made.key, { bookmarkId: undefined, tagIds });
+      } else await db.pages.delete(made.key);
+    });
+  }
   if (node) await api.bookmarks.remove(node.id);
   tally.removed += 1;
 }

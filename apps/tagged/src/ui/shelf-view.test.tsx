@@ -133,6 +133,29 @@ describe('ShelfView', () => {
     expect(calls.filter((c) => c.op === 'shelf.sweep')).toEqual([]);
   });
 
+  it('Read later adds an open tab without closing it, and a shelved page by its address', async () => {
+    const added = { summary: 'Added 1 to Reading', added: 1 };
+    const { t, calls } = transportFor(preview(), {
+      'reading.add': added,
+      'reading.addLinks': { ...added, counts: { already: 0 } },
+    });
+    render(<ShelfView transport={t} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Read later Hacker News' }));
+    await screen.findByText('Added 1 to Reading');
+    const later = screen.getByRole('button', { name: 'Read later Grafana latency' });
+    await waitFor(() => expect(later).toHaveProperty('disabled', false));
+    fireEvent.click(later);
+    await waitFor(() =>
+      expect(calls.filter((c) => c.op.startsWith('reading.'))).toEqual([
+        { op: 'reading.add', args: { tabIds: [3] } },
+        {
+          op: 'reading.addLinks',
+          args: { pages: [{ url: 'https://grafana.example/d/1', title: 'Grafana latency' }] },
+        },
+      ])
+    );
+  });
+
   it('says before the click that "Shelve now" on one half of a split takes both panes', async () => {
     const state = preview();
     (state.upcoming[0] as { split?: boolean }).split = true;

@@ -1042,6 +1042,25 @@ describe('TaggedApp palette', () => {
     m4.unmount();
   });
 
+  it('"Add to Reading" sends the tab, and closes only for "and close"', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport, 'full-tab');
+    const input = await ready();
+    for (const [ups, close] of [
+      [2, false],
+      [1, true],
+    ] as const) {
+      fireEvent.keyDown(input, { key: 'k', metaKey: true });
+      await screen.findByRole('menu');
+      // From the top, up wraps to the end: tags, "and close", "Add to Reading".
+      for (let i = 0; i <= ups; i += 1) fireEvent.keyDown(input, { key: 'ArrowUp' });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await waitFor(() =>
+        expect(transport.callsFor('reading.add').at(-1)).toMatchObject({ keys: [], close })
+      );
+    }
+  });
+
   it('opens actions panel, blocks input mutation while open, copies URL (M23), and skips workspace rows (M8)', async () => {
     const transport = new FakeTransport();
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -1060,6 +1079,10 @@ describe('TaggedApp palette', () => {
     fireEvent.keyDown(input, { key: 'ArrowUp' });
     expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-tags');
     fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-reading-close');
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-reading');
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
     expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-snooze');
     fireEvent.keyDown(input, { key: 'ArrowUp' });
     expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-suspend');
@@ -1074,7 +1097,7 @@ describe('TaggedApp palette', () => {
     // Copy URL from actions panel still works.
     fireEvent.keyDown(input, { key: 'k', metaKey: true });
     await screen.findByRole('menu');
-    for (let i = 0; i < 6; i += 1) fireEvent.keyDown(input, { key: 'ArrowUp' });
+    for (let i = 0; i < 8; i += 1) fireEvent.keyDown(input, { key: 'ArrowUp' });
     expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-copy');
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('https://example.com/1'));
@@ -1477,6 +1500,26 @@ describe('TaggedApp palette', () => {
     expect(label(0)).toBe('Stash tab and its split partner');
     expect(label(1)).toBe('Stash tab');
     expect(label(1, ['t1', 't2'])).toBe('Stash 2 selected open tabs and their split partners');
+  });
+
+  it('says "Add to Reading and close" leaves a split partner open', () => {
+    const half = { kind: 'tab', key: 't1', tab: { id: 1, url: 'https://a.example', split: true } };
+    const plain = { kind: 'tab', key: 't2', tab: { id: 2, url: 'https://b.example' } };
+    const results = [half, plain] as unknown as Parameters<typeof buildActions>[1];
+    const label = (active: number, selected: string[] = []) =>
+      buildActions(results[active], results, new Set(selected)).find(
+        (a) => a.id === 'reading-close'
+      )?.label;
+    expect(label(0)).toBe('Add to Reading and close (this pane only)');
+    expect(label(1)).toBe('Add to Reading and close');
+    expect(label(1, ['t1', 't2'])).toBe('Add to Reading and close (split partners stay open)');
+    expect(label(0, ['t1'])).toBe('Add to Reading and close (this pane only)');
+    const other = { ...half, key: 't3', tab: { ...half.tab, id: 3 } };
+    const both = [half, other] as unknown as Parameters<typeof buildActions>[1];
+    expect(
+      buildActions(both[0], both, new Set(['t1', 't3'])).find((a) => a.id === 'reading-close')
+        ?.label
+    ).toBe('Add to Reading and close (selected panes only)');
   });
 
   it('defaultClipboard falls back to execCommand copy and restores focus cleanly (Blocker #1)', async () => {
