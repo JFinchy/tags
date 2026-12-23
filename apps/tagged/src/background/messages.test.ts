@@ -18,6 +18,7 @@ import {
   hasPopoverCapability,
   mintPopoverUrl,
   POPOVER_PORT_NAME,
+  popupWantsTag,
   removePopoverFrame,
 } from './popover';
 
@@ -524,6 +525,22 @@ describe('the router', () => {
       ok: true,
       value: [{ name: 'alpha', count: 1 }],
     });
+  });
+
+  it('popover.close with reopen also opens the toolbar popup', async () => {
+    const host = env.api.fake.addTab({ url: 'https://host.example/page' });
+    const opened = vi.spyOn(env.api.action, 'openPopup').mockResolvedValue();
+    env.api.fake.grantActiveTab(host.id);
+    const url = await mintPopoverUrl(env.api, host.id, 'tag', (p) => `${ORIGIN}${p}`, host.url);
+    const sender = { id: ID, origin: ORIGIN, url, tab: { id: host.id, url: host.url }, frameId: 7 };
+    for (const bad of [{ reopen: 'yes' }, { reopen: true, extra: 1 }]) {
+      expect(await call('popover.close', bad, sender)).toEqual({ ok: false, error: 'bad-request' });
+    }
+    expect(opened).not.toHaveBeenCalled();
+    expect(await call('popover.close', { reopen: true }, sender)).toMatchObject({ ok: true });
+    expect(opened).toHaveBeenCalledTimes(1);
+    // Tag mode is carried over to the popup.
+    expect(await popupWantsTag(env.api, env.now())).toBe(true);
   });
 
   it('sendMessage unwraps a reply and throws on a failure', async () => {

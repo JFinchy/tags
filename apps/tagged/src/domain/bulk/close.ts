@@ -6,6 +6,7 @@ import type { TagColor, TaggedDb } from '../db';
 import { inSharedGroup, sharedGroupIdsOrUnknown } from '../groups/shared';
 import { cyrb53 } from '../snapshots/capture';
 import { ensureSafetySnapshot, type SnapshotDeps } from '../snapshots/store';
+import { removeTab } from '../stash/remove';
 import {
   BULK_CONFIRM_ABOVE,
   type CloseAction,
@@ -83,6 +84,8 @@ export type BulkCloseResult =
       /** Left open because they changed after the plan was made. */
       changed: number;
       failed: number;
+      /** Left open (for now) because their page is asking before it closes. */
+      asking?: number;
       undoId: string;
       snapshotId: string;
     };
@@ -209,6 +212,7 @@ async function bulkCloseLocked(deps: BulkDeps, req: BulkCloseRequest): Promise<B
   const closedIds: number[] = [];
   let changed = 0;
   let failed = 0;
+  const askingIds: number[] = [];
   // Read again right before closing: a group can become shared after the plan was made.
   const sharedNow = await sharedGroupIdsOrUnknown(api);
   for (const id of ids) {
@@ -240,8 +244,10 @@ async function bulkCloseLocked(deps: BulkDeps, req: BulkCloseRequest): Promise<B
     // Where it sat when the plan was made: closing its neighbours shifts the live indexes.
     entries.set(id, await describeClosed(api, fresh, (planned.get(id) as Tab).index));
     try {
-      await api.tabs.remove(id);
-      closedIds.push(id);
+      const outcome = await removeTab(api, id);
+      if (outcome === 'closed') closedIds.push(id);
+      else if (outcome === 'asking') askingIds.push(id);
+      else changed += 1;
     } catch (e) {
       failed += 1;
       console.error('[tagged] bulk close: could not close a tab', message(e));
@@ -249,9 +255,13 @@ async function bulkCloseLocked(deps: BulkDeps, req: BulkCloseRequest): Promise<B
   }
   // Trim the record to what closed. If that write fails the planned-tabs record stays, which is a
   // superset and still works (Undo skips tabs that are open, so a tab the user closed by hand since is
-  // the only one it could reopen; rare, accepted). If nothing closed, the earlier Undo comes back.
-  if (closedIds.length > 0) {
-    await db.meta.put({ key: UNDO_META_KEY, value: record(closedIds) }).catch((e) => {
+  // the only one it could reopen; rare, accepted). A tab that is asking may still close, so it stays
+  // on record. If none closed or asked, the earlier Undo comes back; if some only asked, they are
+  // added to it.
+  if (closedIds.length > 0 || askingIds.length > 0) {
+    const kept = record([...closedIds, ...askingIds]);
+    if (closedIds.length === 0) kept.tabs = withEarlier(previous?.value, sessionId, kept.tabs);
+    await db.meta.put({ key: UNDO_META_KEY, value: kept }).catch((e) => {
       console.error('[tagged] bulk close: could not trim the undo record', message(e));
     });
   } else {
@@ -265,9 +275,18 @@ async function bulkCloseLocked(deps: BulkDeps, req: BulkCloseRequest): Promise<B
     skipped,
     changed,
     failed,
+    ...(askingIds.length > 0 ? { asking: askingIds.length } : {}),
     undoId,
     snapshotId: safety.snapshotId,
   };
+}
+
+/** The earlier Undo's tabs (from this browser session) followed by `tabs`, each page once. */
+function withEarlier(previous: unknown, sessionId: string, tabs: ClosedTab[]): ClosedTab[] {
+  const earlier = previous as UndoRecord | undefined;
+  if (earlier?.sessionId !== sessionId) return tabs;
+  const listed = new Set(tabs.map((t) => keptKey(t.windowId, t.url)));
+  return [...earlier.tabs.filter((t) => !listed.has(keptKey(t.windowId, t.url))), ...tabs];
 }
 
 const keptKey = (windowId: number, url: string) => `${windowId} ${url}`;

@@ -38,7 +38,7 @@ export async function lightenBackground(
 
   // Mute what is left (a suspended tab makes no sound). Read the tabs again: the discards changed ids.
   const tabs = await api.tabs.query({});
-  await pruneClaims(api, new Set(tabs.map((t) => t.id)));
+  await pruneClaims(api);
   const toMute = tabs.filter((t) => {
     if (t.active || isDiscarded(t) || t.incognito === true) return false;
     if (!isStashableUrl(t.url)) return false;

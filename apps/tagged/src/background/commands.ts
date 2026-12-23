@@ -1,5 +1,5 @@
 import type { TaggedDb } from '../domain/db';
-import { LAYOUT_SHORTCUTS, runLayoutCommand } from '../domain/layouts/commands';
+import { LAYOUT_SHORTCUTS, runLayout } from '../domain/layouts/commands';
 import { withPartners } from '../domain/layouts/pairs';
 import { focusTab, type MruTracker } from '../domain/mru';
 import type { SiteLookup } from '../domain/sites/registry';
@@ -12,8 +12,10 @@ import {
   mintPopoverUrl,
   mountPopoverFrame,
   type PopoverMode,
+  rememberPopupMode,
   revokePopoverCapability,
 } from './popover';
+import { showShortcutResult } from './shortcut-result';
 
 export interface BackgroundDeps {
   api: ChromeApi;
@@ -31,6 +33,13 @@ export interface BackgroundDeps {
   report?: (message: string) => void;
 }
 
+/** A tab held behind "Leave site?": open for now, saved already, and finished if it does close. */
+export function describeAsking(n: number): string {
+  return n === 1
+    ? '1 tab is asking before it closes (answer it on the tab, or close it yourself)'
+    : `${n} tabs are asking before they close (answer on each tab, or close them yourself)`;
+}
+
 /** Detail clauses appended after `Stashed N` for both `stashTabs` and `stashGroup` summaries. */
 export function stashSummaryDetails(r: StashResult): string[] {
   const parts: string[] = [];
@@ -42,7 +51,9 @@ export function stashSummaryDetails(r: StashResult): string[] {
   if (r.leftPrivate)
     parts.push(`left ${r.leftPrivate} private tab${r.leftPrivate > 1 ? 's' : ''} open`);
   if (r.skippedUnsupported) parts.push(`${r.skippedUnsupported} not stashable`);
-  if (r.failed) parts.push(`${r.failed} failed (left open)`);
+  const asking = r.asking ?? 0;
+  if (r.failed > asking) parts.push(`${r.failed - asking} failed (left open)`);
+  if (asking) parts.push(describeAsking(asking));
   return parts;
 }
 
@@ -78,19 +89,20 @@ async function openPalette(deps: BackgroundDeps, mode: PopoverMode): Promise<Com
     reason: 'no-active-tab' | 'unsupported-page' | 'injection-failed'
   ): Promise<CommandResult> => {
     try {
+      await rememberPopupMode(deps.api, mode, deps.now()).catch(() => undefined);
       await deps.api.action.openPopup();
       return { status: 'popup-opened', reason };
     } catch {
-      return {
-        status: 'failed',
-        error: `Could not inject the palette (${reason}) or open the toolbar popup`,
-      };
+      const error = `Could not inject the palette (${reason}) or open the toolbar popup`;
+      await showShortcutResult(deps.api, false, error);
+      return { status: 'failed', error };
     }
   };
   if (!tab || tab.id === undefined) return fallback('no-active-tab');
   // The popover cannot work without a session grant naming the tab, and a private tab gets none.
   if (tab.incognito) {
     deps.report?.(PRIVATE_WINDOW_MESSAGE);
+    await showShortcutResult(deps.api, false, PRIVATE_WINDOW_MESSAGE);
     return { status: 'failed', error: PRIVATE_WINDOW_MESSAGE };
   }
   if (!canInjectPopover(tab)) return fallback('unsupported-page');
@@ -152,13 +164,24 @@ export async function handleCommand(command: string, deps: BackgroundDeps): Prom
   if (layout) {
     const [tab] = await deps.api.tabs.query({ active: true, lastFocusedWindow: true });
     if (!tab) return { status: 'no-active-tab' };
-    const summary = await runLayoutCommand(layout, deps, tab);
+    const { ok, summary } = await runLayout(layout, deps, tab);
     deps.report?.(summary);
+    await showShortcutResult(deps.api, ok, summary);
     return { status: 'layout', summary };
   }
   if (command !== 'stash-tab') {
     return { status: 'unknown-command', command };
   }
+  try {
+    return await stashShortcut(deps);
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    await showShortcutResult(deps.api, false, `Nothing was stashed: ${why}`);
+    throw e;
+  }
+}
+
+async function stashShortcut(deps: BackgroundDeps): Promise<CommandResult> {
   const [current] = await deps.api.tabs.query({
     active: true,
     lastFocusedWindow: true,
@@ -167,6 +190,7 @@ export async function handleCommand(command: string, deps: BackgroundDeps): Prom
   if (!current) return { status: 'no-active-tab' };
   if (current.incognito) {
     deps.report?.(PRIVATE_WINDOW_MESSAGE);
+    await showShortcutResult(deps.api, false, PRIVATE_WINDOW_MESSAGE);
     return { status: 'failed', error: PRIVATE_WINDOW_MESSAGE };
   }
   await deps.sites.ready();
@@ -177,5 +201,7 @@ export async function handleCommand(command: string, deps: BackgroundDeps): Prom
   });
   const summary = summariseStash(result);
   deps.report?.(summary);
+  // `✓` only when the tab really went; anything left open (private, shared, failed) is `!`.
+  await showShortcutResult(deps.api, result.stashed > 0 && result.failed === 0, summary);
   return { status: 'stashed', summary, result };
 }

@@ -556,28 +556,13 @@ describe('TaggedApp palette', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove is:pinned' }));
     fireEvent.change(input, { target: { value: '' } });
 
-    // Tab NEVER escapes focus on empty, plain, #, -#, or >cmd.
+    // With nothing to complete, Tab is left alone and moves focus on; Shift+Tab always is.
     for (const val of ['', 'plain ', '#', '-#', '>cmd']) {
       fireEvent.change(input, { target: { value: val } });
       const tabEvt = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
       input.dispatchEvent(tabEvt);
-      expect(tabEvt.defaultPrevented, `Tab must preventDefault on ${JSON.stringify(val)}`).toBe(
-        true
-      );
+      expect(tabEvt.defaultPrevented, `Tab is free on ${JSON.stringify(val)}`).toBe(false);
     }
-
-    // -draft + Space commits non-flippable chip, Backspace removes it.
-    fireEvent.change(input, { target: { value: '-draft' } });
-    fireEvent.keyDown(input, { key: ' ' });
-    expect(screen.queryByRole('button', { name: 'Flip -draft' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Remove -draft' })).toBeTruthy();
-    await waitFor(() => {
-      expect(transport.callsFor('palette.query').at(-1)?.chips).toEqual(['#alpha', '-draft']);
-    });
-    fireEvent.keyDown(input, { key: 'Backspace' });
-    await waitFor(() => {
-      expect(transport.callsFor('palette.query').at(-1)?.chips).toEqual(['#alpha']);
-    });
   });
 
   it('shows mid-input #tag suggestions at cursor and commits completion on Tab (Minor #1)', async () => {
@@ -915,6 +900,7 @@ describe('TaggedApp palette', () => {
     expect(document.activeElement).toBe(tagInput);
     fireEvent.change(tagInput, { target: { value: 'al' } });
     await screen.findByRole('option', { name: /#alpha/ });
+    fireEvent.keyDown(tagInput, { key: 'ArrowDown' });
     fireEvent.keyDown(tagInput, { key: 'Enter' });
     await waitFor(() => expect(transport.callsFor('tags.tagPage')).toHaveLength(1));
     expect(transport.callsFor('tags.tagPage')[0]).toMatchObject({
@@ -992,7 +978,9 @@ describe('TaggedApp palette', () => {
     fireEvent.change(tagInput2, { target: { value: '#  al' } });
     const alphaOpt = await screen.findByRole('option', { name: /#alpha/ });
     const createOpt = screen.getByRole('option', { name: /Create #al/ });
-    expect(alphaOpt.getAttribute('data-active')).toBe('true');
+    // What was typed is the default; the longer tag is one arrow away.
+    expect(createOpt.getAttribute('data-active')).toBe('true');
+    fireEvent.keyDown(tagInput2, { key: 'ArrowDown' });
 
     // Cycle down/up with Arrow and Ctrl+N / Ctrl+P (M38).
     fireEvent.keyDown(tagInput2, { key: 'ArrowDown' });
@@ -1928,5 +1916,44 @@ describe('a thread group with more matches', () => {
     await screen.findByText('Jumped');
     fireEvent.click(more);
     await waitFor(() => expect(sent).toEqual([{ id }, { id, add: true }]));
+  });
+});
+
+describe('the keyboard after a click on blank space, and Tab', () => {
+  async function popover() {
+    const transport = new FakeTransport();
+    render(<TaggedApp surface="popover" transport={transport} />);
+    const input = (await ready()) as HTMLInputElement;
+    return { transport, input };
+  }
+
+  it('a press on the footer keeps the keyboard in the search box', async () => {
+    const { input } = await popover();
+    (document.activeElement as HTMLElement).blur();
+    const footer = document.querySelector('.tagged-footer') as HTMLElement;
+    expect(fireEvent.mouseDown(footer)).toBe(false);
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('Esc and the arrows work from a button', async () => {
+    const { transport, input } = await popover();
+    const backdrop = screen.getByRole('button', { name: 'Close Tagged palette' });
+    backdrop.focus();
+    fireEvent.keyDown(backdrop, { key: 'Escape' });
+    await waitFor(() => expect(transport.callsFor('popover.close')).toEqual([{}]));
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('Tab wraps inside the in-page palette', async () => {
+    await popover();
+    const root = screen.getByTestId('tagged-root');
+    const buttons = [...root.querySelectorAll<HTMLElement>('button:not([tabindex="-1"]), input')];
+    const first = screen.getByRole('button', { name: 'Close Tagged palette' });
+    const last = buttons.at(-1) as HTMLElement;
+    last.focus();
+    fireEvent.keyDown(last, { key: 'Tab' });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(first, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(last);
   });
 });

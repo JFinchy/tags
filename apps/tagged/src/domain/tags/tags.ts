@@ -345,9 +345,17 @@ export async function suggestTags(
       return { tag, count };
     })
   );
-  return counted
-    .sort((a, b) => b.count - a.count || naturalCompare(a.tag.key, b.tag.key))
-    .slice(0, limit);
+  return (
+    counted
+      // The tag typed exactly leads, so the limit cannot cut it off behind more used ones.
+      .sort(
+        (a, b) =>
+          Number(b.tag.key === p) - Number(a.tag.key === p) ||
+          b.count - a.count ||
+          naturalCompare(a.tag.key, b.tag.key)
+      )
+      .slice(0, limit)
+  );
 }
 
 export interface DomainTagSuggestion {

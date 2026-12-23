@@ -69,6 +69,13 @@ describe('private sites: every path consults the guard', () => {
     expect((await e.api.bookmarks.search({ url: SECRET })).length).toBe(0);
   });
 
+  it('a very long address can still be marked private, and is then covered', async () => {
+    const long = `https://secret.test/sso?q=${'a'.repeat(9_000)}`;
+    const r = await value('sites.markPrivate', { url: long });
+    expect(r.rule).toMatchObject({ pattern: 'secret.test', private: true });
+    expect(sites.isPrivateUrl(long)).toBe(true);
+  });
+
   it('a direct stash of a private tab refuses with a message, and writes nothing', async () => {
     await markPrivate();
     const p = open(SECRET);

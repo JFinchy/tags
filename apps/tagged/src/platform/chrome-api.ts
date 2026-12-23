@@ -420,6 +420,11 @@ export interface ChromeApi {
   };
   action: {
     openPopup(): Promise<void>;
+    /** The toolbar button's badge and title. No permission beyond the `action` manifest key. */
+    setBadgeText(details: { text: string }): Promise<void>;
+    getBadgeText(details: Record<string, never>): Promise<string>;
+    setTitle(details: { title: string }): Promise<void>;
+    getTitle(details: Record<string, never>): Promise<string>;
   };
   storage: Record<StorageAreaName, StorageArea> & {
     /** Fires in every context when any area changes (including changes made on another device for `sync`). */

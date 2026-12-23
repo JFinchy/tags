@@ -1,6 +1,5 @@
 import type { ChromeApi, Tab } from '../platform/chrome-api';
 
-export const POPOVER_HOST_ID = 'tagged-popover-host';
 export const POPOVER_PORT_NAME = 'tagged-popover';
 const CAPABILITY_PREFIX = 'tagged.popoverCap.v1.';
 const CAPABILITY_PARAM = 'capability';
@@ -11,6 +10,20 @@ const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 export const popoverCapabilityKey = (tabId: number) => `${CAPABILITY_PREFIX}${tabId}`;
 
 export type PopoverMode = 'palette' | 'tag';
+
+/** Set when "tag this tab" has to open the toolbar popup instead: the popup opens in tag mode. */
+const POPUP_MODE_KEY = 'tagged.popupTagAt';
+const POPUP_MODE_MS = 5_000;
+
+export async function rememberPopupMode(api: ChromeApi, mode: PopoverMode, now: number) {
+  if (mode === 'tag') await api.storage.session.set({ [POPUP_MODE_KEY]: now });
+  else await api.storage.session.remove(POPUP_MODE_KEY);
+}
+
+export async function popupWantsTag(api: ChromeApi, now: number): Promise<boolean> {
+  const at = (await api.storage.session.get(POPUP_MODE_KEY))[POPUP_MODE_KEY];
+  return typeof at === 'number' && now - at >= 0 && now - at < POPUP_MODE_MS;
+}
 export type PopoverCapability = { hash: string; mode: PopoverMode; origin?: string };
 
 function originFromHttpUrl(url: string | undefined): string | undefined {
@@ -206,9 +219,14 @@ export function canInjectPopover(tab: Tab | undefined): tab is Tab {
  * capability-bearing iframe URL; page CSS cannot reach the palette inside the extension iframe.
  */
 export function mountPopoverFrame(src: string): true {
-  document.getElementById('tagged-popover-host')?.remove();
+  // Kept in the isolated world, out of the page's reach: closing never looks the host up by
+  // anything the page can see or imitate.
+  const world = globalThis as { taggedPopoverHost?: Element };
+  world.taggedPopoverHost?.remove();
   const host = document.createElement('div');
-  host.id = 'tagged-popover-host';
+  // New for every opening, so a page cannot wait for one particular element.
+  host.id = `x${Array.from(crypto.getRandomValues(new Uint32Array(2)), (n) => n.toString(36)).join('')}`;
+  world.taggedPopoverHost = host;
   const shadow = host.attachShadow({ mode: 'closed' });
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(
@@ -228,12 +246,18 @@ export function mountPopoverFrame(src: string): true {
   );
   frame.src = src;
   shadow.append(frame);
+  // The top layer: a page's filter, zoom or transform on <html> (dark themes) cannot apply to the
+  // palette there, which would also read as "not really visible" and hold back clicks.
+  host.setAttribute('popover', 'manual');
   (document.documentElement ?? document.body).append(host);
+  host.showPopover?.();
   return true;
 }
 
 /** Fixed close function: no argument, source text, selector or other page-controlled input. */
 export function removePopoverFrame(): true {
-  document.getElementById('tagged-popover-host')?.remove();
+  const world = globalThis as { taggedPopoverHost?: Element };
+  world.taggedPopoverHost?.remove();
+  delete world.taggedPopoverHost;
   return true;
 }

@@ -315,3 +315,29 @@ describe('switching to a split Tagged muted', () => {
     }
   });
 });
+
+describe('low power ending by itself', () => {
+  it('a check after the triggers clear gives the sound back', async () => {
+    const t = setup();
+    try {
+      await updatePerformanceSettings(t.api, {
+        memory: { freeThreshold: 0.15, action: 'flag', tabBudget: 'off' },
+        lowPower: { mode: 'auto', cpuThreshold: 'off', battery: 'off', suspendIdleMin: 30 },
+      });
+      const a = t.api.fake.addTab({ url: 'https://example.com/a', active: false });
+      t.api.fake.addTab({ url: 'https://example.com/front', active: true });
+      t.setMemory(PRESSURED);
+      expect((await t.runtime.check('manual')).lowPower.on).toBe(true);
+      expect((await t.api.tabs.get(a.id)).muted).toBe(true);
+      t.setMemory(COMFY);
+      // The first quiet check starts the off timer; the one after it ends low power.
+      await t.runtime.check('manual');
+      t.tick(11 * 60_000);
+      expect((await t.runtime.check('manual')).lowPower.on).toBe(false);
+      expect((await t.api.tabs.get(a.id)).muted).toBe(false);
+      expect(await readClaims(t.api)).toEqual([]);
+    } finally {
+      t.e.close();
+    }
+  });
+});

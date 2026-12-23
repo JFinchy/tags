@@ -1,10 +1,18 @@
 import type { ChromeApi, TabGroup } from '../../platform/chrome-api';
+import { STASH_LOCK } from '../../platform/locks';
+import { getOrCreateSessionId } from '../../platform/session';
 import type { PageMeta, StashedGroup, TagColor, TaggedDb } from '../db';
 import { resplit } from '../layouts/pairs';
 import { MAX_TAG_NAME_LENGTH, normaliseTagName, tagPage } from '../tags';
 import { normalisedKey } from '../url-key';
 import { ownGroups } from '../workspaces/links';
-import { type StashOptions, type StashResult, stashTabs } from './stash';
+import {
+  isStashableUrl,
+  recordArchivedPage,
+  type StashOptions,
+  type StashResult,
+  stashLocked,
+} from './stash';
 
 export type StashGroupResult =
   | { status: 'not-found'; groupId: number }
@@ -37,7 +45,18 @@ function isHttpUrl(url: string): boolean {
  * tags each stashed page with the normalised group title (matching group colour when new), and
  * records a `StashedGroup` row when at least one tab was stashed. Shared groups are never closed.
  */
-export async function stashGroup(
+export function stashGroup(
+  api: ChromeApi,
+  db: TaggedDb,
+  groupId: number,
+  options: Omit<StashOptions, 'skipPinned' | 'skipGroupIds'>
+): Promise<StashGroupResult> {
+  // One lock from the pending record to the finished one: a replay or a held close that ran in
+  // between would delete the record, or be overwritten by it.
+  return options.locks.request(STASH_LOCK, () => stashGroupLocked(api, db, groupId, options));
+}
+
+async function stashGroupLocked(
   api: ChromeApi,
   db: TaggedDb,
   groupId: number,
@@ -60,55 +79,43 @@ export async function stashGroup(
 
   const windowTabs = await api.tabs.query({ windowId: group.windowId });
   const groupTabs = windowTabs.filter((t) => t.groupId === groupId);
-  const stash = await stashTabs(api, db, groupTabs, options);
-  const stashedPages = stash.stashedPages ?? [];
-  if (stashedPages.length === 0) {
-    return { status: 'empty', groupId, title, color: group.color, stash };
-  }
-
   const tagName = normaliseTagName(normaliseTagName(title).slice(0, MAX_TAG_NAME_LENGTH));
-  const pageKeys: string[] = [];
-  const seenKeys = new Set<string>();
-  for (const page of stashedPages) {
-    if (!seenKeys.has(page.key)) {
-      seenKeys.add(page.key);
-      pageKeys.push(page.key);
-    }
-    if (tagName) {
-      await tagPage(
-        db,
-        { url: page.url, title: page.title, bookmarkId: page.bookmarkId },
-        [tagName],
-        {
-          now: options.now,
-          initialColor: group.color,
-        }
-      );
-    } else {
-      const existing = await db.pages.get(page.key);
-      if (!existing) {
-        const at = options.now();
-        await db.pages.put({
-          key: page.key,
-          url: page.url,
-          title: page.title,
-          tagIds: [],
-          bookmarkId: page.bookmarkId,
-          createdAt: at,
-          updatedAt: at,
-          retrievals: 0,
-        });
-      }
-    }
-  }
-
+  const sessionId = await getOrCreateSessionId(api);
+  const intended = groupTabs.flatMap((t) =>
+    t.incognito !== true && isStashableUrl(t.url) && !options.isPrivate?.(t.url)
+      ? [{ tabId: t.id, key: normalisedKey(t.url) }]
+      : []
+  );
   const record: StashedGroup = {
     id: crypto.randomUUID(),
     title,
     color: group.color,
-    pageKeys,
+    pageKeys: [...new Set(intended.map((t) => t.key))],
     stashedAt: options.now(),
   };
+  // The record comes BEFORE the closes: if it cannot be written nothing is closed, and a worker
+  // that dies later leaves it for `finishStashedGroups`.
+  if (intended.length > 0) {
+    await db.stashedGroups.put({
+      ...record,
+      pending: { sessionId, tabs: intended, ...(tagName ? { tagName } : {}) },
+    });
+  }
+
+  const stash = await stashLocked(api, db, groupTabs, options);
+  const stashedPages = stash.stashedPages ?? [];
+  if (stash.asking) {
+    // With nothing closed this record goes: a group an earlier try noted is then the one to keep.
+    const kept = stashedPages.length > 0;
+    await markHeld(db, sessionId, groupTabs, { id: record.id, kept, tagName });
+  }
+  if (stashedPages.length === 0) {
+    await db.stashedGroups.delete(record.id);
+    return { status: 'empty', groupId, title, color: group.color, stash };
+  }
+
+  record.pageKeys = [...new Set(stashedPages.map((p) => p.key))];
+  for (const page of stashedPages) await keepInGroup(db, page, tagName, group.color, options.now);
   await db.stashedGroups.put(record);
   return {
     status: 'stashed',
@@ -116,6 +123,72 @@ export async function stashGroup(
     stash,
     ...(tagName ? { tagName } : {}),
   };
+}
+
+/** The group's tag on one of its pages; an untitled group just makes sure the page has a record. */
+async function keepInGroup(
+  db: TaggedDb,
+  page: { key: string; url: string; title: string; bookmarkId?: string },
+  tagName: string | undefined,
+  color: TagColor,
+  now: () => number
+): Promise<void> {
+  const { url, title, bookmarkId } = page;
+  if (tagName) {
+    await tagPage(db, { url, title, bookmarkId }, [tagName], { now, initialColor: color });
+  } else if (bookmarkId !== undefined && !(await db.pages.get(page.key))) {
+    await recordArchivedPage(db, { key: page.key, url, title, bookmarkId, at: now() });
+  }
+}
+
+/** Tabs still asking "Leave site?" join the group and get its tag if they do close (`held.ts`). */
+async function markHeld(
+  db: TaggedDb,
+  sessionId: string,
+  tabs: readonly { id: number }[],
+  group: { id: string; kept: boolean; tagName: string | undefined }
+): Promise<void> {
+  for (const tab of tabs) {
+    const row = await db.pendingClose.get(`${sessionId}|${tab.id}`);
+    if (!row?.removing) continue;
+    const { tagName } = group;
+    const heldTags = [...new Set([...(row.heldTags ?? []), ...(tagName ? [tagName] : [])])];
+    const groupStashId = group.kept ? group.id : (row.groupStashId ?? group.id);
+    await db.pendingClose.update(row.key, { groupStashId, heldTags });
+  }
+}
+
+/**
+ * Worker start, after the close journal was replayed: group records left `pending` by a worker
+ * that died mid-stash. A page stays in the group only if it was saved and its tab is gone (tab ids
+ * from an earlier session say nothing, so there a saved page stays). Call under `STASH_LOCK`.
+ */
+export async function finishStashedGroups(
+  api: ChromeApi,
+  db: TaggedDb,
+  now: () => number
+): Promise<void> {
+  const groups = (await db.stashedGroups.toArray()).filter((g) => g.pending);
+  if (groups.length === 0) return;
+  const sessionId = await getOrCreateSessionId(api);
+  for (const { pending, ...record } of groups) {
+    if (!pending) continue;
+    const open = new Set<string>();
+    if (pending.sessionId === sessionId) {
+      for (const t of pending.tabs) {
+        if (await api.tabs.get(t.tabId).catch(() => undefined)) open.add(t.key);
+      }
+    }
+    const pages = (await db.pages.bulkGet(record.pageKeys)).filter(
+      (p): p is PageMeta => !!p && !open.has(p.key)
+    );
+    if (pages.length === 0) {
+      await db.stashedGroups.delete(record.id);
+      continue;
+    }
+    for (const page of pages) await keepInGroup(db, page, pending.tagName, record.color, now);
+    await db.stashedGroups.put({ ...record, pageKeys: pages.map((p) => p.key) });
+  }
 }
 
 /** An unshared, non-private group with the saved title and colour that holds some of the pages. */

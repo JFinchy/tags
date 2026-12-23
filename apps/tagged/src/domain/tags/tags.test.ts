@@ -395,3 +395,18 @@ describe('scale', () => {
     expect(best).toBeLessThan(BUDGET_MS * CI_MARGIN);
   });
 });
+
+it('suggestTags leads with the exact tag, inside the limit', async () => {
+  const env = makeEnv();
+  try {
+    for (const n of [1, 2]) {
+      await tagPage(env.db, { url: `https://a.example/${n}`, title: 't' }, ['api-gateway'], {
+        now: env.now,
+      });
+    }
+    await tagPage(env.db, { url: 'https://a.example/3', title: 't' }, ['api'], { now: env.now });
+    expect((await suggestTags(env.db, 'api', 1)).map((s) => s.tag.name)).toEqual(['api']);
+  } finally {
+    env.close();
+  }
+});

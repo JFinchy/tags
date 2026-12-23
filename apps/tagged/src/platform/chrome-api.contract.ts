@@ -623,6 +623,21 @@ export const chromeApiContractCases: ContractCase[] = [
     },
   },
   {
+    name: 'action badge text and title are read back as set',
+    async run(api, assert, ctx) {
+      ctx.cleanup(async () => {
+        await api.action.setBadgeText({ text: '' });
+        await api.action.setTitle({ title: '' });
+      });
+      await api.action.setBadgeText({ text: '!' });
+      await api.action.setTitle({ title: 'Tagged: a result' });
+      assert.equal(await api.action.getBadgeText({}), '!');
+      assert.equal(await api.action.getTitle({}), 'Tagged: a result');
+      await api.action.setBadgeText({ text: '' });
+      assert.equal(await api.action.getBadgeText({}), '');
+    },
+  },
+  {
     name: 'scripting.executeScript without an activeTab grant rejects without running the function',
     async run(api, assert, ctx) {
       const tab = await newTab(api, ctx, { url: ctx.pageUrl(ctx.unique('no-grant')) });

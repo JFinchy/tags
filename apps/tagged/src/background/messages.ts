@@ -76,6 +76,7 @@ import {
 } from '../domain/duplicates';
 import type { GithubService } from '../domain/github/service';
 import { groupUngroupedTabs, summariseGrouping, undoGrouping } from '../domain/groups';
+import { inSharedGroup, sharedGroupIdsOrUnknown } from '../domain/groups/shared';
 import { isLayoutCommand, runLayoutCommand } from '../domain/layouts/commands';
 import { withPartners } from '../domain/layouts/pairs';
 import { canSwap, splitIdOf } from '../domain/layouts/panes';
@@ -184,7 +185,7 @@ import { type SuspendSkipReason, summariseSuspend, suspendTabs } from '../domain
 import { siteOf, suggestTags, suggestTagsForUrl, tagPage } from '../domain/tags';
 import { ancestorNames, effectiveColors, sameTag } from '../domain/tags/match';
 import { colorForName, fold } from '../domain/tags/names';
-import { normalisedKey, pageIdentityKeys } from '../domain/url-key';
+import { normalisedKey, pageIdentityKeys, webScheme } from '../domain/url-key';
 import { chipOf } from '../domain/work/chip';
 import { chatLink } from '../domain/work/copy';
 import { workOptions } from '../domain/work/options';
@@ -215,7 +216,7 @@ import {
   runMoveSite,
   runSort,
 } from './bulk';
-import { jumpToPreviousTab, stashSummaryDetails, summariseStash } from './commands';
+import { describeAsking, jumpToPreviousTab, stashSummaryDetails, summariseStash } from './commands';
 import { meaningRows } from './meaning';
 import { type AiMessages, createAiHandlers } from './messages.ai';
 import { type CalmMessages, createCalmHandlers } from './messages.calm';
@@ -237,6 +238,8 @@ import {
   getPopoverCapability,
   POPOVER_PORT_NAME,
   type PopoverMode,
+  popupWantsTag,
+  rememberPopupMode,
   removePopoverFrame,
   revokePopoverCapability,
   revokePopoverCapabilityIfHashMatches,
@@ -318,7 +321,8 @@ export interface MessageMap
     args: { tabIds: number[] };
     result: { summary: string; stashed: number };
   };
-  'popover.close': { args: Record<string, never>; result: { closed: true } };
+  /** `reopen`: the palette lost the keyboard right after opening; try the toolbar popup. */
+  'popover.close': { args: { reopen?: true }; result: { closed: true } };
   'tags.tagPage': {
     args: { url: string; title?: string; tags: string[] };
     result: { key: string; tags: string[] };
@@ -1423,17 +1427,33 @@ function parseSnoozeId(raw: unknown): string {
   return raw.id;
 }
 
+/** The popup standing in for "tag this tab": the active tab of the focused window. */
+async function popupTagContext(deps: FullDeps): Promise<PopoverContext | undefined> {
+  if (!(await popupWantsTag(deps.api, deps.now()))) return undefined;
+  const [tab] = await deps.api.tabs.query({ active: true, lastFocusedWindow: true });
+  if (!tab || !isHttpUrl(tab.url) || deps.isPrivate(tab.url)) {
+    return { mode: 'tag', tabId: tab?.id ?? -1 };
+  }
+  const tagNames = deps.archive.get(normalisedKey(tab.url))?.input.tagNames ?? [];
+  return {
+    mode: 'tag',
+    tabId: tab.id,
+    target: { key: `tab:${tab.id}`, url: tab.url, title: tab.title || tab.url, tagNames },
+  };
+}
+
 function summariseSnooze(r: SnoozeResult): string {
   switch (r.status) {
     case 'snoozed': {
+      const asking = r.asking ? ` · ${describeAsking(r.asking)}` : '';
       const when = new Date(r.wakeAt).toLocaleString(undefined, {
         weekday: 'short',
         hour: 'numeric',
         minute: '2-digit',
       });
       return r.group
-        ? `Snoozed group "${r.group.trim() || 'Untitled group'}" (${r.tabs} ${r.tabs === 1 ? 'tab' : 'tabs'}) until ${when}`
-        : `Snoozed ${r.tabs} ${r.tabs === 1 ? 'tab' : 'tabs'} until ${when}`;
+        ? `Snoozed group "${r.group.trim() || 'Untitled group'}" (${r.tabs} ${r.tabs === 1 ? 'tab' : 'tabs'}) until ${when}${asking}`
+        : `Snoozed ${r.tabs} ${r.tabs === 1 ? 'tab' : 'tabs'} until ${when}${asking}`;
     }
     case 'refused':
       return r.error;
@@ -1601,7 +1621,7 @@ async function runStaticCommand(
     case 'mark-site-private': {
       const url = resolved.targetTab?.url || resolved.targetTab?.pendingUrl;
       const site = siteOf(url);
-      if (site === undefined || !isHttpUrl(url)) {
+      if (site === undefined || url === undefined || webScheme(url) !== true) {
         return { summary: 'This page has no site to mark private.' };
       }
       const saved = await markHostPrivate(deps, url);
@@ -1680,14 +1700,20 @@ function requireShelfPage(ctx: HandlerContext | undefined): void {
  * toggling off puts it back. Keyed by the whole resulting URL without its hash, so one page's
  * query is never restored onto another.
  */
-async function toggleRemembered(api: ChromeApi, preset: QueryPreset, url: string) {
+async function toggleRemembered(
+  api: ChromeApi,
+  preset: QueryPreset,
+  url: string,
+  isPrivate: (url: string) => boolean
+) {
   const storageKey = presetMemoryKey(preset.id);
   const stored = (await api.storage.session.get(storageKey))[storageKey];
   const memory = Array.isArray(stored) ? (stored as Array<{ at: string; before: string }>) : [];
   const where = (href: string) => href.split('#')[0] as string;
   const previous = memory.find((m) => m.at === where(url))?.before;
   const toggled = togglePreset(url, preset.params, previous);
-  if (toggled.before !== undefined) {
+  // Nothing is kept about a private page; toggling off then removes only the preset's own pairs.
+  if (toggled.before !== undefined && !isPrivate(url) && !isPrivate(toggled.url)) {
     const entry = { at: where(toggled.url), before: toggled.before };
     const rest = memory.filter((m) => m.at !== entry.at).slice(-19);
     await api.storage.session.set({ [storageKey]: [...rest, entry] });
@@ -2136,7 +2162,10 @@ const handlers: Handlers = {
     // Opening the palette on a pull request asks GitHub about that one. Not awaited: the answer
     // shows on the next keystroke, and the palette never waits for the network.
     if (args.input === '' && deps.github) void touchCurrent(deps, ctx);
-    if (!ctx?.popover) return { query, results, tagColors, now };
+    if (!ctx?.popover) {
+      const popup = ctx?.pathname === '/popup.html' ? await popupTagContext(deps) : undefined;
+      return { query, results, tagColors, ...(popup ? { popoverContext: popup } : {}), now };
+    }
     const hostTab = tabs.find((t) => t.id === ctx.popover?.tabId);
     const popoverContext: PopoverContext =
       hostTab && isHttpUrl(hostTab.url) && !deps.isPrivate(hostTab.url)
@@ -2396,9 +2425,11 @@ const handlers: Handlers = {
 
   async 'sites.markPrivate'(raw, deps, ctx) {
     // Allowed from the palette: it can only ADD privacy for the host of a real http(s) URL.
-    if (!isPlainObject(raw) || !isHttpUrl(raw.url) || Object.keys(raw).length !== 1) {
+    // No length limit: a long address must not stop its site being marked private.
+    if (!isPlainObject(raw) || !isString(raw.url) || webScheme(raw.url) !== true) {
       throw new BadRequest();
     }
+    if (Object.keys(raw).length !== 1) throw new BadRequest();
     // The rule would keep the host's name.
     await refusePrivate(deps, ctx, raw.url);
     const saved = await markHostPrivate(deps, raw.url);
@@ -2670,6 +2701,20 @@ const handlers: Handlers = {
     // while `url` still holds the previous page until the load commits.
     const pageUrl = targetTab.pendingUrl || targetTab.url || '';
 
+    // Navigating a tab shows its new address (a preset's values, a local server) to the group.
+    if (kind !== 'profile') {
+      const shared = await sharedGroupIdsOrUnknown(deps.api, targetTab.windowId);
+      if (shared === undefined || inSharedGroup(targetTab, shared)) {
+        return {
+          summary:
+            shared === undefined
+              ? 'Could not check the tab groups, so the tab was not changed.'
+              : 'This tab is in a shared tab group, where others would see its new address. Move it out of the group first.',
+          outcome: 'refused' as const,
+        };
+      }
+    }
+
     if (kind === 'environment') {
       const environment = await deps.db.devEnvironments.get(id);
       if (!environment) throw new NotFound();
@@ -2692,7 +2737,8 @@ const handlers: Handlers = {
       if (!preset) throw new NotFound();
       let toggled: { url: string; applied: boolean };
       try {
-        toggled = await toggleRemembered(deps.api, preset, pageUrl);
+        await deps.sites.ready();
+        toggled = await toggleRemembered(deps.api, preset, pageUrl, deps.isPrivate);
       } catch (e) {
         if (e instanceof DevInputError) return { summary: e.message, outcome: 'refused' as const };
         throw e;
@@ -3474,6 +3520,12 @@ export async function handlePopoverConnect(
   return true;
 }
 
+const isReopen = (args: unknown): boolean =>
+  typeof args === 'object' &&
+  args !== null &&
+  Object.keys(args).join() === 'reopen' &&
+  (args as { reopen: unknown }).reopen === true;
+
 export function createMessageRouter(deps: MessageDeps, policy: SenderPolicy): MessageRouter {
   const locks = deps.locks ?? createInMemoryLockManager();
   const { sites } = deps;
@@ -3545,7 +3597,8 @@ export function createMessageRouter(deps: MessageDeps, policy: SenderPolicy): Me
         if (!isString(op) || !Object.hasOwn(handlers, op))
           return { ok: false, error: 'unknown-op' };
         if (op === 'popover.close') {
-          if (pathname !== '/popover.html' || !isPlainEmptyObject(request.args)) {
+          const reopen = isReopen(request.args);
+          if (pathname !== '/popover.html' || !(reopen || isPlainEmptyObject(request.args))) {
             return { ok: false, error: 'bad-request' };
           }
           const tabId = senderTabId(trusted) as number;
@@ -3554,6 +3607,12 @@ export function createMessageRouter(deps: MessageDeps, policy: SenderPolicy): Me
             func: removePopoverFrame,
           });
           await revokePopoverCapability(full.api, tabId);
+          if (reopen) {
+            // Best effort: Chrome refuses when the window itself is no longer focused.
+            const mode = handlerCtx.popover?.mode ?? 'palette';
+            await rememberPopupMode(full.api, mode, full.now()).catch(() => undefined);
+            await full.api.action.openPopup().catch(() => undefined);
+          }
           return { ok: true, value: { closed: true } };
         }
         try {

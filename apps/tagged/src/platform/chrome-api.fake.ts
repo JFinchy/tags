@@ -78,6 +78,10 @@ export type FakeMethod =
   | 'management.setEnabled'
   | 'browsingData.remove'
   | 'action.openPopup'
+  | 'action.setBadgeText'
+  | 'action.getBadgeText'
+  | 'action.setTitle'
+  | 'action.getTitle'
   | `storage.${StorageAreaName}.${StorageMethod}`
   | 'alarms.get'
   | 'alarms.create'
@@ -117,6 +121,14 @@ export interface FakeControls {
   beforeCall(method: FakeMethod, fn: () => void | Promise<void>, options?: { skip?: number }): void;
   /** Finish a tab's pending navigation: `url` becomes the pending URL, status `complete`. */
   completeLoad(tabId: number): void;
+  /**
+   * The tab's page has a `beforeunload` handler: `tabs.remove` does not settle until the dialog is
+   * answered, and after Cancel never settles at all. A second `tabs.remove` while the dialog is
+   * open closes the tab (both as real Chrome).
+   */
+  askBeforeClose(tabId: number): void;
+  /** Answer the open dialog. `leave` closes the tab and settles the call; `cancel` does nothing. */
+  answerClose(tabId: number, answer: 'leave' | 'cancel'): void;
   /** Create a tab with a known title (the page title is not settable through the real API). */
   addTab(props?: TabCreateProps & { title?: string; loading?: boolean; favIconUrl?: string }): Tab;
   /** `type` makes a popup or app window (default `normal`); bounds default to a 1280x720 screen rect. */
@@ -301,6 +313,9 @@ export function createFakeChromeApi(
   const failures = new Map<string, Array<{ error: Error; skip: number }>>();
   const hooks = new Map<string, Array<{ fn: () => void | Promise<void>; skip: number }>>();
   let seq = 0;
+  const askingTabs = new Set<number>();
+  const badge = { text: '', title: '' };
+  const openDialogs = new Map<number, () => void>();
 
   const emitter = <A extends unknown[]>(name: string) =>
     new Emitter<A>(
@@ -824,12 +839,35 @@ export function createFakeChromeApi(
         const list = [ids].flat();
         // Chrome removes in order and stops at the first id that doesn't exist: the tabs before
         // it are already closed when the call rejects (found against real Chrome in M0b-3).
+        const waits: Promise<void>[] = [];
         for (const id of list) {
           const tab = mustTab(id);
-          const closingWindow = windowTabs(tab.windowId).length === 1;
-          deleteTab(tab, closingWindow);
-          if (closingWindow) dropWindow(tab.windowId);
+          const close = () => {
+            const closingWindow = windowTabs(tab.windowId).length === 1;
+            deleteTab(tab, closingWindow);
+            if (closingWindow) dropWindow(tab.windowId);
+          };
+          const open = openDialogs.get(id);
+          if (open) {
+            // As Chrome does: a second remove while the dialog is up closes the tab, unanswered.
+            openDialogs.delete(id);
+            open();
+            continue;
+          }
+          if (!askingTabs.has(id)) {
+            close();
+            continue;
+          }
+          waits.push(
+            new Promise<void>((resolve) => {
+              openDialogs.set(id, () => {
+                close();
+                resolve();
+              });
+            })
+          );
         }
+        return (waits.length > 0 ? Promise.all(waits).then(() => undefined) : undefined) as void;
       },
       (ids) => ({ ids: [ids].flat() })
     ),
@@ -1678,6 +1716,15 @@ export function createFakeChromeApi(
     completeLoad(tabId) {
       finishLoad(mustTab(tabId));
     },
+    askBeforeClose(tabId) {
+      mustTab(tabId);
+      askingTabs.add(tabId);
+    },
+    answerClose(tabId, answer) {
+      const leave = openDialogs.get(tabId);
+      openDialogs.delete(tabId);
+      if (answer === 'leave') leave?.();
+    },
     addTab(props = {}) {
       const tab = insertTab(props);
       if (!props.loading) finishLoad(tab);
@@ -1943,6 +1990,22 @@ export function createFakeChromeApi(
     },
     action: {
       openPopup: op('action.openPopup', () => undefined),
+      setBadgeText: op(
+        'action.setBadgeText',
+        (d: { text: string }) => {
+          badge.text = d.text;
+        },
+        (d) => d
+      ),
+      getBadgeText: op('action.getBadgeText', (_d: Record<string, never>) => badge.text),
+      setTitle: op(
+        'action.setTitle',
+        (d: { title: string }) => {
+          badge.title = d.title;
+        },
+        (d) => d
+      ),
+      getTitle: op('action.getTitle', (_d: Record<string, never>) => badge.title),
     },
     tabs: tabsApi,
     tabGroups: tabGroupsApi,

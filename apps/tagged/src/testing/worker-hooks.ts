@@ -244,7 +244,13 @@ export function registerTestHooks(
     seed: ({ fixture }) => seed(fixture),
     dump,
     setNow: async ({ ms }) => ({ now: clock.set(ms) }),
-    replay: () => replayJournal(api, db, { now: deps.now, locks }),
+    replay: () =>
+      replayJournal(api, db, {
+        now: deps.now,
+        locks,
+        isPrivate: (url) => deps.sites.isPrivateUrl(url),
+        ready: () => deps.sites.ready(),
+      }),
     runShelfSweep: () =>
       runShelfSweep({ api, db, mru: deps.mru, locks, now: deps.now, sites: deps.sites }),
     shelfState,

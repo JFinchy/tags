@@ -120,7 +120,9 @@ export function resetData(deps: ResetDeps): Promise<ResetResult> {
   return deps.locks.request(STASH_LOCK, () =>
     deps.locks.request(DATA_LOCK, async (): Promise<ResetResult> => {
       const { api, db } = deps;
-      const rows = await db.pendingClose.count();
+      // A `removing` row is a page that asked "Leave site?": it may wait for days, and Reset keeps
+      // the journal anyway.
+      const rows = await db.pendingClose.filter((r) => !r.removing).count();
       if (rows > 0) {
         return {
           status: 'blocked',

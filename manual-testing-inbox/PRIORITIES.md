@@ -2,6 +2,7 @@
 
 ## Critical
 
+- [ ] Tagged foundations fixes: pages asking before they close, in-page palette clicks and focus, shortcut feedback - see `tagged-foundations-fixes.md`
 - [ ] Tagged: nothing listed or saved from private windows - see `tagged-private-windows.md`
 - [ ] Tagged M2b-1 Per-site rules, private sites, duplicate tabs and keep-loaded memory - see `tagged-m2b-sites.md`
 - [ ] Tagged M2-3 Snapshots and bulk tab actions: snapshot, restart, restore, close-right Undo, sort - see `tagged-m2-snapshots.md`
@@ -11,6 +12,7 @@
 
 ## Important
 
+- [ ] Tagged review fixes: long private addresses, snooze wake windows and duplicates, low power mutes across reload and restart, dev actions in shared groups - see `tagged-private-snooze-low-power.md`
 - [ ] Tagged M4 final fixes, tabs and low power: splits when shelving and de-duplicating, merge Undo after suspend, mutes across a reload, lost access - see `tagged-m4-final-fixes-b.md`
 - [ ] Tagged M4-4 Nested tags: rename, merge, delete and Undo of a subtree, search, workspaces, titles - see `tagged-m4-4-nested-tags.md`
 - [ ] Tagged M4b-1 Connected GitHub (read-only): live PR state, shelve merged, review queue - see `tagged-m4b-connected-github.md`

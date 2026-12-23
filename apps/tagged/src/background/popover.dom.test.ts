@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mountPopoverFrame, POPOVER_HOST_ID, removePopoverFrame } from './popover';
+import { mountPopoverFrame, removePopoverFrame } from './popover';
 
 describe('mountPopoverFrame / removePopoverFrame DOM isolation', () => {
   afterEach(() => {
@@ -37,13 +37,13 @@ describe('mountPopoverFrame / removePopoverFrame DOM isolation', () => {
     });
 
     mountPopoverFrame('about:blank?capability=first&mode=palette');
-    const firstHost = document.getElementById(POPOVER_HOST_ID);
+    const firstHost = document.documentElement.lastElementChild;
     expect(firstHost).not.toBeNull();
     // Closed shadow root must not be exposed to host page JS (kills M11).
     expect(firstHost?.shadowRoot).toBeNull();
 
     mountPopoverFrame('about:blank?capability=second&mode=tag');
-    const hosts = document.querySelectorAll(`#${POPOVER_HOST_ID}`);
+    const hosts = [...document.documentElement.querySelectorAll(':scope > div')];
     // Re-mounting replaces the previous host instead of leaving duplicates (kills M10).
     expect(hosts).toHaveLength(1);
     expect(hosts[0]).not.toBe(firstHost);
@@ -61,6 +61,26 @@ describe('mountPopoverFrame / removePopoverFrame DOM isolation', () => {
     expect(focusSpy).toHaveBeenCalledTimes(1);
 
     removePopoverFrame();
-    expect(document.getElementById(POPOVER_HOST_ID)).toBeNull();
+    expect(document.documentElement.querySelectorAll(':scope > div')).toHaveLength(0);
+  });
+
+  it('has a new id each opening, and closing removes it whatever the page has put there', () => {
+    mountPopoverFrame('about:blank?one');
+    const first = document.documentElement.lastElementChild?.id as string;
+    mountPopoverFrame('about:blank?two');
+    const host = document.documentElement.lastElementChild as HTMLElement;
+    expect(host.id).not.toBe(first);
+
+    // A page's decoy with the same id, earlier in the document.
+    const decoy = document.createElement('div');
+    decoy.id = host.id;
+    document.documentElement.prepend(decoy);
+    const byId = vi.spyOn(document, 'getElementById');
+    removePopoverFrame();
+    // Never found by anything the page can see or imitate.
+    expect(byId).not.toHaveBeenCalled();
+    expect(host.isConnected).toBe(false);
+    expect(decoy.isConnected).toBe(true);
+    decoy.remove();
   });
 });

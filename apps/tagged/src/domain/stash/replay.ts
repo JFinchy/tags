@@ -4,9 +4,12 @@ import { getOrCreateSessionId } from '../../platform/session';
 import type { PendingClose, TaggedDb } from '../db';
 import { finishGroupTrims } from '../shelf/group-shelf';
 import { recordShelfLog, shelfLogId } from '../shelf/log';
-import { normalisedKey } from '../url-key';
+import { normalisedKey, stripCredentials } from '../url-key';
 import { closeIfUnchanged } from './close';
 import { getStoredShelfFolderId, getStoredTaggedFolderId } from './folder';
+import { finishStashedGroups } from './group';
+import { coveredByGroup, type HeldRules, settleHeld } from './held';
+import { ASKING_REASON } from './remove';
 import { recordArchivedPage } from './stash';
 
 /**
@@ -20,7 +23,9 @@ import { recordArchivedPage } from './stash';
  *   - bookmark verified, tab gone: `completed`, row deleted;
  *   - no bookmark id (the worker died before recording it): look for a bookmark for that URL in the
  *     Tagged folder and adopt it, else needs-attention;
- *   - the bookmark can't be verified, or the row already failed: `needsAttention`. Never auto-close.
+ *   - the bookmark can't be verified, or the row already failed: `needsAttention`. Never auto-close;
+ *   - the row is `removing` (the page asked "Leave site?"): never closed again. It is finished if
+ *     the tab is gone, and otherwise waits (`held.ts`).
  */
 
 export interface ReplayResult {
@@ -52,15 +57,24 @@ export async function listNeedsAttention(db: TaggedDb): Promise<PendingClose[]> 
 export function replayJournal(
   api: ChromeApi,
   db: TaggedDb,
-  options: { now: () => number; locks: LockManager }
+  options: HeldRules & { now: () => number; locks: LockManager }
 ): Promise<ReplayResult> {
-  return options.locks.request(STASH_LOCK, () => replayLocked(api, db, options.now));
+  return options.locks.request(STASH_LOCK, async () => {
+    await options.ready?.();
+    const result = await replayLocked(api, db, options.now, options.isPrivate);
+    // After the rows: the pages of tabs that did close are recorded by now.
+    await finishStashedGroups(api, db, options.now).catch((e) =>
+      console.error('[tagged] could not finish a stashed group', e)
+    );
+    return result;
+  });
 }
 
 async function replayLocked(
   api: ChromeApi,
   db: TaggedDb,
-  now: () => number
+  now: () => number,
+  isPrivate: HeldRules['isPrivate']
 ): Promise<ReplayResult> {
   const result: ReplayResult = {
     completed: 0,
@@ -93,9 +107,25 @@ async function replayLocked(
     result.stillFailing += 1;
   };
 
+  const savePage = (row: PendingClose, bookmarkId: string) =>
+    recordArchivedPage(db, {
+      key: row.normalisedUrl,
+      url: stripCredentials(row.url),
+      title: row.title,
+      bookmarkId,
+      at: now(),
+    });
+
   for (const row of rows) {
     if (row.status === 'failed') {
       result.needsAttention.push(row);
+      continue;
+    }
+    if (row.removing && row.sessionId === sessionId) {
+      const state = await settleHeld(api, db, row, now, isPrivate).catch(() => 'waiting' as const);
+      if (state === 'finished') result.completed += 1;
+      else if (state === 'dropped') result.completedUnproven += 1;
+      else result.stillFailing += 1;
       continue;
     }
 
@@ -128,6 +158,12 @@ async function replayLocked(
     // Tab ids from another session mean nothing, and a late retry must not surprise the user:
     // only a young row is retried. Anything else just finishes, with the tab left open.
     if (row.sessionId !== sessionId || now() - row.createdAt >= MAX_RETRY_AGE_MS) {
+      // Nothing new is written about a site that has turned private.
+      if (isPrivate?.(row.url)) {
+        await db.pendingClose.delete(row.key);
+        result.completedUnproven += 1;
+        continue;
+      }
       if (row.reason === 'shelf' && !(await coveredByGroup(db, bookmarkId))) {
         // A Shelf close that was interrupted and cannot be proven: the tab stays open and the
         // bookmark stays in Shelf. Say so in the undo list (pre-marked undone: there is nothing
@@ -150,6 +186,21 @@ async function replayLocked(
           continue;
         }
       }
+      // Unless the tab is provably still open, it may have closed before its page was recorded.
+      const stillOpen =
+        row.sessionId === sessionId &&
+        (await api.tabs.get(row.tabId).then(
+          () => true,
+          () => false
+        ));
+      if (!stillOpen) {
+        try {
+          await savePage(row, bookmarkId);
+        } catch (e) {
+          await retryLater(row, `could not record the page: ${message(e)}`);
+          continue;
+        }
+      }
       await db.pendingClose.delete(row.key);
       result.completedUnproven += 1;
       continue;
@@ -162,42 +213,42 @@ async function replayLocked(
       continue;
     }
 
+    await db.pendingClose.update(row.key, { removing: true, updatedAt: now() });
     const closed = await closeIfUnchanged(api, row.tabId, row.normalisedUrl, {
       allowPinned: false,
       requireInactive: true,
       // A Shelf close is automatic, so it keeps every guard the sweep had.
       ...(row.reason === 'shelf' ? { requireSilent: true, requireUngrouped: true } : {}),
     });
+    if (closed === 'asking') {
+      await db.pendingClose.update(row.key, { error: ASKING_REASON, updatedAt: now() });
+      result.stillFailing += 1;
+      continue;
+    }
     if (typeof closed === 'object') {
+      await db.pendingClose.update(row.key, { removing: false });
       await retryLater(row, `tab close failed: ${closed.error}`);
       continue;
     }
-    if (
-      row.reason === 'shelf' &&
-      (closed === 'closed' || closed === 'gone') &&
-      !(await coveredByGroup(db, bookmarkId))
-    ) {
-      // The sweep died after the bookmark (and maybe the close) but before its undo-list entry.
+    if (closed === 'closed' || closed === 'gone') {
+      // The worker died before finishing: the Shelf undo entry first, then the page record, and
+      // only then may the row go.
       try {
-        await recordShelfLog(db, {
-          id: shelfLogId(row.key, row.createdAt),
-          sessionId: row.sessionId,
-          url: row.url,
-          title: row.title,
-          bookmarkId,
-          windowId: row.windowId ?? 0,
-          index: row.index ?? 0,
-          shelvedAt: now(),
-        });
-        await recordArchivedPage(db, {
-          key: row.normalisedUrl,
-          url: row.url,
-          title: row.title,
-          bookmarkId,
-          at: now(),
-        });
+        if (row.reason === 'shelf' && !(await coveredByGroup(db, bookmarkId))) {
+          await recordShelfLog(db, {
+            id: shelfLogId(row.key, row.createdAt),
+            sessionId: row.sessionId,
+            url: row.url,
+            title: row.title,
+            bookmarkId,
+            windowId: row.windowId ?? 0,
+            index: row.index ?? 0,
+            shelvedAt: now(),
+          });
+        }
+        await savePage(row, bookmarkId);
       } catch (e) {
-        await retryLater(row, `could not record the shelf entry: ${message(e)}`);
+        await retryLater(row, `could not record the closed tab: ${message(e)}`);
         continue;
       }
     }
@@ -207,13 +258,6 @@ async function replayLocked(
     else result.completedUnproven += 1;
   }
   return result;
-}
-
-/** A group Shelf record already holds this bookmark: its one log entry covers the tab (no per-tab row). */
-async function coveredByGroup(db: TaggedDb, bookmarkId: string): Promise<boolean> {
-  return (await db.stashedGroups.toArray()).some((g) =>
-    g.shelf?.tabs.some((t) => t.bookmarkId === bookmarkId)
-  );
 }
 
 async function snoozeReferences(db: TaggedDb, row: PendingClose): Promise<boolean> {

@@ -2,7 +2,7 @@ import type { ChromeApi } from '../../platform/chrome-api';
 import type { LockManager } from '../../platform/locks';
 import type { TaggedDb } from '../db';
 import { cyrb53 } from '../snapshots/capture';
-import { isHttpUrl } from '../url-key';
+import { webScheme } from '../url-key';
 import { isBuiltinSiteRule, withBuiltinSiteRules } from './builtins';
 import { resolveSiteRules, type SiteResolution, type SiteSettings } from './resolve';
 import { DEFAULT_SITE_SETTINGS } from './settings';
@@ -163,14 +163,17 @@ export function createSiteRegistry(deps: RegistryDeps): SiteRegistry {
     },
     rules: () => [...rules.values()],
     isPrivateUrl(url) {
-      if (!isHttpUrl(url)) return false;
-      if (!loaded) return true; // fail closed
+      if (url === undefined) return false;
       const hit = memo.get(url);
       if (hit !== undefined) return hit;
+      const web = webScheme(url);
+      if (web === false) return false;
+      if (!loaded || web === 'unreadable') return true; // fail closed
       const value = resolveSiteRules(url, [...rules.values()], DEFAULT_SITE_SETTINGS).fields
         .private;
       if (memo.size >= MEMO_MAX) memo.clear();
-      memo.set(url, value);
+      // Very long addresses are not kept: the memo would hold megabytes.
+      if (url.length <= 8192) memo.set(url, value);
       return value;
     },
     resolve: (url, s = DEFAULT_SITE_SETTINGS) => resolveSiteRules(url, [...rules.values()], s),

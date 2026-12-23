@@ -6,6 +6,7 @@ import { HOUR_MS } from '../settings';
 import { createSiteRegistry, type SiteRegistry } from '../sites';
 import { setCommitPolls } from '../snapshots';
 import { replayJournal } from '../stash';
+import { normalisedKey } from '../url-key';
 import {
   cancelSnooze,
   createSnooze,
@@ -52,6 +53,18 @@ describe('creating a snooze', () => {
   it('refuses a private tab, and saves nothing', async () => {
     const t = add('a');
     env.api.fake.setIncognito(t.id, true);
+    const r = await createSnooze(deps, { tabIds: [t.id], wakeAt: clock + HOUR_MS });
+    expect(r).toMatchObject({ status: 'refused' });
+    expect(await taggedChildren()).toEqual([]);
+    expect(await env.db.snoozes.count()).toBe(0);
+  });
+
+  it('refuses a private tab with a very long URL, and saves nothing', async () => {
+    await sites.create({ pattern: 'bank.example', private: true });
+    const t = env.api.fake.addTab({
+      url: `https://bank.example/sso?q=${'a'.repeat(9_000)}`,
+      active: false,
+    });
     const r = await createSnooze(deps, { tabIds: [t.id], wakeAt: clock + HOUR_MS });
     expect(r).toMatchObject({ status: 'refused' });
     expect(await taggedChildren()).toEqual([]);
@@ -306,6 +319,74 @@ describe('waking', () => {
     const r = await wakeDueSnoozes(deps);
     expect(r).toMatchObject({ woken: 1, reopened: 1 });
     expect((await openUrls()).filter((u) => u === url('a'))).toHaveLength(1);
+  });
+
+  it('two snoozed tabs on the same page both come back', async () => {
+    const first = add('a', { pinned: true });
+    const second = add('a');
+    await createSnooze(deps, { tabIds: [first.id, second.id], wakeAt: clock + HOUR_MS });
+    clock += HOUR_MS;
+    expect(await wakeDueSnoozes(deps)).toMatchObject({ woken: 1, reopened: 2 });
+    expect((await openUrls()).filter((u) => u === url('a'))).toHaveLength(2);
+  });
+
+  it('the second of two still comes back when a retry finds the first already open', async () => {
+    const tabs = [add('a'), add('a')];
+    await createSnooze(deps, { tabIds: tabs.map((t) => t.id), wakeAt: clock + HOUR_MS });
+    clock += HOUR_MS;
+    env.api.fake.failNext('tabs.create', 'worker killed', { skip: 1 });
+    env.api.fake.failNext('tabs.create', 'worker killed', { skip: 0 });
+    expect(await wakeDueSnoozes(deps)).toMatchObject({ woken: 0 });
+    clock += 10 * 60_000;
+    expect(await wakeDueSnoozes(deps)).toMatchObject({ woken: 1 });
+    expect((await openUrls()).filter((u) => u === url('a'))).toHaveLength(2);
+  });
+
+  it.each([
+    'gone',
+    'private',
+  ])('never wakes into a private window (the original is %s)', async (what) => {
+    const home = env.api.fake.addWindow({ focused: false });
+    const t = env.api.fake.addTab({ windowId: home.id, url: url('w'), active: false });
+    await createSnooze(deps, { tabIds: [t.id], wakeAt: clock + HOUR_MS });
+    const secret = env.api.fake.addWindow({ focused: true });
+    const hidden = env.api.fake.addTab({ windowId: secret.id, url: url('p'), active: true });
+    env.api.fake.setIncognito(hidden.id, true);
+    if (what === 'gone') await env.api.windows.remove(home.id).catch(() => undefined);
+    clock += HOUR_MS;
+    await wakeDueSnoozes(deps);
+    const back = (await env.api.tabs.query({})).find((x) => pageOf(x) === url('w'));
+    expect(back).toBeDefined();
+    expect(back?.windowId).not.toBe(secret.id);
+  });
+
+  it('opens a normal window when there is none, for all the tabs of a group', async () => {
+    const a = add('a', { pinned: true });
+    const b = add('b');
+    const c = add('c');
+    const g = env.api.fake.addGroup([b.id, c.id], { title: 'R', color: 'red' });
+    // The pinned one wakes first, so it is the page the new window is made with.
+    await createSnooze(deps, { tabIds: [a.id], wakeAt: clock + HOUR_MS });
+    await createSnooze(deps, { groupId: g.id, wakeAt: clock + HOUR_MS + 60_000 });
+    const secret = env.api.fake.addWindow({ focused: true });
+    const hidden = env.api.fake.addTab({ windowId: secret.id, url: url('p'), active: true });
+    env.api.fake.setIncognito(hidden.id, true);
+    for (const w of await env.api.windows.getAll()) {
+      if (w.id !== secret.id) await env.api.windows.remove(w.id);
+    }
+    clock += HOUR_MS + 60_000;
+    expect(await wakeDueSnoozes(deps)).toMatchObject({ woken: 2, reopened: 3 });
+    const back = (await env.api.tabs.query({})).filter((t) =>
+      [url('a'), url('b'), url('c')].includes(pageOf(t))
+    );
+    expect(back).toHaveLength(3);
+    const windows = new Set(back.map((t) => t.windowId));
+    expect(windows.size).toBe(1);
+    expect(windows).not.toContain(secret.id);
+    expect(back.find((t) => pageOf(t) === url('a'))?.pinned).toBe(true);
+    const grouped = back.filter((t) => [url('b'), url('c')].includes(pageOf(t)));
+    expect(new Set(grouped.map((t) => t.groupId)).size).toBe(1);
+    expect(grouped[0]?.groupId).not.toBe(TAB_GROUP_ID_NONE);
   });
 
   it('a page differing only by query is NOT the same page: strict key', async () => {
@@ -758,7 +839,7 @@ describe('a wake retried after a crash only fills the gaps (per-item progress)',
     clock += HOUR_MS;
   }
 
-  it('does not reopen a tab the person closed in between, regroups, discards and notifies once', async () => {
+  it('does not reopen a tab the person closed in between; groups and unloads only this run’s', async () => {
     env.api.fake.setPermission('notifications', true);
     await groupSnooze();
     // The worker dies while opening the third tab (the 3rd tabs.create fails).
@@ -779,12 +860,13 @@ describe('a wake retried after a crash only fills the gaps (per-item progress)',
     expect(urls.filter((u) => u === url('b'))).toHaveLength(0);
     expect(urls.filter((u) => u === url('a'))).toHaveLength(1);
     expect(urls.filter((u) => u === url('c'))).toHaveLength(1);
-    const back = (await env.api.tabs.query({})).filter((t) =>
-      [url('a'), url('c')].includes(pageOf(t))
-    );
-    expect(new Set(back.map((t) => t.groupId)).size).toBe(1);
-    expect(back[0]?.groupId).not.toBe(TAB_GROUP_ID_NONE);
-    expect(back.every((t) => t.discarded === true || t.status === 'unloaded')).toBe(true);
+    const back = async (n: string) =>
+      (await env.api.tabs.query({})).find((t) => pageOf(t) === url(n));
+    // `a` came back with the first attempt and may hold the person's work since: left as it is.
+    expect((await back('a'))?.groupId ?? TAB_GROUP_ID_NONE).toBe(TAB_GROUP_ID_NONE);
+    expect((await back('a'))?.discarded).not.toBe(true);
+    expect((await back('c'))?.groupId).not.toBe(TAB_GROUP_ID_NONE);
+    expect((await back('c'))?.discarded).toBe(true);
     expect(env.api.fake.notifications.shown()).toHaveLength(1);
   });
 });
@@ -878,7 +960,10 @@ describe('the regroup step never yanks a tab the person closed or grouped meanwh
     const spare = add('spare');
     const wakeGroup = env.api.fake.addGroup([spare.id], { title: 'W', color: 'blue' });
     const [row] = await env.db.snoozes.toArray();
-    await env.db.snoozes.update(row.id, { wakeGroupId: wakeGroup.id });
+    await env.db.snoozes.update(row.id, {
+      wakeGroupId: wakeGroup.id,
+      wakeSessionId: await getOrCreateSessionId(env.api),
+    });
     clock += HOUR_MS;
     expect(await wakeDueSnoozes(deps)).toMatchObject({ woken: 1 });
     const ids = new Set(
@@ -887,6 +972,190 @@ describe('the regroup step never yanks a tab the person closed or grouped meanwh
         .map((t) => t.groupId)
     );
     expect([...ids]).toEqual([wakeGroup.id]); // one group: the retry joined, never rebuilt
+  });
+});
+
+describe('a retried wake does not trust what it opened before', () => {
+  async function snoozedGroup(...names: string[]) {
+    const tabs = names.map((n) => add(n));
+    const g = env.api.fake.addGroup(
+      tabs.map((t) => t.id),
+      { title: 'R', color: 'red' }
+    );
+    await createSnooze(deps, { groupId: g.id, wakeAt: clock + HOUR_MS });
+    clock += HOUR_MS;
+    const [row] = await env.db.snoozes.toArray();
+    if (!row) throw new Error('no row');
+    return row;
+  }
+  const tabOf = async (n: string) =>
+    (await env.api.tabs.query({})).find((t) => pageOf(t) === url(n));
+  const here = () => getOrCreateSessionId(env.api);
+  /** An earlier attempt opened the first page as `tabId`, then died. */
+  const openedBefore = async (tabId: number, openedSessionId: string) => {
+    const [row] = await env.db.snoozes.toArray();
+    if (!row) throw new Error('no row');
+    const items = row.items.map((i, n) =>
+      n === 0 ? { ...i, openedAt: clock, openedTabId: tabId, openedSessionId } : i
+    );
+    await env.db.snoozes.update(row.id, { status: 'waking', items });
+  };
+  const leftAlone = async (id: number) => {
+    const t = await env.api.tabs.get(id);
+    expect(t.groupId ?? TAB_GROUP_ID_NONE).toBe(TAB_GROUP_ID_NONE);
+    expect(t.discarded).not.toBe(true);
+  };
+
+  it('a tab id from an earlier browser session names some other tab: not grouped, not unloaded', async () => {
+    await snoozedGroup('a', 'b');
+    const other = add('a');
+    await openedBefore(other.id, 'old-session');
+    await wakeDueSnoozes(deps);
+    await leftAlone(other.id);
+    expect((await tabOf('b'))?.discarded).toBe(true);
+  });
+
+  it('a tab from an earlier attempt that now shows another page is left alone', async () => {
+    await snoozedGroup('a', 'b');
+    const other = add('form');
+    await openedBefore(other.id, await here());
+    await wakeDueSnoozes(deps);
+    await leftAlone(other.id);
+  });
+
+  it('a tab from an earlier attempt, still on the page, is not grouped or unloaded again', async () => {
+    await snoozedGroup('a', 'b');
+    const earlier = add('a');
+    await openedBefore(earlier.id, await here());
+    await wakeDueSnoozes(deps);
+    await leftAlone(earlier.id);
+    expect((await tabOf('b'))?.groupId).not.toBe(TAB_GROUP_ID_NONE);
+  });
+
+  it.each([
+    ['this session', 1],
+    ['an earlier session', 0],
+  ])('splits tabs an earlier attempt opened only in %s', async (when, splits) => {
+    env.api.fake.setCreateSplit('ok');
+    env.api.fake.enableSplitView(true);
+    await snoozedGroup('a', 'b');
+    const ids = [add('a').id, add('b').id];
+    const [row] = await env.db.snoozes.toArray();
+    if (!row) throw new Error('no row');
+    const openedSessionId = when === 'this session' ? await here() : 'old-session';
+    await env.db.snoozes.update(row.id, {
+      status: 'waking',
+      items: row.items.map((i, n) => ({
+        ...i,
+        openedAt: clock,
+        openedTabId: ids[n],
+        openedSessionId,
+      })),
+    });
+    await env.db.splitPairs.put({
+      id: 'p',
+      sessionId: 's',
+      keys: [normalisedKey(url('a')), normalisedKey(url('b'))],
+      at: 1,
+    });
+    await wakeDueSnoozes(deps);
+    expect(await env.db.splitPairs.count()).toBe(1 - splits);
+  });
+
+  it('leaves alone the split of earlier tabs that have since moved to other pages', async () => {
+    env.api.fake.setCreateSplit('ok');
+    env.api.fake.enableSplitView(true);
+    await snoozedGroup('a', 'b');
+    const ids = [add('x').id, add('y').id];
+    const [row] = await env.db.snoozes.toArray();
+    if (!row) throw new Error('no row');
+    const openedSessionId = await here();
+    await env.db.snoozes.update(row.id, {
+      status: 'waking',
+      items: row.items.map((i, n) => ({
+        ...i,
+        openedAt: clock,
+        openedTabId: ids[n],
+        openedSessionId,
+      })),
+    });
+    await env.db.splitPairs.put({
+      id: 'p',
+      sessionId: 's',
+      keys: [normalisedKey(url('x')), normalisedKey(url('y'))],
+      at: 1,
+    });
+    await wakeDueSnoozes(deps);
+    expect(await env.db.splitPairs.count()).toBe(1);
+  });
+
+  it('a tab the person looked at while the wake ran is not grouped or unloaded', async () => {
+    await snoozedGroup('a', 'b');
+    const front = add('front', { active: true });
+    env.api.fake.beforeCall(
+      'tabs.create',
+      async () => {
+        const a = await tabOf('a');
+        if (a) await env.api.tabs.update(a.id, { active: true });
+        await env.api.tabs.update(front.id, { active: true });
+      },
+      { skip: 1 }
+    );
+    await wakeDueSnoozes(deps);
+    const a = await tabOf('a');
+    await leftAlone(a?.id as number);
+    expect((await tabOf('b'))?.discarded).toBe(true);
+  });
+
+  it('does not join a wake group id left over from an earlier browser session', async () => {
+    const row = await snoozedGroup('a');
+    const spare = add('spare');
+    const theirs = env.api.fake.addGroup([spare.id], { title: 'Theirs', color: 'blue' });
+    await env.db.snoozes.update(row.id, { wakeGroupId: theirs.id, wakeSessionId: 'old-session' });
+    await wakeDueSnoozes(deps);
+    expect((await tabOf('a'))?.groupId).not.toBe(theirs.id);
+  });
+
+  it('does not join its wake group once that group is shared', async () => {
+    const row = await snoozedGroup('a');
+    const spare = add('spare');
+    const shared = env.api.fake.addGroup([spare.id], { title: 'W', shared: true });
+    await env.db.snoozes.update(row.id, { wakeGroupId: shared.id, wakeSessionId: await here() });
+    await wakeDueSnoozes(deps);
+    expect((await tabOf('a'))?.groupId).not.toBe(shared.id);
+  });
+
+  it('does not unload a tab that is in a shared group by then', async () => {
+    const a = add('a');
+    const b = add('b');
+    await createSnooze(deps, { tabIds: [a.id, b.id], wakeAt: clock + HOUR_MS });
+    clock += HOUR_MS;
+    const spare = add('spare');
+    const shared = env.api.fake.addGroup([spare.id], { title: 'W', shared: true });
+    env.api.fake.beforeCall(
+      'tabs.create',
+      async () => {
+        const first = await tabOf('a');
+        if (first) await env.api.tabs.group({ tabIds: [first.id], groupId: shared.id });
+      },
+      { skip: 1 }
+    );
+    await wakeDueSnoozes(deps);
+    expect((await tabOf('a'))?.discarded).not.toBe(true);
+    expect((await tabOf('b'))?.discarded).toBe(true);
+  });
+
+  it('the old window id means nothing in a new session', async () => {
+    const other = env.api.fake.addWindow({ focused: false });
+    add('front', { active: true });
+    const t = add('a');
+    await createSnooze(deps, { tabIds: [t.id], wakeAt: clock + HOUR_MS });
+    const [row] = await env.db.snoozes.toArray();
+    if (!row) throw new Error('no row');
+    await env.db.snoozes.update(row.id, { sessionId: 'old-session', windowId: other.id });
+    clock += HOUR_MS;
+    await wakeDueSnoozes(deps);
+    expect((await tabOf('a'))?.windowId).not.toBe(other.id);
   });
 });
 

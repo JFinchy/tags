@@ -5,6 +5,7 @@ export {
   type StashGroupResult,
   stashGroup,
 } from './group';
+export { followUpHeld, registerHeldCloses } from './held';
 export { listNeedsAttention, type ReplayResult, replayJournal } from './replay';
 export {
   isStashableUrl,

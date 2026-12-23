@@ -2,6 +2,7 @@ import { Command } from 'cmdk';
 import {
   type ChangeEvent,
   type KeyboardEvent,
+  type MouseEvent,
   type SetStateAction,
   useEffect,
   useLayoutEffect,
@@ -28,6 +29,8 @@ import { TagEditor } from './tag-editor';
 import { completionAtCursor, usePaletteQuery } from './usePaletteQuery';
 import '../../assets/tailwind.css';
 import './palette.css';
+import { useClickGuard } from './useClickGuard';
+import { useFocusGuard } from './useFocusGuard';
 
 export type PaletteSurface = 'full-tab' | 'popup' | 'popover';
 export interface TextClipboard {
@@ -731,6 +734,20 @@ async function sendTagBatch(
 
 const MAX_PENDING_NAV = 50;
 
+const INTERACTIVE =
+  'a, button, input, select, textarea, label, summary, [tabindex], [role="dialog"]';
+
+function wrapFocus(event: KeyboardEvent<HTMLElement>): void {
+  const all = [...event.currentTarget.querySelectorAll<HTMLElement>(INTERACTIVE)].filter(
+    (el) =>
+      !el.matches(':disabled, [tabindex="-1"], label, [role="dialog"]') && !el.closest('[inert]')
+  );
+  const edge = event.shiftKey ? all[0] : all.at(-1);
+  if (document.activeElement !== edge) return;
+  event.preventDefault();
+  (event.shiftKey ? all.at(-1) : all[0])?.focus();
+}
+
 export function TaggedApp({
   title = 'Tagged',
   surface = 'full-tab',
@@ -945,7 +962,7 @@ export function TaggedApp({
   }, [palette.current, results, mode, activeIndex]);
 
   useEffect(() => {
-    if (tagModeInitialized.current || surface !== 'popover' || !palette.current) return;
+    if (tagModeInitialized.current || surface === 'full-tab' || !palette.current) return;
     const ctx = palette.popoverContext;
     if (!ctx) return;
     tagModeInitialized.current = true;
@@ -959,6 +976,19 @@ export function TaggedApp({
       setStatus(ctx.refusal ?? 'This page cannot be tagged.');
     }
   }, [surface, palette.current, palette.popoverContext]);
+
+  // A page can take the keyboard from the in-page palette, and what is typed then goes to the
+  // page. So it closes when its window loses focus, as the toolbar popup does.
+  useFocusGuard(surface === 'popover', (early) => {
+    void transport.send('popover.close', early ? { reopen: true } : {}).catch(() => undefined);
+  });
+
+  const paletteRef = useRef<HTMLElement>(null);
+  useClickGuard(surface === 'popover', paletteRef, () =>
+    setStatus(
+      'Click ignored: something may be covering Tagged. Use the keyboard or the toolbar button.'
+    )
+  );
 
   useEffect(() => {
     if (surface === 'full-tab') return;
@@ -1492,7 +1522,6 @@ export function TaggedApp({
       return;
     }
     const editsInput =
-      event.key === 'Tab' ||
       event.key === ' ' ||
       event.key === 'Backspace' ||
       event.key === 'Delete' ||
@@ -1527,10 +1556,6 @@ export function TaggedApp({
     if (event.key === 'Enter') {
       event.preventDefault();
       if (palette.current) await runCommand(activeCommand);
-      return;
-    }
-    if (event.key === 'Tab') {
-      event.preventDefault();
       return;
     }
     if (event.key === 'Escape') {
@@ -1570,10 +1595,6 @@ export function TaggedApp({
     if (event.key === 'Enter') {
       event.preventDefault();
       if (palette.current) await runDev(activeDev, mod);
-      return;
-    }
-    if (event.key === 'Tab') {
-      event.preventDefault();
       return;
     }
     if (event.key === 'Escape') {
@@ -1658,8 +1679,8 @@ export function TaggedApp({
       else await openResult(activeResult, mod);
       return;
     }
-    if (event.key === 'Tab') {
-      event.preventDefault();
+    // Tab is taken only when it completes something; otherwise it moves on to the buttons and links.
+    if (event.key === 'Tab' && !event.shiftKey) {
       const at = event.currentTarget.selectionStart ?? input.length;
       const completion = completionAtCursor(input, at, chips);
       const commitOptions =
@@ -1668,7 +1689,7 @@ export function TaggedApp({
           : completion?.kind === 'scope' && completion.candidates[0]
             ? { completeScope: completion.candidates[0] }
             : {};
-      applyCommitResult(commitOnKey('Tab', input, at, commitOptions));
+      if (applyCommitResult(commitOnKey('Tab', input, at, commitOptions))) event.preventDefault();
       return;
     }
     if (event.key === ' ') {
@@ -1711,6 +1732,28 @@ export function TaggedApp({
     await handleSearchKeyDown(event, mod, down, up);
   };
 
+  /** Keys pressed on one of the palette's buttons or links, and Tab at either end. */
+  const onRootKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const target = event.target as HTMLElement;
+    if (event.defaultPrevented || panel === 'tags' || panel === 'request') return;
+    if (event.key === 'Tab') {
+      // In the page, Tab past the end would hand the keyboard to the page, which closes us.
+      if (surface !== 'full-tab') wrapFocus(event);
+      return;
+    }
+    if (target.matches('input, textarea, select')) return;
+    if (!['Escape', 'ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    inputRef.current?.focus();
+    void onKeyDown(event as unknown as KeyboardEvent<HTMLInputElement>);
+  };
+
+  /** A click on blank space leaves the keyboard with the search box, so Esc and arrows work. */
+  const onBlankMouseDown = (event: MouseEvent<HTMLElement>) => {
+    if ((event.target as HTMLElement).closest(INTERACTIVE) || panel !== 'results') return;
+    event.preventDefault();
+    inputRef.current?.focus();
+  };
+
   const emptyMessage = computeEmptyMessage({
     loading: palette.loading,
     error: palette.error,
@@ -1743,7 +1786,12 @@ export function TaggedApp({
     palette.current;
 
   return (
-    <main className={`tagged-app tagged-${surface}`} data-testid="tagged-root">
+    <main
+      className={`tagged-app tagged-${surface}`}
+      data-testid="tagged-root"
+      onKeyDown={onRootKeyDown}
+      onMouseDown={onBlankMouseDown}
+    >
       {surface === 'popover' ? (
         <button
           type="button"
@@ -1752,7 +1800,7 @@ export function TaggedApp({
           onClick={() => void closeSurface()}
         />
       ) : null}
-      <section className="tagged-palette" aria-label={title}>
+      <section className="tagged-palette" aria-label={title} ref={paletteRef}>
         <div
           className="tagged-palette-body"
           aria-hidden={panel === 'tags' ? true : undefined}

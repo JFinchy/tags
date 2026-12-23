@@ -1,7 +1,8 @@
 import { type ChromeApi, TAB_GROUP_ID_NONE, type Tab } from '../../platform/chrome-api';
 import { normalisedKey } from '../url-key';
+import { removeTab } from './remove';
 
-export type CloseOutcome = 'closed' | 'gone' | 'changed' | { error: string };
+export type CloseOutcome = 'closed' | 'gone' | 'changed' | 'asking' | { error: string };
 
 /** What must still hold at the moment of closing, beyond "same page". */
 export interface CloseGuards {
@@ -36,6 +37,8 @@ export function isSamePage(tab: Tab, normalisedUrl: string, options: CloseGuards
  * bookmark was written; a closed tab can't be taken back.
  *  - 'gone': it closed on its own.
  *  - 'changed': it navigated (or was pinned); it is left open.
+ *  - 'asking': the page holds the close behind "Leave site?", now or from an earlier try; it is
+ *    not removed again (see `removeTab`), and may still close.
  */
 export async function closeIfUnchanged(
   api: ChromeApi,
@@ -51,8 +54,7 @@ export async function closeIfUnchanged(
   }
   if (!isSamePage(tab, normalisedUrl, options)) return 'changed';
   try {
-    await api.tabs.remove(tabId);
-    return 'closed';
+    return await removeTab(api, tabId);
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
   }

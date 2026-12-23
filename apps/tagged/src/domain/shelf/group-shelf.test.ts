@@ -512,6 +512,47 @@ describe('Undo of a shelved group', () => {
     expect(new Set(back.map((t) => t.groupId)).size).toBe(1);
   });
 
+  it.each([
+    'gone',
+    'there',
+  ])('never reopens into a private window (the original is %s)', async (what) => {
+    const tabs = await shelved();
+    const original = tabs[0]?.windowId as number;
+    const secret = e.api.fake.addWindow({ focused: true });
+    const hidden = e.api.fake.addTab({ windowId: secret.id, url: url('p'), active: true });
+    e.api.fake.setIncognito(hidden.id, true);
+    if (what === 'gone') await e.api.windows.remove(original);
+    await undoShelf(e.api, e.db, { last: true }, e.deps);
+    const back = (await e.api.tabs.query({})).filter((t) => pageOf(t).includes('Research-'));
+    expect(back).toHaveLength(3);
+    expect(back.map((t) => t.windowId)).not.toContain(secret.id);
+    expect(new Set(back.map((t) => t.windowId)).size).toBe(1);
+  });
+
+  it('brings back both of two tabs that showed the same page', async () => {
+    const { tabs } = await idleGroup(2, { title: 'Twins' });
+    await e.api.tabs.update(tabs[1]?.id as number, { url: tabs[0]?.url });
+    e.api.fake.completeLoad(tabs[1]?.id as number);
+    await ready();
+    await e.sweep();
+    expect((await e.api.tabs.query({})).filter((t) => pageOf(t) === tabs[0]?.url)).toEqual([]);
+    const r = await undoShelf(e.api, e.db, { last: true }, e.deps);
+    expect(r).toMatchObject({ status: 'undone', group: { tabs: 2, alreadyOpen: 0 } });
+    expect(r).toMatchObject({ bookmark: 'removed' });
+    expect((await e.api.tabs.query({})).filter((t) => pageOf(t) === tabs[0]?.url)).toHaveLength(2);
+  });
+
+  it('one of two same-page tabs already open: only the other comes back', async () => {
+    const { tabs } = await idleGroup(2, { title: 'Twins' });
+    await e.api.tabs.update(tabs[1]?.id as number, { url: tabs[0]?.url });
+    e.api.fake.completeLoad(tabs[1]?.id as number);
+    await ready();
+    await e.sweep();
+    e.api.fake.addTab({ url: tabs[0]?.url, active: false });
+    const r = await undoShelf(e.api, e.db, { last: true }, e.deps);
+    expect(r).toMatchObject({ status: 'undone', group: { tabs: 1, alreadyOpen: 1 } });
+  });
+
   it('does not reopen a page that is already open again, and groups only the ones it opened', async () => {
     const tabs = await shelved();
     e.api.fake.addTab({ url: tabs[1]?.url, active: false });

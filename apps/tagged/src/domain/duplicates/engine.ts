@@ -15,6 +15,7 @@ import { focusTab } from '../mru';
 import { readDuplicateSettings, workCollapseOptions } from '../settings';
 import type { SiteLookup } from '../sites/registry';
 import { ensureSafetySnapshot } from '../snapshots/store';
+import { removeTab } from '../stash/remove';
 import { normalisedKey } from '../url-key';
 import { clearDuplicateFlags, flagDuplicate } from './flags';
 import { NO_TWINS_FRESH_MS, pausedByNoTwins, readNoTwinsState } from './no-twins';
@@ -79,6 +80,8 @@ export function routedHashDiffers(a: string, b: string): boolean {
 export const DUPLICATE_CLOSED_KEY = 'tagged.dup.closed';
 
 export interface DuplicateClosedRecord {
+  /** The page asked "Leave site?": the tab was still open when this was written. */
+  asking?: boolean;
   id: string;
   url: string;
   title: string;
@@ -206,7 +209,9 @@ export function createDuplicateEngine(deps: DuplicateEngineDeps): DuplicateEngin
       await flagDuplicate(api, tab.id, existing.id);
       return;
     }
-    await api.tabs.remove(tab.id);
+    // Not closed (its page asked before, or the note could not be written): flag it.
+    const outcome = await removeTab(api, tab.id).catch(() => 'asking' as const);
+    if (outcome !== 'closed') await flagDuplicate(api, tab.id, existing.id);
   }
 
   async function closeOldForNew(tab: Tab & { url: string }, old: Tab): Promise<void> {
@@ -265,7 +270,9 @@ export function createDuplicateEngine(deps: DuplicateEngineDeps): DuplicateEngin
         await flagDuplicate(api, tab.id, old.id);
         return;
       }
-      await api.tabs.remove(old.id);
+      const closed = await removeTab(api, old.id).catch(() => 'failed' as const);
+      if (closed !== 'closed') await flagDuplicate(api, tab.id, old.id);
+      if (closed !== 'closed' && closed !== 'asking') return;
       const record: DuplicateClosedRecord = {
         id: `${now()}-${old.id}`,
         url: old.url ?? '',
@@ -274,9 +281,12 @@ export function createDuplicateEngine(deps: DuplicateEngineDeps): DuplicateEngin
         index: old.index,
         closedAt: now(),
         snapshotId: safety.snapshotId,
+        // Written all the same: the person may pick Leave, and nothing here would hear of it.
+        ...(closed === 'asking' ? { asking: true } : {}),
       };
       // The Undo toast in an open Tagged page listens for this; the snapshot is the net otherwise.
       await api.storage.session.set({ [DUPLICATE_CLOSED_KEY]: record }).catch(() => undefined);
+      if (closed === 'asking') return;
       deps.report?.(`Closed an older duplicate tab: ${record.title || record.url}`);
     });
   }

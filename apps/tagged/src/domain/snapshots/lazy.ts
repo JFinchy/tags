@@ -51,10 +51,16 @@ async function committed(
   return 'timeout';
 }
 
-async function settleOne(api: ChromeApi, tab: Tab, deadlineAt: number): Promise<Settled> {
+async function settleOne(
+  api: ChromeApi,
+  tab: Tab,
+  deadlineAt: number,
+  wanted?: (tab: Tab) => Promise<boolean>
+): Promise<Settled> {
   const wait = await committed(api, tab.id, deadlineAt);
   if (wait === 'gone') return { outcome: 'gone', tab };
   if (wait === 'timeout') return { outcome: 'loading', tab };
+  if (wanted && !(await wanted(tab))) return { outcome: 'loading', tab };
   try {
     return { outcome: 'discarded', tab: (await api.tabs.discard(tab.id)) ?? tab };
   } catch {
@@ -82,7 +88,12 @@ async function onScreenSplits(api: ChromeApi, tabs: readonly Tab[]): Promise<Set
 export async function discardWhenCommitted(
   api: ChromeApi,
   tabs: readonly Tab[],
-  options: { deadlineAt?: number; concurrency?: number } = {}
+  options: {
+    deadlineAt?: number;
+    concurrency?: number;
+    /** Asked once the address is in: `false` leaves the tab loaded. */
+    wanted?: (tab: Tab) => Promise<boolean>;
+  } = {}
 ): Promise<Settled[]> {
   const deadlineAt = options.deadlineAt ?? Date.now() + 30_000;
   // Never unload a pane of the split that is on screen (§7.15).
@@ -94,7 +105,7 @@ export async function discardWhenCommitted(
       const tab = tabs[i] as Tab;
       out[i] = shown.has(tab.id)
         ? { outcome: 'loading', tab }
-        : await settleOne(api, tab, deadlineAt);
+        : await settleOne(api, tab, deadlineAt, options.wanted);
     }
   };
   const width = Math.max(1, Math.min(options.concurrency ?? COMMIT_CONCURRENCY, tabs.length));

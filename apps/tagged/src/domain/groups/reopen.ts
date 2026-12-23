@@ -67,3 +67,32 @@ export async function reopenAt(api: ChromeApi, options: ReopenOptions): Promise<
     return api.tabs.get(tab.id).catch(() => ({ ...now, groupId: TAB_GROUP_ID_NONE }));
   }
 }
+
+/** `wanted` if it is a normal window, else the focused normal one, else any; never a private one. */
+async function normalWindow(api: ChromeApi, wanted?: number): Promise<number | undefined> {
+  const normal = (await api.windows.getAll()).filter(
+    (w) => w.incognito !== true && (w.type ?? 'normal') === 'normal'
+  );
+  return (normal.find((w) => w.id === wanted) ?? normal.find((w) => w.focused) ?? normal[0])?.id;
+}
+
+/**
+ * `reopenAt` for a page Tagged brings back on its own (a wake, a Shelf Undo): always in a normal
+ * window, since closing a private one would take the page with it. With no normal window it makes
+ * one, without taking the focus. `index` counts only in the window asked for.
+ */
+export async function reopenInNormalWindow(api: ChromeApi, options: ReopenOptions): Promise<Tab> {
+  const windowId = await normalWindow(api, options.windowId);
+  if (windowId !== undefined) {
+    const { index, ...rest } = options;
+    return reopenAt(api, {
+      ...rest,
+      windowId,
+      ...(windowId === options.windowId && index !== undefined ? { index } : {}),
+    });
+  }
+  const created = await api.windows.create({ url: options.url, focused: false });
+  const [tab] = await api.tabs.query({ windowId: created.id });
+  if (!tab) throw new Error('the new window has no tab');
+  return options.pinned === true ? api.tabs.update(tab.id, { pinned: true }) : tab;
+}

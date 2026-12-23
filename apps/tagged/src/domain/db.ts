@@ -119,6 +119,15 @@ export interface PendingClose {
   error?: string;
   /** Failed retries in replay. At the cap the row becomes `failed` (needs attention). */
   attempts?: number;
+  /**
+   * Set just before `tabs.remove`. A row still carrying it has a close that never finished (the
+   * page is asking "Leave site?"): replay never closes that tab, and the bookkeeping is finished
+   * only once the tab is gone.
+   */
+  removing?: boolean;
+  /** For a `removing` row: tags and stashed group to give the page if the tab does close. */
+  heldTags?: string[];
+  groupStashId?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -145,6 +154,16 @@ export interface StashedGroup {
     /** The `Tagged › Shelf › <title> <date>` bookmark folder. */
     folderId: string;
     tabs: Array<{ url: string; title: string; index: number; bookmarkId: string }>;
+  };
+  /**
+   * "Stash group" is under way: the record is written BEFORE the tabs close, naming the pages it
+   * means to stash, and trimmed afterwards. A worker that dies in between leaves this, and replay
+   * trims it to what did close.
+   */
+  pending?: {
+    sessionId: string;
+    tagName?: string;
+    tabs: Array<{ tabId: number; key: string }>;
   };
 }
 
@@ -269,6 +288,8 @@ export interface SnoozeItem {
   /** Set (with `openedTabId`) right after the wake opened it, so a retry never reopens it. */
   openedAt?: number;
   openedTabId?: number;
+  /** The browser session `openedTabId` belongs to; in any other the id names some other tab. */
+  openedSessionId?: string;
 }
 
 /**
@@ -299,6 +320,8 @@ export interface Snooze {
   lastError?: string;
   /** The group a wake created, so a retry joins it instead of making a second one. */
   wakeGroupId?: number;
+  /** The browser session `wakeGroupId` belongs to. */
+  wakeSessionId?: string;
   wokenAt?: number;
   /** How many tabs the last wake opened (for the "3 tabs are back" line). */
   reopened?: number;

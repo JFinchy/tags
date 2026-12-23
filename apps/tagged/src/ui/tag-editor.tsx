@@ -47,7 +47,8 @@ export function TagEditor({
 }: TagEditorProps) {
   const [draft, setDraft] = useState('');
   const [suggestions, setSuggestions] = useState<Suggestions>([]);
-  const [optionIndex, setOptionIndex] = useState(0);
+  /** `null`: the default, the first option once something is typed and none before. */
+  const [chosenIndex, setOptionIndex] = useState<number | null>(null);
   /** The person moved to an option themselves. */
   const picked = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -70,13 +71,13 @@ export function TagEditor({
       (found) => {
         if (alive && requestId.current === own) {
           setSuggestions(found);
-          setOptionIndex(0);
+          setOptionIndex(null);
         }
       },
       () => {
         if (alive && requestId.current === own) {
           setSuggestions([]);
-          setOptionIndex(0);
+          setOptionIndex(null);
         }
       }
     );
@@ -148,19 +149,16 @@ export function TagEditor({
       color: item.color,
       count: item.count,
     }));
-    if (
-      cleanDraft &&
-      !tooDeep &&
-      !matchingSuggestions.some((item) => sameTag(item.name, cleanDraft))
-    ) {
-      list.push({ kind: 'create', name: cleanDraft, color: 'green' });
+    // Enter takes the first: the tag typed, existing or new. Longer tags are one arrow away.
+    const exact = list.findIndex((item) => sameTag(item.name, cleanDraft));
+    if (exact > 0) list.unshift(...list.splice(exact, 1));
+    else if (exact < 0 && cleanDraft && !tooDeep) {
+      list.unshift({ kind: 'create', name: cleanDraft, color: 'green' });
     }
     return list;
   }, [matchingSuggestions, cleanDraft, tooDeep]);
 
-  useEffect(() => {
-    if (optionIndex >= options.length) setOptionIndex(Math.max(0, options.length - 1));
-  }, [options.length, optionIndex]);
+  const optionIndex = Math.min(chosenIndex ?? (cleanDraft ? 0 : -1), options.length - 1);
 
   const existingTags = [...new Set(targets.flatMap((target) => target.tagNames))];
   const activeOption = options[optionIndex];
@@ -191,6 +189,7 @@ export function TagEditor({
       (n, i, all) => all.findIndex((m) => sameTag(m, n)) === i
     );
     for (const n of names) await onAdd(n);
+    // Nothing typed and nothing chosen adds nothing; the caller says to type a name.
     if (names.length === 0) await onAdd(name);
   };
 
@@ -206,7 +205,8 @@ export function TagEditor({
       event.preventDefault();
       if (options.length > 0) {
         picked.current = true;
-        setOptionIndex((old) => (old + delta + options.length) % options.length);
+        const from = optionIndex < 0 && delta < 0 ? 0 : optionIndex;
+        setOptionIndex((from + delta + options.length) % options.length);
       }
       return;
     }
@@ -240,7 +240,7 @@ export function TagEditor({
         placeholder="#tag"
         value={draft}
         onChange={(event) => {
-          setOptionIndex(0);
+          setOptionIndex(null);
           picked.current = false;
           setDraft(event.target.value);
           onClearError?.();

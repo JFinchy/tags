@@ -134,6 +134,9 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   },
   'session:tagged.shelf.firstSeen': none,
   'session:taggedSessionId': none,
+  // Per tab id, a hash of the URL: which tabs asked "Leave site?".
+  'session:closeAsked:': none,
+  'session:tagged.popupTagAt': none,
   'session:tagged.crash.session': none,
   'session:tagged.lastGroup': none,
   'session:tagged.groups.collapsed': none,
@@ -167,6 +170,7 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
 
 /** Writes whose key is not a `*_KEY` constant: `file#expression` to the store it is. */
 export const SOURCE_ALIASES: Record<string, string> = {
+  'domain/stash/remove.ts#key': 'session:closeAsked:',
   'background/messages.ts#storageKey': 'session:devPreset:',
   'background/popover.ts#popoverCapabilityKey(tabId)': 'session:tagged.popoverCap.v1.',
   // Each of these puts back a row the same file read a moment before.

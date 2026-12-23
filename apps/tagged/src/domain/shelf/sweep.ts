@@ -10,6 +10,7 @@ import { readShelfSettings, type ShelfSettings, workCollapseOptions } from '../s
 import type { SiteLookup } from '../sites/registry';
 import { ensureSafetySnapshot } from '../snapshots/store';
 import { ensureShelfFolder } from '../stash/folder';
+import { ASKING_REASON } from '../stash/remove';
 import { type FolderState, loadFolderState, type StashMode, stashOne } from '../stash/stash';
 import {
   type GraceReason,
@@ -343,7 +344,7 @@ async function sweepLocked(deps: ShelfDeps): Promise<ShelfSweepResult> {
       const outcome = await stashOne(api, db, fresh, fresh.url, now, getSession, getFolder, mode);
       if (outcome.kind === 'stashed') result.shelved += 1;
       else if (outcome.kind === 'alreadyClosed') continue;
-      else if (outcome.error === 'navigated') result.leftOpen += 1;
+      else if (outcome.asking || outcome.error === 'navigated') result.leftOpen += 1;
       else {
         result.failed += 1;
         result.failures.push({ url: fresh.url, reason: outcome.error });
@@ -551,6 +552,7 @@ export function shelveOneTab(
       if (outcome.kind === 'stashed' && partner) await shelve(partner);
       if (outcome.kind === 'stashed') return { status: 'shelved', title: tab.title || tab.url };
       if (outcome.kind === 'alreadyClosed') return { status: 'not-found' };
+      if (outcome.asking) return { status: 'kept', reason: `${ASKING_REASON}.` };
       if (outcome.error === 'navigated') return { status: 'kept', reason: 'the tab changed.' };
       return { status: 'failed', error: outcome.error };
     } catch (e) {

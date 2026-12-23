@@ -1,7 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PRIVATE_WINDOW_MESSAGE } from '../platform/chrome-api';
 import { type Env, makeEnv, tabExists, taggedFolderChildren } from '../test-support/env';
 import { handleCommand, summariseStash } from './commands';
 import { mountPopoverFrame, popoverCapabilityKey } from './popover';
+import { RESULT_MS, showShortcutResult } from './shortcut-result';
 
 let env: Env;
 beforeEach(() => {
@@ -287,5 +289,58 @@ describe('summariseStash', () => {
         failures: [],
       })
     ).toBe('Stashed 1 · skipped 2 in shared groups');
+  });
+});
+
+describe('a shortcut shows its result on the toolbar button', () => {
+  const badge = async (api: Env['api']) => [
+    await api.action.getBadgeText({}),
+    await api.action.getTitle({}),
+  ];
+
+  it('says what was stashed', async () => {
+    env.api.fake.addTab({ url: 'https://example.com/x' });
+    await handleCommand('stash-tab', env);
+    expect(await badge(env.api)).toEqual(['✓', 'Tagged: Stashed 1']);
+  });
+
+  it('marks a tab left open, with the reason', async () => {
+    const shared = env.api.fake.addTab({ url: 'https://shared.example/doc' });
+    env.api.fake.addGroup([shared.id], { title: 'Team', color: 'blue', shared: true });
+    await handleCommand('stash-tab', env);
+    expect(await badge(env.api)).toEqual(['!', 'Tagged: Stashed 0 · skipped 1 in shared group']);
+  });
+
+  it('marks a refusal in a private window', async () => {
+    const w = env.api.fake.addWindow();
+    env.api.fake.addTab({ url: 'https://example.com/y', windowId: w.id });
+    const real = env.api.tabs.query;
+    env.api.tabs.query = async (q) => (await real(q)).map((t) => ({ ...t, incognito: true }));
+    await handleCommand('stash-tab', env);
+    expect(await badge(env.api)).toEqual(['!', `Tagged: ${PRIVATE_WINDOW_MESSAGE}`]);
+  });
+
+  it('marks a failure that throws', async () => {
+    env.api.fake.addTab({ url: 'https://example.com/z' });
+    const locks = { request: () => Promise.reject(new Error('no lock')) };
+    await expect(handleCommand('stash-tab', { ...env, locks })).rejects.toThrow('no lock');
+    expect(await badge(env.api)).toEqual(['!', 'Tagged: Nothing was stashed: no lock']);
+  });
+
+  it.each(['swap-panes', 'tile-halves'])('shows "!" when %s did nothing', async (command) => {
+    env.api.fake.addTab({ url: 'https://a.example/x', active: true });
+    expect(await handleCommand(command, env)).toMatchObject({ status: 'layout' });
+    expect((await badge(env.api))[0]).toBe('!');
+  });
+
+  it('clears after a few seconds', async () => {
+    vi.useFakeTimers();
+    try {
+      await showShortcutResult(env.api, true, 'Done');
+      await vi.advanceTimersByTimeAsync(RESULT_MS);
+      expect(await badge(env.api)).toEqual(['', '']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

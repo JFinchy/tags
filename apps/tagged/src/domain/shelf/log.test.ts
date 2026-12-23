@@ -203,6 +203,23 @@ describe('undoShelf', () => {
       expect(await undo({ id: entry.id })).toMatchObject({ status: 'undone', bookmark: 'changed' });
       expect((await e.api.bookmarks.get(entry.bookmarkId)).url).toBe('https://example.com/other');
     });
+    it('never into a private window when the original is gone', async () => {
+      const tab = e.idleTab(URL_A, 0);
+      const original = e.api.fake.addTab({ windowId: tab.windowId, url: 'https://x.test/' });
+      await e.seen();
+      e.clock.t += 2 * DAY_MS;
+      await e.sweep();
+      const secret = e.api.fake.addWindow({ focused: true });
+      const [hidden] = await e.api.tabs.query({ windowId: secret.id });
+      e.api.fake.setIncognito(hidden?.id as number, true);
+      await e.api.windows.remove(original.windowId);
+      const [entry] = await listShelfLog(e.db);
+      const r = await undo({ id: entry?.id as string });
+      expect(r).toMatchObject({ status: 'undone' });
+      const back = await e.api.tabs.get((r as { tabId: number }).tabId);
+      expect(back.windowId).not.toBe(secret.id);
+    });
+
     it('shared with another undo entry for the same page', async () => {
       e.idleTab(URL_A, 0);
       e.idleTab(URL_A, 0);

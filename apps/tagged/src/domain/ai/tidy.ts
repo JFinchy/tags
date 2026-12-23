@@ -366,6 +366,7 @@ async function asStashes(
 
   const closed: Tab[] = [];
   let failed = 0;
+  let asking = 0;
   let stopped = false;
   const made: TidyMade = { id, sessionId, at: now(), pages: [], tags: [], groups: [] };
   const hadTags = new Set(await db.tags.toCollection().primaryKeys());
@@ -398,6 +399,7 @@ async function asStashes(
       );
       if (outcome.kind !== 'stashed') {
         failed += 1;
+        if (outcome.kind === 'failed' && outcome.asking) asking += 1;
         if (outcome.kind === 'failed' && outcome.fatal) {
           stopped = true;
           break;
@@ -461,7 +463,8 @@ async function asStashes(
     return { summary: `Nothing was stashed${halted}${sound}` };
   }
   await db.meta.put({ key: UNDO_META_KEY, value: record(closed) });
-  const left = !stopped && failed ? ` · ${failed} left open` : '';
+  const why = asking ? ` (${asking} asking before closing)` : '';
+  const left = !stopped && failed ? ` · ${failed} left open${why}` : '';
   const summary = `Stashed ${tabCount(closed.length)}${left}${halted}${sound}`;
   return { summary, undo: { kind: 'stash', id } };
 }

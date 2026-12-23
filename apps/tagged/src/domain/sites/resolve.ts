@@ -59,20 +59,32 @@ export interface SiteResolution {
   matched: SiteRule[];
 }
 
-const compiled = new WeakMap<SiteRule, { pattern: string; matcher: SitePatternMatcher | null }>();
+const compiled = new WeakMap<
+  SiteRule,
+  { pattern: string; private: boolean; matcher: SitePatternMatcher | null }
+>();
 
 /** The matcher for a rule, cached per rule object (`null` for a pattern that does not compile). */
 export function matcherFor(rule: SiteRule): SitePatternMatcher | null {
+  const isPrivate = rule.private === true;
   const cached = compiled.get(rule);
-  if (cached && cached.pattern === rule.pattern) return cached.matcher;
+  if (cached && cached.pattern === rule.pattern && cached.private === isPrivate) {
+    return cached.matcher;
+  }
   let matcher: SitePatternMatcher | null = null;
   try {
     // Stored rules (they may arrive over sync) are matched even past the caps: the matcher is linear.
-    matcher = compileSitePattern(rule.pattern, { enforceCaps: false });
+    const strict = compileSitePattern(rule.pattern, { enforceCaps: false });
+    matcher = strict;
+    if (isPrivate) {
+      // A private rule also covers the other spellings of its path.
+      const loose = compileSitePattern(rule.pattern, { enforceCaps: false, loosePaths: true });
+      matcher = { ...strict, test: (url) => strict.test(url) || loose.test(url) };
+    }
   } catch {
     matcher = null;
   }
-  compiled.set(rule, { pattern: rule.pattern, matcher });
+  compiled.set(rule, { pattern: rule.pattern, private: isPrivate, matcher });
   return matcher;
 }
 

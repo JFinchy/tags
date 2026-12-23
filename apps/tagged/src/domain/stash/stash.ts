@@ -10,9 +10,10 @@ import type { PageMeta, PendingClose, TaggedDb } from '../db';
 import { recordSplitClose } from '../layouts/pairs';
 import { beforeClose } from '../search/capture';
 import { tagPage } from '../tags';
-import { normalisedKey } from '../url-key';
+import { normalisedKey, stripCredentials } from '../url-key';
 import { type CloseGuards, closeIfUnchanged } from './close';
 import { ensureTaggedFolder } from './folder';
+import { ASKING_REASON } from './remove';
 
 /**
  * Stash = bookmark first, close second (reset proposal §7.16 rule 1).
@@ -34,6 +35,8 @@ import { ensureTaggedFolder } from './folder';
  *    the first call already closed counts as `alreadyClosed` in the second.
  *  - A tab that navigated or was pinned between the bookmark and the close is left open
  *    (failed, reason `navigated`).
+ *  - A page asking "Leave site?" is waited for only briefly (`removeTab`): it counts as failed and
+ *    `asking`, its row stays marked `removing`, and `held.ts` finishes it if the tab does close.
  */
 
 export interface StashOptions {
@@ -85,6 +88,8 @@ export interface StashResult {
   alreadyClosed: number;
   /** The tab was left open because something failed. */
   failed: number;
+  /** Of `failed`: tabs whose page is asking before it closes. */
+  asking?: number;
   failures: StashFailure[];
   /** Metadata for each tab that was bookmarked and closed in this call. */
   stashedPages?: StashedPage[];
@@ -92,18 +97,6 @@ export interface StashResult {
 
 export function isStashableUrl(url: string | undefined): url is string {
   return url !== undefined && /^https?:\/\//i.test(url);
-}
-
-function stripCredentials(url: string): string {
-  try {
-    const u = new URL(url);
-    if (!u.username && !u.password) return url;
-    u.username = '';
-    u.password = '';
-    return u.href;
-  } catch {
-    return url;
-  }
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -153,7 +146,8 @@ export type Outcome =
   | { kind: 'stashed'; reused: boolean; page: StashedPage }
   | { kind: 'alreadyClosed' }
   /** `fatal`: the failure is not about this tab (folder, journal, bookmark service), so a batch should stop. */
-  | { kind: 'failed'; error: string; fatal?: boolean };
+  /** `asking`: the page holds the close behind "Leave site?"; it may still close later. */
+  | { kind: 'failed'; error: string; fatal?: boolean; asking?: boolean };
 
 /**
  * How `stashOne` differs between a user stash and the Shelf sweep. The pipeline (journal row,
@@ -168,6 +162,11 @@ export interface StashMode {
    * the tab open, like a tab that navigated.
    */
   canClose?: (tab: Tab) => Promise<boolean>;
+  /**
+   * The tags to give the page. Noted on the journal row before the close and applied before the
+   * row goes, so a worker that dies in between loses neither.
+   */
+  tagsFor?: StashOptions['defaultTagsFor'];
   /** Which folder the bookmark goes in. */
   ensureFolder: (api: ChromeApi, db: TaggedDb) => Promise<string>;
   /**
@@ -229,11 +228,13 @@ function recordOutcome(result: StashResult, outcome: Outcome, url: string): void
     result.alreadyClosed += 1;
   } else {
     result.failed += 1;
+    if (outcome.asking) result.asking = (result.asking ?? 0) + 1;
     result.failures.push({ url, reason: outcome.error });
   }
 }
 
-async function stashLocked(
+/** `stashTabs` for a caller that already holds `STASH_LOCK`. */
+export async function stashLocked(
   api: ChromeApi,
   db: TaggedDb,
   tabs: Tab[],
@@ -264,6 +265,7 @@ async function stashLocked(
     folder ??= loadFolderState(api, db);
     return folder;
   };
+  const mode = { ...STASH_MODE, tagsFor: options.defaultTagsFor };
 
   for (const snapshot of tabs) {
     // Re-read the tab: it may be gone, or may have navigated since the caller looked.
@@ -302,25 +304,11 @@ async function stashLocked(
       continue;
     }
 
-    const outcome = await stashOne(api, db, tab, url, options.now, getSession, getFolder);
+    const { now } = options;
+    const outcome = await stashOne(api, db, tab, url, now, getSession, getFolder, mode);
     recordOutcome(result, outcome, url);
-    if (outcome.kind === 'stashed') await applyDefaultTags(db, outcome.page, options);
   }
   return result;
-}
-
-async function applyDefaultTags(
-  db: TaggedDb,
-  page: StashedPage,
-  options: StashOptions
-): Promise<void> {
-  const tags = (await options.defaultTagsFor?.(page.url, page.title)) ?? [];
-  if (tags.length === 0) return;
-  try {
-    await tagPage(db, { url: page.url, title: page.title }, [...tags], { now: options.now });
-  } catch {
-    // Not fatal: the page is stashed and findable; it just lacks the default tags.
-  }
 }
 
 /** Saves (or updates) the local page record for a page that was just bookmarked and closed. */
@@ -385,7 +373,10 @@ export async function prepareStash(
   mode: StashMode = STASH_MODE
 ): Promise<{ kind: 'prepared'; prepared: PreparedStash } | Extract<Outcome, { kind: 'failed' }>> {
   const normalisedUrl = normalisedKey(url);
-  const title = tab.title?.trim() || url;
+  // A `user:pass@` never reaches the bookmark (which syncs) or the journal. The key drops it too,
+  // so the open tab still matches.
+  const cleanUrl = stripCredentials(url);
+  const title = tab.title?.trim() || cleanUrl;
   const fail = (error: string, fatal = false) =>
     ({ kind: 'failed', error, fatal }) as Extract<Outcome, { kind: 'failed' }>;
   let key: string;
@@ -405,7 +396,7 @@ export async function prepareStash(
       sessionId,
       tabId: tab.id,
       normalisedUrl,
-      url,
+      url: cleanUrl,
       title,
       reason: mode.reason,
       ...(mode.reason === 'shelf' ? { windowId: tab.windowId, index: tab.index } : {}),
@@ -413,6 +404,15 @@ export async function prepareStash(
       createdAt: now(),
       updatedAt: now(),
     };
+    // A dialog for this tab may still be open from an earlier try: its mark, and what the page is
+    // to be given if the tab closes, survive a new one.
+    const earlier = await db.pendingClose.get(key);
+    if (earlier?.removing && earlier.normalisedUrl === normalisedUrl) {
+      const { heldTags, groupStashId } = earlier;
+      row.removing = true;
+      if (heldTags) row.heldTags = heldTags;
+      if (groupStashId !== undefined) row.groupStashId = groupStashId;
+    }
     await db.pendingClose.put(row);
   } catch (e) {
     return fail(`could not prepare the stash: ${message(e)}`, true);
@@ -423,7 +423,7 @@ export async function prepareStash(
   const reused = bookmark !== undefined;
   try {
     if (!bookmark) {
-      bookmark = await api.bookmarks.create({ parentId: folder.id, title, url });
+      bookmark = await api.bookmarks.create({ parentId: folder.id, title, url: cleanUrl });
       folder.byUrl.set(normalisedUrl, bookmark);
     }
   } catch (e) {
@@ -457,13 +457,27 @@ export async function prepareStash(
   }
   return {
     kind: 'prepared',
-    prepared: { tab, url, title, normalisedUrl, key, bookmark, reused, row, folder, mode, now },
+    prepared: {
+      tab,
+      url: cleanUrl,
+      title,
+      normalisedUrl,
+      key,
+      bookmark,
+      reused,
+      row,
+      folder,
+      mode,
+      now,
+    },
   };
 }
 
 /** Drops the journal row of a prepared tab that is not going to be closed (the bookmark stays). */
 export async function abandonStash(db: TaggedDb, prepared: PreparedStash): Promise<void> {
   try {
+    // A row for a page that is still asking is the only trace of that close: it stays.
+    if ((await db.pendingClose.get(prepared.key))?.removing) return;
     await db.pendingClose.delete(prepared.key);
   } catch {
     // The row stays; replay never closes a tab it cannot prove, so this is only noise.
@@ -476,37 +490,49 @@ export async function finishStash(
   db: TaggedDb,
   p: PreparedStash
 ): Promise<Outcome> {
-  const { tab, url, title, normalisedUrl, key, bookmark, reused, row, mode, now } = p;
+  const { tab, url: cleanUrl, title, normalisedUrl, key, bookmark, reused, row, mode, now } = p;
   const fail = (error: string): Outcome => ({ kind: 'failed', error });
   // Closing one pane ends the split: note the pair first (never stops the stash).
   await recordSplitClose(api, db, tab, normalisedUrl, row.sessionId, now());
   // 4. Close if the tab is still on that page. A failed close keeps the row for replay.
   if (mode.canClose && !(await mode.canClose(tab).catch(() => false))) return fail('navigated');
+  const own = await Promise.resolve(mode.tagsFor?.(cleanUrl, title)).catch(() => undefined);
+  const tags = [...new Set([...(row.heldTags ?? []), ...(own ?? [])])];
+  // Marked first: a worker that dies while the page is asking must not have replay try again.
+  try {
+    const held = tags.length > 0 ? { heldTags: tags } : {};
+    await db.pendingClose.update(key, { removing: true, ...held, updatedAt: now() });
+  } catch (e) {
+    return fail(`could not record the close: ${message(e)}`);
+  }
   const closed = await closeIfUnchanged(api, tab.id, normalisedUrl, mode.guards(tab));
+  if (closed === 'asking') {
+    try {
+      await db.pendingClose.update(key, { error: ASKING_REASON, updatedAt: now() });
+    } catch {
+      // ignore: the row is already marked
+    }
+    return { kind: 'failed', error: ASKING_REASON, asking: true };
+  }
   if (typeof closed === 'object') {
     const error = `tab close failed: ${closed.error}`;
     try {
-      await db.pendingClose.update(key, { error, updatedAt: now() });
+      // A mark carried from an earlier try stays: this try says nothing about that close.
+      const removing = row.removing === true;
+      await db.pendingClose.update(key, { error, removing, updatedAt: now() });
     } catch {
       // ignore: the row is still there
     }
     return fail(error);
   }
-  const cleanUrl = stripCredentials(url);
   try {
     if (closed === 'closed' && mode.onClosed) {
       // Throws leave the row for replay (see StashMode.onClosed).
       await mode.onClosed({ row, bookmarkId: bookmark.id, tab });
     }
-    await db.pendingClose.delete(key);
     if (closed === 'closed') {
-      // The page is safely bookmarked now: earlier failed attempts for it are resolved, and the
-      // local archive metadata keeps its bookmark id & title searchable.
-      await db.pendingClose
-        .where('normalisedUrl')
-        .equals(normalisedUrl)
-        .and((r) => r.status === 'failed')
-        .delete();
+      // The page record comes BEFORE the journal row goes: a worker that dies in between leaves
+      // the row, and replay writes the record. Both writes are safe to repeat.
       await recordArchivedPage(db, {
         key: normalisedUrl,
         url: cleanUrl,
@@ -514,9 +540,21 @@ export async function finishStash(
         bookmarkId: bookmark.id,
         at: now(),
       });
+      // A failure to tag is not fatal: the page is stashed and findable.
+      if (tags.length > 0) {
+        const page = { url: cleanUrl, title };
+        await tagPage(db, page, tags, { now }).catch(() => undefined);
+      }
+      // The page is safely bookmarked now: earlier failed attempts for it are resolved.
+      await db.pendingClose
+        .where('normalisedUrl')
+        .equals(normalisedUrl)
+        .and((r) => r.status === 'failed')
+        .delete();
     }
+    await db.pendingClose.delete(key);
   } catch {
-    // The bookmark exists; replay will find the stale row and remove it.
+    // The bookmark exists; replay will find the row and finish it.
   }
   if (closed === 'gone') return { kind: 'alreadyClosed' };
   if (closed === 'changed') return fail('navigated');

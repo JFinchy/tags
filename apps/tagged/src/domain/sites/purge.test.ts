@@ -50,6 +50,22 @@ describe('private URLs never reach storage.local', () => {
     }
   });
 
+  it('a very long private URL saved before the fix is purged', async () => {
+    const env = makeEnv();
+    try {
+      await env.sites.ready();
+      const long = `${URL_PRIVATE}?q=${'a'.repeat(9_000)}`;
+      const a = env.api.fake.addTab({ url: long, active: false });
+      await saveActivity(env.api, 's', [a], new Map([[a.id, 5000]]), () => false);
+      expect(await localUrls(env)).toContain('secret.example');
+      await env.sites.create({ pattern: 'secret.example', private: true });
+      await purgePrivateState(deps(env));
+      expect(await localUrls(env)).not.toContain('secret.example');
+    } finally {
+      env.close();
+    }
+  });
+
   it('the Shelf activity ledger: saving skips private tabs and a rule change purges old entries', async () => {
     const env = makeEnv();
     try {

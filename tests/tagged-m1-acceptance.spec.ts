@@ -1,5 +1,5 @@
 import type { BrowserContext, Page } from '@playwright/test';
-import { mountPopoverFrame } from '../apps/tagged/src/background/popover';
+import { mountPopoverFrame, removePopoverFrame } from '../apps/tagged/src/background/popover';
 import { expect, type Harness, stopServiceWorker } from './support/extension-fixture';
 import { type LocalSite, startLocalSite } from './support/local-site';
 import { test } from './support/tagged-fixtures';
@@ -354,9 +354,7 @@ test('3. Layered Esc unwinds text -> chips -> close on capability-authorized pop
     // Esc 2: clears chips; host still mounted, no popover.close sent.
     await page.keyboard.press('Escape');
     await expect(popFrame.getByRole('button', { name: 'Flip #demo' })).toHaveCount(0);
-    expect(await page.evaluate(() => Boolean(document.getElementById('tagged-popover-host')))).toBe(
-      true
-    );
+    expect(page.frames().some((f) => f.url().includes('/popover.html'))).toBe(true);
     expect(
       await popFrame.evaluate(() => (window as unknown as { __closeCalls: unknown[] }).__closeCalls)
     ).toHaveLength(0);
@@ -375,8 +373,10 @@ test('3. Layered Esc unwinds text -> chips -> close on capability-authorized pop
       popFrame.getByText('Could not close the popover. Press Esc again to retry.')
     ).toBeVisible();
 
-    await page.evaluate(() => document.getElementById('tagged-popover-host')?.remove());
-    expect(await page.evaluate(() => document.getElementById('tagged-popover-host'))).toBeNull();
+    await page.evaluate(removePopoverFrame);
+    await expect
+      .poll(() => page.frames().some((f) => f.url().includes('/popover.html')))
+      .toBe(false);
   } finally {
     await harness.page.evaluate((key) => chrome.storage.session.remove(key), capKey);
     await page.close();

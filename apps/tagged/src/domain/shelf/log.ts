@@ -1,8 +1,8 @@
-import { type ChromeApi, WINDOW_ID_NONE } from '../../platform/chrome-api';
+import type { ChromeApi } from '../../platform/chrome-api';
 import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
 import type { ShelfLogEntry, TaggedDb } from '../db';
-import { reopenAt } from '../groups/reopen';
+import { reopenInNormalWindow } from '../groups/reopen';
 import { resplit } from '../layouts/pairs';
 import { DAY_MS } from '../settings';
 import { getStoredShelfFolderId } from '../stash/folder';
@@ -75,47 +75,27 @@ export type UndoResult =
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Reopens the page: original window and index when possible, else the last focused window. */
+/**
+ * Reopens the page: original window and index when possible, else the focused normal window. Never
+ * a private one.
+ */
 async function reopen(
   api: ChromeApi,
   entry: ShelfLogEntry,
   active: boolean
 ): Promise<{ tabId: number }> {
   // Window ids are only meaningful within the browser session that wrote them: after a restart an
-  // id can belong to an unrelated window, so an entry from an older session uses the last focused.
-  let windowAlive = false;
+  // id can belong to an unrelated window.
+  const sameSession = entry.sessionId === (await getOrCreateSessionId(api).catch(() => undefined));
+  const at = sameSession ? { windowId: entry.windowId, index: entry.index } : {};
+  let tab: { id: number };
   try {
-    if (entry.sessionId === (await getOrCreateSessionId(api))) {
-      windowAlive = (await api.windows.get(entry.windowId)).id !== WINDOW_ID_NONE;
-    }
+    tab = await reopenInNormalWindow(api, { url: entry.url, active, ...at });
   } catch {
-    // The window is gone.
+    // The window went away between the check and the call.
+    tab = await reopenInNormalWindow(api, { url: entry.url, active });
   }
-  let created: { id: number } | undefined;
-  if (windowAlive) {
-    try {
-      created = await reopenAt(api, {
-        url: entry.url,
-        windowId: entry.windowId,
-        index: entry.index,
-        active,
-      });
-    } catch {
-      created = undefined; // fall through to the last focused window
-    }
-  }
-  if (!created) {
-    try {
-      created = await api.tabs.create({ url: entry.url, active });
-    } catch {
-      // No window at all: open one with the page.
-      const win = await api.windows.create({ url: entry.url, focused: active });
-      const [first] = await api.tabs.query({ windowId: win.id });
-      if (!first) throw new Error('the new window has no tab');
-      created = first;
-    }
-  }
-  return { tabId: created.id };
+  return { tabId: tab.id };
 }
 
 /**

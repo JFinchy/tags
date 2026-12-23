@@ -61,6 +61,14 @@ function canonicalHost(host: string): string {
   // A fully-qualified trailing dot (`secret.test.`) names the same site as `secret.test`, and the
   // URL's host is normalised without it: a pattern that kept it would never match anything, which
   // for a private rule means the site silently stays public.
+  // A label with other alphabets is stored as punycode (`xn--…`), where a `*` inside it no longer
+  // stands for any characters of the name. Such a rule would match nothing: refuse it.
+  const encoded = (label: string) => label.startsWith('xn--') && label.includes(PLACEHOLDER);
+  if (parsed.split('.').some(encoded) && !/(^|\.)xn--[^.]*\*/i.test(host)) {
+    throw new SitePatternError(
+      'A * cannot share a name part with letters like ü. Write that part in full, or use * for all of it.'
+    );
+  }
   return parsed.split(PLACEHOLDER).join('*').replace(/\.+$/, '');
 }
 
@@ -155,6 +163,18 @@ export function normaliseUrlForRules(url: string): URL | null {
   return u;
 }
 
+/**
+ * A path as many servers read it: unreserved characters decoded and repeated slashes joined. For
+ * private rules, where matching a page too many is the safe mistake.
+ */
+const loosePath = (path: string) =>
+  path
+    .replace(/%[0-9a-f]{2}/gi, (encoded) => {
+      const char = String.fromCharCode(Number.parseInt(encoded.slice(1), 16));
+      return /[A-Za-z0-9\-._~]/.test(char) ? char : encoded.toUpperCase();
+    })
+    .replace(/\/{2,}/g, '/');
+
 const GITHUB_HOST = /^(www\.)?github\.com$/;
 
 /** GitHub reads owner and repo without regard to case, so a rule for them must too. */
@@ -192,11 +212,24 @@ export interface CompileOptions {
    * arrived over sync) is compiled with `false`: it is still matched, by the linear matcher.
    */
   enforceCaps?: boolean;
+  /** Read the pattern's path and the URL's through `loosePath`. For private rules. */
+  loosePaths?: boolean;
 }
 
 /** Compiles a pattern for matching. Throws `SitePatternError` when it is not valid. */
 export function compileSitePattern(raw: string, options: CompileOptions = {}): SitePatternMatcher {
   const parsed = parseSitePattern(raw, options.enforceCaps ?? true);
+  const loose = options.loosePaths === true;
+  if (loose && parsed.path !== null) {
+    const path = loosePath(parsed.path).replace(/\/+$/, '') || null;
+    parsed.canonical = parsed.canonical.slice(0, -parsed.path.length) + (path ?? '');
+    parsed.path = path;
+  }
+  const read = (url: string): URL | null => {
+    const u = normaliseUrlForRules(url);
+    if (u !== null && loose) u.pathname = loosePath(u.pathname);
+    return u;
+  };
   const base = {
     canonical: parsed.canonical,
     literalPrefix: parsed.canonical.includes('*')
@@ -210,7 +243,7 @@ export function compileSitePattern(raw: string, options: CompileOptions = {}): S
     return {
       ...base,
       test: (url) => {
-        const u = normaliseUrlForRules(url);
+        const u = read(url);
         if (u === null) return false;
         if (!GITHUB_HOST.test(u.hostname) || parsed.path === null) {
           return matchesRulePattern(u.href, parsed.canonical);
@@ -225,7 +258,7 @@ export function compileSitePattern(raw: string, options: CompileOptions = {}): S
   return {
     ...base,
     test: (url) => {
-      const u = normaliseUrlForRules(url);
+      const u = read(url);
       return u !== null && test(u);
     },
   };

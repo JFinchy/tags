@@ -1,9 +1,8 @@
 import { type ChromeApi, WINDOW_ID_NONE } from '../../platform/chrome-api';
 import { getOrCreateSessionId } from '../../platform/session';
 import type { ShelfLogEntry, StashedGroup, TaggedDb } from '../db';
-import { reopenAt } from '../groups/reopen';
+import { reopenInNormalWindow } from '../groups/reopen';
 import { resplit } from '../layouts/pairs';
-import { openKeys } from '../snapshots/restore';
 import { normalisedKey } from '../url-key';
 
 /**
@@ -11,7 +10,7 @@ import { normalisedKey } from '../url-key';
  * rule 1's mirror image).
  *   1. reopen the pages, in their old order, in the window they sat in if it still exists in this
  *      browser session (else the last focused one); a page that is already open again is not
- *      opened twice;
+ *      opened twice (two tabs that showed one page both come back);
  *   2. verify the tabs exist, and put the reopened ones back in a group with the old title and colour;
  *   3. only then remove each bookmark, and only one that is still in the dated subfolder and still
  *      for that page (a bookmark the person moved or changed stays), then the subfolder if it is
@@ -34,6 +33,17 @@ export type GroupUndoOutcome =
   | { status: 'failed'; error: string };
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** How many tabs show each page, private windows aside. */
+async function openCounts(api: ChromeApi): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  for (const tab of await api.tabs.query({})) {
+    if (tab.incognito === true) continue;
+    const urls = [tab.url, tab.pendingUrl].filter((u): u is string => !!u);
+    for (const key of new Set(urls.map(normalisedKey))) counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
 
 async function targetWindow(api: ChromeApi, record: StashedGroup): Promise<number | undefined> {
   const shelf = record.shelf;
@@ -60,36 +70,38 @@ export async function undoGroupEntry(
 
   // 1. Reopen.
   let windowId = await targetWindow(api, record);
-  const open = await openKeys(api);
+  const open = await openCounts(api);
   const opened: number[] = [];
   const present: number[] = []; // every page of the group that is open now, reopened or not
   let alreadyOpen = 0;
   try {
     const wanted = [...shelf.tabs].sort((a, b) => a.index - b.index);
     for (const [i, t] of wanted.entries()) {
+      // Each open tab stands for one of the group's.
       const key = normalisedKey(t.url);
-      if (open.has(key)) {
+      const there = open.get(key) ?? 0;
+      if (there > 0) {
+        open.set(key, there - 1);
         alreadyOpen += 1;
         continue;
       }
       let created: { id: number; windowId: number };
       try {
-        created = await reopenAt(api, {
+        created = await reopenInNormalWindow(api, {
           url: t.url,
           active: (options.active ?? false) && i === 0,
           ...(windowId === undefined ? {} : { windowId, index: t.index }),
         });
       } catch (e) {
         if (windowId === undefined) throw e;
-        // The window went away between the check and the call: the last focused one it is.
+        // The window went away between the check and the call: another normal one.
         windowId = undefined;
-        created = await reopenAt(api, {
+        created = await reopenInNormalWindow(api, {
           url: t.url,
           active: (options.active ?? false) && i === 0,
         });
       }
       windowId ??= created.windowId;
-      open.add(key);
       opened.push(created.id);
       present.push(created.id);
     }
@@ -112,7 +124,8 @@ export async function undoGroupEntry(
 
   // 3. Bookmarks, then the subfolder.
   let removedAll = true;
-  for (const t of shelf.tabs) {
+  // Two tabs that showed one page share its bookmark.
+  for (const t of new Map(shelf.tabs.map((x) => [x.bookmarkId, x])).values()) {
     if (!(await removeOwnBookmark(api, db, t.bookmarkId, shelf.folderId, t.url)))
       removedAll = false;
   }

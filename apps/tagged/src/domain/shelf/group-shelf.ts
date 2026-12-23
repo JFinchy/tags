@@ -264,7 +264,8 @@ export async function shelveGroup(
       }
       const outcome = await finishStash(api, db, p);
       if (outcome.kind === 'stashed') closed.push(p);
-      else if (outcome.kind !== 'alreadyClosed') stopped += 1;
+      // A page that is asking stays open by itself; it does not stop the other tabs.
+      else if (outcome.kind === 'failed' && !outcome.asking) stopped += 1;
     }
     if (closed.length === 0) {
       await db

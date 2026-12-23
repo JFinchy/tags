@@ -134,7 +134,11 @@ export function mergeDuplicates(deps: HealthDeps, keys: string[]): Promise<Merge
 async function mergeLocked(deps: HealthDeps, keys: string[]): Promise<MergeResult> {
   const { api, db } = deps;
   const refused = (summary: string): MergeResult => ({ status: 'refused', summary });
-  if ((await db.pendingClose.count()) > 0) {
+  // A page that asked "Leave site?" may wait for days: it only holds up a merge of that page.
+  const busy = await db.pendingClose
+    .filter((r) => !r.removing || keys.includes(r.normalisedUrl))
+    .count();
+  if (busy > 0) {
     return refused('A close is in progress. Try again in a moment.');
   }
   const pages = (await db.pages.bulkGet([...new Set(keys)])).flatMap((p) =>

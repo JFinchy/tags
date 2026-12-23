@@ -74,7 +74,8 @@ describe('TagEditor site-rule default tags', () => {
     const onAdd = await withoutRef();
     await screen.findByRole('option', { name: /first/ });
     fireEvent.keyDown(screen.getByLabelText('New tag name'), { key: 'Enter' });
-    await waitFor(() => expect(onAdd).toHaveBeenCalledWith('first'));
+    // Only the chip that was left, never the suggestion nobody chose.
+    await waitFor(() => expect(onAdd.mock.calls).toEqual([['work']]));
     expect(corrections()).toEqual([removed]);
   });
 });

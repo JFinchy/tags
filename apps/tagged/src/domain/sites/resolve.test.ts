@@ -252,3 +252,40 @@ describe('resolveSiteRules: property', () => {
     );
   });
 });
+
+describe('a private path rule covers the other spellings of the path', () => {
+  const rules = (isPrivate: boolean) => [
+    {
+      id: 'p',
+      pattern: 'bank.example/private',
+      private: isPrivate,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+  const covered = (url: string, isPrivate = true) =>
+    resolveSiteRules(url, rules(isPrivate), SETTINGS).matched.length > 0;
+
+  it.each([
+    'https://bank.example/%70rivate',
+    'https://bank.example//private/x',
+    'https://bank.example/pri%76ate?q=1',
+  ])('%s', (url) => {
+    expect(covered(url)).toBe(true);
+    // Only private rules read loosely.
+    expect(covered(url, false)).toBe(false);
+  });
+
+  it('leaves other paths and reserved characters alone', () => {
+    expect(covered('https://bank.example/privatex')).toBe(false);
+    expect(covered('https://bank.example/a%2Fprivate')).toBe(false);
+  });
+
+  it('also with a wildcard, and with the odd spelling in the rule', () => {
+    const at = (pattern: string, url: string) =>
+      resolveSiteRules(url, [{ ...rules(true)[0]!, pattern }], SETTINGS).matched.length > 0;
+    expect(at('*.bank.example/private', 'https://a.bank.example//%70rivate')).toBe(true);
+    expect(at('bank.example/%70rivate', 'https://bank.example/private')).toBe(true);
+    expect(at('bank.example//private', 'https://bank.example/private')).toBe(true);
+  });
+});

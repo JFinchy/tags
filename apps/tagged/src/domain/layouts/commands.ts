@@ -42,23 +42,43 @@ async function recentWindows(deps: LayoutDeps): Promise<number[]> {
   return [...new Set(order.flatMap((id) => byId.get(id) ?? []))];
 }
 
+/** What a layout command did: `ok` is false when it was refused or failed. */
+export interface LayoutOutcome {
+  ok: boolean;
+  summary: string;
+}
+
+const outcome = (r: { status: string; summary: string }): LayoutOutcome => ({
+  ok: r.status !== 'refused' && r.status !== 'failed',
+  summary: r.summary,
+});
+
 /** Runs a layout command for the window of `tab` and says what happened. */
+export async function runLayout(
+  id: LayoutCommandId,
+  deps: LayoutDeps,
+  tab: Pick<Tab, 'id' | 'windowId'>
+): Promise<LayoutOutcome> {
+  if (id === 'swap-panes') return outcome(await swapPanes(deps, tab.id));
+  return deps.locks.request(LAYOUT_LOCK, async () => {
+    // No shortcut undoes, so nothing reads `ok` here.
+    if (id === 'undo-layout') return { ok: true, summary: await undoLayout(deps.api) };
+    if (id === 'merge-windows') {
+      const r = await mergeWindows(deps.api, tab.windowId);
+      if (r.undo) await saveLayoutUndo(deps.api, { merge: r.undo });
+      return outcome(r);
+    }
+    const layout = id.slice('tile-'.length) as Layout;
+    const r = await tileWindows(deps.api, tab.windowId, layout, await recentWindows(deps));
+    if (r.undo) await saveLayoutUndo(deps.api, { places: r.undo });
+    return outcome(r);
+  });
+}
+
 export async function runLayoutCommand(
   id: LayoutCommandId,
   deps: LayoutDeps,
   tab: Pick<Tab, 'id' | 'windowId'>
 ): Promise<string> {
-  if (id === 'swap-panes') return (await swapPanes(deps, tab.id)).summary;
-  return deps.locks.request(LAYOUT_LOCK, async () => {
-    if (id === 'undo-layout') return undoLayout(deps.api);
-    if (id === 'merge-windows') {
-      const r = await mergeWindows(deps.api, tab.windowId);
-      if (r.undo) await saveLayoutUndo(deps.api, { merge: r.undo });
-      return r.summary;
-    }
-    const layout = id.slice('tile-'.length) as Layout;
-    const r = await tileWindows(deps.api, tab.windowId, layout, await recentWindows(deps));
-    if (r.undo) await saveLayoutUndo(deps.api, { places: r.undo });
-    return r.summary;
-  });
+  return (await runLayout(id, deps, tab)).summary;
 }

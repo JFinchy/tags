@@ -8,6 +8,7 @@ import {
   readClaims,
   releaseClaim,
   unmuteClaimed,
+  unmuteShown,
 } from './mute';
 
 /**
@@ -140,7 +141,8 @@ describe('claims follow the tab and forget the dead', () => {
     const a = await tab();
     const b = await tab();
     await muteTabs(api, [a, b]);
-    await pruneClaims(api, new Set([a.id]));
+    await api.tabs.remove(b.id);
+    await pruneClaims(api);
     expect(await readClaims(api)).toEqual([a.id]);
   });
 
@@ -151,5 +153,92 @@ describe('claims follow the tab and forget the dead', () => {
     await muteTabs(api, [t]);
     expect(await releaseClaim(api, t.id)).toBe(true);
     expect(await releaseClaim(api, t.id)).toBe(false);
+  });
+});
+
+describe('claims survive overlapping changes', () => {
+  it('two mutes at once keep both claims, so both get their sound back', async () => {
+    const { api, tab } = setup();
+    const a = await tab();
+    const b = await tab();
+    await Promise.all([muteTabs(api, [a]), muteTabs(api, [b])]);
+    expect((await readClaims(api)).sort()).toEqual([a.id, b.id].sort());
+    await unmuteClaimed(api);
+    expect(await mutedIds(api)).toEqual([]);
+  });
+
+  it('a tab closing while another is muted loses neither change', async () => {
+    const { api, tab } = setup();
+    const a = await tab();
+    const b = await tab();
+    await muteTabs(api, [a]);
+    await Promise.all([muteTabs(api, [b]), releaseClaim(api, a.id)]);
+    expect(await readClaims(api)).toEqual([b.id]);
+  });
+
+  it('low power ending while a tab is being muted leaves nothing muted', async () => {
+    const { api, tab } = setup();
+    const a = await tab();
+    await Promise.all([muteTabs(api, [a]), unmuteClaimed(api)]);
+    expect(await mutedIds(api)).toEqual([]);
+  });
+
+  it('does not mute once low power has ended', async () => {
+    const { api, tab } = setup();
+    const a = await tab();
+    expect(await muteTabs(api, [a], () => false)).toBe(0);
+    expect(await mutedIds(api)).toEqual([]);
+  });
+
+  it('a mute the person made after the list was read is not claimed', async () => {
+    const { api, tab } = setup();
+    const stale = await tab();
+    api.fake.setMuted(stale.id, true);
+    await muteTabs(api, [stale]);
+    expect(await readClaims(api)).toEqual([]);
+    await unmuteClaimed(api);
+    expect((await api.tabs.get(stale.id)).muted).toBe(true);
+  });
+
+  it('keeps the claim when the browser refuses to unmute, and tries again', async () => {
+    const { api, tab } = setup();
+    const a = await tab();
+    await muteTabs(api, [a]);
+    api.fake.failNext('tabs.update', 'Tabs cannot be edited right now');
+    await unmuteClaimed(api);
+    expect(await readClaims(api)).toEqual([a.id]);
+    await unmuteClaimed(api);
+    expect(await mutedIds(api)).toEqual([]);
+    expect(await readClaims(api)).toEqual([]);
+  });
+
+  it('switching to a tab while it is being muted leaves it audible', async () => {
+    const { api, tab } = setup();
+    const a = await tab();
+    const muting = muteTabs(api, [a]);
+    await unmuteShown(api, [a.id]);
+    await muting;
+    expect(await mutedIds(api)).toEqual([]);
+  });
+});
+
+describe('the tab in front', () => {
+  it('is never muted, even when it came to the front after the list was read', async () => {
+    const { api, tab } = setup();
+    const a = await tab({ active: true });
+    expect(await muteTabs(api, [{ ...a, active: false }])).toBe(0);
+    expect(await mutedIds(api)).toEqual([]);
+  });
+});
+
+describe('a refused unmute on switching to a tab', () => {
+  it('keeps the claim, so the end of low power tries again', async () => {
+    const { api, tab } = setup();
+    const t = await tab();
+    await muteTabs(api, [t]);
+    api.fake.failNext('tabs.update', 'Tabs cannot be edited right now');
+    await unmuteShown(api, [t.id]);
+    expect(await readClaims(api)).toEqual([t.id]);
+    expect(await unmuteClaimed(api)).toBe(1);
   });
 });

@@ -6,6 +6,7 @@ import { getOrCreateSessionId } from '../../platform/session';
 import { TaggedDb } from '../db';
 import { updateDeveloperSettings, updateDuplicateSettings } from '../settings';
 import { createSiteRegistry, type SiteRegistry } from '../sites';
+import { CLOSE_WAIT } from '../stash/remove';
 import {
   DUPLICATE_CLOSED_KEY,
   type DuplicateEngine,
@@ -304,6 +305,28 @@ describe('close-old', () => {
     });
     await userOpens(URL_A);
     expect(await exists(old.id)).toBe(true);
+  });
+
+  it('an old tab that asks "Leave site?" is flagged, and not asked again', async () => {
+    const wait = CLOSE_WAIT.ms;
+    CLOSE_WAIT.ms = 20;
+    try {
+      const old = await userOpens(URL_A, { active: false });
+      raw.fake.askBeforeClose(old.id);
+      const second = await userOpens(URL_A);
+      expect((await flagged()).has(second.id)).toBe(true);
+      await userOpens(URL_A);
+      const asked = raw.fake.log.filter(
+        (e) => e.op === 'tabs.remove' && (e.detail as { ids: number[] }).ids.includes(old.id)
+      );
+      expect(asked).toHaveLength(1);
+      expect(await exists(old.id)).toBe(true);
+      // Should the person pick Leave later, what closed is on record.
+      const rec = (await raw.storage.session.get(DUPLICATE_CLOSED_KEY))[DUPLICATE_CLOSED_KEY];
+      expect(rec).toMatchObject({ url: URL_A, asking: true });
+    } finally {
+      CLOSE_WAIT.ms = wait;
+    }
   });
 
   it('re-reads the old tab right before closing it', async () => {

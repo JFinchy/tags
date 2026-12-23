@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createFakeChromeApi } from '../platform/chrome-api.fake';
 import { type Env, makeEnv } from '../test-support/env';
 import {
   canInjectPopover,
@@ -6,7 +7,9 @@ import {
   hasPopoverCapability,
   mintPopoverUrl,
   popoverCapabilityKey,
+  popupWantsTag,
   registerPopoverCleanup,
+  rememberPopupMode,
   revokePopoverCapability,
 } from './popover';
 
@@ -171,5 +174,16 @@ describe('popover capability lifecycle', () => {
       canInjectPopover({ ...base, url: 'https://chrome.google.com/webstore/detail/foo/bar' })
     ).toBe(false);
     expect(canInjectPopover({ ...base, url: 'https://chrome.google.com/docs' })).toBe(true);
+  });
+});
+
+describe('tag mode carried to the toolbar popup', () => {
+  it('lasts a few seconds, and any other opening clears it', async () => {
+    const api = createFakeChromeApi();
+    await rememberPopupMode(api, 'tag', 1_000);
+    expect(await popupWantsTag(api, 2_000)).toBe(true);
+    expect(await popupWantsTag(api, 10_000)).toBe(false);
+    await rememberPopupMode(api, 'palette', 2_000);
+    expect(await popupWantsTag(api, 2_000)).toBe(false);
   });
 });

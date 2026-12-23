@@ -43,7 +43,7 @@ import {
   type MemoryInfo,
   splitViewIdOf,
 } from './memory-policy';
-import { moveClaim, muteTabs, readClaims, releaseClaim } from './mute';
+import { moveClaim, muteTabs, readClaims, releaseClaim, unmuteShown } from './mute';
 import { createOffscreenManager, type OffscreenManager } from './offscreen';
 import { buildPerformanceView, type PerformanceStatus, type PerformanceView } from './view';
 
@@ -336,21 +336,17 @@ export function createPerformanceRuntime(
     if (deps.sites.resolve(tab.url ?? '').fields.memory === 'keep-loaded') return;
     const split = splitViewIdOf(tab);
     if (split !== undefined && activeSplitIds(await api.tabs.query({})).has(split)) return;
-    await muteTabs(api, [tab]);
+    await muteTabs(api, [tab], () => cached.on);
   }
 
   async function onActivated(tabId: number): Promise<void> {
-    const claims = await readClaims(api);
-    if (claims.length === 0) return;
+    if ((await readClaims(api)).length === 0) return;
     // You switched to a tab Tagged muted: it must be audible now, low power or not. A split comes
     // on screen whole, so its other pane too.
     const tabs = await api.tabs.query({});
     const tab = tabs.find((t) => t.id === tabId);
-    for (const id of [tabId, tab && partnerOf(tabs, tab)?.id]) {
-      if (id === undefined || !claims.includes(id)) continue;
-      await releaseClaim(api, id);
-      await api.tabs.update(id, { muted: false }).catch(() => undefined);
-    }
+    const partner = tab && partnerOf(tabs, tab)?.id;
+    await unmuteShown(api, partner === undefined ? [tabId] : [tabId, partner]);
   }
 
   let pendingBudgetCheck: ReturnType<typeof setTimeout> | undefined;

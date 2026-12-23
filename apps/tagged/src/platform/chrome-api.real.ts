@@ -287,6 +287,14 @@ export function createRealChromeApi(): ChromeApi {
     },
     action: {
       openPopup: () => browser.action.openPopup(),
+      setBadgeText: async (details) => {
+        await browser.action.setBadgeText(details);
+      },
+      getBadgeText: (details) => browser.action.getBadgeText(details),
+      setTitle: async (details) => {
+        await browser.action.setTitle(details);
+      },
+      getTitle: (details) => browser.action.getTitle(details),
     },
     tabs: {
       query: async ({ includePrivate, ...q }) =>

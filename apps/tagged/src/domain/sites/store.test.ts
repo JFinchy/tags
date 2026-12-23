@@ -242,6 +242,24 @@ describe('the registry', () => {
     expect(registry.isPrivateUrl(undefined)).toBe(false);
   });
 
+  it('a private rule applies however long the URL is', async () => {
+    const { registry } = setup();
+    await registry.ready();
+    await registry.create({ pattern: 'bank.example', private: true });
+    const long = `?SAMLRequest=${'a'.repeat(20_000)}`;
+    expect(registry.isPrivateUrl(`https://bank.example/sso${long}`)).toBe(true);
+    expect(registry.isPrivateUrl(`https://public.example/sso${long}`)).toBe(false);
+  });
+
+  it('an http(s) URL that cannot be parsed counts as private; other schemes do not', async () => {
+    const { registry } = setup();
+    await registry.ready();
+    for (const url of ['https://[bad', 'http://a b/', ' HTTPS://[bad', 'ht\ntp://[bad', 'https://'])
+      expect(registry.isPrivateUrl(url), url).toBe(true);
+    expect(registry.isPrivateUrl('file://[bad')).toBe(false);
+    expect(registry.isPrivateUrl('not a url')).toBe(false);
+  });
+
   it('create and update take effect at once and survive in sync storage', async () => {
     const { registry, api } = setup();
     await registry.ready();

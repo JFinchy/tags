@@ -272,3 +272,25 @@ describe('specificity inputs', () => {
     expect([sub.literalPrefix, sub.wildcards]).toEqual([0, 1]);
   });
 });
+
+describe('a wildcard beside letters of another alphabet', () => {
+  it.each([
+    'mün*.de',
+    '*ü.de',
+    'a.mün*.example',
+    'm%C3%BCn*.de',
+    'bücher*',
+  ])('%s is refused: it would match nothing', (raw) => {
+    expect(validateSitePattern(raw)).toMatchObject({ ok: false });
+    expect(() => compileSitePattern(raw, { enforceCaps: false })).toThrow(SitePatternError);
+  });
+
+  it.each([
+    ['*.münchen.de', 'https://a.münchen.de/', true],
+    ['münchen.*', 'https://münchen.de/', true],
+    ['münchen.de/mün*', 'https://münchen.de/münster', true],
+    ['xn--*.de', 'https://münchen.de/', true],
+  ] as const)('%s still works', (raw, url, expected) => {
+    expect(match(raw, url)).toBe(expected);
+  });
+});

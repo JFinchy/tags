@@ -11,6 +11,7 @@ import {
 import { createOmniboxHandlers, setOmniboxDefaultSuggestion } from '@/src/background/omnibox';
 import { registerPopoverCleanup } from '@/src/background/popover';
 import { handleInstalled, registerShelf } from '@/src/background/shelf';
+import { clearShortcutResult } from '@/src/background/shortcut-result';
 import { observeMruReady } from '@/src/background/startup';
 import type { BuiltinGlobals } from '@/src/domain/ai/builtin';
 import { createAiService } from '@/src/domain/ai/service';
@@ -45,7 +46,7 @@ import { createSiteRegistry, registerMemory, registerPrivatePurge } from '@/src/
 import { registerRouting } from '@/src/domain/sites/routing';
 import { registerSnapshots, scheduleStartupSnapshot } from '@/src/domain/snapshots';
 import { recoverPendingSnoozes, registerSnooze } from '@/src/domain/snooze';
-import { replayJournal } from '@/src/domain/stash';
+import { registerHeldCloses, replayJournal } from '@/src/domain/stash';
 import { startTagChanges } from '@/src/domain/tags/finish';
 import { registerTicketLearning } from '@/src/domain/work/learn';
 import { registerWorkspaceGroups, scheduleRelink } from '@/src/domain/workspaces';
@@ -83,6 +84,13 @@ export default defineBackground(() => {
   const mru = createMruTracker(api, { now, sites });
   observeMruReady(mru);
   registerMemory({ api, sites });
+  void clearShortcutResult(api);
+  // Closes held behind "Leave site?" are finished when the tab does go.
+  const heldRules = {
+    isPrivate: (url: string) => sites.isPrivateUrl(url),
+    ready: () => sites.ready(),
+  };
+  registerHeldCloses({ api, db, locks, now, ...heldRules });
   registerPrivatePurge({ api, sites, mru, db, locks });
   // Snooze (§7.13) and collapsed-group suspend (§7.11): listeners are registered here,
   // synchronously. Both recompute from stored state at every worker start.
@@ -395,7 +403,7 @@ export default defineBackground(() => {
   }
 
   // Finish what a previous worker life left half-done.
-  replayJournal(api, db, { now, locks })
+  replayJournal(api, db, { now, locks, ...heldRules })
     .then((r) => {
       if (
         r.completed +

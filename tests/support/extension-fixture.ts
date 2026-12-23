@@ -55,7 +55,13 @@ const defaultWorkerReady = (worker: Worker) =>
 export async function launchExtension(
   config: ExtensionConfig,
   userDataDir = '',
-  options: { relaunch?: boolean; audio?: boolean; noViewportEmulation?: boolean } = {}
+  options: {
+    relaunch?: boolean;
+    audio?: boolean;
+    noViewportEmulation?: boolean;
+    /** Further Chromium switches. */
+    args?: string[];
+  } = {}
 ): Promise<LaunchedExtension> {
   const context = await chromium.launchPersistentContext(userDataDir, {
     channel: 'chromium',
@@ -72,6 +78,7 @@ export async function launchExtension(
       `--load-extension=${config.extensionPath}`,
       '--no-first-run',
       '--no-default-browser-check',
+      ...(options.args ?? []),
     ],
   });
   try {

@@ -14,6 +14,7 @@ import type { StaticCommandId } from '../domain/commands';
 import { RESTORE_LOCK } from '../domain/snapshots';
 import type { Tab } from '../platform/chrome-api';
 import { STASH_LOCK } from '../platform/locks';
+import { describeAsking } from './commands';
 
 /** The worker side of the bulk tab commands (§3.8): turns a palette command into a result. */
 
@@ -56,6 +57,7 @@ export function summariseBulkClose(r: BulkCloseResult): BulkCommandReply {
       if (stuck) parts.push(stuck);
       if (r.changed) parts.push(`${r.changed} changed (left open)`);
       if (r.failed) parts.push(`${r.failed} could not be closed`);
+      if (r.asking) parts.push(describeAsking(r.asking));
       return {
         summary: parts.join(' · '),
         ...(r.closed > 0 ? { undo: { id: r.undoId } } : {}),

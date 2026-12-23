@@ -7,7 +7,7 @@ import {
 import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
 import type { Snooze, SnoozeItem, TaggedDb } from '../db';
-import { reopenAt } from '../groups/reopen';
+import { reopenInNormalWindow } from '../groups/reopen';
 import { inSharedGroup, isGrouped, sharedGroupIdsOrUnknown } from '../groups/shared';
 import { resplit } from '../layouts/pairs';
 import type { SiteLookup } from '../sites/registry';
@@ -69,7 +69,15 @@ export interface SnoozeDeps {
 }
 
 export type SnoozeResult =
-  | { status: 'snoozed'; id: string; tabs: number; wakeAt: number; group?: string }
+  | {
+      status: 'snoozed';
+      id: string;
+      tabs: number;
+      wakeAt: number;
+      group?: string;
+      /** Tabs not snoozed because their page is asking before it closes. */
+      asking?: number;
+    }
   | { status: 'refused'; error: string }
   | { status: 'failed'; error: string };
 
@@ -264,12 +272,15 @@ async function createLocked(deps: SnoozeDeps, req: SnoozeRequest): Promise<Snooz
 
   const closed: PreparedStash[] = [];
   let firstError: string | undefined;
+  let asking = 0;
   for (const p of prepared) {
     const outcome = await finishStash(api, db, p);
     if (outcome.kind === 'stashed') closed.push(p);
     else if (outcome.kind === 'failed') {
       firstError = outcome.error;
-      break;
+      // A page that is asking does not stop the other tabs.
+      if (!outcome.asking) break;
+      asking += 1;
     }
   }
   if (closed.length === 0) {
@@ -294,6 +305,7 @@ async function createLocked(deps: SnoozeDeps, req: SnoozeRequest): Promise<Snooz
     status: 'snoozed',
     id,
     tabs: closed.length,
+    ...(asking > 0 ? { asking } : {}),
     wakeAt: req.wakeAt,
     ...(group ? { group: group.title } : {}),
   };
@@ -441,6 +453,13 @@ async function noteWakeFailure(deps: SnoozeDeps, id: string, error: string): Pro
   });
 }
 
+/** The tab `opened` by this wake, as it is now; `undefined` once the person has used or closed it. */
+async function untouched(api: ChromeApi, opened: Tab): Promise<Tab | undefined> {
+  const now = await api.tabs.get(opened.id).catch(() => undefined);
+  if (!now || (now.active && !opened.active)) return undefined;
+  return now.lastAccessed === opened.lastAccessed ? now : undefined;
+}
+
 async function wakeOne(deps: SnoozeDeps, row: Snooze, manual: boolean): Promise<WakeOne> {
   const { api, db } = deps;
   // 1. `waking` first: from here a retry knows the tabs may be partly open. The status is read
@@ -457,10 +476,11 @@ async function wakeOne(deps: SnoozeDeps, row: Snooze, manual: boolean): Promise<
     ...(manual ? { attempts: 0, nextAttemptAt: 0 } : {}),
   });
 
-  // 2. Open only what is not open (strict key) and was not opened by an earlier attempt. The
-  // browser decides the window when the old one is gone: the last focused one.
+  // 2. Open only what was not open before this wake (strict key) and was not opened by an earlier
+  // attempt. With the old window gone: the focused normal window, else a new one.
   const open = await openKeys(api);
-  const sameSession = row.sessionId === (await getOrCreateSessionId(api));
+  const sessionId = await getOrCreateSessionId(api);
+  const sameSession = row.sessionId === sessionId;
   let windowId: number | undefined;
   if (sameSession && row.windowId !== undefined) {
     windowId = await api.windows.get(row.windowId).then(
@@ -469,74 +489,82 @@ async function wakeOne(deps: SnoozeDeps, row: Snooze, manual: boolean): Promise<
     );
   }
   const items = current.items.map((i) => ({ ...i }));
-  const live: Tab[] = []; // this wake's tabs that still exist, from earlier attempts too
+  // Pages this snooze itself opened are not "already open": two tabs on one page both come back.
+  const ours = new Set(
+    items.filter((i) => i.openedAt !== undefined).map((i) => normalisedKey(i.url))
+  );
+  // Only the tabs opened by THIS run are grouped and unloaded, as they were when opened.
+  const made = new Map<number, Tab>();
+  // Tabs of earlier attempts that still show their page: a split pane may need its partner.
+  const earlier: number[] = [];
   for (const item of [...items].sort((a, b) => a.index - b.index)) {
+    const key = normalisedKey(item.url);
     if (item.openedAt !== undefined) {
       // Opened by an earlier attempt: never opened again, even if the person closed it since.
+      // Its id means something only in the session that wrote it.
       const tab =
-        item.openedTabId === undefined
+        item.openedTabId === undefined || item.openedSessionId !== sessionId
           ? undefined
           : await api.tabs.get(item.openedTabId).catch(() => undefined);
-      if (tab) live.push(tab);
+      if (tab && normalisedKey(tab.url || tab.pendingUrl || '') === key) earlier.push(tab.id);
       continue;
     }
-    const key = normalisedKey(item.url);
-    if (open.has(key)) continue;
+    if (open.has(key) && !ours.has(key)) continue;
     let tab: Tab;
     try {
-      tab = await reopenAt(api, {
+      tab = await reopenInNormalWindow(api, {
         url: item.url,
         pinned: item.pinned,
         ...(windowId === undefined ? {} : { windowId, index: item.index }),
       });
     } catch (e) {
       if (windowId === undefined) {
-        return { finished: false, opened: live.length, windows: [], error: message(e) };
+        return { finished: false, opened: made.size, windows: [], error: message(e) };
       }
       windowId = undefined; // the window went away between the check and the call
       try {
-        tab = await reopenAt(api, { url: item.url, pinned: item.pinned });
+        tab = await reopenInNormalWindow(api, { url: item.url, pinned: item.pinned });
       } catch (e2) {
-        return { finished: false, opened: live.length, windows: [], error: message(e2) };
+        return { finished: false, opened: made.size, windows: [], error: message(e2) };
       }
     }
     windowId ??= tab.windowId;
-    open.add(key);
-    live.push(tab);
+    made.set(tab.id, tab);
     // Progress is written right away: a retry after a crash opens only what is still missing.
     item.openedAt = deps.now();
     item.openedTabId = tab.id;
+    item.openedSessionId = sessionId;
     await db.snoozes.update(row.id, { items });
   }
 
   // 3. A group is recreated around what was opened (a retry joins the group the first attempt made).
-  if (row.group && live.length > 0) {
+  if (row.group && made.size > 0) {
     try {
-      // Re-read just before grouping: `live` holds snapshots from when each tab was opened, and
-      // the person may have acted since. A tab they closed would make `tabs.group` throw on its
-      // stale id, silently skipping the whole group while the wake still reports finished; a tab
-      // they grouped is theirs and is never yanked back; a pinned tab never joins a group.
+      // Re-read just before grouping: the person may have acted since a tab was opened. A tab
+      // they closed would make `tabs.group` throw, one they grouped or used is theirs, and a
+      // pinned tab never joins a group.
       const fresh: Tab[] = [];
-      for (const t of live) {
-        const now = await api.tabs.get(t.id).catch(() => undefined);
+      for (const t of made.values()) {
+        const now = await untouched(api, t);
         if (now && !now.pinned && !isGrouped(now)) fresh.push(now);
       }
       const groupWindow = fresh[0]?.windowId;
       if (fresh.length > 0 && groupWindow !== undefined) {
-        const earlier = current.wakeGroupId;
-        const exists =
-          earlier !== undefined &&
-          (await api.tabGroups.get(earlier).then(
-            () => true,
-            () => false
-          ));
+        // A group id from another session names some other group; a shared one is not ours.
+        const joined =
+          current.wakeGroupId === undefined || current.wakeSessionId !== sessionId
+            ? undefined
+            : await api.tabGroups.get(current.wakeGroupId).then(
+                (g) => (g.shared === true ? undefined : g.id),
+                () => undefined
+              );
         const tabIds = fresh.map((c) => c.id);
-        if (exists) {
-          await api.tabs.group({ tabIds, groupId: earlier });
+        if (joined !== undefined) {
+          await api.tabs.group({ tabIds, groupId: joined });
         } else {
           const gid = await api.tabs.group({ tabIds, createProperties: { windowId: groupWindow } });
           await api.tabGroups.update(gid, { title: row.group.title, color: row.group.color });
-          await db.snoozes.update(row.id, { wakeGroupId: gid });
+          await db.snoozes.update(row.id, { wakeGroupId: gid, wakeSessionId: sessionId });
         }
       }
     } catch (e) {
@@ -545,17 +573,18 @@ async function wakeOne(deps: SnoozeDeps, row: Snooze, manual: boolean): Promise<
   }
 
   // Panes of a split come back as a split (§7.15), before anything is unloaded.
-  await resplit(
-    api,
-    db,
-    live.map((t) => t.id)
-  );
+  await resplit(api, db, [...earlier, ...made.keys()]);
 
-  // 4. Lazy: the tabs load when the person gets to them.
-  await discardWhenCommitted(
-    api,
-    live.filter((c) => !c.pinned)
-  ).catch(() => undefined);
+  // 4. Lazy: the tabs load when the person gets to them. Asked again for each, after the wait
+  // for its address: a tab used, pinned or shared by then stays loaded.
+  await discardWhenCommitted(api, [...made.values()], {
+    wanted: async (t) => {
+      const now = await untouched(api, t);
+      if (!now || now.pinned) return false;
+      const shared = await sharedGroupIdsOrUnknown(api);
+      return shared !== undefined && !inSharedGroup(now, shared);
+    },
+  }).catch(() => undefined);
 
   // 5. Finished.
   const opened = items.filter((i) => i.openedAt !== undefined).length;

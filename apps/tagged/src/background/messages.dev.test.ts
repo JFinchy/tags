@@ -144,6 +144,35 @@ describe('dev.run: preset toggle', () => {
   });
 });
 
+describe('dev.run: what a preset leaves behind and who sees it', () => {
+  it('keeps nothing about a private page, and still toggles off', async () => {
+    const { preset } = await seedAll();
+    await e.sites.create({ pattern: 'localhost', private: true });
+    const tab = e.api.fake.addTab({ url: 'http://localhost:3000/x?token=SECRET', active: true });
+    expect((await value('dev.run', { kind: 'preset', id: preset.id })).outcome).toBe('on');
+    expect(JSON.stringify(await e.api.storage.session.get())).not.toContain('SECRET');
+    expect((await value('dev.run', { kind: 'preset', id: preset.id })).outcome).toBe('off');
+    const after = await e.api.tabs.get(tab.id);
+    expect(after.pendingUrl ?? after.url).toBe('http://localhost:3000/x?token=SECRET');
+  });
+
+  it.each([
+    'preset',
+    'environment',
+  ] as const)('!%s refuses in a shared tab group and says why', async (kind) => {
+    const { preset, staging } = await seedAll();
+    const url = 'http://localhost:3000/x';
+    const tab = e.api.fake.addTab({ url, active: true });
+    e.api.fake.addGroup([tab.id], { title: 'team', shared: true });
+    const r = await value('dev.run', { kind, id: kind === 'preset' ? preset.id : staging.id });
+    expect(r.outcome).toBe('refused');
+    expect(r.summary).toContain('shared tab group');
+    const after = await e.api.tabs.get(tab.id);
+    expect(after.pendingUrl ?? after.url).toBe(url);
+    expect(await e.api.storage.session.get()).not.toHaveProperty(`devPreset:${preset.id}`);
+  });
+});
+
 describe('dev.run: profile apply', () => {
   it('reports no-match, denied and applied against the fake permissions', async () => {
     const { profile } = await seedAll();
