@@ -1,17 +1,18 @@
 import { browser } from 'wxt/browser';
 import type { TagColor } from '../domain/db';
-import type {
-  Alarm,
-  BookmarkNode,
-  BrowserWindow,
-  ChromeApi,
-  OmniboxDisposition,
-  StorageArea,
-  StorageAreaName,
-  StorageChange,
-  Subscribe,
-  Tab,
-  TabGroup,
+import {
+  type Alarm,
+  type BookmarkNode,
+  type BrowserWindow,
+  type ChromeApi,
+  type OmniboxDisposition,
+  type StorageArea,
+  type StorageAreaName,
+  type StorageChange,
+  type Subscribe,
+  type Tab,
+  type TabGroup,
+  visibleTabs,
 } from './chrome-api';
 
 /** The real adapter over WXT's `browser`. The only module besides the entrypoints that imports it. */
@@ -56,6 +57,8 @@ function toTab(t: {
   incognito?: boolean;
   discarded?: boolean;
   autoDiscardable?: boolean;
+  mutedInfo?: { muted?: boolean };
+  splitViewId?: number;
 }): Tab {
   if (t.id === undefined) throw new Error('Tab has no id');
   return {
@@ -75,6 +78,11 @@ function toTab(t: {
     incognito: t.incognito,
     discarded: t.discarded,
     autoDiscardable: t.autoDiscardable,
+    muted: t.mutedInfo?.muted === true,
+    // Chrome 140+ only: absent on older browsers, and the port keeps it absent (rule 10).
+    ...('splitViewId' in t && typeof t.splitViewId === 'number'
+      ? { splitViewId: t.splitViewId }
+      : {}),
   };
 }
 
@@ -143,6 +151,32 @@ function area(a: {
   };
 }
 
+/** A small solid PNG: `notifications.create` requires an icon and the extension ships none yet. */
+const NOTIFICATION_ICON =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAGUlEQVR4nGPwd3v6nxLMMGrAqAGjBgwXAwC/zHkf7/G+JwAAAABJRU5ErkJggg==';
+
+/**
+ * `notifications.onClicked` exists only once the optional permission is granted, which can happen
+ * after this subscription (the person turns the toggle on later). So it attaches now if it can,
+ * and again when `permissions.onAdded` fires.
+ */
+const subscribeNotificationClicks: Subscribe<[string]> = (listener) => {
+  const wrapped = (id: string) => listener(id);
+  let attached = false;
+  const attach = () => {
+    if (attached || !browser.notifications) return;
+    browser.notifications.onClicked.addListener(wrapped);
+    attached = true;
+  };
+  attach();
+  const onAdded = () => attach();
+  browser.permissions.onAdded.addListener(onAdded);
+  return () => {
+    browser.permissions.onAdded.removeListener(onAdded);
+    if (attached) browser.notifications?.onClicked.removeListener(wrapped);
+  };
+};
+
 export function createRealChromeApi(): ChromeApi {
   const areas = {} as Record<StorageAreaName, StorageArea>;
   for (const name of ['local', 'session', 'sync'] as const) {
@@ -171,7 +205,8 @@ export function createRealChromeApi(): ChromeApi {
       openPopup: () => browser.action.openPopup(),
     },
     tabs: {
-      query: async (q) => (await browser.tabs.query(q)).map(toTab),
+      query: async ({ includePrivate, ...q }) =>
+        visibleTabs((await browser.tabs.query(q)).map(toTab), includePrivate),
       get: async (id) => toTab(await browser.tabs.get(id)),
       create: async (props) => toTab(await browser.tabs.create(props)),
       update: async (id, props) => {
@@ -190,7 +225,11 @@ export function createRealChromeApi(): ChromeApi {
       ),
       onUpdated: subscribe(
         () => browser.tabs.onUpdated,
-        (id, info, t) => [id, info, toTab(t)]
+        (id, info, t) => [
+          id,
+          info.mutedInfo ? { ...info, muted: info.mutedInfo.muted === true } : info,
+          toTab(t),
+        ]
       ),
       onRemoved: subscribe(() => browser.tabs.onRemoved),
       onActivated: subscribe(
@@ -236,6 +275,10 @@ export function createRealChromeApi(): ChromeApi {
         if (!moved) throw new Error(`No group with id: ${groupId}.`);
         return toTabGroup(moved);
       },
+      onUpdated: subscribe(
+        () => browser.tabGroups.onUpdated,
+        (g): [TabGroup] => [toTabGroup(g)]
+      ),
     },
     windows: {
       get: async (id) => toWindow(await browser.windows.get(id)),
@@ -308,6 +351,55 @@ export function createRealChromeApi(): ChromeApi {
     runtime: {
       sendMessageToExtension: (extensionId, message) =>
         browser.runtime.sendMessage(extensionId, message),
+    },
+    permissions: {
+      contains: (request) => browser.permissions.contains(request as never),
+      request: (request) => browser.permissions.request(request as never),
+      remove: (request) => browser.permissions.remove(request as never),
+    },
+    notifications: {
+      create: async (id, options) => {
+        // `browser.notifications` does not exist until the optional permission is granted.
+        if (!browser.notifications) throw new Error('The notifications permission is not granted');
+        return browser.notifications.create(id, {
+          type: 'basic',
+          iconUrl: NOTIFICATION_ICON,
+          title: options.title,
+          message: options.message,
+        });
+      },
+      clear: async (id) => (browser.notifications ? browser.notifications.clear(id) : false),
+      onClicked: subscribeNotificationClicks,
+    },
+    system: {
+      memory: { getInfo: () => browser.system.memory.getInfo() },
+      cpu: {
+        getInfo: async () => {
+          const info = await browser.system.cpu.getInfo();
+          return {
+            processors: info.processors.map((p) => ({
+              usage: {
+                user: p.usage.user,
+                kernel: p.usage.kernel,
+                idle: p.usage.idle,
+                total: p.usage.total,
+              },
+            })),
+          };
+        },
+      },
+    },
+    offscreen: {
+      createDocument: (props) =>
+        browser.offscreen.createDocument({
+          url: props.url,
+          reasons: [...props.reasons] as never,
+          justification: props.justification,
+        }),
+      closeDocument: () => browser.offscreen.closeDocument(),
+      hasDocument: async () =>
+        (await browser.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT' as never] }))
+          .length > 0,
     },
     alarms: {
       get: async (name) => {

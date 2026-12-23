@@ -53,8 +53,13 @@ function tabExists(harnessPage: Page, url: string): Promise<boolean> {
   );
 }
 
-/** Enables Shelf and gets the first sweep of the browser session (which closes nothing) out of the way. */
+/**
+ * Enables Shelf and gets the first sweep of the browser session (which closes nothing) out of the
+ * way. Low power mode is pinned OFF first: it divides Shelf's idle times by 4 (§7.14), and these
+ * tests assert the configured timings. The ×4 behaviour has its own tests (shelf-scale.test.ts).
+ */
 async function enableShelf(harness: Harness, patch: Record<string, unknown> = {}) {
+  await harness.request('performance.set', { patch: { lowPower: { mode: 'off' } } });
   await harness.request('shelf.settings.set', { patch: { enabled: true, ...patch } });
   const grace = await harness.runShelfSweep();
   expect(grace.status).toBe('grace');

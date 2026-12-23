@@ -38,6 +38,7 @@ import {
   readNoTwinsState,
   refreshNoTwins,
 } from '../domain/duplicates';
+import { groupUngroupedTabs, summariseGrouping, undoGrouping } from '../domain/groups';
 import { formatMarkdownLink, formatMarkdownLinks } from '../domain/markdown';
 import { focusTab, type MruTracker } from '../domain/mru';
 import {
@@ -48,8 +49,22 @@ import {
   rank,
   resolveArchive,
 } from '../domain/palette';
+import {
+  createPerformanceRuntime,
+  FLAG_ACTIONS,
+  type FlagAction,
+  type FlagActionResult,
+  flaggedTabIds,
+  type LowPowerState,
+  type PerformanceRuntime,
+  type PerformanceStatus,
+  type PerformanceView,
+} from '../domain/performance';
 import { clearRetrievals, type RetrievalStats, readRetrievalStats } from '../domain/retrieval';
 import type {
+  GroupSettings,
+  PerformancePatch,
+  PerformanceSettings,
   SearchSettings,
   SettingsSection,
   ShelfSettings,
@@ -59,15 +74,21 @@ import {
   type DuplicateSettings,
   InvalidSettingsError,
   readDuplicateSettings,
+  readGroupSettings,
   readSection,
   updateDuplicateSettings,
+  updateGroupSettings,
+  updatePerformanceSettings,
   updateSection,
   updateShelfSettings,
   validateDuplicatePatch,
+  validateGroupPatch,
+  validatePerformancePatch,
   validateSectionPatch,
   validateShelfPatch,
 } from '../domain/settings';
 import {
+  dismissGroupsNotice,
   moveFirstSeen,
   runShelfSweep,
   type ShelfPreview,
@@ -95,11 +116,29 @@ import {
 import { siteStashOptions } from '../domain/sites/stash-options';
 import type { SiteRule } from '../domain/sites/types';
 import { MAX_DESCRIPTION } from '../domain/sites/types';
+import {
+  cancelSnooze,
+  createSnooze,
+  listSnoozes,
+  type SnoozePreset,
+  type SnoozeRequest,
+  type SnoozeResult,
+  sleepingKeys,
+  snoozePresets,
+  takeBackBadge,
+  validWakeAt,
+  wakeDueSnoozes,
+} from '../domain/snooze';
 import { restoreStashedGroup, stashGroup, stashTabs, stashWindow } from '../domain/stash';
 import { type SuspendSkipReason, summariseSuspend, suspendTabs } from '../domain/suspend';
 import { siteOf, suggestTags, suggestTagsForUrl, tagPage } from '../domain/tags';
 import { normalisedKey } from '../domain/url-key';
-import { type ChromeApi, TAB_GROUP_ID_NONE, type Tab } from '../platform/chrome-api';
+import {
+  type ChromeApi,
+  PRIVATE_WINDOW_MESSAGE,
+  TAB_GROUP_ID_NONE,
+  type Tab,
+} from '../platform/chrome-api';
 import { createInMemoryLockManager, type LockManager, STASH_LOCK } from '../platform/locks';
 import {
   BULK_CLOSE_COMMANDS,
@@ -154,6 +193,8 @@ export interface PopoverContext {
   mode: PopoverMode;
   tabId: number;
   target?: PopoverTagTarget;
+  /** Why this page has no tag target, when there is something better to say than "cannot". */
+  refusal?: string;
 }
 
 export interface MessageMap {
@@ -277,6 +318,36 @@ export interface MessageMap {
     args: { id: string };
     result: { summary: string; restored: number };
   };
+  'snooze.presets': {
+    args: { locale?: string };
+    result: { presets: SnoozePreset[]; badge: number };
+  };
+  'snooze.create': {
+    /** Exactly one of `tabIds` and `scope` (the palette's own tab or its group), plus `wakeAt`. */
+    args: { tabIds?: number[]; scope?: 'tab' | 'group'; wakeAt: number };
+    result: { summary: string; result: SnoozeResult };
+  };
+  'snooze.list': { args: Record<string, never>; result: { snoozes: SnoozeView[] } };
+  'snooze.cancel': { args: { id: string }; result: { summary: string } };
+  'snooze.wakeNow': { args: { id: string }; result: { summary: string; reopened: number } };
+  'groups.settings.get': { args: Record<string, never>; result: { settings: GroupSettings } };
+  'groups.settings.set': {
+    args: { patch: Partial<GroupSettings> };
+    result: { settings: GroupSettings };
+  };
+  /** Low power and the flagged count: the one read-only op the popup may call. */
+  'performance.status': { args: Record<string, never>; result: PerformanceStatus };
+  'performance.get': { args: Record<string, never>; result: { view: PerformanceView } };
+  'performance.set': {
+    args: { patch: PerformancePatch };
+    result: { settings: PerformanceSettings };
+  };
+  /** Suspend / shelve the untagged / dismiss the flagged tabs. */
+  'performance.flagged': { args: { action: FlagAction }; result: FlagActionResult };
+  'performance.lowPower': {
+    args: { on: boolean };
+    result: { summary: string; state: LowPowerState };
+  };
   'snapshots.list': {
     args: Record<string, never>;
     result: { snapshots: SnapshotSummary[]; usage: { count: number; bytes: number } };
@@ -292,6 +363,7 @@ export interface MessageMap {
   };
   'snapshots.delete': { args: { id: string }; result: { deleted: boolean } };
   'shelf.state': { args: Record<string, never>; result: ShelfPreview };
+  'shelf.groupsNotice.dismiss': { args: Record<string, never>; result: { dismissed: true } };
   'shelf.sweep': {
     args: Record<string, never>;
     result: { summary: string; result: ShelfSweepResult };
@@ -346,6 +418,17 @@ export interface MessageMap {
   'data.notice.dismiss': { args: { id: string }; result: { dismissed: boolean } };
 }
 
+/** What the Snoozed view shows of a sleeping snooze. */
+export interface SnoozeView {
+  id: string;
+  wakeAt: number;
+  createdAt: number;
+  group?: { title: string; color: string };
+  items: Array<{ url: string; title: string }>;
+  /** The wake gave up after repeated errors: it stays here with its bookmark, "Wake now" retries. */
+  failed?: boolean;
+}
+
 export type SuspendSkipped = { tabId: number; reason: SuspendSkipReason };
 export type MessageOp = keyof MessageMap;
 
@@ -357,7 +440,10 @@ export interface MessageRequest<K extends MessageOp = MessageOp> {
 
 export type MessageResponse<K extends MessageOp = MessageOp> =
   | { ok: true; value: MessageMap[K]['result'] }
-  | { ok: false; error: 'rejected' | 'unknown-op' | 'bad-request' | 'failed' | 'not-found' };
+  | {
+      ok: false;
+      error: 'rejected' | 'unknown-op' | 'bad-request' | 'failed' | 'not-found' | 'private-window';
+    };
 
 export const DEFAULT_ALLOWED_PAGES = ['/tagged.html', '/popup.html', '/popover.html'] as const;
 
@@ -463,6 +549,8 @@ export interface MessageDeps {
   extensionOrigin?: string;
   /** The site rules (private pages, default tags, per-site Shelf). Required: a forgotten wire must not compile. */
   sites: SiteRegistry;
+  /** Memory, low power and the offscreen battery document. The worker passes its own; tests get a default. */
+  performance?: PerformanceRuntime;
 }
 
 /**
@@ -502,6 +590,52 @@ function isHttpUrl(v: unknown): v is string {
 
 class BadRequest extends Error {}
 class NotFound extends Error {}
+class PrivateWindow extends Error {}
+
+/** Whether the surface that asked (popover, popup, page) sits in a private window. */
+async function inPrivateWindow(deps: FullDeps, ctx: HandlerContext | undefined) {
+  const id = ctx?.popover?.tabId ?? ctx?.senderTabId;
+  if (id !== undefined) {
+    const tab = await deps.api.tabs.get(id).catch(() => undefined);
+    return tab?.incognito === true;
+  }
+  if (ctx?.pathname !== '/popup.html') return false;
+  const [active] = await deps.api.tabs.query({
+    active: true,
+    lastFocusedWindow: true,
+    includePrivate: true,
+  });
+  return active?.incognito === true;
+}
+
+/** A URL open in private windows and in no normal one came from a private window. */
+async function onlyOpenPrivately(deps: FullDeps, url: string) {
+  const key = normalisedKey(url);
+  const tabs = await deps.api.tabs.query({ includePrivate: true });
+  const same = tabs.filter((t) => {
+    const open = t.url || t.pendingUrl;
+    return open !== undefined && isHttpUrl(open) && normalisedKey(open) === key;
+  });
+  return same.length > 0 && same.every((t) => t.incognito === true);
+}
+
+/** Refuses a write that would keep something from a private window. */
+async function refusePrivate(deps: FullDeps, ctx: HandlerContext | undefined, url: string) {
+  if ((await inPrivateWindow(deps, ctx)) || (await onlyOpenPrivately(deps, url))) {
+    throw new PrivateWindow();
+  }
+}
+
+/** Commands that save, tag or carry a page off the tab they act on. */
+const SAVING_COMMANDS: ReadonlySet<string> = new Set([
+  'stash-tab',
+  'stash-window',
+  'stash-group',
+  'snooze-tab',
+  'snooze-group',
+  'mark-site-private',
+  'add-site-rule',
+]);
 
 async function syncArchive(deps: FullDeps) {
   await deps.sites.ready();
@@ -516,7 +650,8 @@ async function syncArchive(deps: FullDeps) {
   // A page on a private site is never searchable (§7.16 rule 5). Existing archived pages of a site
   // that just became private are hidden here, not deleted: removing the rule brings them back.
   const visible = pages.filter((p) => !deps.isPrivate(p.url));
-  deps.archive.sync(resolveArchive(visible, tags, shelvedKeys));
+  const snoozedKeys = new Set((await sleepingKeys(deps.db)).keys());
+  deps.archive.sync(resolveArchive(visible, tags, shelvedKeys, snoozedKeys));
   return { tags, pages: visible };
 }
 
@@ -585,7 +720,11 @@ async function resolveCommandTarget(
   };
 
   if (ctx?.pathname === '/popup.html') {
-    const [active] = await deps.api.tabs.query({ active: true, lastFocusedWindow: true });
+    const [active] = await deps.api.tabs.query({
+      active: true,
+      lastFocusedWindow: true,
+      includePrivate: true,
+    });
     if (!active) return {};
     const targetTab = isOwnExtension(active)
       ? await latestNonExtensionTab(deps, ctx.policyOrigin)
@@ -599,7 +738,13 @@ async function resolveCommandTarget(
       : undefined;
   const fallbackFocused = senderTab
     ? undefined
-    : (await deps.api.tabs.query({ active: true, lastFocusedWindow: true }))[0];
+    : (
+        await deps.api.tabs.query({
+          active: true,
+          lastFocusedWindow: true,
+          includePrivate: true,
+        })
+      )[0];
   const windowId = senderTab?.windowId ?? fallbackFocused?.windowId;
   const previousOriginTabId = senderTab?.id ?? fallbackFocused?.id;
   const targetTab =
@@ -716,6 +861,7 @@ async function runCopyGroupMarkdownCommand(
   const groupTabs = await deps.api.tabs.query({
     windowId: tab.windowId,
     groupId: tab.groupId,
+    includePrivate: tab.incognito === true,
   });
   const links = groupTabs
     .filter((t): t is Tab & { url: string } => isHttpUrl(t.url))
@@ -793,7 +939,10 @@ async function runSuspendOthers(
   resolved: ResolvedCommandTarget
 ): Promise<MessageMap['commands.run']['result']> {
   if (resolved.windowId === undefined) return { summary: 'No active window.' };
-  const inWindow = await deps.api.tabs.query({ windowId: resolved.windowId });
+  const inWindow = await deps.api.tabs.query({
+    windowId: resolved.windowId,
+    includePrivate: resolved.targetTab?.incognito === true,
+  });
   const keep = new Set([resolved.targetTab?.id, resolved.previousOriginTabId]);
   const ids = inWindow
     .filter((t) => !keep.has(t.id) && !t.pinned && isHttpUrl(t.url || t.pendingUrl))
@@ -865,6 +1014,50 @@ async function runBulkOrSnapshotCommand(
   }
 }
 
+const GROUP_UNDO_PREFIX = 'group:';
+
+const arrangeDeps = (deps: FullDeps) => ({
+  api: deps.api,
+  db: deps.db,
+  locks: deps.locks,
+  now: deps.now,
+  sites: deps.sites,
+});
+
+function parseSnoozeId(raw: unknown): string {
+  if (
+    !isPlainObject(raw) ||
+    Object.keys(raw).length !== 1 ||
+    !isString(raw.id) ||
+    raw.id.length === 0 ||
+    raw.id.length > 100
+  ) {
+    throw new BadRequest();
+  }
+  return raw.id;
+}
+
+function summariseSnooze(r: SnoozeResult): string {
+  switch (r.status) {
+    case 'snoozed': {
+      const when = new Date(r.wakeAt).toLocaleString(undefined, {
+        weekday: 'short',
+        hour: 'numeric',
+        minute: '2-digit',
+      });
+      return r.group
+        ? `Snoozed group "${r.group.trim() || 'Untitled group'}" (${r.tabs} ${r.tabs === 1 ? 'tab' : 'tabs'}) until ${when}`
+        : `Snoozed ${r.tabs} ${r.tabs === 1 ? 'tab' : 'tabs'} until ${when}`;
+    }
+    case 'refused':
+      return r.error;
+    case 'failed':
+      return `Could not snooze: ${r.error}`;
+  }
+}
+
+const snoozeReply = (result: SnoozeResult) => ({ summary: summariseSnooze(result), result });
+
 async function runStaticCommand(
   id: PaletteCommandId,
   deps: FullDeps,
@@ -887,6 +1080,20 @@ async function runStaticCommand(
     }
     case 'stash-group':
       return runStashGroupCommand(deps, resolved.targetTab);
+    case 'group-by-tag':
+    case 'group-by-site': {
+      if (resolved.windowId === undefined) return { summary: 'No window to group.' };
+      const by = id === 'group-by-tag' ? 'tag' : 'site';
+      const r = await groupUngroupedTabs(arrangeDeps(deps), resolved.windowId, by);
+      return {
+        summary: summariseGrouping(r, by),
+        ...(r.status === 'grouped' ? { undo: { id: `${GROUP_UNDO_PREFIX}${r.undoId}` } } : {}),
+      };
+    }
+    case 'snooze-tab':
+    case 'snooze-group':
+      // The palette asks for a time first (`snooze.presets`, then `snooze.create`).
+      return { summary: 'Choose when it should come back.' };
     case 'previous-tab': {
       if (resolved.previousOriginTabId === undefined) {
         return { summary: 'No previous tab to switch to.' };
@@ -920,6 +1127,10 @@ async function runStaticCommand(
       return runOpenTaggedTabCommand(deps, ctx?.policyOrigin);
     case 'open-shelf':
       return runOpenTaggedTabCommand(deps, ctx?.policyOrigin, '#shelf');
+    case 'open-performance':
+      return runOpenTaggedTabCommand(deps, ctx?.policyOrigin, '#performance');
+    case 'low-power':
+      return { summary: (await deps.performance.toggleManual()).summary };
     case 'add-site-rule': {
       const site = siteOf(resolved.targetTab?.url || resolved.targetTab?.pendingUrl);
       if (site === undefined) return { summary: 'This page has no site to add a rule for.' };
@@ -962,6 +1173,12 @@ async function runStaticCommand(
 export function summariseUndo(r: UndoResult): string {
   switch (r.status) {
     case 'undone': {
+      if (r.group) {
+        const n = r.group.tabs + r.group.alreadyOpen;
+        const open = r.group.alreadyOpen ? ` (${r.group.alreadyOpen} already open)` : '';
+        const kept = r.bookmark === 'removed' ? '' : ' · some bookmarks were left in place';
+        return `Restored group "${r.title.trim() || 'Untitled group'}": ${n} ${n === 1 ? 'tab' : 'tabs'}${open}${kept}`;
+      }
       const kept =
         r.bookmark === 'removed'
           ? ''
@@ -1033,6 +1250,7 @@ export async function runPaletteQuery(deps: FullDeps, input: string, chips?: rea
     shelfWarnings(deps),
   ]);
   const dups = await flaggedDuplicateIds(deps.api, tabs);
+  const flagged = await flaggedTabIds(deps.api, tabs);
   const query = parse(input, {
     committedChips: chips ? [...chips] : undefined,
     knownTags: new Set(tags.map((t) => t.key)),
@@ -1053,6 +1271,7 @@ export async function runPaletteQuery(deps: FullDeps, input: string, chips?: rea
         favIconUrl: t.favIconUrl,
         ...(warnings.has(t.id) ? { shelvesAt: warnings.get(t.id) } : {}),
         ...(dups.has(t.id) ? { duplicate: true } : {}),
+        ...(flagged.has(t.id) ? { flagged: true } : {}),
       })),
     mruOrder,
     archive: deps.archive,
@@ -1102,6 +1321,7 @@ const handlers: Handlers = {
         : {
             mode: ctx.popover.mode,
             tabId: ctx.popover.tabId,
+            ...((await inPrivateWindow(deps, ctx)) ? { refusal: PRIVATE_WINDOW_MESSAGE } : {}),
           };
     return { query, results, tagColors, popoverContext, now };
   },
@@ -1119,6 +1339,8 @@ const handlers: Handlers = {
       } catch {
         throw new NotFound();
       }
+      // Never listed, so never asked for by a surface of ours.
+      if (tab.incognito) throw new NotFound();
       if (args.newTab) {
         if (!isHttpUrl(tab.url)) throw new BadRequest();
         const opened = await deps.api.tabs.create({ url: tab.url, active: true });
@@ -1157,6 +1379,7 @@ const handlers: Handlers = {
       if (entry.status === 'fulfilled') tabs.push(entry.value);
       else missingBeforeLock += 1;
     }
+    if (tabs.some((t) => t.incognito)) return { summary: PRIVATE_WINDOW_MESSAGE, stashed: 0 };
     const result = await stashTabs(deps.api, deps.db, tabs, deps);
     const combined = { ...result, alreadyClosed: result.alreadyClosed + missingBeforeLock };
     return { summary: summariseStash(combined), stashed: combined.stashed };
@@ -1167,7 +1390,7 @@ const handlers: Handlers = {
     throw new BadRequest();
   },
 
-  async 'tags.tagPage'(raw, deps) {
+  async 'tags.tagPage'(raw, deps, ctx) {
     const args = raw as Partial<MessageMap['tags.tagPage']['args']> | null;
     if (!isHttpUrl(args?.url)) throw new BadRequest();
     // A private page is never indexed (§7.16 rule 5): tagging it would create its record.
@@ -1178,6 +1401,7 @@ const handlers: Handlers = {
     if (!isStringArray(args.tags, MAX_TAGS, MAX_TAG_LENGTH) || args.tags.length === 0) {
       throw new BadRequest();
     }
+    await refusePrivate(deps, ctx, args.url);
     try {
       const page = await tagPage(deps.db, { url: args.url, title: args.title }, args.tags, deps);
       // `#tags` in titles (a no-op unless that setting is on). A failure here must not undo the tagging.
@@ -1320,11 +1544,13 @@ const handlers: Handlers = {
     };
   },
 
-  async 'sites.markPrivate'(raw, deps) {
+  async 'sites.markPrivate'(raw, deps, ctx) {
     // Allowed from the palette: it can only ADD privacy for the host of a real http(s) URL.
     if (!isPlainObject(raw) || !isHttpUrl(raw.url) || Object.keys(raw).length !== 1) {
       throw new BadRequest();
     }
+    // The rule would keep the host's name.
+    await refusePrivate(deps, ctx, raw.url);
     const saved = await markHostPrivate(deps, raw.url);
     if (!saved) throw new BadRequest();
     return saved;
@@ -1437,11 +1663,134 @@ const handlers: Handlers = {
       throw new BadRequest();
     }
     const resolved = await resolveCommandTarget(deps, ctx);
+    if (
+      SAVING_COMMANDS.has(raw.id) &&
+      (resolved.targetTab?.incognito || (await inPrivateWindow(deps, ctx)))
+    ) {
+      return { summary: PRIVATE_WINDOW_MESSAGE };
+    }
     const restoreGroupUuid = parseRestoreGroupId(raw.id);
     if (restoreGroupUuid !== null) {
       return runRestoreGroupCommand(deps, restoreGroupUuid, resolved.windowId);
     }
     return runStaticCommand(raw.id, deps, resolved, ctx, raw.confirm);
+  },
+
+  async 'snooze.presets'(raw, deps) {
+    if (!isPlainObject(raw) || Object.keys(raw).some((k) => k !== 'locale')) throw new BadRequest();
+    const locale = raw.locale;
+    if (locale !== undefined && (!isString(locale) || locale.length === 0 || locale.length > 35)) {
+      throw new BadRequest();
+    }
+    let presets: SnoozePreset[];
+    try {
+      presets = snoozePresets(deps.now(), locale);
+    } catch {
+      presets = snoozePresets(deps.now()); // an unknown locale tag: the default one
+    }
+    return { presets, badge: await takeBackBadge(deps.db) };
+  },
+
+  async 'snooze.create'(raw, deps, ctx) {
+    if (!isPlainObject(raw) || !Object.hasOwn(raw, 'wakeAt')) throw new BadRequest();
+    if (Object.keys(raw).some((k) => !['tabIds', 'scope', 'wakeAt'].includes(k)))
+      throw new BadRequest();
+    const { tabIds, scope, wakeAt } = raw;
+    if (typeof wakeAt !== 'number' || !validWakeAt(wakeAt, deps.now())) throw new BadRequest();
+    if ((tabIds === undefined) === (scope === undefined)) throw new BadRequest();
+    let request: SnoozeRequest;
+    if (tabIds !== undefined) {
+      if (
+        !Array.isArray(tabIds) ||
+        tabIds.length === 0 ||
+        tabIds.length > 200 ||
+        !tabIds.every(isTabId)
+      ) {
+        throw new BadRequest();
+      }
+      const named = await Promise.all(
+        (tabIds as number[]).map((id) => deps.api.tabs.get(id).catch(() => undefined))
+      );
+      if (named.some((t) => t?.incognito)) {
+        return snoozeReply({ status: 'refused', error: PRIVATE_WINDOW_MESSAGE });
+      }
+      request = { tabIds, wakeAt };
+    } else {
+      if (scope !== 'tab' && scope !== 'group') throw new BadRequest();
+      const resolved = await resolveCommandTarget(deps, ctx);
+      const tab = resolved.targetTab;
+      if (!tab) return snoozeReply({ status: 'refused', error: 'No tab to snooze.' });
+      if (tab.incognito) {
+        return snoozeReply({ status: 'refused', error: PRIVATE_WINDOW_MESSAGE });
+      }
+      if (scope === 'tab') request = { tabIds: [tab.id], wakeAt };
+      else if (tab.groupId === undefined || tab.groupId === TAB_GROUP_ID_NONE) {
+        return snoozeReply({ status: 'refused', error: 'This tab is not in a tab group.' });
+      } else request = { groupId: tab.groupId, wakeAt };
+    }
+    return snoozeReply(await createSnooze(deps, request));
+  },
+
+  async 'snooze.list'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainEmptyObject(raw)) throw new BadRequest();
+    const rows = await listSnoozes(deps.db);
+    return {
+      snoozes: rows.map((r) => ({
+        id: r.id,
+        wakeAt: r.wakeAt,
+        createdAt: r.createdAt,
+        ...(r.group ? { group: r.group } : {}),
+        ...(r.status === 'failed' ? { failed: true } : {}),
+        items: r.items.map((i) => ({ url: i.url, title: i.title })),
+      })),
+    };
+  },
+
+  async 'snooze.cancel'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    const id = parseSnoozeId(raw);
+    if ((await cancelSnooze(deps, id)) === 'not-found') throw new NotFound();
+    return { summary: 'Snooze cancelled. The page stays saved in Tagged.' };
+  },
+
+  async 'snooze.wakeNow'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    const id = parseSnoozeId(raw);
+    const row = await deps.db.snoozes.get(id);
+    if (!row || !['sleeping', 'waking', 'failed'].includes(row.status)) throw new NotFound();
+    const r = await wakeDueSnoozes(deps, { ids: [id] });
+    return {
+      summary:
+        r.woken === 0
+          ? 'Could not wake it just now. It will be tried again.'
+          : `Woke ${r.reopened} ${r.reopened === 1 ? 'tab' : 'tabs'}`,
+      reopened: r.reopened,
+    };
+  },
+
+  async 'groups.settings.get'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainEmptyObject(raw)) throw new BadRequest();
+    return { settings: (await readGroupSettings(deps.api)).settings };
+  },
+
+  async 'groups.settings.set'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainObject(raw) || !Object.hasOwn(raw, 'patch') || Object.keys(raw).length !== 1) {
+      throw new BadRequest();
+    }
+    let patch: Partial<GroupSettings>;
+    try {
+      patch = validateGroupPatch(raw.patch);
+    } catch (e) {
+      if (e instanceof InvalidSettingsError) throw new BadRequest();
+      throw e;
+    }
+    const settings = await deps.locks.request('tagged-settings', () =>
+      updateGroupSettings(deps.api, patch)
+    );
+    return { settings };
   },
 
   async 'tabs.bulkUndo'(raw, deps) {
@@ -1453,6 +1802,19 @@ const handlers: Handlers = {
       raw.id.length > 100
     ) {
       throw new BadRequest();
+    }
+    if (raw.id.startsWith(GROUP_UNDO_PREFIX)) {
+      const r = await undoGrouping(arrangeDeps(deps), raw.id.slice(GROUP_UNDO_PREFIX.length));
+      return r.status === 'expired'
+        ? {
+            summary:
+              'Undo is no longer available (it lasts one hour, and ends when the browser restarts).',
+            restored: 0,
+          }
+        : {
+            summary: `Ungrouped ${r.ungrouped} ${r.ungrouped === 1 ? 'tab' : 'tabs'}`,
+            restored: r.ungrouped,
+          };
     }
     return runBulkUndo(snapshotDeps(deps), raw.id);
   },
@@ -1530,6 +1892,58 @@ const handlers: Handlers = {
     return reply;
   },
 
+  async 'performance.status'(raw, deps) {
+    if (!isPlainEmptyObject(raw)) throw new BadRequest();
+    return deps.performance.status();
+  },
+
+  async 'performance.get'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainEmptyObject(raw)) throw new BadRequest();
+    return { view: await deps.performance.view() };
+  },
+
+  async 'performance.set'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainObject(raw) || !Object.hasOwn(raw, 'patch') || Object.keys(raw).length !== 1) {
+      throw new BadRequest();
+    }
+    let patch: PerformancePatch;
+    try {
+      patch = validatePerformancePatch(raw.patch);
+    } catch (e) {
+      if (e instanceof InvalidSettingsError) throw new BadRequest();
+      throw e;
+    }
+    const settings = await deps.locks.request('tagged-settings', () =>
+      updatePerformanceSettings(deps.api, patch)
+    );
+    // Apply now (alarms, the offscreen document, low power); the storage listener does the same
+    // for a change from another device.
+    await deps.performance.sync().catch(() => undefined);
+    return { settings };
+  },
+
+  async 'performance.flagged'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (
+      !isPlainObject(raw) ||
+      Object.keys(raw).length !== 1 ||
+      !(FLAG_ACTIONS as readonly unknown[]).includes(raw.action)
+    ) {
+      throw new BadRequest();
+    }
+    return deps.performance.flagAction(raw.action as FlagAction);
+  },
+
+  async 'performance.lowPower'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainObject(raw) || Object.keys(raw).length !== 1 || typeof raw.on !== 'boolean') {
+      throw new BadRequest();
+    }
+    return deps.performance.setManual(raw.on);
+  },
+
   async 'snapshots.delete'(raw, deps, ctx) {
     requireShelfPage(ctx);
     return { deleted: await deleteSnapshot(deps.db, parseSnapshotId(raw)) };
@@ -1539,6 +1953,13 @@ const handlers: Handlers = {
     requireShelfPage(ctx);
     if (!isPlainEmptyObject(raw)) throw new BadRequest();
     return shelfPreview(deps);
+  },
+
+  async 'shelf.groupsNotice.dismiss'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainEmptyObject(raw)) throw new BadRequest();
+    await dismissGroupsNotice(deps.db);
+    return { dismissed: true as const };
   },
 
   async 'shelf.sweep'(raw, deps, ctx) {
@@ -1827,6 +2248,17 @@ export function createMessageRouter(deps: MessageDeps, policy: SenderPolicy): Me
     appVersion: deps.appVersion ?? '0.0.0',
     extensionOrigin: deps.extensionOrigin ?? policy.origin,
     isPrivate: (url) => sites.isPrivateUrl(url),
+    performance:
+      deps.performance ??
+      createPerformanceRuntime({
+        api: deps.api,
+        db: deps.db,
+        mru: deps.mru,
+        locks,
+        now: deps.now,
+        sites,
+        ...(deps.extensionOrigin === undefined ? {} : { extensionOrigin: deps.extensionOrigin }),
+      }),
     defaultTagsFor: (url) => (sites.isPrivateUrl(url) ? [] : sites.resolve(url).fields.defaultTags),
   };
   return {
@@ -1899,6 +2331,7 @@ export function createMessageRouter(deps: MessageDeps, policy: SenderPolicy): Me
         } catch (e) {
           if (e instanceof BadRequest) return { ok: false, error: 'bad-request' };
           if (e instanceof NotFound) return { ok: false, error: 'not-found' };
+          if (e instanceof PrivateWindow) return { ok: false, error: 'private-window' };
           console.error('[tagged] message failed', op, e);
           return { ok: false, error: 'failed' };
         }
@@ -1919,6 +2352,9 @@ export async function sendMessage<K extends MessageOp>(
   const reply = (await send({ type: MESSAGE_TYPE, op, args } satisfies MessageRequest<K>)) as
     | MessageResponse<K>
     | undefined;
+  if (reply && !reply.ok && reply.error === 'private-window') {
+    throw new Error(PRIVATE_WINDOW_MESSAGE);
+  }
   if (!reply?.ok) throw new Error(`Tagged message ${op} failed: ${reply?.error ?? 'no reply'}`);
   return reply.value;
 }

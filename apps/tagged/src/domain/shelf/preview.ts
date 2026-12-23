@@ -1,6 +1,7 @@
 import { getOrCreateSessionId } from '../../platform/session';
-import type { ShelfLogEntry } from '../db';
-import { readShelfSettings, type ShelfSettings } from '../settings';
+import type { ShelfLogEntry, TaggedDb } from '../db';
+import { readEffectiveShelfSettings } from '../performance/shelf-scale';
+import { groupsNoticePending, readShelfSettings, type ShelfSettings } from '../settings';
 import { normalisedKey } from '../url-key';
 import { type LastSweep, readLastSweep } from './activity';
 import { evaluateTabs } from './evaluate';
@@ -19,6 +20,11 @@ export interface UpcomingTab {
   tagged: boolean;
   /** The page's tag names, so "Tag to keep" adds to them instead of replacing them. */
   tagNames: string[];
+  /**
+   * Set when the tab belongs to a group that shelves as one unit: every member of the group
+   * carries the same `shelvesAt`, and the Shelf view lists the group as one row.
+   */
+  group?: { id: number; title: string; color: string; size: number };
 }
 
 export interface ShelfPreview {
@@ -26,6 +32,8 @@ export interface ShelfPreview {
   settings: ShelfSettings;
   /** False when `storage.sync` could not be read (the defaults, Shelf off, are shown). */
   settingsOk: boolean;
+  /** Low power is on and Shelf is on: the idle times below are 4x shorter than `settings` says. */
+  lowPower?: boolean;
   /** When the next sweep fires, if an alarm is scheduled. */
   nextSweepAt?: number;
   upcoming: UpcomingTab[];
@@ -33,13 +41,28 @@ export interface ShelfPreview {
   lastSweep?: LastSweep;
   /** The undo list, newest first, last 7 days. */
   recent: ShelfLogEntry[];
+  /** Owed: the one-time "Shelf can now shelve idle tab groups" notice (grandfathered users). */
+  groupsNotice?: boolean;
+}
+
+export const GROUPS_NOTICE_DISMISSED_KEY = 'shelfGroupsNoticeDismissed';
+
+async function groupsNoticeDismissed(db: TaggedDb): Promise<boolean> {
+  return (await db.meta.get(GROUPS_NOTICE_DISMISSED_KEY)) !== undefined;
+}
+
+export async function dismissGroupsNotice(db: TaggedDb): Promise<void> {
+  await db.meta.put({ key: GROUPS_NOTICE_DISMISSED_KEY, value: true });
 }
 
 /** Read-only: what the Shelf view shows. Writes nothing, so it is safe to call on every render. */
 export async function shelfPreview(deps: Omit<ShelfDeps, 'locks'>): Promise<ShelfPreview> {
   const { api, db } = deps;
   const now = deps.now();
-  const { settings, ok } = await readShelfSettings(api);
+  const { settings: configured, ok } = await readShelfSettings(api);
+  // What the person configured is what the view shows; what is acted on may be scaled (low power).
+  const { settings } = await readEffectiveShelfSettings(api);
+  const scaled = settings.untaggedIdleMs !== configured.untaggedIdleMs;
   const alarm = settings.enabled
     ? await api.alarms.get(SHELF_ALARM).catch(() => undefined)
     : undefined;
@@ -48,10 +71,14 @@ export async function shelfPreview(deps: Omit<ShelfDeps, 'locks'>): Promise<Shel
   const lastSweep = await readLastSweep(api);
   const base = {
     now,
-    settings,
+    settings: configured,
     settingsOk: ok,
+    ...(scaled ? { lowPower: true } : {}),
     nextSweepAt: alarm?.scheduledTime,
     recent,
+    ...((await groupsNoticePending(api)) && !(await groupsNoticeDismissed(db))
+      ? { groupsNotice: true }
+      : {}),
     ...(lastSweep ? { lastSweep } : {}),
   };
   if (!settings.enabled) return { ...base, upcoming: [] };
@@ -77,6 +104,16 @@ export async function shelfPreview(deps: Omit<ShelfDeps, 'locks'>): Promise<Shel
         shelvesAt: t.decision.shelvesAt as number,
         idleMs: t.idleMs,
         tagged: t.tagged,
+        ...(t.unit
+          ? {
+              group: {
+                id: t.unit.groupId,
+                title: t.unit.title,
+                color: t.unit.color,
+                size: t.unit.size,
+              },
+            }
+          : {}),
         tagNames: (t.tab.url !== undefined
           ? (pages.get(normalisedKey(t.tab.url))?.tagIds ?? [])
           : []
@@ -92,7 +129,7 @@ export async function shelfPreview(deps: Omit<ShelfDeps, 'locks'>): Promise<Shel
 /** tab id to `shelvesAt`, for tabs inside the warning window (palette badges). Never throws. */
 export async function shelfWarnings(deps: Omit<ShelfDeps, 'locks'>): Promise<Map<number, number>> {
   try {
-    const { settings } = await readShelfSettings(deps.api);
+    const { settings } = await readEffectiveShelfSettings(deps.api);
     if (!settings.enabled) return new Map();
     const sessionId = await getOrCreateSessionId(deps.api);
     const evaluation = await evaluateTabs(

@@ -13,7 +13,7 @@ import { fold, tagKey } from '../tags/names';
  *   #tag      include a tag.   -#tag  exclude a tag.   The name is folded like a tag key:
  *             `#Auth` is `auth`, `##auth` is `auth`, `#a:b` is the tag "a:b".
  *   -term     exclude pages whose title or URL contains `term`. Applies live while typing.
- *   is:<v>    scope. Known: pinned untagged suspended shelved open, plus the reserved pr issue
+ *   is:<v>    scope. Known: pinned untagged suspended shelved snoozed open, plus the reserved pr issue
  *             ticket flagged dup (parsed now, filtered when their data exists). `-is:<v>` negates a
  *             known scope; `-is:foo` with an unknown value is a negated term. An unknown value (`is:foo`) is NOT a scope: it
  *             stays a plain term, so a typo narrows to nothing instead of silently filtering.
@@ -31,9 +31,18 @@ import { fold, tagKey } from '../tags/names';
  *   - Chips never create tags. Committing `#newtag` makes a filter chip only.
  */
 
-export const SCOPES = ['pinned', 'untagged', 'suspended', 'shelved', 'open', 'dup'] as const;
+export const SCOPES = [
+  'pinned',
+  'untagged',
+  'suspended',
+  'shelved',
+  'snoozed',
+  'open',
+  'dup',
+  'flagged',
+] as const;
 /** Parsed now, filtered when developer integrations land (§7.17, M3). */
-export const RESERVED_SCOPES = ['pr', 'issue', 'ticket', 'flagged'] as const;
+export const RESERVED_SCOPES = ['pr', 'issue', 'ticket'] as const;
 export const KNOWN_SCOPES: readonly string[] = [...SCOPES, ...RESERVED_SCOPES];
 export const KV_KEYS = ['repo', 'key'] as const;
 

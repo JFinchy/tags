@@ -215,6 +215,10 @@ export function createMruTracker(api: ChromeApi, options: MruOptions): MruTracke
   }
 
   async function touch(tabId: number, windowId: number) {
+    // A private tab is not remembered, not even in session storage.
+    // Found by id: the active tab may already be another one by the time this runs.
+    const open = await api.tabs.query({ windowId, includePrivate: true });
+    if (open.find((t) => t.id === tabId)?.incognito) return;
     entries = [{ tabId, windowId, at: options.now() }, ...entries.filter((e) => e.tabId !== tabId)];
     if (entries.length > cap) entries = entries.slice(0, cap);
     await commit();

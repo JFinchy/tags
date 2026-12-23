@@ -144,6 +144,8 @@ export function ShelfView({ transport }: { transport: PaletteTransport }) {
           : ''
       }${formatNextSweep(state.nextSweepAt, now)}`;
   const upcoming = state.upcoming;
+  // A group that shelves as one unit is ONE row: every member carries the group's decision.
+  const rows = foldGroups(upcoming);
 
   return (
     <div className="p-6 max-w-4xl mx-auto" data-testid="shelf-view">
@@ -170,6 +172,48 @@ export function ShelfView({ transport }: { transport: PaletteTransport }) {
         </div>
       </div>
 
+      {state.lowPower ? (
+        <p className="text-sm mb-3" data-testid="shelf-low-power-note">
+          Low power mode is on, so Shelf is running 4 times sooner than your settings.
+        </p>
+      ) : null}
+
+      {state.groupsNotice ? (
+        <output className="alert alert-info alert-soft mb-4" data-testid="groups-notice">
+          <span>Shelf can now shelve idle tab groups as one unit.</span>
+          <button
+            type="button"
+            className="btn btn-xs btn-primary"
+            disabled={busy}
+            onClick={() =>
+              void act(async () => {
+                await transport.send('shelf.settings.set', { patch: { groups: 'unit' } });
+                await transport.send('shelf.groupsNotice.dismiss', {});
+                return {
+                  kind: 'success',
+                  text: 'Shelf will now shelve idle tab groups as one unit.',
+                };
+              })
+            }
+          >
+            Turn on
+          </button>
+          <button
+            type="button"
+            className="btn btn-xs"
+            disabled={busy}
+            onClick={() =>
+              void act(async () => {
+                await transport.send('shelf.groupsNotice.dismiss', {});
+                return { kind: 'info', text: 'Tab groups stay open, as before.' };
+              })
+            }
+          >
+            Dismiss
+          </button>
+        </output>
+      ) : null}
+
       {!state.settingsOk ? (
         <div role="alert" className="alert alert-warning alert-soft mb-4">
           Your synced settings could not be read, so Shelf is off. Nothing will close.
@@ -186,7 +230,7 @@ export function ShelfView({ transport }: { transport: PaletteTransport }) {
       ) : null}
 
       <h3 className="text-sm font-medium mb-2 flex items-center gap-2">
-        Upcoming <span className="badge badge-sm badge-soft badge-warning">{upcoming.length}</span>
+        Upcoming <span className="badge badge-sm badge-soft badge-warning">{rows.length}</span>
       </h3>
       <ul
         className="list bg-base-100 rounded-box border border-base-content/10 mb-6"
@@ -197,48 +241,66 @@ export function ShelfView({ transport }: { transport: PaletteTransport }) {
             {off ? 'Shelf is off.' : 'No tab is close to its idle time.'}
           </li>
         ) : (
-          upcoming.map((tab) => (
-            <li key={tab.tabId} className="list-row items-center py-2.5">
-              <div className="min-w-0">
-                <div className="text-sm truncate">{tab.title}</div>
-                <div className="text-xs font-mono text-base-content/45 truncate">
-                  {domainOf(tab.url)} · idle {formatAge(tab.idleMs)} ·{' '}
-                  {tab.tagged ? 'tagged' : 'untagged'}
+          rows.map((row) =>
+            row.kind === 'group' ? (
+              <li key={`group:${row.group.id}`} className="list-row items-center py-2.5">
+                <div className="min-w-0">
+                  <div className="text-sm truncate">
+                    Group “{row.group.title.trim() || 'Untitled group'}” · {row.tabs.length}{' '}
+                    {row.tabs.length === 1 ? 'tab' : 'tabs'}
+                  </div>
+                  <div className="text-xs font-mono text-base-content/45 truncate">
+                    {[...new Set(row.tabs.map((t) => domainOf(t.url)))].join(', ')} · shelves as one
+                    unit · {row.tabs.some((t) => t.tagged) ? 'tagged' : 'untagged'}
+                  </div>
                 </div>
-              </div>
-              <span className="badge badge-sm badge-soft badge-warning gap-1 whitespace-nowrap shrink-0">
-                <span aria-hidden="true">⏳</span> {formatShelvesIn(tab.shelvesAt - now)}
-              </span>
-              <div className="flex gap-1 shrink-0">
-                <button
-                  type="button"
-                  className="btn btn-xs"
-                  disabled={busy}
-                  aria-label={`Tag to keep ${tab.title}`}
-                  onClick={() => {
-                    setTagError('');
-                    setTagTarget({
-                      key: `tab:${tab.tabId}`,
-                      url: tab.url,
-                      title: tab.title,
-                      tagNames: tab.tagNames,
-                    });
-                  }}
-                >
-                  Tag to keep
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-xs"
-                  disabled={busy}
-                  aria-label={`Shelve now ${tab.title}`}
-                  onClick={() => void shelveOne(tab.tabId)}
-                >
-                  Shelve now
-                </button>
-              </div>
-            </li>
-          ))
+                <span className="badge badge-sm badge-soft badge-warning gap-1 whitespace-nowrap shrink-0">
+                  <span aria-hidden="true">⏳</span> {formatShelvesIn(row.shelvesAt - now)}
+                </span>
+              </li>
+            ) : (
+              <li key={row.tab.tabId} className="list-row items-center py-2.5">
+                <div className="min-w-0">
+                  <div className="text-sm truncate">{row.tab.title}</div>
+                  <div className="text-xs font-mono text-base-content/45 truncate">
+                    {domainOf(row.tab.url)} · idle {formatAge(row.tab.idleMs)} ·{' '}
+                    {row.tab.tagged ? 'tagged' : 'untagged'}
+                  </div>
+                </div>
+                <span className="badge badge-sm badge-soft badge-warning gap-1 whitespace-nowrap shrink-0">
+                  <span aria-hidden="true">⏳</span> {formatShelvesIn(row.tab.shelvesAt - now)}
+                </span>
+                <div className="flex gap-1 shrink-0">
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    disabled={busy}
+                    aria-label={`Tag to keep ${row.tab.title}`}
+                    onClick={() => {
+                      setTagError('');
+                      setTagTarget({
+                        key: `tab:${row.tab.tabId}`,
+                        url: row.tab.url,
+                        title: row.tab.title,
+                        tagNames: row.tab.tagNames,
+                      });
+                    }}
+                  >
+                    Tag to keep
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    disabled={busy}
+                    aria-label={`Shelve now ${row.tab.title}`}
+                    onClick={() => void shelveOne(row.tab.tabId)}
+                  >
+                    Shelve now
+                  </button>
+                </div>
+              </li>
+            )
+          )
         )}
       </ul>
 
@@ -258,9 +320,15 @@ export function ShelfView({ transport }: { transport: PaletteTransport }) {
           state.recent.map((entry) => (
             <li key={entry.id} className="list-row items-center py-2.5">
               <div className="min-w-0">
-                <div className="text-sm truncate">{entry.title}</div>
+                <div className="text-sm truncate">
+                  {entry.groupStashId !== undefined
+                    ? `Group “${entry.title.trim() || 'Untitled group'}”`
+                    : entry.title}
+                </div>
                 <div className="text-xs font-mono text-base-content/45 truncate">
-                  {domainOf(entry.url)}
+                  {entry.groupStashId !== undefined
+                    ? `${entry.tabCount ?? 0} ${entry.tabCount === 1 ? 'tab' : 'tabs'} · dated subfolder in Shelf`
+                    : domainOf(entry.url)}
                 </div>
               </div>
               <span className="text-xs text-base-content/50 whitespace-nowrap shrink-0">
@@ -310,7 +378,48 @@ export function ShelfView({ transport }: { transport: PaletteTransport }) {
   );
 }
 
-function ChoiceSelect<T extends number | null>({
+type UpcomingRow =
+  | { kind: 'tab'; tab: ShelfPreview['upcoming'][number] }
+  | {
+      kind: 'group';
+      group: { id: number; title: string; color: string };
+      tabs: ShelfPreview['upcoming'];
+      shelvesAt: number;
+    };
+
+/** One row per group that shelves as a unit; every other tab keeps its own row, in order. */
+export function foldGroups(upcoming: ShelfPreview['upcoming']): UpcomingRow[] {
+  const rows: UpcomingRow[] = [];
+  const seen = new Map<number, Extract<UpcomingRow, { kind: 'group' }>>();
+  for (const tab of upcoming) {
+    if (!tab.group) {
+      rows.push({ kind: 'tab', tab });
+      continue;
+    }
+    const existing = seen.get(tab.group.id);
+    if (existing) {
+      existing.tabs.push(tab);
+      continue;
+    }
+    const row = {
+      kind: 'group' as const,
+      group: tab.group,
+      tabs: [tab],
+      shelvesAt: tab.shelvesAt,
+    };
+    seen.set(tab.group.id, row);
+    rows.push(row);
+  }
+  return rows;
+}
+
+const GROUP_MODE_LABEL = {
+  unit: 'Shelve a group as one unit',
+  tab: 'Shelve each tab on its own',
+  never: 'Never shelve grouped tabs',
+} as const;
+
+function ChoiceSelect<T extends number | string | null>({
   label,
   value,
   choices,
@@ -327,7 +436,7 @@ function ChoiceSelect<T extends number | null>({
 }) {
   return (
     <select
-      className="select select-sm w-36"
+      className="select select-sm min-w-36"
       aria-label={label}
       disabled={disabled}
       value={String(value)}
@@ -422,6 +531,19 @@ export function ShelfSettingsCard({
             onChange={(v) => onChange({ warnLeadMs: v })}
           />
         </Row>
+        <Row
+          title="Tab groups"
+          help="A group goes only when every tab in it is idle and none is pinned, playing or in use. Groups shared with other people never go."
+        >
+          <ChoiceSelect<ShelfSettings['groups']>
+            label="Tab groups"
+            value={settings.groups}
+            choices={SHELF_CHOICES.groups}
+            disabled={busy || off}
+            format={(g) => GROUP_MODE_LABEL[g]}
+            onChange={(v) => onChange({ groups: v })}
+          />
+        </Row>
         <Row title="Never shelved" help="Pinned and audible tabs. Fixed, not configurable.">
           <span className="text-xs text-base-content/50">always on</span>
         </Row>
@@ -452,11 +574,19 @@ export function WelcomeCard({
   const [error, setError] = useState<string>();
   // The one opt-in beyond Shelf (§7.10). Off by default: nothing changes unless it is ticked.
   const [jump, setJump] = useState(false);
+  // Also opt-in and off by default (§7.12): suspend (never close) tabs you have not used in a while
+  // when memory runs low. It never offers shelve-untagged and never touches the threshold.
+  const [suspend, setSuspend] = useState(false);
+  const saveExtras = async () => {
+    if (jump) await transport.send('duplicates.set', { patch: { action: 'jump' } });
+    if (suspend)
+      await transport.send('performance.set', { patch: { memory: { action: 'suspend' } } });
+  };
   // The tick is independent of Shelf: it applies on either button.
   const notNow = async () => {
     setBusy(true);
     try {
-      if (jump) await transport.send('duplicates.set', { patch: { action: 'jump' } });
+      await saveExtras();
       setBusy(false);
       onDone();
     } catch {
@@ -468,7 +598,7 @@ export function WelcomeCard({
     setBusy(true);
     try {
       await transport.send('shelf.settings.set', { patch: { enabled: true } });
-      if (jump) await transport.send('duplicates.set', { patch: { action: 'jump' } });
+      await saveExtras();
       onDone();
     } catch {
       setError('Could not turn Shelf on. It stays off.');
@@ -496,6 +626,16 @@ export function WelcomeCard({
               onChange={(e) => setJump(e.target.checked)}
             />
             When I open a page that's already open, jump to it.
+          </label>
+          <label className="flex items-center gap-3 cursor-pointer text-sm">
+            <input
+              type="checkbox"
+              className="checkbox checkbox-sm"
+              checked={suspend}
+              disabled={busy}
+              onChange={(e) => setSuspend(e.target.checked)}
+            />
+            Suspend tabs I haven't used in a while when memory runs low.
           </label>
           {error ? (
             <div role="alert" className="alert alert-error alert-soft">

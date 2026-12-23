@@ -1,5 +1,6 @@
 import type { ChromeApi, Tab } from '../../platform/chrome-api';
 import { type LockManager, STASH_LOCK } from '../../platform/locks';
+import { inSharedGroup, sharedGroupIdsOrUnknown } from '../groups/shared';
 import { groupOf, siteKey, tabUrl } from './plan';
 
 /**
@@ -24,8 +25,15 @@ export function moveSiteToNewWindow(
     try {
       const site = siteKey(tabUrl(host));
       const inWindow = await api.tabs.query({ windowId: host.windowId });
+      // Tabs of a shared group are never moved (and an unreadable group list means none move).
+      const shared = await sharedGroupIdsOrUnknown(api, host.windowId);
+      if (shared === undefined) return { status: 'failed', error: 'Could not read the tab groups' };
       const movable = inWindow.filter(
-        (t) => !t.pinned && t.incognito !== true && siteKey(tabUrl(t)) === site
+        (t) =>
+          !t.pinned &&
+          t.incognito !== true &&
+          !inSharedGroup(t, shared) &&
+          siteKey(tabUrl(t)) === site
       );
       if (movable.length === 0) return { status: 'nothing', reason: 'no-tabs' };
       const staying = inWindow.filter((t) => !movable.includes(t));

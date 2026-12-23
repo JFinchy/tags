@@ -53,6 +53,8 @@ export interface SkipCounts {
   unrecoverable: number;
   /** On a private site: a snapshot never records it, so closing it could not be undone (§7.16 rule 5). */
   private: number;
+  /** In a group shared with other people (§7.11): never closed in bulk. */
+  shared: number;
 }
 
 export const noSkips = (): SkipCounts => ({
@@ -62,6 +64,7 @@ export const noSkips = (): SkipCounts => ({
   journal: 0,
   unrecoverable: 0,
   private: 0,
+  shared: 0,
 });
 
 export interface ClosePlan {
@@ -84,6 +87,8 @@ export interface PlanContext {
    * window (popup, app) cannot be in a snapshot, so it is never closed. Absent: every window counts.
    */
   normalWindowIds?: ReadonlySet<number>;
+  /** The ids of the shared tab groups. A tab in one is skipped and counted, never closed. */
+  sharedGroupIds?: ReadonlySet<number>;
   /** Whether a URL is on a private site. Such a tab is skipped and counted, never closed. */
   isPrivate: (url: string) => boolean;
 }
@@ -115,6 +120,7 @@ export function planClose(action: CloseAction, tabs: readonly Tab[], ctx: PlanCo
     if (ctx.normalWindowIds && !ctx.normalWindowIds.has(tab.windowId)) skipped.unrecoverable += 1;
     else if (ctx.protectedIds.has(tab.id)) skipped.host += 1;
     else if (tab.pinned) skipped.pinned += 1;
+    else if (ctx.sharedGroupIds && inShared(tab, ctx.sharedGroupIds)) skipped.shared += 1;
     else if (ctx.isPrivate(tabUrl(tab))) skipped.private += 1;
     else if (tab.audible === true) skipped.audible += 1;
     else if (ctx.journalTabIds.has(tab.id)) skipped.journal += 1;
@@ -123,6 +129,11 @@ export function planClose(action: CloseAction, tabs: readonly Tab[], ctx: PlanCo
   }
   return { candidates, skipped, ...(action.startsWith('close-site') ? { site } : {}) };
 }
+
+const inShared = (t: Pick<Tab, 'groupId'>, shared: ReadonlySet<number>): boolean => {
+  const g = groupOf(t);
+  return g !== undefined && shared.has(g);
+};
 
 export const groupOf = (t: Pick<Tab, 'groupId'>): number | undefined =>
   t.groupId !== undefined && t.groupId !== TAB_GROUP_ID_NONE ? t.groupId : undefined;
@@ -143,5 +154,6 @@ export function describeSkips(s: SkipCounts): string {
   if (s.audible) parts.push(`${s.audible} playing sound`);
   if (s.journal) parts.push(`${s.journal} mid-close`);
   if (s.private) parts.push(`${s.private} private`);
+  if (s.shared) parts.push(`${s.shared} in shared groups`);
   return parts.join(', ');
 }

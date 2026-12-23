@@ -315,6 +315,88 @@ describe('close-old', () => {
   });
 });
 
+describe('shared tab groups (§7.11): never closed by jump or close-old', () => {
+  it('close-old: an old twin in a shared group is kept and flagged', async () => {
+    await setAction('close-old');
+    const old = await userOpens(URL_A, { active: false });
+    raw.fake.addGroup([old.id], { title: 'team', shared: true });
+    const fresh = await userOpens(URL_A, { active: false });
+    expect(await exists(old.id)).toBe(true);
+    expect(await flagged()).toEqual(new Set([old.id, fresh.id]));
+    expect(await db.snapshots.count()).toBe(0); // decided before any snapshot
+  });
+
+  it('close-old: the same twin in a group that is NOT shared still closes', async () => {
+    await setAction('close-old');
+    const old = await userOpens(URL_A, { active: false });
+    raw.fake.addGroup([old.id], { title: 'mine' });
+    await userOpens(URL_A, { active: false });
+    expect(await exists(old.id)).toBe(false);
+  });
+
+  it('close-old: when the groups cannot be listed nothing is closed', async () => {
+    await setAction('close-old');
+    const old = await userOpens(URL_A, { active: false });
+    raw.fake.failNext('tabGroups.query');
+    const fresh = await userOpens(URL_A, { active: false });
+    expect(await exists(old.id)).toBe(true);
+    expect(await flagged()).toEqual(new Set([old.id, fresh.id]));
+  });
+
+  it('close-old: a group that became shared after the first read keeps its tab', async () => {
+    await setAction('close-old');
+    const old = await userOpens(URL_A, { active: false });
+    const group = raw.fake.addGroup([old.id], { title: 'later' });
+    // The first tabGroups.query is the decision; the second is the re-check right before closing.
+    raw.fake.beforeCall('tabGroups.query', () => raw.fake.setGroupShared(group.id, true), {
+      skip: 1,
+    });
+    const fresh = await userOpens(URL_A, { active: false });
+    expect(await exists(old.id)).toBe(true);
+    expect(await flagged()).toEqual(new Set([old.id, fresh.id]));
+  });
+
+  it('close-old: the re-check also fails toward keeping the tab when the groups cannot be listed', async () => {
+    await setAction('close-old');
+    const old = await userOpens(URL_A, { active: false });
+    raw.fake.failNext('tabGroups.query', undefined, { skip: 2 });
+    const fresh = await userOpens(URL_A, { active: false });
+    expect(await exists(old.id)).toBe(true);
+    expect(await flagged()).toEqual(new Set([old.id, fresh.id])); // decided, not crashed
+  });
+
+  it('jump: a new tab that sits in a shared group is flagged, not closed', async () => {
+    await setAction('jump');
+    const existing = await userOpens(URL_A, { active: false });
+    const fresh = await raw.tabs.create({ url: URL_A, active: true });
+    raw.fake.addGroup([fresh.id], { title: 'team', shared: true });
+    raw.fake.completeLoad(fresh.id);
+    await engine.idle();
+    expect(await exists(fresh.id)).toBe(true);
+    expect(await flagged()).toEqual(new Set([existing.id, fresh.id]));
+  });
+
+  it('jump: the same new tab in a group that is not shared is closed', async () => {
+    await setAction('jump');
+    await userOpens(URL_A, { active: false });
+    const fresh = await raw.tabs.create({ url: URL_A, active: true });
+    raw.fake.addGroup([fresh.id], { title: 'mine' });
+    raw.fake.completeLoad(fresh.id);
+    await engine.idle();
+    expect(await exists(fresh.id)).toBe(false);
+  });
+
+  it('jump: when the groups cannot be listed the new tab is flagged, not closed', async () => {
+    await setAction('jump');
+    await userOpens(URL_A, { active: false });
+    const fresh = await raw.tabs.create({ url: URL_A, active: true });
+    raw.fake.failNext('tabGroups.query');
+    raw.fake.completeLoad(fresh.id);
+    await engine.idle();
+    expect(await exists(fresh.id)).toBe(true);
+  });
+});
+
 describe('close-old re-read of the URL', () => {
   it('an old tab that navigated away while the snapshot was taken is not closed', async () => {
     await setAction('close-old');

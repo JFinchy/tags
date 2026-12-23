@@ -190,6 +190,14 @@ export function ResultRow({
               dup
             </span>
           ) : null}
+          {result.kind === 'tab' && result.tab.flagged ? (
+            <span
+              className="badge badge-xs badge-soft badge-warning gap-1 tagged-flagged"
+              title="Tagged flagged this tab as heavy (memory or tab limit). Filter with is:flagged."
+            >
+              heavy
+            </span>
+          ) : null}
           <span className="tagged-result-age">{resultAge(result)}</span>
         </div>
       </Command.Item>

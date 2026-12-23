@@ -12,6 +12,9 @@ export {
   writeLastSweep,
 } from './activity';
 export {
+  type GroupMember,
+  type GroupVerdict,
+  groupDecision,
   idleBaseline,
   type ShelfAction,
   type ShelfContext,
@@ -30,7 +33,13 @@ export {
   type UndoResult,
   undoShelf,
 } from './log';
-export { type ShelfPreview, shelfPreview, shelfWarnings, type UpcomingTab } from './preview';
+export {
+  dismissGroupsNotice,
+  type ShelfPreview,
+  shelfPreview,
+  shelfWarnings,
+  type UpcomingTab,
+} from './preview';
 export { syncShelfAlarm, syncShelfAlarmFromStorage } from './schedule';
 export {
   runShelfSweep,
@@ -39,6 +48,7 @@ export {
   type ShelfDeps,
   type ShelfSweepResult,
   type ShelveOneResult,
+  shelfMode,
   shelveOneTab,
   summariseShelveOne,
   summariseSweep,

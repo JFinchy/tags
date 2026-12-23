@@ -618,7 +618,10 @@ describe('the router', () => {
       fullSender
     )) as MessageResponse<'commands.list'>;
     if (!listedShared.ok) throw new Error(listedShared.error);
-    expect(listedShared.value.commands.map((c) => c.id)).toEqual(['copy-group-markdown']);
+    const sharedIds = listedShared.value.commands.map((c) => c.id);
+    expect(sharedIds).toContain('copy-group-markdown');
+    expect(sharedIds).not.toContain('stash-group');
+    expect(sharedIds).not.toContain('snooze-group');
 
     // Stashed groups cap at 5 most recent.
     for (let i = 1; i <= 6; i += 1) {

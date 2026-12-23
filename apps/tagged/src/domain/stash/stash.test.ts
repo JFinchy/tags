@@ -473,6 +473,108 @@ describe('replay only closes a tab it can prove it stashed', () => {
   });
 });
 
+describe('a group Shelf record covers its tabs (no per-tab undo row)', () => {
+  /** A group record and its one log entry that already claim `bookmarkId`. */
+  async function coverWithGroup(bookmarkId: string, url = URL_A) {
+    await env.db.stashedGroups.put({
+      id: 'group-1',
+      title: 'Research',
+      color: 'blue',
+      pageKeys: [url],
+      stashedAt: 1,
+      shelf: {
+        sessionId: 's',
+        windowId: 1,
+        folderId: 'folder-1',
+        tabs: [{ url, title: 'A', index: 0, bookmarkId }],
+      },
+    });
+    await env.db.shelfLog.put({
+      id: 'group|group-1',
+      sessionId: 's',
+      url,
+      title: 'Research',
+      bookmarkId: 'folder-1',
+      windowId: 1,
+      index: 0,
+      shelvedAt: 1,
+      groupStashId: 'group-1',
+      tabCount: 1,
+    });
+  }
+
+  async function bookmarked(url = URL_A) {
+    const folderId = await ensureTaggedFolder(env.api, env.db);
+    return env.api.bookmarks.create({ parentId: folderId, title: 't', url });
+  }
+
+  it('a shelf row a group record covers is closed without a second undo row', async () => {
+    const tab = env.api.fake.addTab({ active: false, url: URL_A });
+    const b = await bookmarked();
+    await coverWithGroup(b.id);
+    await makeRow({ url: URL_A, tabId: tab.id, bookmarkId: b.id, reason: 'shelf' });
+
+    const replay = await replayJournal(env.api, env.db, opts());
+
+    expect(replay).toMatchObject({ retried: 1, completed: 0 });
+    expect(await tabExists(env.api, tab.id)).toBe(false);
+    // The group's single log entry is all the undo list needs.
+    const log = await env.db.shelfLog.toArray();
+    expect(log).toHaveLength(1);
+    expect(log[0]).toMatchObject({ id: 'group|group-1', groupStashId: 'group-1' });
+    expect(await env.db.pendingClose.count()).toBe(0);
+  });
+
+  it('an old-session shelf row a group record covers leaves no per-tab interrupted entry', async () => {
+    const tab = env.api.fake.addTab({ url: URL_A });
+    const b = await bookmarked();
+    await coverWithGroup(b.id);
+    await makeRow({
+      url: URL_A,
+      tabId: tab.id,
+      bookmarkId: b.id,
+      reason: 'shelf',
+      sessionId: 'previous-session',
+    });
+
+    const replay = await replayJournal(env.api, env.db, opts());
+
+    expect(replay).toMatchObject({ completedUnproven: 1 });
+    expect(await tabExists(env.api, tab.id)).toBe(true);
+    expect(await env.db.shelfLog.count()).toBe(1); // still only the group entry
+    expect(await env.db.pendingClose.count()).toBe(0);
+  });
+
+  it('a shelf row no group record covers still gets its own undo row', async () => {
+    const tab = env.api.fake.addTab({ active: false, url: URL_A });
+    const b = await bookmarked();
+    await makeRow({ url: URL_A, tabId: tab.id, bookmarkId: b.id, reason: 'shelf' });
+
+    const replay = await replayJournal(env.api, env.db, opts());
+
+    expect(replay.retried).toBe(1);
+    const log = await env.db.shelfLog.toArray();
+    expect(log).toHaveLength(1);
+    expect(log[0]).toMatchObject({ bookmarkId: b.id });
+    expect(log[0]?.interrupted).toBeUndefined();
+    expect(log[0]?.id).not.toMatch(/^group\|/);
+  });
+
+  it('a non-shelf row is never swallowed by a group record', async () => {
+    const tab = env.api.fake.addTab({ active: false, url: URL_A });
+    const b = await bookmarked();
+    await coverWithGroup(b.id);
+    await makeRow({ url: URL_A, tabId: tab.id, bookmarkId: b.id, reason: 'stash' });
+
+    const replay = await replayJournal(env.api, env.db, opts());
+
+    expect(replay.retried).toBe(1);
+    expect(await tabExists(env.api, tab.id)).toBe(false);
+    expect(await env.db.shelfLog.count()).toBe(1);
+    expect(await env.db.pendingClose.count()).toBe(0);
+  });
+});
+
 describe('the session id', () => {
   it('is generated once and stored in storage.session, so it survives worker restarts', async () => {
     const a = await getOrCreateSessionId(env.api);

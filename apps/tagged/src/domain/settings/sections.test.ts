@@ -107,6 +107,8 @@ describe('writing one section never clobbers another', () => {
       shelf: {
         ...DEFAULT_SHELF_SETTINGS,
         enabled: true,
+        groups: 'never', // Shelf was on before `groups` existed: grandfathered
+        groupsGrandfathered: true,
         untaggedIdleMs: 12 * HOUR_MS,
         warnLeadMs: 6 * HOUR_MS,
         futureShelfKey: 'x',

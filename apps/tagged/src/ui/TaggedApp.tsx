@@ -9,13 +9,14 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { PopoverTagTarget } from '../background/messages';
+import type { MessageMap, PopoverTagTarget } from '../background/messages';
 import type { PaletteCommandId, PaletteCommandItem } from '../domain/commands';
 import type { TagColor } from '../domain/db';
 import { formatMarkdownLinks } from '../domain/markdown';
 import type { RankedResult } from '../domain/palette';
 import { backspaceTarget, type CommitResult, commit, commitOnKey } from '../domain/palette/parse';
 import { colorForName, normaliseTagName } from '../domain/tags/names';
+import { PerformanceChip } from './PerformanceChip';
 import { ResultRow, resultDomId, resultTarget, resultTitle, resultUrl } from './palette-results';
 import { getDefaultExtensionTransport, type PaletteTransport } from './runtime-client';
 import { TagEditor } from './tag-editor';
@@ -82,8 +83,22 @@ interface TaggedAppProps {
   initialQuery?: string;
 }
 
-type Panel = 'results' | 'actions' | 'tags';
-type ActionId = 'open' | 'new-tab' | 'copy' | 'copy-markdown' | 'stash' | 'suspend' | 'tags';
+type Panel = 'results' | 'actions' | 'tags' | 'snooze';
+type ActionId =
+  | 'open'
+  | 'new-tab'
+  | 'copy'
+  | 'copy-markdown'
+  | 'stash'
+  | 'suspend'
+  | 'snooze'
+  | 'tags';
+
+/** What a snooze acts on: open tabs picked in the list, or the palette's own tab or its group. */
+type SnoozeTarget =
+  | { kind: 'tabs'; tabIds: number[]; label: string }
+  | { kind: 'scope'; scope: 'tab' | 'group'; label: string };
+type SnoozePresetItem = MessageMap['snooze.presets']['result']['presets'][number];
 type PaletteMode = 'all' | 'commands' | 'workspaces' | 'dev';
 type ActionItem = { id: ActionId; label: string; hint?: string };
 type ResultGroup = { kind: 'tab' | 'archive' | 'workspace'; label: string; items: RankedResult[] };
@@ -184,6 +199,12 @@ export function buildActions(
         id: 'suspend',
         label:
           pickedTabs.length > 0 ? `Suspend ${pickedTabs.length} selected open tabs` : 'Suspend',
+        hint: '',
+      },
+      {
+        id: 'snooze',
+        label:
+          pickedTabs.length > 1 ? `Snooze ${pickedTabs.length} selected open tabs…` : 'Snooze…',
         hint: '',
       }
     );
@@ -515,6 +536,13 @@ const toTagTarget = (result: RankedResult): PopoverTagTarget | undefined => {
   return { key: result.key, url, title: resultTitle(result), tagNames: result.tagNames };
 };
 
+/** `YYYY-MM-DDTHH:mm` in the person's local time, the value a datetime-local input takes. */
+const toLocalInputValue = (ms: number): string => {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
 const canFlipChip = (chip: string): boolean => {
   const body = chip.startsWith('-') ? chip.slice(1) : chip;
   return body.startsWith('#') || body.startsWith('is:');
@@ -583,6 +611,12 @@ export function TaggedApp({
     null
   );
   const [undo, setUndo] = useState<{ id: string } | null>(null);
+  const [snoozeTarget, setSnoozeTarget] = useState<SnoozeTarget | null>(null);
+  const [snoozePresets, setSnoozePresets] = useState<SnoozePresetItem[]>([]);
+  const [snoozeCustom, setSnoozeCustom] = useState<string | null>(null);
+  // Tabs that came back from snooze quietly (no notification permission) since the palette was
+  // last opened. Asking consumes it, so it shows once.
+  const [backBadge, setBackBadge] = useState(0);
   const [busy, setBusy] = useState(false);
   const [cursor, setCursor] = useState<number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -710,7 +744,7 @@ export function TaggedApp({
       setPanelTargets([ctx.target]);
       setPanel('tags');
     } else {
-      setStatus('This page cannot be tagged.');
+      setStatus(ctx.refusal ?? 'This page cannot be tagged.');
     }
   }, [surface, palette.current, palette.popoverContext]);
 
@@ -956,6 +990,14 @@ export function TaggedApp({
 
   const runCommand = async (cmd: PaletteCommandItem | undefined) => {
     if (!cmd || !palette.current) return;
+    if (cmd.id === 'snooze-tab' || cmd.id === 'snooze-group') {
+      await openSnoozePanel({
+        kind: 'scope',
+        scope: cmd.id === 'snooze-tab' ? 'tab' : 'group',
+        label: cmd.id === 'snooze-tab' ? 'this tab' : 'this group',
+      });
+      return;
+    }
     let closing = false;
     await perform(async () => {
       const answering = confirm?.commandId === cmd.id ? confirm.token : undefined;
@@ -1017,6 +1059,69 @@ export function TaggedApp({
     if (panel === 'actions' && actions.length === 0) setPanel('results');
   }, [panel, actions.length]);
 
+  useEffect(() => {
+    let live = true;
+    transport
+      .send('snooze.presets', {})
+      .then((r) => {
+        if (live && r.badge > 0) setBackBadge(r.badge);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [transport]);
+
+  const openSnoozePanel = async (target: SnoozeTarget) => {
+    await perform(async () => {
+      const r = await transport.send('snooze.presets', {
+        locale: typeof navigator === 'undefined' ? undefined : navigator.language,
+      });
+      if (!mounted.current) return;
+      setSnoozePresets(r.presets);
+      setSnoozeTarget(target);
+      setSnoozeCustom(null);
+      setActionIndex(0);
+      setPanel('snooze');
+    });
+  };
+
+  const closeSnoozePanel = () => {
+    setSnoozeTarget(null);
+    setSnoozeCustom(null);
+    setPanel('results');
+    inputRef.current?.focus();
+  };
+
+  const snoozeUntil = async (wakeAt: number) => {
+    const target = snoozeTarget;
+    if (!target) return;
+    await perform(async () => {
+      const reply = await transport.send('snooze.create', {
+        wakeAt,
+        ...(target.kind === 'tabs' ? { tabIds: target.tabIds } : { scope: target.scope }),
+      });
+      if (!mounted.current) return;
+      setStatus(reply.summary);
+      setSnoozeTarget(null);
+      setSnoozeCustom(null);
+      setSelected(new Set());
+      setPanel('results');
+      palette.refresh();
+    });
+    if (mounted.current) inputRef.current?.focus();
+  };
+
+  const choosePreset = async (preset: SnoozePresetItem | undefined) => {
+    if (!preset) return;
+    if (preset.at === undefined) {
+      // Custom: a date and time of the person's choosing, defaulting to this time tomorrow.
+      setSnoozeCustom(toLocalInputValue(Date.now() + 24 * 3_600_000));
+      return;
+    }
+    await snoozeUntil(preset.at);
+  };
+
   const runAction = async (id: ActionId | undefined) => {
     if (!id || !activeResult) return;
     setPanel('results');
@@ -1027,6 +1132,19 @@ export function TaggedApp({
     else if (id === 'stash') await stashResults(targetResults());
     else if (id === 'suspend') await suspendResults(targetResults());
     else if (id === 'tags') openTagEditor();
+    else if (id === 'snooze') {
+      const tabs = targetResults().filter((r) => r.kind === 'tab');
+      const tabIds = tabs.flatMap((r) => (r.kind === 'tab' ? [r.tab.id] : []));
+      if (tabIds.length === 0) {
+        setStatus('Only open tabs can be snoozed.');
+        return;
+      }
+      await openSnoozePanel({
+        kind: 'tabs',
+        tabIds,
+        label: tabIds.length === 1 ? resultTitle(tabs[0] as RankedResult) : `${tabIds.length} tabs`,
+      });
+    }
   };
 
   const onInputChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -1036,29 +1154,33 @@ export function TaggedApp({
   };
 
   const handleActionsKeyDown = async (event: KeyboardEvent<HTMLInputElement>, mod: boolean) => {
+    const inSnooze = panel === 'snooze';
+    const count = inSnooze ? snoozePresets.length : actions.length;
     if (event.key === 'Escape' || (mod && event.key.toLowerCase() === 'k')) {
       event.preventDefault();
-      setPanel('results');
+      if (inSnooze) closeSnoozePanel();
+      else setPanel('results');
       return;
     }
     const down = event.key === 'ArrowDown' || (event.ctrlKey && event.key.toLowerCase() === 'n');
     const up = event.key === 'ArrowUp' || (event.ctrlKey && event.key.toLowerCase() === 'p');
     if (down || up || event.key === 'Home' || event.key === 'End') {
       event.preventDefault();
-      if (actions.length === 0) return;
+      if (count === 0) return;
       const delta = down ? 1 : -1;
       const next =
         event.key === 'Home'
           ? 0
           : event.key === 'End'
-            ? actions.length - 1
-            : (actionIndex + delta + actions.length) % actions.length;
+            ? count - 1
+            : (actionIndex + delta + count) % count;
       setActionIndex(next);
       return;
     }
     if (event.key === 'Enter') {
       event.preventDefault();
-      await runAction(actions[actionIndex]?.id);
+      if (inSnooze) await choosePreset(snoozePresets[actionIndex]);
+      else await runAction(actions[actionIndex]?.id);
       return;
     }
     const editsInput =
@@ -1221,7 +1343,7 @@ export function TaggedApp({
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (panel === 'tags') return;
     const mod = event.metaKey || event.ctrlKey;
-    if (panel === 'actions') {
+    if (panel === 'actions' || panel === 'snooze') {
       await handleActionsKeyDown(event, mod);
       return;
     }
@@ -1249,13 +1371,17 @@ export function TaggedApp({
     surface,
   });
   const activeDescendant =
-    panel === 'actions'
-      ? actions[actionIndex]
-        ? `tagged-action-${actions[actionIndex].id}`
+    panel === 'snooze'
+      ? snoozePresets[actionIndex]
+        ? `tagged-snooze-${snoozePresets[actionIndex].id}`
         : undefined
-      : palette.current
-        ? activeDomId
-        : undefined;
+      : panel === 'actions'
+        ? actions[actionIndex]
+          ? `tagged-action-${actions[actionIndex].id}`
+          : undefined
+        : palette.current
+          ? activeDomId
+          : undefined;
   const showTagSuggestions =
     mode === 'all' &&
     completionAtCursor(input, cursorForSuggest, chips)?.kind === 'tag' &&
@@ -1278,6 +1404,7 @@ export function TaggedApp({
           inert={panel === 'tags'}
         >
           <h1 className={surface === 'full-tab' ? 'tagged-heading' : 'sr-only'}>{title}</h1>
+          <PerformanceChip transport={transport} />
           <div className="tagged-input-wrap">
             <span className="tagged-search-icon" aria-hidden="true">
               ⌕
@@ -1443,6 +1570,67 @@ export function TaggedApp({
               ))}
             </div>
           ) : null}
+          {panel === 'snooze' && snoozeTarget ? (
+            <div
+              className="tagged-action-panel"
+              role="menu"
+              aria-label={`Snooze ${snoozeTarget.label}`}
+            >
+              <div className="tagged-action-title">Snooze · {snoozeTarget.label}</div>
+              {snoozeCustom === null ? (
+                snoozePresets.map((preset, index) => (
+                  <button
+                    type="button"
+                    id={`tagged-snooze-${preset.id}`}
+                    key={preset.id}
+                    role="menuitemradio"
+                    aria-checked={index === actionIndex}
+                    className={index === actionIndex ? 'tagged-action-active' : ''}
+                    disabled={busy}
+                    onPointerMove={() => setActionIndex(index)}
+                    onClick={() => void choosePreset(preset)}
+                  >
+                    <span>{preset.label}</span>
+                    <kbd>{preset.detail ?? ''}</kbd>
+                  </button>
+                ))
+              ) : (
+                <form
+                  className="tagged-snooze-custom"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const at = new Date(snoozeCustom).getTime();
+                    if (!Number.isFinite(at)) {
+                      setStatus('Pick a date and time.');
+                      return;
+                    }
+                    void snoozeUntil(at);
+                  }}
+                >
+                  <label>
+                    Wake at
+                    <input
+                      type="datetime-local"
+                      value={snoozeCustom}
+                      onChange={(event) => setSnoozeCustom(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Escape') {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setSnoozeCustom(null);
+                        }
+                      }}
+                      // biome-ignore lint/a11y/noAutofocus: the person just chose Custom
+                      autoFocus
+                    />
+                  </label>
+                  <button type="submit" disabled={busy}>
+                    Snooze
+                  </button>
+                </form>
+              )}
+            </div>
+          ) : null}
           <footer className="tagged-footer">
             <span>
               <kbd>↑↓</kbd> move
@@ -1471,6 +1659,11 @@ export function TaggedApp({
             </span>
           </footer>
           <output className="tagged-status" aria-live="polite">
+            {backBadge > 0 ? (
+              <span className="tagged-snooze-badge">
+                {backBadge} {backBadge === 1 ? 'tab' : 'tabs'} back from snooze
+              </span>
+            ) : null}
             {busy ? 'Working…' : status}
             {undo && !busy ? (
               <button type="button" className="tagged-undo" onClick={() => void runUndo()}>

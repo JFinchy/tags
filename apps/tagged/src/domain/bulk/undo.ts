@@ -1,6 +1,7 @@
 import type { ChromeApi, Tab } from '../../platform/chrome-api';
 import { getOrCreateSessionId } from '../../platform/session';
 import type { TaggedDb } from '../db';
+import { reopenAt } from '../groups/reopen';
 import { discardWhenCommitted } from '../snapshots/lazy';
 import { openKeys, RESTORE_DEADLINE_MS } from '../snapshots/restore';
 import { normalisedKey } from '../url-key';
@@ -55,7 +56,8 @@ async function createInWindow(
   // Ascending indexes: each tab lands where it was because the ones before it are back already.
   for (const closed of [...records].sort((a, b) => a.index - b.index)) {
     try {
-      const tab = await api.tabs.create({
+      // Never into a group the tab is not part of (Chrome joins a tab created inside one).
+      const tab = await reopenAt(api, {
         windowId,
         url: closed.url,
         index: closed.index,
@@ -109,6 +111,8 @@ async function regroup(api: ChromeApi, created: Created[]): Promise<void> {
     const ids = members.map((m) => m.tab.id);
     try {
       const live = await api.tabGroups.get(oldId).catch(() => undefined);
+      // Never into a group that is shared with other people: the tabs come back ungrouped.
+      if (live?.shared === true) continue;
       if (live && live.windowId === first.windowId) {
         await api.tabs.group({ tabIds: ids, groupId: oldId });
         continue;

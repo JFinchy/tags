@@ -15,6 +15,17 @@ const makeGroup = (i: number, stashedAt: number, title = `Group ${i}`): StashedG
   stashedAt,
 });
 
+/** A Shelf-unit row: the Shelf sweep closed the group as one unit. */
+const makeShelfGroup = (i: number, stashedAt: number, title = `Shelf ${i}`): StashedGroup => ({
+  ...makeGroup(i, stashedAt, title),
+  shelf: {
+    sessionId: 's',
+    windowId: 1,
+    folderId: 'folder-1',
+    tabs: [{ url: 'https://example.com/1', title: '1', index: 0, bookmarkId: `b-${i}` }],
+  },
+});
+
 describe('command catalog & validation', () => {
   it('lists baseline M1 commands without unbuilt M3/M4 commands when no group is active', () => {
     const items = buildCommandCatalog({ stashedGroups: [] });
@@ -30,6 +41,8 @@ describe('command catalog & validation', () => {
       'shelf-now',
       'undo-shelf',
       'open-shelf',
+      'low-power',
+      'open-performance',
       'snapshot-now',
       'open-snapshots',
       'restore-last-snapshot',
@@ -99,6 +112,36 @@ describe('command catalog & validation', () => {
     expect(restores[0]).toMatchObject({ subtitle: '2 pages', color: 'purple' });
   });
 
+  it('never lists a Shelf-unit row: those are restored from the Shelf view', () => {
+    // Shelf units are newer and would otherwise fill the whole list.
+    const stashedGroups = [
+      makeShelfGroup(1, 900),
+      makeGroup(2, 800),
+      makeShelfGroup(3, 700),
+      makeGroup(4, 600),
+      makeShelfGroup(5, 500),
+      makeGroup(6, 400),
+      makeGroup(7, 300),
+      makeGroup(8, 200),
+    ];
+    const items = buildCommandCatalog({ stashedGroups });
+    const restores = items.filter((c) => c.id.startsWith('restore-group:'));
+    expect(restores.map((c) => c.title)).toEqual([
+      'Restore stashed group: Group 2',
+      'Restore stashed group: Group 4',
+      'Restore stashed group: Group 6',
+      'Restore stashed group: Group 7',
+      'Restore stashed group: Group 8',
+    ]);
+  });
+
+  it('a list of only Shelf units offers no restore-group commands', () => {
+    const items = buildCommandCatalog({
+      stashedGroups: [makeShelfGroup(1, 900), makeShelfGroup(2, 800)],
+    });
+    expect(items.filter((c) => c.id.startsWith('restore-group:'))).toEqual([]);
+  });
+
   it('filters by title prefix first, then title words, then subtitle/keywords', () => {
     const items = listCommands(
       {
@@ -124,6 +167,9 @@ describe('command catalog & validation', () => {
     expect(isValidCommandId('copy-markdown')).toBe(true);
     expect(isValidCommandId('copy-group-markdown')).toBe(true);
     expect(isValidCommandId('open-tagged-tab')).toBe(true);
+    for (const id of ['group-by-tag', 'group-by-site', 'snooze-tab', 'snooze-group']) {
+      expect(isValidCommandId(id), id).toBe(true);
+    }
     const uuid = '123e4567-e89b-12d3-a456-426614174000';
     expect(isValidCommandId(`restore-group:${uuid}`)).toBe(true);
     expect(parseRestoreGroupId(`restore-group:${uuid}`)).toBe(uuid);
@@ -131,7 +177,7 @@ describe('command catalog & validation', () => {
     for (const bad of [
       '',
       'run-shelf',
-      'snooze-tab',
+      'snooze-everything',
       'open-workspace',
       'dev-staging',
       'restore-group:',

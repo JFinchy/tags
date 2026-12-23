@@ -15,6 +15,8 @@ export const STATIC_COMMAND_IDS = [
   'shelf-now',
   'undo-shelf',
   'open-shelf',
+  'low-power',
+  'open-performance',
   'snapshot-now',
   'open-snapshots',
   'restore-last-snapshot',
@@ -24,6 +26,10 @@ export const STATIC_COMMAND_IDS = [
   'close-right',
   'close-others',
   'sort-by-site',
+  'group-by-tag',
+  'group-by-site',
+  'snooze-tab',
+  'snooze-group',
   'move-site-window',
   'add-site-rule',
   'mark-site-private',
@@ -95,7 +101,10 @@ export function buildCommandCatalog(ctx: CommandCatalogContext): PaletteCommandI
     ? `${groupLabel} · ${group.tabCount} ${group.tabCount === 1 ? 'tab' : 'tabs'}`
     : '';
 
+  // A Shelf-unit row is restored (and undone) from the Shelf view, with its own bookkeeping:
+  // a palette restore would bypass it. Only the person's real stashed groups belong here.
   const recentGroups = [...ctx.stashedGroups]
+    .filter((g) => g.shelf === undefined)
     .sort((a, b) => b.stashedAt - a.stashedAt)
     .slice(0, MAX_RESTORE_GROUPS_IN_PALETTE);
 
@@ -202,6 +211,18 @@ export function buildCommandCatalog(ctx: CommandCatalogContext): PaletteCommandI
       title: 'Open Shelf',
       subtitle: 'upcoming and recently shelved tabs',
       keywords: ['shelf', 'idle', 'settings'],
+    },
+    {
+      id: 'low-power',
+      title: 'Low power mode: toggle',
+      subtitle: 'mute and suspend background tabs now',
+      keywords: ['low power', 'battery', 'energy', 'performance', 'mute', 'memory', 'cpu'],
+    },
+    {
+      id: 'open-performance',
+      title: 'Open Performance',
+      subtitle: 'memory, CPU, flagged tabs and low power',
+      keywords: ['memory', 'cpu', 'heavy', 'flagged', 'low power', 'performance'],
     }
   );
 
@@ -232,7 +253,38 @@ export function buildCommandCatalog(ctx: CommandCatalogContext): PaletteCommandI
     }
   );
 
-  if (ctx.hostTab) items.push(...bulkCommands(ctx.hostTab));
+  if (ctx.hostTab) {
+    items.push(...bulkCommands(ctx.hostTab));
+    items.push(
+      {
+        id: 'group-by-tag',
+        title: 'Group tabs by tag',
+        subtitle: 'ungrouped tabs in this window, by their first tag',
+        keywords: ['organise', 'organize', 'tab group', 'bulk'],
+      },
+      {
+        id: 'group-by-site',
+        title: 'Group tabs by site',
+        subtitle: 'ungrouped tabs in this window, by site',
+        keywords: ['organise', 'organize', 'tab group', 'domain', 'bulk'],
+      },
+      {
+        id: 'snooze-tab',
+        title: 'Snooze this tab…',
+        subtitle: 'close it and bring it back later',
+        keywords: ['later', 'remind', 'postpone', 'defer', 'wake'],
+      }
+    );
+    if (group && !group.shared) {
+      items.push({
+        id: 'snooze-group',
+        title: 'Snooze group…',
+        subtitle: groupTabsLabel,
+        color: group.color,
+        keywords: ['later', 'remind', 'postpone', 'defer', 'wake', 'group'],
+      });
+    }
+  }
 
   return items;
 }

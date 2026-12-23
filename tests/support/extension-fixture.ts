@@ -128,7 +128,15 @@ export interface Harness {
   runShelfSweep: TaggedTestApi['runShelfSweep'];
   shelfState: TaggedTestApi['shelfState'];
   shelfKeepAlive: TaggedTestApi['shelfKeepAlive'];
+  runCollapsedGroups: TaggedTestApi['runCollapsedGroups'];
+  runSnoozeWake: TaggedTestApi['runSnoozeWake'];
+  snoozeState: TaggedTestApi['snoozeState'];
   failNextSnapshotWrite: TaggedTestApi['failNextSnapshotWrite'];
+  perfMemory: TaggedTestApi['perfMemory'];
+  perfAdvanceCpu: TaggedTestApi['perfAdvanceCpu'];
+  perfCheck: TaggedTestApi['perfCheck'];
+  perfState: TaggedTestApi['perfState'];
+  perfBattery: TaggedTestApi['perfBattery'];
   omniboxQuery: TaggedTestApi['omniboxQuery'];
   omniboxEnter: TaggedTestApi['omniboxEnter'];
   request: TaggedTestApi['request'];
@@ -191,7 +199,15 @@ export async function openHarness(context: BrowserContext, extensionId: string):
     runShelfSweep: call('runShelfSweep'),
     shelfState: call('shelfState'),
     shelfKeepAlive: call('shelfKeepAlive'),
+    runCollapsedGroups: call('runCollapsedGroups'),
+    runSnoozeWake: call('runSnoozeWake'),
+    snoozeState: call('snoozeState'),
     failNextSnapshotWrite: call('failNextSnapshotWrite'),
+    perfMemory: call('perfMemory'),
+    perfAdvanceCpu: call('perfAdvanceCpu'),
+    perfCheck: call('perfCheck'),
+    perfState: call('perfState'),
+    perfBattery: call('perfBattery'),
     omniboxQuery: call('omniboxQuery'),
     omniboxEnter: call('omniboxEnter'),
     request: call('request'),

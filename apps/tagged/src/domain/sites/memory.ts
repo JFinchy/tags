@@ -138,6 +138,7 @@ export function createMemoryKeeper(deps: { api: ChromeApi; sites: SiteLookup }):
     // A tab that is (now) private and was claimed is released by `settle`.
     return (
       isHttpUrl(url) &&
+      tab.incognito !== true &&
       !sites.isPrivateUrl(url) &&
       sites.resolve(url).fields.memory === 'keep-loaded'
     );

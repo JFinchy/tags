@@ -3,7 +3,7 @@ import { focusTab, type MruTracker } from '../domain/mru';
 import type { SiteLookup } from '../domain/sites/registry';
 import { siteStashOptions } from '../domain/sites/stash-options';
 import { type StashResult, stashTabs } from '../domain/stash';
-import type { ChromeApi } from '../platform/chrome-api';
+import { type ChromeApi, PRIVATE_WINDOW_MESSAGE } from '../platform/chrome-api';
 import type { LockManager } from '../platform/locks';
 import {
   canInjectPopover,
@@ -66,7 +66,11 @@ export type CommandResult =
   | { status: 'unknown-command'; command: string };
 
 async function openPalette(deps: BackgroundDeps, mode: PopoverMode): Promise<CommandResult> {
-  const [tab] = await deps.api.tabs.query({ active: true, lastFocusedWindow: true });
+  const [tab] = await deps.api.tabs.query({
+    active: true,
+    lastFocusedWindow: true,
+    includePrivate: true,
+  });
   const fallback = async (
     reason: 'no-active-tab' | 'unsupported-page' | 'injection-failed'
   ): Promise<CommandResult> => {
@@ -128,15 +132,27 @@ export async function handleCommand(command: string, deps: BackgroundDeps): Prom
     return openPalette(deps, command === 'tag-tab' ? 'tag' : 'palette');
   }
   if (command === 'previous-tab') {
-    const [current] = await deps.api.tabs.query({ active: true, lastFocusedWindow: true });
+    const [current] = await deps.api.tabs.query({
+      active: true,
+      lastFocusedWindow: true,
+      includePrivate: true,
+    });
     if (!current) return { status: 'no-active-tab' };
     return jumpToPreviousTab(deps.api, deps.mru, current.id);
   }
   if (command !== 'stash-tab') {
     return { status: 'unknown-command', command };
   }
-  const [current] = await deps.api.tabs.query({ active: true, lastFocusedWindow: true });
+  const [current] = await deps.api.tabs.query({
+    active: true,
+    lastFocusedWindow: true,
+    includePrivate: true,
+  });
   if (!current) return { status: 'no-active-tab' };
+  if (current.incognito) {
+    deps.report?.(PRIVATE_WINDOW_MESSAGE);
+    return { status: 'failed', error: PRIVATE_WINDOW_MESSAGE };
+  }
   await deps.sites.ready();
   const result = await stashTabs(deps.api, deps.db, [current], {
     now: deps.now,

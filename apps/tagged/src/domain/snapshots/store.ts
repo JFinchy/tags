@@ -110,7 +110,7 @@ export function takeSnapshot(deps: SnapshotDeps, reason: SnapshotReason): Promis
 }
 
 /** The most recently WRITTEN snapshot (highest `seq`). */
-async function newestSnapshot(db: TaggedDb): Promise<Snapshot | undefined> {
+export async function newestSnapshot(db: TaggedDb): Promise<Snapshot | undefined> {
   return db.snapshots.orderBy('seq').reverse().first();
 }
 

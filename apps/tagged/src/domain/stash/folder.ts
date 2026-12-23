@@ -85,3 +85,34 @@ export async function getStoredShelfFolderId(db: TaggedDb): Promise<string | und
   const stored = await db.meta.get(SHELF_FOLDER_ID_KEY);
   return typeof stored?.value === 'string' ? stored.value : undefined;
 }
+
+const MAX_GROUP_FOLDER_TITLE = 80;
+
+/** `YYYY-MM-DD` in the person's local time. */
+export function localDateStamp(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** The subfolder name for a group the sweep shelved as a unit: `<title or colour> <YYYY-MM-DD>`. */
+export function groupFolderTitle(group: { title: string; color: string }, at: number): string {
+  const name = group.title.trim().replace(/\s+/gu, ' ').slice(0, MAX_GROUP_FOLDER_TITLE).trim();
+  return `${name || group.color} ${localDateStamp(at)}`;
+}
+
+/**
+ * Ensures *Tagged › Shelf › `title`* exists and returns its id: an existing folder of that exact
+ * name (a second run of the same group on the same day shares it), else a new one. Never touches
+ * what is already inside.
+ */
+export async function ensureShelfSubfolder(
+  api: ChromeApi,
+  db: TaggedDb,
+  title: string
+): Promise<string> {
+  const shelfId = await ensureShelfFolder(api, db);
+  const children = await api.bookmarks.getChildren(shelfId);
+  const found = children.find((n) => n.url === undefined && n.title === title);
+  return found?.id ?? (await api.bookmarks.create({ parentId: shelfId, title })).id;
+}

@@ -3,6 +3,7 @@ import type { ChromeApi, Tab, TabChangeInfo } from '../../platform/chrome-api';
 import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
 import type { TaggedDb } from '../db';
+import { inSharedGroup, sharedGroupIdsOrUnknown } from '../groups/shared';
 import { focusTab } from '../mru';
 import { readDuplicateSettings } from '../settings';
 import type { SiteLookup } from '../sites/registry';
@@ -167,7 +168,12 @@ export function createDuplicateEngine(deps: DuplicateEngineDeps): DuplicateEngin
     !deps.sites.isPrivateUrl(tab.url);
 
   async function closeNewForJump(tab: Tab & { url: string }, existing: Tab): Promise<void> {
-    if (!(tab.active && isNew(tab.id) && tab.audible !== true)) {
+    const shared = await sharedGroupIdsOrUnknown(api, tab.windowId);
+    if (
+      shared === undefined ||
+      inSharedGroup(tab, shared) ||
+      !(tab.active && isNew(tab.id) && tab.audible !== true)
+    ) {
       await flagDuplicate(api, tab.id, existing.id); // background or old tab: never closed
       return;
     }
@@ -190,7 +196,16 @@ export function createDuplicateEngine(deps: DuplicateEngineDeps): DuplicateEngin
   async function closeOldForNew(tab: Tab & { url: string }, old: Tab): Promise<void> {
     const sessionId = await getOrCreateSessionId(api);
     const journal = await db.pendingClose.get(`${sessionId}|${old.id}`);
-    if (old.pinned || old.audible === true || old.active || journal || startupBorn.has(old.id)) {
+    const shared = await sharedGroupIdsOrUnknown(api, old.windowId);
+    if (
+      old.pinned ||
+      old.audible === true ||
+      old.active ||
+      journal ||
+      startupBorn.has(old.id) ||
+      shared === undefined ||
+      inSharedGroup(old, shared)
+    ) {
       await flagDuplicate(api, tab.id, old.id); // not ours to close: flag instead
       return;
     }
@@ -220,7 +235,15 @@ export function createDuplicateEngine(deps: DuplicateEngineDeps): DuplicateEngin
         again.url !== undefined &&
         old.url !== undefined &&
         normalisedKey(again.url) === normalisedKey(old.url);
-      if (!sameUrl || again.pinned || again.audible === true || again.active) {
+      const sharedAgain = await sharedGroupIdsOrUnknown(api, again.windowId);
+      if (
+        !sameUrl ||
+        again.pinned ||
+        again.audible === true ||
+        again.active ||
+        sharedAgain === undefined ||
+        inSharedGroup(again, sharedAgain)
+      ) {
         await flagDuplicate(api, tab.id, old.id);
         return;
       }

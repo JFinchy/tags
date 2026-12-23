@@ -138,6 +138,7 @@ describe('planClose', () => {
       journal: 1,
       unrecoverable: 0,
       private: 0,
+      shared: 0,
     });
   });
 });

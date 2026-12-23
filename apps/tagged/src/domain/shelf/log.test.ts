@@ -61,6 +61,27 @@ describe('undoShelf', () => {
     expect(removed).toBeGreaterThan(verified);
   });
 
+  it('never reopens inside a group that formed over its old index (a shared group is left alone)', async () => {
+    const f1 = e.api.fake.addTab({ url: 'https://example.com/f1', active: true });
+    const { entry } = await shelve(URL_A);
+    const p = e.api.fake.addTab({ url: 'https://example.com/p', active: false });
+    const shared = e.api.fake.addGroup([f1.id, p.id], { title: 'team', shared: true });
+    // The old index of URL_A lies strictly between the two members.
+    expect(entry.index).toBeGreaterThan(f1.index);
+    expect(entry.index).toBeLessThanOrEqual(p.index);
+    e.api.fake.clearLog();
+    const r = await undo({ id: entry.id });
+    expect(r).toMatchObject({ status: 'undone' });
+    const reopened = await e.api.tabs.get((r as { tabId: number }).tabId);
+    expect(reopened.groupId).toBe(-1);
+    expect((await e.api.tabs.query({ groupId: shared.id })).map((t) => t.id).sort()).toEqual(
+      [f1.id, p.id].sort()
+    );
+    expect(
+      e.api.fake.log.filter((l) => l.op === 'tabs.create' && 'index' in (l.detail as object))
+    ).toEqual([]);
+  });
+
   it('opens it active when asked from the palette', async () => {
     const { entry } = await shelve(URL_A);
     const r = await undo({ id: entry.id }, true);

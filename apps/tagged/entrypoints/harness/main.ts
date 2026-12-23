@@ -75,7 +75,17 @@ const api = {
   runShelfSweep: () => call('runShelfSweep'),
   shelfState: () => call('shelfState'),
   shelfKeepAlive: () => call('shelfKeepAlive'),
+  runCollapsedGroups: () => call('runCollapsedGroups'),
+  runSnoozeWake: () => call('runSnoozeWake'),
+  snoozeState: () => call('snoozeState'),
   failNextSnapshotWrite: () => call('failNextSnapshotWrite'),
+  perfMemory: (info: { capacity: number; availableCapacity: number } | null) =>
+    call('perfMemory', { info }),
+  perfAdvanceCpu: (busyMs: number, idleMs: number) => call('perfAdvanceCpu', { busyMs, idleMs }),
+  perfCheck: (source: TestOps['perfCheck']['args']['source'] = 'manual') =>
+    call('perfCheck', { source }),
+  perfState: () => call('perfState'),
+  perfBattery: (r: TestOps['perfBattery']['args']) => call('perfBattery', r),
   omniboxQuery: (text: string) => call('omniboxQuery', { text }),
   omniboxEnter: (text: string, disposition: OmniboxDisposition = 'currentTab') =>
     call('omniboxEnter', { text, disposition }),

@@ -10,8 +10,9 @@ import { isStashableUrl } from '../stash/stash';
  *
  * Rules:
  *  - Exempt (always `keep`): pinned, audible, the active tab of any window, a tab in a tab group
- *    (grouped tabs shelve as a unit in M2b, so M2 never shelves them), a non-http(s) URL, a tab
- *    still loading, a tab with a pending close-journal row, a tab in an incognito window.
+ *    (unless `groupPolicy` says grouped tabs are fair game: the `tab` mode and `groupDecision`), a
+ *    tab in a SHARED group (never, in any mode), a non-http(s) URL, a tab still loading, a tab with
+ *    a pending close-journal row, a tab in an incognito window.
  *  - Idle = `now - max(lastAccessed, ourLastActivated, ourFirstSeen)`. A tab we have never seen
  *    has no `firstSeen`, so the baseline is `now` and it can't shelve on first sight.
  *    Non-finite and non-positive timestamps count as missing.
@@ -28,6 +29,7 @@ export type ShelfReason =
   | 'audible'
   | 'active'
   | 'grouped'
+  | 'shared'
   | 'unsupported-url'
   | 'loading'
   | 'pending-close'
@@ -51,6 +53,13 @@ export interface ShelfContext {
   private?: boolean;
   /** A site rule's Shelf setting: `fast` (2 h), `slow` (3 d) or `never` replace the idle thresholds. */
   shelfOverride?: ShelfOverride;
+  /** The tab sits in a shared Chrome tab group: never shelved (§7.11). */
+  sharedGroup?: boolean;
+  /**
+   * `tab`: a grouped tab counts like any other (the `shelf.groups: 'tab'` mode, and the per-member
+   * checks of a group decision). Absent: a grouped tab is exempt (`never` mode, M2's behaviour).
+   */
+  groupPolicy?: 'tab';
 }
 
 export interface ShelfDecision {
@@ -77,7 +86,10 @@ function exemption(tab: Tab, ctx: ShelfContext): ShelfReason | undefined {
   if (tab.pinned) return 'pinned';
   if (tab.audible === true) return 'audible';
   if (tab.active) return 'active';
-  if (tab.groupId !== undefined && tab.groupId !== TAB_GROUP_ID_NONE) return 'grouped';
+  if (ctx.sharedGroup === true) return 'shared';
+  if (ctx.groupPolicy !== 'tab' && tab.groupId !== undefined && tab.groupId !== TAB_GROUP_ID_NONE) {
+    return 'grouped';
+  }
   if (!isStashableUrl(tab.url)) return 'unsupported-url';
   if (tab.status === 'loading') return 'loading';
   if (ctx.hasPendingClose) return 'pending-close';
@@ -120,4 +132,59 @@ export function shelfDecision(
     return { action: 'warn', shelvesAt, reason: 'warning' };
   }
   return { action: 'keep', shelvesAt, reason: 'not-idle' };
+}
+
+/** One tab of a group, with what Tagged knows about it (its own context, minus the group's tag state). */
+export interface GroupMember {
+  tab: Tab;
+  ctx: ShelfContext;
+}
+
+export interface GroupVerdict {
+  decision: ShelfDecision;
+  /** When the group was last in use (its newest member), or `now` when nothing is known. For display. */
+  baseline: number;
+}
+
+/**
+ * The Shelf decision for a whole tab group (§7.11, `shelf.groups: 'unit'`). Pure.
+ *
+ *  - ANY exempt member keeps the whole group: pinned, audible, active, loading, a pending close,
+ *    private (site rule or window), a page that is not http(s), or a shared group.
+ *  - Idle time is measured from the group's most recently used tab: the newest
+ *    `max(lastAccessed, ourLastActivated, firstSeen)` across the members. A member Tagged knows
+ *    nothing about counts as used `now`, so a group is never shelved on first sight.
+ *  - A group counts as TAGGED when any member's page is tagged, so the tagged threshold applies to
+ *    the members that have no site override.
+ *  - Site overrides: the most conservative one wins, the LONGEST idle time, and `never` beats all.
+ */
+export function groupDecision(
+  members: readonly GroupMember[],
+  settings: ShelfSettings,
+  now: number
+): GroupVerdict {
+  if (members.length === 0)
+    return { decision: { action: 'keep', reason: 'not-idle' }, baseline: now };
+  const tagged = members.some((m) => m.ctx.tagged);
+  const ctxs = members.map((m): ShelfContext => ({ ...m.ctx, tagged, groupPolicy: 'tab' }));
+  const baseline = Math.max(
+    ...members.map((m, i) => idleBaseline(m.tab, ctxs[i] as ShelfContext, now))
+  );
+  for (const [i, m] of members.entries()) {
+    const exempt = exemption(m.tab, ctxs[i] as ShelfContext);
+    if (exempt) return { decision: { action: 'keep', reason: exempt }, baseline };
+  }
+  let threshold = 0;
+  for (const ctx of ctxs) {
+    const t = idleThreshold(ctx, settings);
+    if (t === null) return { decision: { action: 'keep', reason: 'never' }, baseline };
+    threshold = Math.max(threshold, t);
+  }
+  const shelvesAt = baseline + threshold;
+  if (now >= shelvesAt)
+    return { decision: { action: 'shelve', shelvesAt, reason: 'idle' }, baseline };
+  if (shelvesAt - now <= settings.warnLeadMs) {
+    return { decision: { action: 'warn', shelvesAt, reason: 'warning' }, baseline };
+  }
+  return { decision: { action: 'keep', shelvesAt, reason: 'not-idle' }, baseline };
 }

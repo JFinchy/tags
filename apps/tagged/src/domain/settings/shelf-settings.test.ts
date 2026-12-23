@@ -3,6 +3,8 @@ import { createFakeChromeApi } from '../../platform/chrome-api.fake';
 import {
   DAY_MS,
   DEFAULT_SHELF_SETTINGS,
+  grandfatherShelfGroups,
+  groupsNoticePending,
   HOUR_MS,
   InvalidSettingsError,
   parseShelfSettings,
@@ -23,6 +25,7 @@ describe('Shelf settings defaults and parsing', () => {
       taggedIdleMs: 7 * DAY_MS,
       warnLeadMs: 2 * HOUR_MS,
       sweepIntervalMin: 30,
+      groups: 'unit',
     });
     expect(parseShelfSettings(undefined)).toEqual(D);
     expect(parseShelfSettings(null)).toEqual(D);
@@ -39,6 +42,7 @@ describe('Shelf settings defaults and parsing', () => {
         taggedIdleMs: null,
         warnLeadMs: 6 * HOUR_MS,
         sweepIntervalMin: 60,
+        groups: 'tab',
       },
     });
     expect(parsed).toEqual({
@@ -47,6 +51,7 @@ describe('Shelf settings defaults and parsing', () => {
       taggedIdleMs: null,
       warnLeadMs: 6 * HOUR_MS,
       sweepIntervalMin: 60,
+      groups: 'tab',
     });
     expect(parseShelfSettings({ shelf: { untaggedIdleMs: 3 * DAY_MS } }).untaggedIdleMs).toBe(
       3 * DAY_MS
@@ -66,7 +71,7 @@ describe('Shelf settings defaults and parsing', () => {
         sweepIntervalMin: 1, // below the 30 minute floor
       },
     });
-    expect(parsed).toEqual({ ...D, enabled: true });
+    expect(parsed).toEqual({ ...D, enabled: true, groups: 'never' });
     expect(
       parseShelfSettings({ shelf: { warnLeadMs: 6 * HOUR_MS, untaggedIdleMs: Number.NaN } })
     ).toEqual({ ...D, warnLeadMs: 6 * HOUR_MS });
@@ -189,5 +194,71 @@ describe('subscribeShelfSettings', () => {
     off();
     await updateShelfSettings(api, { enabled: true });
     expect(seen).toEqual([true, false]);
+  });
+});
+
+describe('Shelf settings: groups mode (§7.9 grouped tabs and Shelf)', () => {
+  it('defaults to unit, accepts unit / tab / never, and falls back per field on anything else', () => {
+    expect(parseShelfSettings(undefined).groups).toBe('unit');
+    for (const g of ['unit', 'tab', 'never'] as const) {
+      expect(parseShelfSettings({ shelf: { groups: g } }).groups).toBe(g);
+    }
+    for (const bad of ['always', '', null, 1, true, ['unit'], {}]) {
+      expect(parseShelfSettings({ shelf: { groups: bad, enabled: true } })).toMatchObject({
+        groups: 'unit',
+        enabled: true,
+      });
+    }
+  });
+
+  it('the patch validator accepts only the three modes', () => {
+    expect(validateShelfPatch({ groups: 'never' })).toEqual({ groups: 'never' });
+    expect(() => validateShelfPatch({ groups: 'all' })).toThrow();
+    expect(() => validateShelfPatch({ groups: null })).toThrow();
+  });
+});
+
+describe('Shelf settings: existing users keep M2 behaviour for tab groups (grandfather)', () => {
+  const stored = (shelf: Record<string, unknown>) => ({ [SETTINGS_KEY]: { shelf } });
+
+  it.each([
+    ['Shelf already on, no groups field: never', { enabled: true }, 'never'],
+    ['Shelf on with an explicit mode keeps it', { enabled: true, groups: 'unit' }, 'unit'],
+    ['Shelf off, no groups field: the new default', { enabled: false }, 'unit'],
+    ['nothing stored: the new default', undefined, 'unit'],
+  ] as const)('%s', async (_n, shelf, expected) => {
+    expect(parseShelfSettings(shelf === undefined ? undefined : { shelf }).groups).toBe(expected);
+    const api = createFakeChromeApi();
+    if (shelf !== undefined) await api.storage.sync.set(stored(shelf));
+    expect((await readShelfSettings(api)).settings.groups).toBe(expected);
+  });
+
+  it('persists the choice and a marker, once; the notice is owed until the mode changes', async () => {
+    const api = createFakeChromeApi();
+    await api.storage.sync.set(stored({ enabled: true, untaggedIdleMs: 24 * HOUR_MS }));
+    expect(await groupsNoticePending(api)).toBe(false);
+    expect(await grandfatherShelfGroups(api)).toBe(true);
+    expect(await grandfatherShelfGroups(api)).toBe(false);
+    const got = (await api.storage.sync.get(SETTINGS_KEY))[SETTINGS_KEY] as { shelf: object };
+    expect(got.shelf).toMatchObject({ enabled: true, groups: 'never', groupsGrandfathered: true });
+    expect(await groupsNoticePending(api)).toBe(true);
+    await updateShelfSettings(api, { groups: 'unit' });
+    expect(await groupsNoticePending(api)).toBe(false);
+  });
+
+  it('a new install is never grandfathered and never owed the notice', async () => {
+    const api = createFakeChromeApi();
+    expect(await grandfatherShelfGroups(api)).toBe(false);
+    await updateShelfSettings(api, { enabled: true });
+    expect((await readShelfSettings(api)).settings.groups).toBe('unit');
+    expect(await groupsNoticePending(api)).toBe(false);
+  });
+
+  it('another setting changed first still records the grandfather marker', async () => {
+    const api = createFakeChromeApi();
+    await api.storage.sync.set(stored({ enabled: true }));
+    await updateShelfSettings(api, { warnLeadMs: 6 * HOUR_MS });
+    expect((await readShelfSettings(api)).settings.groups).toBe('never');
+    expect(await groupsNoticePending(api)).toBe(true);
   });
 });

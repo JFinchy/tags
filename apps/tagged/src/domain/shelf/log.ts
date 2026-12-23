@@ -2,9 +2,11 @@ import { type ChromeApi, WINDOW_ID_NONE } from '../../platform/chrome-api';
 import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
 import type { ShelfLogEntry, TaggedDb } from '../db';
+import { reopenAt } from '../groups/reopen';
 import { DAY_MS } from '../settings';
 import { getStoredShelfFolderId } from '../stash/folder';
 import { normalisedKey } from '../url-key';
+import { undoGroupEntry } from './group-undo';
 
 /**
  * The Shelf undo list (reset proposal §3.8, M2). One row per tab the sweep closed. Rows are kept
@@ -57,7 +59,15 @@ export type BookmarkOutcome =
   | 'shared'; // another undo-list entry still uses it
 
 export type UndoResult =
-  | { status: 'undone'; tabId: number; bookmark: BookmarkOutcome; title: string; url: string }
+  | {
+      status: 'undone';
+      tabId: number;
+      bookmark: BookmarkOutcome;
+      title: string;
+      url: string;
+      /** A group entry: how many tabs came back, and that it was a group. */
+      group?: { tabs: number; alreadyOpen: number };
+    }
   | { status: 'already-undone' }
   | { status: 'not-found' }
   | { status: 'failed'; error: string };
@@ -83,7 +93,7 @@ async function reopen(
   let created: { id: number } | undefined;
   if (windowAlive) {
     try {
-      created = await api.tabs.create({
+      created = await reopenAt(api, {
         url: entry.url,
         windowId: entry.windowId,
         index: entry.index,
@@ -129,6 +139,19 @@ export function undoShelf(
     }
     if (!entry) return { status: 'not-found' };
     if (entry.undoneAt !== undefined) return { status: 'already-undone' };
+
+    if (entry.groupStashId !== undefined) {
+      const r = await undoGroupEntry(api, db, entry, options);
+      if (r.status === 'failed') return r;
+      return {
+        status: 'undone',
+        tabId: r.tabId,
+        bookmark: r.bookmark === 'removed' ? 'removed' : 'moved',
+        title: r.title,
+        url: r.url,
+        group: { tabs: r.tabs, alreadyOpen: r.alreadyOpen },
+      };
+    }
 
     let tabId: number;
     try {

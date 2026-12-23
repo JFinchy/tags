@@ -3,12 +3,27 @@ import type { BackgroundDeps } from '../background/commands';
 import { handleCommand } from '../background/commands';
 import type { OmniboxHandlers } from '../background/omnibox';
 import type { PendingClose } from '../domain/db';
+import { createCollapsedKeeper } from '../domain/groups';
+import type { PerformanceRuntime } from '../domain/performance';
+import { FLAGGED_KEY, parseFlagState } from '../domain/performance/flags';
+import {
+  BATTERY_KEY,
+  LOW_POWER_STATE_KEY,
+  parseBattery,
+  parseLowPowerState,
+  readTransitions,
+} from '../domain/performance/low-power';
+import { MUTED_BY_US_KEY, readClaims } from '../domain/performance/mute';
+import { OFFSCREEN_REASONS_KEY } from '../domain/performance/offscreen';
+import { CPU_WATCH_ALARM, MEMORY_CHECK_ALARM } from '../domain/performance/runtime';
 import { readShelfSettings } from '../domain/settings';
 import { runShelfSweep, SHELF_ALARM, writeLastSweep } from '../domain/shelf';
 import { SEEN_LOCAL_KEY } from '../domain/shelf/activity';
+import { BACK_BADGE_KEY, SNOOZE_ALARM, wakeDueSnoozes } from '../domain/snooze';
 import { ensureTaggedFolder, replayJournal } from '../domain/stash';
 import { getStoredShelfFolderId, getStoredTaggedFolderId } from '../domain/stash/folder';
 import { normalisedKey } from '../domain/url-key';
+import type { ChromeApi } from '../platform/chrome-api';
 import { STASH_LOCK } from '../platform/locks';
 import { getOrCreateSessionId } from '../platform/session';
 import {
@@ -54,6 +69,51 @@ export function createTestClock() {
 }
 export type TestClock = ReturnType<typeof createTestClock>;
 
+/**
+ * Lets an e2e test choose what `system.memory` and `system.cpu` report (a real machine cannot be
+ * made to run out of memory on demand). Wraps only those two readings of the performance runtime's
+ * api; every other call is the real one.
+ */
+export function createSystemOverrides() {
+  let memory: { capacity: number; availableCapacity: number } | undefined;
+  const cpu = Array.from({ length: 4 }, () => ({ user: 0, kernel: 0, idle: 0 }));
+  let cpuOverridden = false;
+  return {
+    setMemory(info: typeof memory | null) {
+      memory = info ?? undefined;
+    },
+    advanceCpu(busyMs: number, idleMs: number) {
+      cpuOverridden = true;
+      for (const p of cpu) {
+        p.user += busyMs * 0.7;
+        p.kernel += busyMs * 0.3;
+        p.idle += idleMs;
+      }
+    },
+    wrap(api: ChromeApi): ChromeApi {
+      return {
+        ...api,
+        system: {
+          memory: {
+            getInfo: () => (memory ? Promise.resolve({ ...memory }) : api.system.memory.getInfo()),
+          },
+          cpu: {
+            getInfo: () =>
+              cpuOverridden
+                ? Promise.resolve({
+                    processors: cpu.map((p) => ({
+                      usage: { ...p, total: p.user + p.kernel + p.idle },
+                    })),
+                  })
+                : api.system.cpu.getInfo(),
+          },
+        },
+      };
+    },
+  };
+}
+export type SystemOverrides = ReturnType<typeof createSystemOverrides>;
+
 export function isHarnessSender(sender: { id?: string; url?: string }): boolean {
   if (sender.id !== browser.runtime.id || sender.url === undefined) return false;
   try {
@@ -73,7 +133,11 @@ type Handlers = {
 export function registerTestHooks(
   deps: BackgroundDeps,
   clock: TestClock,
-  extras: { omnibox: OmniboxHandlers }
+  extras: {
+    omnibox: OmniboxHandlers;
+    performance: PerformanceRuntime;
+    systemOverrides: SystemOverrides;
+  }
 ): void {
   const { api, db, locks } = deps;
 
@@ -169,6 +233,11 @@ export function registerTestHooks(
     };
   }
 
+  const requireSites = () => {
+    if (!deps.sites) throw new Error('the worker has no site registry');
+    return deps.sites;
+  };
+
   const handlers: Handlers = {
     runCommand: ({ name }) => handleCommand(name, deps),
     seed: ({ fixture }) => seed(fixture),
@@ -188,6 +257,55 @@ export function registerTestHooks(
         return Promise.reject(new Error('Injected snapshot write failure'));
       }) as unknown as typeof db.snapshots.put;
       return { armed: true };
+    },
+    runCollapsedGroups: () =>
+      createCollapsedKeeper({ api, sites: requireSites(), now: deps.now }).run(),
+    runSnoozeWake: () => wakeDueSnoozes({ api, db, locks, now: deps.now, sites: requireSites() }),
+    snoozeState: async () => {
+      const alarm = await api.alarms.get(SNOOZE_ALARM);
+      const badge = (await db.meta.get(BACK_BADGE_KEY))?.value;
+      return {
+        rows: await db.snoozes.toArray(),
+        ...(alarm ? { alarm: { scheduledTime: alarm.scheduledTime } } : {}),
+        badge: typeof badge === 'number' ? badge : 0,
+      };
+    },
+    perfMemory: async ({ info }) => {
+      extras.systemOverrides.setMemory(info);
+      return { set: info !== null };
+    },
+    perfAdvanceCpu: async ({ busyMs, idleMs }) => {
+      extras.systemOverrides.advanceCpu(busyMs, idleMs);
+      return { advanced: true };
+    },
+    perfCheck: ({ source }) => extras.performance.check(source),
+    perfState: async () => {
+      const session = await api.storage.session.get([
+        LOW_POWER_STATE_KEY,
+        FLAGGED_KEY,
+        BATTERY_KEY,
+        OFFSCREEN_REASONS_KEY,
+      ]);
+      const memAlarm = await api.alarms.get(MEMORY_CHECK_ALARM);
+      const cpuAlarm = await api.alarms.get(CPU_WATCH_ALARM);
+      const rec = session[OFFSCREEN_REASONS_KEY] as { created?: string[] } | undefined;
+      return {
+        lowPower: parseLowPowerState(session[LOW_POWER_STATE_KEY]),
+        flags: parseFlagState(session[FLAGGED_KEY]),
+        mutedByUs: await readClaims(api),
+        battery: parseBattery(session[BATTERY_KEY]),
+        alarms: {
+          ...(memAlarm ? { memoryCheck: memAlarm.periodInMinutes ?? 0 } : {}),
+          ...(cpuAlarm ? { cpuWatch: cpuAlarm.periodInMinutes ?? 0 } : {}),
+        },
+        offscreen: await api.offscreen.hasDocument(),
+        offscreenReasons: rec?.created ?? [],
+        transitions: (await readTransitions(api)).length,
+      };
+    },
+    perfBattery: async (r) => {
+      await extras.performance.recordBattery(r);
+      return { recorded: true };
     },
     shelfKeepAlive: async () => {
       const at = deps.now() - 60_000;

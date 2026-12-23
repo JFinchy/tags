@@ -47,6 +47,8 @@ export interface OpenTab {
   shelvesAt?: number;
   /** Another open tab has the same page (§7.10 duplicates, action `flag`): `is:dup` matches it. */
   duplicate?: boolean;
+  /** Tagged flagged it for memory or tab-budget pressure (§7.12): `is:flagged` matches it. */
+  flagged?: boolean;
 }
 
 export interface WorkspaceStub {
@@ -62,6 +64,8 @@ export interface ArchiveInput {
   tagNames: string[];
   /** In the Shelf subfolder (M2). */
   shelved?: boolean;
+  /** Asleep: closed until a set time by Snooze (M2b). */
+  snoozed?: boolean;
 }
 
 export type RankedResult =
@@ -80,6 +84,7 @@ export type RankedResult =
       page: PageMeta;
       tagNames: string[];
       shelved: boolean;
+      snoozed?: boolean;
       score: number;
     }
   | { kind: 'workspace'; key: string; workspace: WorkspaceStub };
@@ -100,7 +105,8 @@ export interface RankInput {
 export function resolveArchive(
   pages: readonly PageMeta[],
   tags: readonly Tag[],
-  shelvedKeys: ReadonlySet<string> = new Set()
+  shelvedKeys: ReadonlySet<string> = new Set(),
+  snoozedKeys: ReadonlySet<string> = new Set()
 ): ArchiveInput[] {
   const byId = new Map(tags.map((t) => [t.id, t.name]));
   return pages.flatMap((page) => {
@@ -112,7 +118,9 @@ export function resolveArchive(
     // its retrieval counter, and the page is not in the archive. Tagged-but-never-stashed pages
     // stay findable by their tag.
     if (page.bookmarkId === undefined && tagNames.length === 0 && !page.note) return [];
-    return [{ page, tagNames, shelved: shelvedKeys.has(page.key) }];
+    return [
+      { page, tagNames, shelved: shelvedKeys.has(page.key), snoozed: snoozedKeys.has(page.key) },
+    ];
   });
 }
 
@@ -164,7 +172,7 @@ export class ArchiveIndex {
     for (const input of items) {
       const key = input.page.key;
       next.add(key);
-      const sig = `${input.page.updatedAt}|${input.page.title}|${input.tagNames.join('\u0000')}|${input.shelved ? 1 : 0}`;
+      const sig = `${input.page.updatedAt}|${input.page.title}|${input.tagNames.join('\u0000')}|${input.shelved ? 1 : 0}|${input.snoozed ? 1 : 0}`;
       const old = this.entries.get(key);
       if (old?.sig === sig) {
         old.input = input;
@@ -238,8 +246,10 @@ interface Filterable {
   pinned: boolean;
   suspended: boolean;
   shelved: boolean;
+  snoozed: boolean;
   open: boolean;
   duplicate: boolean;
+  flagged: boolean;
 }
 
 /** Whether a scope is true of the item; `undefined` for reserved scopes that have no data yet. */
@@ -253,10 +263,14 @@ function scopeHolds(f: Filterable, scope: string): boolean | undefined {
       return f.suspended;
     case 'shelved':
       return f.shelved;
+    case 'snoozed':
+      return f.snoozed;
     case 'open':
       return f.open;
     case 'dup':
       return f.duplicate;
+    case 'flagged':
+      return f.flagged;
     default:
       return undefined;
   }
@@ -301,8 +315,10 @@ function rankOpenTabs(input: RankInput, archived: Map<string, ArchiveInput>): Ra
         pinned: tab.pinned ?? false,
         suspended: tab.suspended ?? false,
         shelved: false,
+        snoozed: false,
         open: true,
         duplicate: tab.duplicate ?? false,
+        flagged: tab.flagged ?? false,
       },
       q
     );
@@ -344,8 +360,10 @@ function rankArchive(input: RankInput, openKeys: ReadonlySet<string>): RankedRes
         pinned: false,
         suspended: false,
         shelved: e.input.shelved ?? false,
+        snoozed: e.input.snoozed ?? false,
         open: false,
         duplicate: false,
+        flagged: false,
       },
       q
     );
@@ -378,6 +396,7 @@ function rankArchive(input: RankInput, openKeys: ReadonlySet<string>): RankedRes
     page: e.input.page,
     tagNames: e.input.tagNames,
     shelved: e.input.shelved ?? false,
+    snoozed: e.input.snoozed ?? false,
     score,
   }));
 }

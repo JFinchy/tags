@@ -1,8 +1,13 @@
 import type { CommandResult } from '../background/commands';
 import type { OmniboxOutcome } from '../background/omnibox';
-import type { PendingClose, ShelfLogEntry } from '../domain/db';
+import type { PendingClose, ShelfLogEntry, Snooze } from '../domain/db';
+import type { CollapsedRun } from '../domain/groups';
+import type { FlagState } from '../domain/performance/flags';
+import type { BatteryReading, LowPowerState } from '../domain/performance/low-power';
+import type { CheckResult, CheckSource } from '../domain/performance/runtime';
 import type { ShelfSettings } from '../domain/settings';
 import type { ShelfSweepResult } from '../domain/shelf';
+import type { WakeResult } from '../domain/snooze';
 import type { ReplayResult } from '../domain/stash';
 import type { OmniboxDisposition, OmniboxSuggestResult } from '../platform/chrome-api';
 
@@ -104,8 +109,45 @@ export interface TestOps {
   };
   /** The next write of a snapshot row fails once (as a full disk would), so a bulk close must refuse. */
   failNextSnapshotWrite: { args: Record<string, never>; result: { armed: true } };
+  /** The collapsed-groups alarm's handler, run now (its recompute decides what is due). */
+  runCollapsedGroups: { args: Record<string, never>; result: CollapsedRun };
+  /** The snooze alarm's handler, run now: wakes what is due at the harness clock. */
+  runSnoozeWake: { args: Record<string, never>; result: WakeResult };
+  /** Sleeping and woken snoozes, and the `snooze` alarm. */
+  snoozeState: {
+    args: Record<string, never>;
+    result: { rows: Snooze[]; alarm?: { scheduledTime: number }; badge: number };
+  };
   /** Records that a sweep ran a minute ago, as an alarm firing every interval would have. */
   shelfKeepAlive: { args: Record<string, never>; result: { at: number } };
+  /** What `system.memory.getInfo` reports from now on (`null`: the real reading). */
+  perfMemory: {
+    args: { info: { capacity: number; availableCapacity: number } | null };
+    result: { set: boolean };
+  };
+  /** Advances the fake cumulative CPU counters, as time passing at that load would. */
+  perfAdvanceCpu: { args: { busyMs: number; idleMs: number }; result: { advanced: true } };
+  /** Runs one performance check now (the alarm handlers' own function). */
+  perfCheck: { args: { source: CheckSource }; result: CheckResult };
+  perfState: { args: Record<string, never>; result: PerformanceStateDump };
+  /** What the offscreen page would have reported. */
+  perfBattery: {
+    args: { supported: boolean; level?: number; charging?: boolean };
+    result: { recorded: true };
+  };
+}
+
+/** What the e2e tests see of the performance runtime's stored state. */
+export interface PerformanceStateDump {
+  lowPower: LowPowerState;
+  flags: FlagState;
+  /** Tab ids Tagged muted. */
+  mutedByUs: number[];
+  battery?: BatteryReading;
+  alarms: { memoryCheck?: number; cpuWatch?: number };
+  offscreen: boolean;
+  offscreenReasons: string[];
+  transitions: number;
 }
 
 export type TestOpName = keyof TestOps;

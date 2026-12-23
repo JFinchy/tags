@@ -95,7 +95,11 @@ export async function openArchivePage(
   const active = options.active ?? true;
   let tab: Tab | undefined;
   if (options.reuseNewTabPage && active) {
-    const [current] = await api.tabs.query({ active: true, lastFocusedWindow: true });
+    const [current] = await api.tabs.query({
+      active: true,
+      lastFocusedWindow: true,
+      includePrivate: true,
+    });
     if (current && isNewTabPage(current)) {
       tab = await api.tabs.update(current.id, { url: page.url });
     }
@@ -105,7 +109,7 @@ export async function openArchivePage(
   const { retrievalCounter } = await readSection(api, 'search');
   const { counted } = await recordRetrieval(db, page.key, deps.now(), {
     enabled: retrievalCounter,
-    private: deps.isPrivate(page.url),
+    private: deps.isPrivate(page.url) || tab.incognito === true,
   });
   return { status: 'opened', tabId: tab.id, url: page.url, counted };
 }

@@ -2,6 +2,7 @@ import { type ChromeApi, isBookmarkNotFound } from '../../platform/chrome-api';
 import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
 import type { PendingClose, TaggedDb } from '../db';
+import { finishGroupTrims } from '../shelf/group-shelf';
 import { recordShelfLog, shelfLogId } from '../shelf/log';
 import { normalisedKey } from '../url-key';
 import { closeIfUnchanged } from './close';
@@ -69,6 +70,8 @@ async function replayLocked(
     stillFailing: 0,
     needsAttention: [],
   };
+  // A group Shelf whose record trim failed after a partial close: redo it first.
+  await finishGroupTrims(db).catch(() => undefined);
   const rows = (await db.pendingClose.toArray()).sort((a, b) => a.createdAt - b.createdAt);
   if (rows.length === 0) return result;
   const sessionId = await getOrCreateSessionId(api);
@@ -125,7 +128,7 @@ async function replayLocked(
     // Tab ids from another session mean nothing, and a late retry must not surprise the user:
     // only a young row is retried. Anything else just finishes, with the tab left open.
     if (row.sessionId !== sessionId || now() - row.createdAt >= MAX_RETRY_AGE_MS) {
-      if (row.reason === 'shelf') {
+      if (row.reason === 'shelf' && !(await coveredByGroup(db, bookmarkId))) {
         // A Shelf close that was interrupted and cannot be proven: the tab stays open and the
         // bookmark stays in Shelf. Say so in the undo list (pre-marked undone: there is nothing
         // to reopen) so the Shelf view is not silent about it.
@@ -152,6 +155,13 @@ async function replayLocked(
       continue;
     }
 
+    // A `snooze` close is only ever finished for a snooze that names this tab: without one the
+    // tab would turn into a plain stash that never wakes. It stays open, the row goes to the user.
+    if (row.reason === 'snooze' && !(await snoozeReferences(db, row))) {
+      await attention(row, 'no snooze refers to this tab, so it was left open');
+      continue;
+    }
+
     const closed = await closeIfUnchanged(api, row.tabId, row.normalisedUrl, {
       allowPinned: false,
       requireInactive: true,
@@ -162,7 +172,11 @@ async function replayLocked(
       await retryLater(row, `tab close failed: ${closed.error}`);
       continue;
     }
-    if (row.reason === 'shelf' && (closed === 'closed' || closed === 'gone')) {
+    if (
+      row.reason === 'shelf' &&
+      (closed === 'closed' || closed === 'gone') &&
+      !(await coveredByGroup(db, bookmarkId))
+    ) {
       // The sweep died after the bookmark (and maybe the close) but before its undo-list entry.
       try {
         await recordShelfLog(db, {
@@ -193,6 +207,20 @@ async function replayLocked(
     else result.completedUnproven += 1;
   }
   return result;
+}
+
+/** A group Shelf record already holds this bookmark: its one log entry covers the tab (no per-tab row). */
+async function coveredByGroup(db: TaggedDb, bookmarkId: string): Promise<boolean> {
+  return (await db.stashedGroups.toArray()).some((g) =>
+    g.shelf?.tabs.some((t) => t.bookmarkId === bookmarkId)
+  );
+}
+
+async function snoozeReferences(db: TaggedDb, row: PendingClose): Promise<boolean> {
+  const rows = await db.snoozes.where('status').anyOf('pending', 'sleeping', 'waking').toArray();
+  return rows.some(
+    (r) => r.sessionId === row.sessionId && r.items.some((i) => i.tabId === row.tabId)
+  );
 }
 
 async function findStashedBookmark(

@@ -73,6 +73,8 @@ import { parseTitleTags } from './title-tags';
 export const IMPORT_FAILSAFE_MS = 10 * 60_000;
 export const ADOPT_RESCAN_DELAY_MS = 300;
 export const ADOPT_RESCAN_MAX_WAIT_MS = 5_000;
+/** Low power stretches both rescan waits by this much. */
+export const LOW_POWER_RESCAN_FACTOR = 10;
 
 export interface SyncDeps {
   api: ChromeApi;
@@ -87,6 +89,8 @@ export interface SyncDeps {
   adoptRescanDelayMs?: number;
   /** The longest a rescan is held back by a steady stream of removals (default 5 s). */
   adoptRescanMaxWaitMs?: number;
+  /** Low power mode (§7.14): the rescan waits longer, since nothing needs it quickly. */
+  isLowPower?: () => boolean;
 }
 
 export interface BookmarkSync {
@@ -202,13 +206,14 @@ export function createBookmarkSync(deps: SyncDeps): BookmarkSync {
       rescanTimer = undefined;
     });
     clearTimeout(rescanHandle);
+    const slow = deps.isLowPower?.() === true;
     rescanHandle = setTimeout(
       () => rescanStart?.(),
-      deps.adoptRescanDelayMs ?? ADOPT_RESCAN_DELAY_MS
+      (deps.adoptRescanDelayMs ?? ADOPT_RESCAN_DELAY_MS) * (slow ? LOW_POWER_RESCAN_FACTOR : 1)
     );
     rescanMaxHandle ??= setTimeout(
       () => rescanStart?.(),
-      deps.adoptRescanMaxWaitMs ?? ADOPT_RESCAN_MAX_WAIT_MS
+      (deps.adoptRescanMaxWaitMs ?? ADOPT_RESCAN_MAX_WAIT_MS) * (slow ? LOW_POWER_RESCAN_FACTOR : 1)
     );
   };
   const rescanAdoption = (): Promise<void> =>

@@ -1,9 +1,10 @@
-import type { ChromeApi, Tab } from '../../platform/chrome-api';
+import { type ChromeApi, TAB_GROUP_ID_NONE, type Tab } from '../../platform/chrome-api';
 import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
 import type { TaggedDb } from '../db';
 import type { MruTracker } from '../mru';
-import { readShelfSettings } from '../settings';
+import { readEffectiveShelfSettings } from '../performance/shelf-scale';
+import { readShelfSettings, type ShelfSettings } from '../settings';
 import type { SiteLookup } from '../sites/registry';
 import { ensureSafetySnapshot } from '../snapshots/store';
 import { ensureShelfFolder } from '../stash/folder';
@@ -15,8 +16,9 @@ import {
   wakeGraceReason,
   writeLastSweep,
 } from './activity';
-import { shelfDecision } from './decide';
-import { evaluateTabs, isTaggedUrl, siteContext } from './evaluate';
+import { type ShelfContext, shelfDecision } from './decide';
+import { type EvaluatedTab, evaluateTabs, isTaggedUrl, siteContext } from './evaluate';
+import { shelveGroup } from './group-shelf';
 import { pruneShelfLog, recordShelfLog, shelfLogId } from './log';
 
 /**
@@ -107,15 +109,26 @@ export function runShelfSweep(deps: ShelfDeps): Promise<ShelfSweepResult> {
   );
 }
 
-function shelfMode(db: TaggedDb, now: () => number): StashMode {
+/** The Shelf close mode (reason `shelf`: journal, bookmark in Shelf, undo-log entry). Also used by the memory action. */
+export function shelfMode(
+  api: ChromeApi,
+  db: TaggedDb,
+  now: () => number,
+  groups: ShelfSettings['groups']
+): StashMode {
   return {
     reason: 'shelf',
     guards: () => ({
       allowPinned: false,
       requireInactive: true,
       requireSilent: true,
-      requireUngrouped: true,
+      // A lone tab is closed here only while it is UNGROUPED, except in `tab` mode, where a grouped
+      // tab goes like any other (its group is checked for being shared first). In `unit` mode a
+      // tab that was grouped since the decision waits for a group decision (`shelveGroup`).
+      ...(groups === 'tab' ? {} : { requireUngrouped: true }),
     }),
+    // `tab` mode: the tab's group may have become shared since the decision.
+    ...(groups === 'tab' ? { canClose: (tab: Tab) => notShared(api, tab) } : {}),
     ensureFolder: ensureShelfFolder,
     onClosed: async ({ row, bookmarkId, tab }) => {
       await recordShelfLog(db, {
@@ -134,7 +147,7 @@ function shelfMode(db: TaggedDb, now: () => number): StashMode {
 
 async function sweepLocked(deps: ShelfDeps): Promise<ShelfSweepResult> {
   const { api, db, now } = deps;
-  const { settings } = await readShelfSettings(api);
+  const { settings } = await readEffectiveShelfSettings(api);
   if (!settings.enabled) return { status: 'disabled' };
 
   const sessionId = await getOrCreateSessionId(api);
@@ -165,7 +178,7 @@ async function sweepLocked(deps: ShelfDeps): Promise<ShelfSweepResult> {
   const due = evaluation.tabs
     .filter((t) => t.decision.action === 'shelve')
     .sort((a, b) => (a.decision.shelvesAt ?? 0) - (b.decision.shelvesAt ?? 0));
-  const batch = due.slice(0, SHELF_BATCH_LIMIT);
+  const { batch, units } = takeBatch(due, SHELF_BATCH_LIMIT);
 
   const result = {
     status: 'ok' as const,
@@ -196,7 +209,7 @@ async function sweepLocked(deps: ShelfDeps): Promise<ShelfSweepResult> {
     if (!safety.ok) console.error('[tagged] shelf: no snapshot before the sweep', safety.error);
   }
 
-  const mode = shelfMode(db, now);
+  const mode = shelfMode(api, db, now, settings.groups);
 
   let folder: Promise<FolderState> | undefined;
   const getSession = async () => sessionId;
@@ -205,7 +218,34 @@ async function sweepLocked(deps: ShelfDeps): Promise<ShelfSweepResult> {
     return folder;
   };
 
-  for (const candidate of batch) {
+  for (const unit of units) {
+    if (unit.groupId !== undefined) {
+      const r = await shelveGroup(
+        {
+          api,
+          db,
+          now,
+          sessionId,
+          mru: deps.mru,
+          firstSeen: evaluation.activity.firstSeen,
+          sites: deps.sites,
+          settings,
+        },
+        unit.groupId
+      );
+      if (r.status === 'shelved') result.shelved += r.closed;
+      else if (r.status === 'left-open') result.leftOpen += unit.tabs.length;
+      else {
+        result.failed += unit.tabs.length;
+        result.failures.push({ url: unit.tabs[0]?.tab.url ?? '', reason: r.error });
+        if (r.fatal) {
+          result.stopped = r.error;
+          break;
+        }
+      }
+      continue;
+    }
+    const candidate = unit.tabs[0] as EvaluatedTab;
     // Re-read the tab and decide again, as late as possible: it may have been used, navigated,
     // pinned, grouped or started playing since the evaluation above.
     let fresh: Tab;
@@ -216,14 +256,15 @@ async function sweepLocked(deps: ShelfDeps): Promise<ShelfSweepResult> {
     }
     // Settings and tags may have changed while the sweep ran (the user turned Shelf off, picked a
     // longer idle time, or tagged this page): read them again for every close.
-    const current = (await readShelfSettings(api)).settings;
+    const current = (await readEffectiveShelfSettings(api)).settings;
     if (!current.enabled) {
       result.stopped = 'Shelf was turned off';
       break;
     }
     if (
       current.untaggedIdleMs !== settings.untaggedIdleMs ||
-      current.taggedIdleMs !== settings.taggedIdleMs
+      current.taggedIdleMs !== settings.taggedIdleMs ||
+      current.groups !== settings.groups
     ) {
       result.stopped = 'Shelf settings changed';
       break;
@@ -236,6 +277,7 @@ async function sweepLocked(deps: ShelfDeps): Promise<ShelfSweepResult> {
         lastActivated: (await deps.mru.activations()).get(fresh.id),
         firstSeen: evaluation.activity.firstSeen.get(fresh.id),
         ...siteContext(deps.sites, fresh.url),
+        ...(await groupContext(api, fresh, current.groups)),
       },
       current,
       now()
@@ -266,6 +308,68 @@ async function sweepLocked(deps: ShelfDeps): Promise<ShelfSweepResult> {
   }
   await persist();
   return result;
+}
+
+/** One thing the sweep shelves: a lone tab, or every tab of one group together. */
+interface Unit {
+  groupId?: number;
+  tabs: EvaluatedTab[];
+}
+
+/**
+ * The due tabs, oldest first, grouped into units, cut at the batch cap. The cap counts TABS, and
+ * a group is never split across sweeps: it goes whole or waits whole (a group bigger than the cap
+ * still goes, alone, rather than waiting forever).
+ */
+export function takeBatch(
+  due: readonly EvaluatedTab[],
+  limit: number
+): { batch: EvaluatedTab[]; units: Unit[] } {
+  const units: Unit[] = [];
+  const byGroup = new Map<number, Unit>();
+  for (const t of due) {
+    const gid = t.unit?.groupId;
+    if (gid === undefined) {
+      units.push({ tabs: [t] });
+      continue;
+    }
+    let u = byGroup.get(gid);
+    if (!u) {
+      u = { groupId: gid, tabs: [] };
+      byGroup.set(gid, u);
+      units.push(u);
+    }
+    u.tabs.push(t);
+  }
+  const taken: Unit[] = [];
+  let count = 0;
+  for (const u of units) {
+    if (count > 0 && count + u.tabs.length > limit) break;
+    taken.push(u);
+    count += u.tabs.length;
+    if (count >= limit) break;
+  }
+  return { batch: taken.flatMap((u) => u.tabs), units: taken };
+}
+
+/** False when the tab's group is shared, or cannot be read: a bulk path fails toward leaving tabs alone. */
+async function notShared(api: ChromeApi, tab: Tab): Promise<boolean> {
+  const fresh = await api.tabs.get(tab.id);
+  if (fresh.groupId === undefined || fresh.groupId === TAB_GROUP_ID_NONE) return true;
+  return (await api.tabGroups.get(fresh.groupId)).shared !== true;
+}
+
+/** What the group of `tab` means for its Shelf decision, read from the live browser. */
+async function groupContext(
+  api: ChromeApi,
+  tab: Tab,
+  mode: ShelfSettings['groups']
+): Promise<Pick<ShelfContext, 'groupPolicy' | 'sharedGroup'>> {
+  if (tab.groupId === undefined || tab.groupId === TAB_GROUP_ID_NONE || mode === 'never') return {};
+  // `unit` groups never reach here (they go through `shelveGroup`); `tab` mode may.
+  const group = await api.tabGroups.get(tab.groupId).catch(() => undefined);
+  // A group the browser will not describe is treated as shared: toward leaving it alone.
+  return { groupPolicy: 'tab', sharedGroup: group === undefined || group.shared === true };
 }
 
 export type ShelveOneResult =
@@ -320,6 +424,8 @@ export function shelveOneTab(deps: ShelfDeps, tabId: number): Promise<ShelveOneR
           firstSeen: 1,
           // Only the private flag: the user chose "shelve now", so a rule's idle time is moot.
           private: siteContext(deps.sites, tab.url).private,
+          // A group shelves as a unit (or not at all): "now" on one grouped tab is only for `tab` mode.
+          ...(settings.groups === 'tab' ? await groupContext(api, tab, 'tab') : {}),
         },
         { ...settings, untaggedIdleMs: 1, taggedIdleMs: 1 },
         1e15
@@ -335,7 +441,7 @@ export function shelveOneTab(deps: ShelfDeps, tabId: number): Promise<ShelveOneR
         now,
         async () => sessionId,
         () => loadFolderState(api, db, ensureShelfFolder),
-        shelfMode(db, now)
+        shelfMode(api, db, now, settings.groups === 'tab' ? 'tab' : 'never')
       );
       if (outcome.kind === 'stashed') return { status: 'shelved', title: tab.title || tab.url };
       if (outcome.kind === 'alreadyClosed') return { status: 'not-found' };
@@ -352,6 +458,7 @@ const EXEMPT_TEXT: Record<string, string> = {
   audible: 'it is playing sound.',
   active: 'it is the tab you are on.',
   grouped: 'it is in a tab group.',
+  shared: 'it is in a shared tab group.',
   loading: 'it is still loading.',
   'unsupported-url': 'only http(s) pages can be shelved.',
   'pending-close': 'it is already being closed.',

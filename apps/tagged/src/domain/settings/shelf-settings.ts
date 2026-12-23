@@ -31,13 +31,23 @@ export interface ShelfSettings {
   warnLeadMs: number;
   /** Minutes between sweeps (the alarm period). */
   sweepIntervalMin: number;
+  /**
+   * What the sweep does with tabs in a Chrome tab group (§7.9, §7.11): `unit` shelves a whole
+   * group when its newest tab is idle; `tab` treats a grouped tab like any other; `never` leaves
+   * every grouped tab alone (M2's behaviour). Shared groups are left alone in every mode.
+   */
+  groups: ShelfGroupMode;
 }
+
+export const SHELF_GROUP_MODES = ['unit', 'tab', 'never'] as const;
+export type ShelfGroupMode = (typeof SHELF_GROUP_MODES)[number];
 
 export const SHELF_CHOICES = {
   untaggedIdleMs: [12 * HOUR_MS, 24 * HOUR_MS, 3 * DAY_MS],
   taggedIdleMs: [3 * DAY_MS, 7 * DAY_MS, 30 * DAY_MS, null],
   warnLeadMs: [1 * HOUR_MS, 2 * HOUR_MS, 6 * HOUR_MS],
   sweepIntervalMin: [30, 60],
+  groups: SHELF_GROUP_MODES,
 } as const;
 
 export const DEFAULT_SHELF_SETTINGS: ShelfSettings = {
@@ -46,14 +56,32 @@ export const DEFAULT_SHELF_SETTINGS: ShelfSettings = {
   taggedIdleMs: 7 * DAY_MS,
   warnLeadMs: 2 * HOUR_MS,
   sweepIntervalMin: 30,
+  groups: 'unit',
 };
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
-function choose<T extends number | null>(raw: unknown, allowed: readonly T[], fallback: T): T {
+function choose<T extends number | string | null>(
+  raw: unknown,
+  allowed: readonly T[],
+  fallback: T
+): T {
   return (allowed as readonly unknown[]).includes(raw) ? (raw as T) : fallback;
 }
+
+/**
+ * A user who turned Shelf on before the `groups` setting existed (stored `enabled: true`, no
+ * `groups`) gets `'never'`, which is what M2 did: their grouped tabs must not start closing because
+ * of an upgrade. New installs, and users whose Shelf is off, get the `'unit'` default.
+ */
+export function needsGroupsGrandfather(stored: unknown): boolean {
+  const shelf = isRecord(stored) && isRecord(stored.shelf) ? stored.shelf : undefined;
+  return shelf !== undefined && shelf.enabled === true && shelf.groups === undefined;
+}
+
+/** Stored when the grandfather rule was applied; the Shelf view shows its one-time notice for it. */
+export const GROUPS_GRANDFATHERED_KEY = 'groupsGrandfathered';
 
 /** Turns whatever is stored into valid settings, field by field. */
 export function parseShelfSettings(stored: unknown): ShelfSettings {
@@ -73,6 +101,11 @@ export function parseShelfSettings(stored: unknown): ShelfSettings {
       SHELF_CHOICES.sweepIntervalMin,
       d.sweepIntervalMin
     ),
+    groups: choose(
+      shelf.groups,
+      SHELF_CHOICES.groups,
+      needsGroupsGrandfather(stored) ? 'never' : d.groups
+    ),
   };
 }
 
@@ -89,6 +122,35 @@ export async function readShelfSettings(api: ChromeApi): Promise<SettingsRead> {
     return { settings: parseShelfSettings(stored), ok: true };
   } catch {
     return { settings: { ...DEFAULT_SHELF_SETTINGS }, ok: false };
+  }
+}
+
+/** Persists the grandfather rule (idempotent; best effort: the parse rule already applies it). */
+export async function grandfatherShelfGroups(api: ChromeApi): Promise<boolean> {
+  try {
+    const stored = (await api.storage.sync.get(SETTINGS_KEY))[SETTINGS_KEY];
+    if (!needsGroupsGrandfather(stored)) return false;
+    const root = stored as Record<string, unknown>;
+    await api.storage.sync.set({
+      [SETTINGS_KEY]: {
+        ...root,
+        shelf: { ...(root.shelf as object), groups: 'never', [GROUPS_GRANDFATHERED_KEY]: true },
+      },
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the one-time "Shelf can now shelve tab groups" notice is still owed. */
+export async function groupsNoticePending(api: ChromeApi): Promise<boolean> {
+  try {
+    const stored = (await api.storage.sync.get(SETTINGS_KEY))[SETTINGS_KEY];
+    const shelf = isRecord(stored) && isRecord(stored.shelf) ? stored.shelf : {};
+    return shelf[GROUPS_GRANDFATHERED_KEY] === true && shelf.groups === 'never';
+  } catch {
+    return false;
   }
 }
 
@@ -113,6 +175,8 @@ export function validateShelfPatch(patch: unknown): Partial<ShelfSettings> {
       SHELF_CHOICES.sweepIntervalMin.includes(value as never)
     ) {
       out.sweepIntervalMin = value as number;
+    } else if (key === 'groups' && SHELF_CHOICES.groups.includes(value as never)) {
+      out.groups = value as ShelfGroupMode;
     } else {
       throw new InvalidSettingsError(`invalid Shelf setting: ${key}`);
     }
@@ -138,7 +202,10 @@ export async function updateShelfSettings(
   const root = isRecord(stored) ? stored : {};
   const shelfRaw = isRecord(root.shelf) ? root.shelf : {};
   const next = { ...parseShelfSettings(stored), ...patch };
-  await api.storage.sync.set({ [SETTINGS_KEY]: { ...root, shelf: { ...shelfRaw, ...next } } });
+  const marker = needsGroupsGrandfather(stored) ? { [GROUPS_GRANDFATHERED_KEY]: true } : {};
+  await api.storage.sync.set({
+    [SETTINGS_KEY]: { ...root, shelf: { ...shelfRaw, ...next, ...marker } },
+  });
   return next;
 }
 

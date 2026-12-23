@@ -173,7 +173,7 @@ export function createOmniboxHandlers(deps: OmniboxDeps): OmniboxHandlers {
       const token = parseToken(text);
       if (token?.kind === 'tab') {
         const live = await api.tabs.get(token.tabId).then(
-          (t: Tab) => t,
+          (t: Tab) => (t.incognito ? undefined : t),
           () => undefined
         );
         if (live) return openTab(live.id, disposition);

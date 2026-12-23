@@ -58,7 +58,7 @@ describe('parse: table', () => {
     ['-is: negates a known scope', '-is:pinned -IS:open ', { negScopes: ['pinned', 'open'] }],
     ['-is: with an unknown value is a negated term', '-is:foo ', { negTerms: ['is:foo'] }],
     ['-is: with a reserved scope', '-is:pr ', { negScopes: ['pr'] }],
-    ['flagged and dup are reserved scopes', 'is:flagged is:dup ', { scopes: ['flagged', 'dup'] }],
+    ['flagged and dup are accepted scopes', 'is:flagged is:dup ', { scopes: ['flagged', 'dup'] }],
     [
       'a scope and its negation are both kept',
       'is:open -is:open ',

@@ -97,7 +97,7 @@ export async function saveActivity(
   const byUrl: Record<string, number> = {};
   for (const tab of tabs) {
     const t = firstSeen.get(tab.id);
-    if (t === undefined) continue;
+    if (t === undefined || tab.incognito === true) continue;
     byId[String(tab.id)] = t;
     const key = tab.url !== undefined && isPrivate(tab.url) ? undefined : keyOf(tab.url);
     // Two tabs on one URL: keep the later time, so a restored duplicate is never shelved early.

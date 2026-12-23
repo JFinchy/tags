@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Tab } from '../../platform/chrome-api';
 import { DAY_MS, DEFAULT_SHELF_SETTINGS, HOUR_MS, type ShelfSettings } from '../settings';
-import { type ShelfContext, shelfDecision } from './decide';
+import { groupDecision, type ShelfContext, shelfDecision } from './decide';
 
 const NOW = 1_000 * DAY_MS;
 const settings = (over: Partial<ShelfSettings> = {}): ShelfSettings => ({
@@ -228,5 +228,125 @@ describe("shelfDecision: a site rule's Shelf override (§7.10)", () => {
       const d = decide(tab({ lastAccessed: 1 }), ctx({ private: true, shelfOverride: o }));
       expect(d).toEqual({ action: 'keep', reason: 'private' });
     }
+  });
+});
+
+describe('groupDecision (Shelf groups as a unit, §7.11)', () => {
+  const member = (over: Partial<Tab> = {}, c: Partial<ShelfContext> = {}) => ({
+    tab: tab({ groupId: 7, ...over }),
+    ctx: ctx(c),
+  });
+  const group = (members: ReturnType<typeof member>[], s: ShelfSettings = settings(), now = NOW) =>
+    groupDecision(members, s, now).decision;
+
+  it('shelves a group whose newest tab is idle past the threshold, at newest + threshold', () => {
+    const d = group([
+      member({ lastAccessed: NOW - 90 * HOUR_MS }),
+      member({ lastAccessed: NOW - 30 * HOUR_MS }),
+    ]);
+    expect(d.action).toBe('shelve');
+    expect(d.shelvesAt).toBe(NOW - 30 * HOUR_MS + 24 * HOUR_MS);
+  });
+
+  it('one recently used tab keeps the whole group, however idle the others are', () => {
+    const d = group([
+      member({ lastAccessed: NOW - 400 * HOUR_MS }),
+      member({ lastAccessed: NOW - 1 * HOUR_MS }),
+    ]);
+    expect(d.action).toBe('keep');
+    expect(d.reason).toBe('not-idle');
+  });
+
+  it('the newest of lastAccessed, our activation and first-seen counts, per tab', () => {
+    const d = group([
+      member({ lastAccessed: 1 }, { lastActivated: NOW - 2 * HOUR_MS }),
+      member({ lastAccessed: NOW - 400 * HOUR_MS }, { firstSeen: NOW - 400 * HOUR_MS }),
+    ]);
+    expect(d.action).toBe('keep');
+  });
+
+  it('a tab nothing is known about counts as used now: the group is not shelved on first sight', () => {
+    const d = group([
+      member({ lastAccessed: NOW - 400 * HOUR_MS }),
+      member({ lastAccessed: undefined }),
+    ]);
+    expect(d.action).toBe('keep');
+  });
+
+  it.each<[string, Partial<Tab>, Partial<ShelfContext>]>([
+    ['audible', { audible: true }, {}],
+    ['active', { active: true }, {}],
+    ['pinned', { pinned: true }, {}],
+    ['loading', { status: 'loading' }, {}],
+    ['pending-close', {}, { hasPendingClose: true }],
+    ['private', {}, { private: true }],
+    ['incognito', { incognito: true }, {}],
+    ['unsupported-url', { url: 'chrome://settings' }, {}],
+    ['shared', {}, { sharedGroup: true }],
+  ])('a single %s tab keeps the whole group', (reason, tabOver, ctxOver) => {
+    const d = group([
+      member({ lastAccessed: 1 }),
+      member({ lastAccessed: 1, ...tabOver }, ctxOver),
+      member({ lastAccessed: 1 }),
+    ]);
+    expect(d).toEqual({ action: 'keep', reason });
+  });
+
+  it('the group is tagged when any member is: the tagged threshold applies to it', () => {
+    const idle3d = { lastAccessed: NOW - 3 * 24 * HOUR_MS };
+    const none = group([member(idle3d), member(idle3d)]);
+    expect(none.action).toBe('shelve');
+    const one = group([member(idle3d, { tagged: true }), member(idle3d)]);
+    expect(one.action).toBe('keep'); // 7 days for tagged
+    const never = group(
+      [member(idle3d, { tagged: true }), member(idle3d)],
+      settings({ taggedIdleMs: null })
+    );
+    expect(never).toEqual({ action: 'keep', reason: 'never' });
+  });
+
+  it('site overrides: the longest wins, and never beats everything', () => {
+    const idle = { lastAccessed: NOW - 30 * HOUR_MS };
+    // fast (2h) next to the default (24h): the 24h threshold decides.
+    expect(group([member(idle, { shelfOverride: 'fast' }), member(idle)]).action).toBe('shelve');
+    expect(
+      group([
+        member({ lastAccessed: NOW - 10 * HOUR_MS }, { shelfOverride: 'fast' }),
+        member({ lastAccessed: NOW - 10 * HOUR_MS }),
+      ]).action
+    ).toBe('keep');
+    // slow (3d) next to the default: 3 days.
+    expect(group([member(idle, { shelfOverride: 'slow' }), member(idle)]).action).toBe('keep');
+    // never.
+    expect(group([member(idle, { shelfOverride: 'never' }), member({ lastAccessed: 1 })])).toEqual({
+      action: 'keep',
+      reason: 'never',
+    });
+  });
+
+  it('warns inside the lead time, for the whole group', () => {
+    const d = group([member({ lastAccessed: NOW - 23 * HOUR_MS })]);
+    expect(d.action).toBe('warn');
+  });
+
+  it('an empty group is never shelved', () => {
+    expect(group([]).action).toBe('keep');
+  });
+});
+
+describe('shelfDecision: the group fields', () => {
+  it('a shared group is exempt in every mode, even `tab`', () => {
+    expect(
+      decide(tab({ groupId: 4, lastAccessed: 1 }), ctx({ sharedGroup: true, groupPolicy: 'tab' }))
+    ).toEqual({
+      action: 'keep',
+      reason: 'shared',
+    });
+  });
+  it('`tab` mode lets a grouped tab shelve like any other', () => {
+    expect(decide(tab({ groupId: 4, lastAccessed: 1 }), ctx({ groupPolicy: 'tab' })).action).toBe(
+      'shelve'
+    );
+    expect(decide(tab({ groupId: 4, lastAccessed: 1 }), ctx()).reason).toBe('grouped');
   });
 });

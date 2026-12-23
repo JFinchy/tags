@@ -3,6 +3,7 @@ import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
 import { confirmTokenValid, issueConfirmToken } from '../confirm-token';
 import type { TagColor, TaggedDb } from '../db';
+import { inSharedGroup, sharedGroupIdsOrUnknown } from '../groups/shared';
 import { cyrb53 } from '../snapshots/capture';
 import { ensureSafetySnapshot, type SnapshotDeps } from '../snapshots/store';
 import {
@@ -106,7 +107,12 @@ async function planNow(deps: BulkDeps, req: BulkCloseRequest) {
   const normalWindowIds = new Set(
     windows.filter((w) => w.type === undefined || w.type === 'normal').map((w) => w.id)
   );
+  // A group that cannot be described is treated as shared: a bulk path fails toward leaving tabs alone.
+  const shared =
+    (await sharedGroupIdsOrUnknown(deps.api)) ??
+    new Set(tabs.map((t) => groupOf(t)).filter((g): g is number => g !== undefined));
   const ctx: PlanContext = {
+    sharedGroupIds: shared,
     host: req.host,
     protectedIds: req.protectedIds,
     journalTabIds,
@@ -197,6 +203,8 @@ async function bulkCloseLocked(deps: BulkDeps, req: BulkCloseRequest): Promise<B
   const closedIds: number[] = [];
   let changed = 0;
   let failed = 0;
+  // Read again right before closing: a group can become shared after the plan was made.
+  const sharedNow = await sharedGroupIdsOrUnknown(api);
   for (const id of ids) {
     let fresh: Tab;
     try {
@@ -210,6 +218,7 @@ async function bulkCloseLocked(deps: BulkDeps, req: BulkCloseRequest): Promise<B
       fresh.incognito !== true &&
       !req.protectedIds.has(fresh.id) &&
       !journalTabIds.has(fresh.id) &&
+      (sharedNow === undefined ? groupOf(fresh) === undefined : !inSharedGroup(fresh, sharedNow)) &&
       !deps.isPrivate(tabUrl(fresh)) &&
       siteKey(tabUrl(fresh)) === siteKey(tabUrl(planned.get(id) as Tab));
     if (!stillFair) {

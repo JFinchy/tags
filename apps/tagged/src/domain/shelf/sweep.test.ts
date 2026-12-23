@@ -203,6 +203,8 @@ describe('what a sweep shelves', () => {
   });
 
   it('never closes pinned, audible, active, grouped, loading or incognito tabs, however idle', async () => {
+    // `groups: never` is M2's behaviour: grouped tabs are exempt (unit and tab modes are in group-shelf.test.ts).
+    await updateShelfSettings(e.api, { groups: 'never' });
     const pinned = e.idleTab('https://example.com/p', 0);
     await e.api.tabs.update(pinned.id, { pinned: true });
     const audible = e.idleTab('https://example.com/au', 0);

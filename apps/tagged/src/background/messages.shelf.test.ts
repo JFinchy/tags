@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DAY_MS, HOUR_MS, readShelfSettings } from '../domain/settings';
+import { DAY_MS, grandfatherShelfGroups, HOUR_MS, readShelfSettings } from '../domain/settings';
 import { SHELF_ALARM } from '../domain/shelf';
 import { tagPage } from '../domain/tags';
 import { tabExists } from '../test-support/env';
@@ -258,5 +258,22 @@ describe('palette commands', () => {
     expect(
       (await e.api.tabs.query({})).filter((x) => (x.pendingUrl ?? x.url)?.includes('tagged.html'))
     ).toHaveLength(1);
+  });
+});
+
+describe('the one-time tab-groups notice (grandfathered Shelf users)', () => {
+  it('is owed to a user whose Shelf was on before `groups` existed, until dismissed; never to a new install', async () => {
+    expect((await value('shelf.state', {})).groupsNotice).toBeUndefined();
+    await e.api.storage.sync.set({ 'tagged.settings': { shelf: { enabled: true } } });
+    await grandfatherShelfGroups(e.api);
+    expect((await value('shelf.state', {})).groupsNotice).toBe(true);
+    expect((await value('shelf.state', {})).settings.groups).toBe('never');
+    expect(await value('shelf.groupsNotice.dismiss', {})).toEqual({ dismissed: true });
+    expect((await value('shelf.state', {})).groupsNotice).toBeUndefined();
+  });
+
+  it('is a full-tab-only op with no arguments', async () => {
+    expect((await call('shelf.groupsNotice.dismiss', {}, popup)).ok).toBe(false);
+    expect((await call('shelf.groupsNotice.dismiss', { x: 1 })).ok).toBe(false);
   });
 });

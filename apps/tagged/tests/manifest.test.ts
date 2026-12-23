@@ -51,7 +51,12 @@ const importsOf = (code: string) =>
 
 describe('build output guard (a WXT upgrade must not silently undo the chunk layout)', () => {
   it('every src/href in every html page resolves to a file on disk', () => {
-    expect(htmlFiles().sort()).toEqual(['popover.html', 'popup.html', 'tagged.html']);
+    expect(htmlFiles().sort()).toEqual([
+      'offscreen.html',
+      'popover.html',
+      'popup.html',
+      'tagged.html',
+    ]);
     for (const page of htmlFiles()) {
       const refs = refsOf(readFileSync(join(OUTPUT, page), 'utf8'));
       expect(refs.length, page).toBeGreaterThan(0);
@@ -115,20 +120,26 @@ describe('built manifest (production, chrome-mv3)', () => {
     expect(manifest.name).toBe('Tagged');
   });
 
-  it('requests exactly the M2 permissions: M1c plus alarms for the Shelf sweep', () => {
+  it('requests exactly the M2b-3 permissions: M2 plus system.memory, system.cpu and offscreen (none warns)', () => {
     expect([...(manifest.permissions ?? [])].sort()).toEqual([
       'activeTab',
       'alarms',
       'bookmarks',
+      'offscreen',
       'scripting',
       'storage',
+      'system.cpu',
+      'system.memory',
       'tabGroups',
       'tabs',
     ]);
   });
 
-  it('has no optional permissions yet', () => {
-    expect(manifest.optional_permissions).toBeUndefined();
+  it('has exactly one optional permission, notifications (snooze wake-up), and no optional hosts', () => {
+    // Optional: nothing is asked at install, and the install-time list above is unchanged. The
+    // permission is requested only from the settings toggle's click handler (§7.2, M2b-2).
+    expect(manifest.optional_permissions).toEqual(['notifications']);
+    expect(manifest.permissions ?? []).not.toContain('notifications');
     expect(manifest.optional_host_permissions).toBeUndefined();
   });
 
@@ -149,6 +160,7 @@ describe('built manifest (production, chrome-mv3)', () => {
     const exposed = manifest.web_accessible_resources?.flatMap((e) => e.resources) ?? [];
     expect(exposed).not.toContain('tagged.html');
     expect(exposed).not.toContain('popup.html');
+    expect(exposed).not.toContain('offscreen.html');
   });
 
   it('everything popover.html loads lives under popover/ (so nothing else needs exposing)', () => {

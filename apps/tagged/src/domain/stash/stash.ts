@@ -154,8 +154,14 @@ export type Outcome =
  * bookmark, verify, re-read, close) is the same code: Shelf never gets a second close path.
  */
 export interface StashMode {
-  reason: 'stash' | 'shelf';
+  reason: 'stash' | 'shelf' | 'snooze';
   guards: (tab: Tab) => CloseGuards;
+  /**
+   * An asynchronous last look just before the close, for what `guards` (a pure function of the
+   * re-read tab) cannot see, such as whether the tab's group has become shared. `false` leaves
+   * the tab open, like a tab that navigated.
+   */
+  canClose?: (tab: Tab) => Promise<boolean>;
   /** Which folder the bookmark goes in. */
   ensureFolder: (api: ChromeApi, db: TaggedDb) => Promise<string>;
   /**
@@ -272,6 +278,10 @@ async function stashLocked(
       result.failures.push({ url: tab.url ?? '', reason: groupCheck.failed });
       continue;
     }
+    if (tab.incognito === true) {
+      result.leftPrivate += 1;
+      continue;
+    }
     if (options.skipPinned && tab.pinned) {
       result.skippedPinned += 1;
       continue;
@@ -338,7 +348,27 @@ export async function recordArchivedPage(
   });
 }
 
-export async function stashOne(
+/** A tab whose journal row and verified bookmark exist, waiting for the close. */
+export interface PreparedStash {
+  tab: Tab;
+  url: string;
+  title: string;
+  normalisedUrl: string;
+  key: string;
+  bookmark: BookmarkNode;
+  reused: boolean;
+  row: PendingClose;
+  folder: FolderState;
+  mode: StashMode;
+  now: () => number;
+}
+
+/**
+ * Steps 1 to 3 of the stash pipeline: the journal row, the bookmark and its verification. Nothing
+ * is closed. A caller that must decide about SEVERAL tabs together (a Shelf group, §7.11) prepares
+ * them all, re-reads them all, and only then calls `finishStash` on each.
+ */
+export async function prepareStash(
   api: ChromeApi,
   db: TaggedDb,
   tab: Tab,
@@ -347,10 +377,11 @@ export async function stashOne(
   getSession: () => Promise<string>,
   getFolder: () => Promise<FolderState>,
   mode: StashMode = STASH_MODE
-): Promise<Outcome> {
+): Promise<{ kind: 'prepared'; prepared: PreparedStash } | Extract<Outcome, { kind: 'failed' }>> {
   const normalisedUrl = normalisedKey(url);
   const title = tab.title?.trim() || url;
-  const fail = (error: string, fatal = false): Outcome => ({ kind: 'failed', error, fatal });
+  const fail = (error: string, fatal = false) =>
+    ({ kind: 'failed', error, fatal }) as Extract<Outcome, { kind: 'failed' }>;
   let key: string;
   let folder: FolderState;
   let row: PendingClose;
@@ -415,8 +446,31 @@ export async function stashOne(
     folder.byUrl.delete(normalisedUrl);
     return fail(error);
   }
+  return {
+    kind: 'prepared',
+    prepared: { tab, url, title, normalisedUrl, key, bookmark, reused, row, folder, mode, now },
+  };
+}
 
+/** Drops the journal row of a prepared tab that is not going to be closed (the bookmark stays). */
+export async function abandonStash(db: TaggedDb, prepared: PreparedStash): Promise<void> {
+  try {
+    await db.pendingClose.delete(prepared.key);
+  } catch {
+    // The row stays; replay never closes a tab it cannot prove, so this is only noise.
+  }
+}
+
+/** Step 4: close the tab if it is still on the bookmarked page, then the bookkeeping. */
+export async function finishStash(
+  api: ChromeApi,
+  db: TaggedDb,
+  p: PreparedStash
+): Promise<Outcome> {
+  const { tab, url, title, normalisedUrl, key, bookmark, reused, row, mode, now } = p;
+  const fail = (error: string): Outcome => ({ kind: 'failed', error });
   // 4. Close if the tab is still on that page. A failed close keeps the row for replay.
+  if (mode.canClose && !(await mode.canClose(tab).catch(() => false))) return fail('navigated');
   const closed = await closeIfUnchanged(api, tab.id, normalisedUrl, mode.guards(tab));
   if (typeof closed === 'object') {
     const error = `tab close failed: ${closed.error}`;
@@ -460,4 +514,19 @@ export async function stashOne(
     reused,
     page: { key: normalisedUrl, url: cleanUrl, title, bookmarkId: bookmark.id },
   };
+}
+
+export async function stashOne(
+  api: ChromeApi,
+  db: TaggedDb,
+  tab: Tab,
+  url: string,
+  now: () => number,
+  getSession: () => Promise<string>,
+  getFolder: () => Promise<FolderState>,
+  mode: StashMode = STASH_MODE
+): Promise<Outcome> {
+  const prepared = await prepareStash(api, db, tab, url, now, getSession, getFolder, mode);
+  if (prepared.kind === 'failed') return prepared;
+  return finishStash(api, db, prepared.prepared);
 }

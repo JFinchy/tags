@@ -9,6 +9,7 @@ import {
   type OmniboxDisposition,
   type OmniboxSuggestResult,
   OTHER_BOOKMARKS_FALLBACK_ID,
+  SPLIT_VIEW_ID_NONE,
   type StorageArea,
   type StorageAreaName,
   type StorageChange,
@@ -69,7 +70,12 @@ export type FakeMethod =
   | `storage.${StorageAreaName}.${StorageMethod}`
   | 'alarms.get'
   | 'alarms.create'
-  | 'alarms.clear';
+  | 'alarms.clear'
+  | 'system.memory.getInfo'
+  | 'system.cpu.getInfo'
+  | 'offscreen.createDocument'
+  | 'offscreen.closeDocument'
+  | 'offscreen.hasDocument';
 
 export interface LogEntry {
   readonly seq: number;
@@ -116,6 +122,17 @@ export interface FakeControls {
   ): TabGroup;
   /** Toggle `shared` on an existing fake tab group. */
   setGroupShared(groupId: number, shared: boolean): void;
+  /** What `permissions.request` answers (the person's choice in the prompt). Default: granted. */
+  setPermissionAnswer(grant: boolean): void;
+  /** Grant or revoke a permission directly (as the browser's own settings page can). */
+  setPermission(name: string, granted: boolean): void;
+  /** Notifications currently shown, and a click on one (fires `notifications.onClicked`). */
+  readonly notifications: {
+    shown(): Array<{ id: string; title: string; message: string }>;
+    click(id: string): void;
+  };
+  /** The person collapses or expands a group in the tab strip (fires `tabGroups.onUpdated`). */
+  collapseGroup(groupId: number, collapsed: boolean): void;
   /** Deliver an alarm now (the real clock can't be fast-forwarded). */
   fireAlarm(name: string): void;
   /** Set a tab's `lastAccessed` (ms), as Chrome would have recorded it. */
@@ -156,6 +173,25 @@ export interface FakeControls {
     extensionId: string,
     handler: ((message: unknown) => unknown) | { hang: true }
   ): void;
+  /** What `system.memory.getInfo` reports (bytes). Default: 16 GiB capacity, half available. */
+  setMemory(info: { capacity: number; availableCapacity: number }): void;
+  /** Convenience: `fraction` of the capacity is available. */
+  setMemoryFree(fraction: number): void;
+  /**
+   * Advances the cumulative CPU counters of every processor, as time passing would: `busyMs` of
+   * user+kernel and `idleMs` of idle each. `system.cpu.getInfo` reports them.
+   */
+  advanceCpu(busyMs: number, idleMs: number): void;
+  /** Sets the processors outright (a counter reset after a resume, a different core count). */
+  setCpu(processors: Array<{ user: number; kernel: number; idle: number }>): void;
+  /** Mute a tab as the person would (fires `tabs.onUpdated` with `muted`). */
+  setMuted(tabId: number, muted: boolean): void;
+  /** Put tabs in one split view (Chrome 140+): sets `splitViewId`, which is otherwise ABSENT. */
+  setSplitView(tabIds: number[]): number;
+  /** Whether the fake browser has split view at all (adds `splitViewId: -1` to every tab). Default off. */
+  enableSplitView(enabled: boolean): void;
+  /** The offscreen document, if one exists. */
+  readonly offscreenDocument: { url: string; reasons: readonly string[] } | undefined;
   /** Errors thrown by listeners (swallowed, as Chrome does). */
   readonly listenerErrors: unknown[];
 }
@@ -278,6 +314,7 @@ export function createFakeChromeApi(
   const tabActivated = emitter<[{ tabId: number; windowId: number }]>('tabs.onActivated');
   const tabReplaced = emitter<[number, number]>('tabs.onReplaced');
   const focusChanged = emitter<[number]>('windows.onFocusChanged');
+  const groupUpdated = emitter<[TabGroup]>('tabGroups.onUpdated');
 
   const windowTabs = (windowId: number): Tab[] =>
     [...tabs.values()].filter((t) => t.windowId === windowId).sort((a, b) => a.index - b.index);
@@ -286,7 +323,25 @@ export function createFakeChromeApi(
       t.index = i;
     });
   };
-  const snapshot = (t: Tab): Tab => ({ ...t });
+  // Split view (Chrome 140+) is off unless a test enables it: then every tab reports a `splitViewId`.
+  let splitViewEnabled = false;
+  let nextSplitViewId = 1;
+  const splitViewIds = new Map<number, number>();
+  const snapshot = (t: Tab): Tab => ({
+    ...t,
+    ...(splitViewEnabled ? { splitViewId: splitViewIds.get(t.id) ?? SPLIT_VIEW_ID_NONE } : {}),
+  });
+  // `system.*` and `offscreen`.
+  let memory = { capacity: 16 * 1024 ** 3, availableCapacity: 8 * 1024 ** 3 };
+  let cpu: Array<{ user: number; kernel: number; idle: number }> = Array.from(
+    { length: 4 },
+    () => ({
+      user: 0,
+      kernel: 0,
+      idle: 0,
+    })
+  );
+  let offscreenDoc: { url: string; reasons: readonly string[] } | undefined;
   const pendingTitles = new Map<number, string>();
 
   /** Commit a tab's pending navigation. */
@@ -436,11 +491,40 @@ export function createFakeChromeApi(
     // it uses that page's window). The fake models the worker, which is where domain code runs.
     // Code that must keep a group in a known window passes `createProperties.windowId`.
     const group = resolveOrCreateGroup(options, focusedWindowId ?? (resolved[0] as Tab).windowId);
+    const wasExisting = options.groupId !== undefined;
     for (const tab of resolved) {
       moveTabToWindow(tab, group.windowId);
-      tab.groupId = group.id;
       unpinTab(tab);
     }
+    // Chrome keeps a group's tabs in one run. An existing group takes a tab at its nearest edge
+    // (a tab left of it joins at its start, a tab right of it at its end); a new group is
+    // anchored where its leftmost tab was, and pulls the others in beside it in their order.
+    const ordered = windowTabs(group.windowId);
+    const members = ordered.filter((t) => t.groupId === group.id);
+    const joining = [...new Set(resolved)].sort((a, b) => a.index - b.index);
+    const rest = ordered.filter((t) => !joining.includes(t));
+    let at: number;
+    if (wasExisting && members.length > 0) {
+      const first = rest.findIndex((t) => t.groupId === group.id);
+      const last = rest.map((t) => t.groupId).lastIndexOf(group.id);
+      const left = joining.filter((t) => t.index < (members[0] as Tab).index);
+      const right = joining.filter((t) => !left.includes(t));
+      rest.splice(last + 1, 0, ...right);
+      rest.splice(first, 0, ...left);
+      for (const t of joining) t.groupId = group.id;
+      rest.forEach((t, i) => {
+        t.index = i;
+      });
+      pruneEmptyGroups();
+      return group;
+    }
+    at = Math.min(...joining.map((t) => t.index));
+    at = Math.min(at, rest.length);
+    rest.splice(at, 0, ...joining);
+    for (const t of joining) t.groupId = group.id;
+    rest.forEach((t, i) => {
+      t.index = i;
+    });
     pruneEmptyGroups();
     return group;
   }
@@ -510,12 +594,16 @@ export function createFakeChromeApi(
       pendingUrl: props.url,
       favIconUrl: props.favIconUrl,
       audible: false,
-      incognito: false,
+      // Like Chrome: a tab opened in a private window is private.
+      incognito: siblings.length > 0 && siblings.every((t) => t.incognito === true),
       discarded: false,
       autoDiscardable: true,
+      muted: false,
     };
     if (props.title !== undefined) pendingTitles.set(tab.id, props.title);
     tabs.set(tab.id, tab);
+    // Real Chrome: a tab created strictly between two members of a group joins it (as in move).
+    if (!pinned) settleGroupAfterMove(tab, windowTabs(windowId));
     tabCreated.emit(snapshot(tab));
     if (props.active ?? true) activate(tab);
     if (navigates) scheduleLoad(tab);
@@ -565,6 +653,7 @@ export function createFakeChromeApi(
             (t) => patterns === null || patterns.some((p) => matchesMatchPattern(p, t.url ?? ''))
           )
           .sort((a, b) => a.windowId - b.windowId || a.index - b.index)
+          .filter((t) => q.includePrivate || t.incognito !== true)
           .map(snapshot);
       },
       (q) => q
@@ -599,6 +688,10 @@ export function createFakeChromeApi(
         if (props.autoDiscardable !== undefined && props.autoDiscardable !== tab.autoDiscardable) {
           tab.autoDiscardable = props.autoDiscardable;
           change.autoDiscardable = props.autoDiscardable;
+        }
+        if (props.muted !== undefined && props.muted !== (tab.muted ?? false)) {
+          tab.muted = props.muted;
+          change.muted = props.muted;
         }
         if (props.active === true && !tab.active) activate(tab);
         if (Object.keys(change).length > 0) tabUpdated.emit(tab.id, change, snapshot(tab));
@@ -639,6 +732,11 @@ export function createFakeChromeApi(
         }
         grantedScriptingTabs.delete(tab.id);
         const replacement: Tab = { ...tab, id: nextTabId++, discarded: true, status: 'unloaded' };
+        const split = splitViewIds.get(tab.id);
+        if (split !== undefined) {
+          splitViewIds.delete(tab.id);
+          splitViewIds.set(replacement.id, split);
+        }
         tabs.delete(tab.id);
         tabs.set(replacement.id, replacement);
         const pending = pendingTitles.get(tab.id);
@@ -729,13 +827,16 @@ export function createFakeChromeApi(
       'tabGroups.update',
       (groupId: number, props: TabGroupUpdateProps) => {
         const g = mustGroup(groupId);
+        const before = JSON.stringify([g.title, g.color, g.collapsed]);
         if (props.title !== undefined) g.title = props.title;
         if (props.color !== undefined) g.color = props.color;
         if (props.collapsed !== undefined) g.collapsed = props.collapsed;
+        if (JSON.stringify([g.title, g.color, g.collapsed]) !== before) groupUpdated.emit({ ...g });
         return { ...g };
       },
       (groupId, props) => ({ groupId, ...props })
     ),
+    onUpdated: groupUpdated.subscribe,
     move: op(
       'tabGroups.move',
       (groupId: number, props: { windowId?: number; index: number }) => {
@@ -1145,6 +1246,50 @@ export function createFakeChromeApi(
     },
   };
 
+  // ---- permissions and notifications -----------------------------------------------------
+
+  // What the manifest grants at install time. `notifications` is optional: absent until requested.
+  const granted = new Set<string>([
+    'tabs',
+    'bookmarks',
+    'storage',
+    'activeTab',
+    'scripting',
+    'tabGroups',
+    'alarms',
+    'system.memory',
+    'system.cpu',
+    'offscreen',
+  ]);
+  let permissionAnswer = true;
+  const shown = new Map<string, { title: string; message: string }>();
+  const notificationClicked = emitter<[string]>('notifications.onClicked');
+
+  const permissionsApi: ChromeApi['permissions'] = {
+    contains: async (request) => request.permissions.every((p) => granted.has(p)),
+    request: async (request) => {
+      if (!permissionAnswer) return false;
+      for (const p of request.permissions) granted.add(p);
+      return true;
+    },
+    remove: async (request) => {
+      let removed = false;
+      for (const p of request.permissions) removed = granted.delete(p) || removed;
+      return removed;
+    },
+  };
+  const notificationsApi: ChromeApi['notifications'] = {
+    create: async (id, options) => {
+      if (!granted.has('notifications')) {
+        throw new Error('The notifications permission is not granted');
+      }
+      shown.set(id, { title: options.title, message: options.message });
+      return id;
+    },
+    clear: async (id) => shown.delete(id),
+    onClicked: notificationClicked.subscribe,
+  };
+
   // ---- alarms ----------------------------------------------------------------------------
 
   const alarms = new Map<string, Alarm>();
@@ -1174,6 +1319,37 @@ export function createFakeChromeApi(
       (name) => ({ name })
     ),
     onAlarm: alarmFired.subscribe,
+  };
+
+  const systemApi: ChromeApi['system'] = {
+    memory: {
+      getInfo: op('system.memory.getInfo', () => ({ ...memory })),
+    },
+    cpu: {
+      getInfo: op('system.cpu.getInfo', () => ({
+        processors: cpu.map((p) => ({
+          usage: { ...p, total: p.user + p.kernel + p.idle },
+        })),
+      })),
+    },
+  };
+  // Chrome allows one offscreen document per extension, and says so.
+  const offscreenApi: ChromeApi['offscreen'] = {
+    createDocument: op(
+      'offscreen.createDocument',
+      (props: { url: string; reasons: readonly string[]; justification: string }) => {
+        if (offscreenDoc) throw new Error('Only a single offscreen document may be created.');
+        if (props.reasons.length === 0) throw new Error('At least one reason must be specified.');
+        if (props.justification.trim() === '') throw new Error('A justification is required.');
+        offscreenDoc = { url: props.url, reasons: [...props.reasons] };
+      },
+      (props) => ({ url: props.url, reasons: props.reasons })
+    ),
+    closeDocument: op('offscreen.closeDocument', () => {
+      if (!offscreenDoc) throw new Error('No current offscreen document.');
+      offscreenDoc = undefined;
+    }),
+    hasDocument: op('offscreen.hasDocument', () => offscreenDoc !== undefined),
   };
 
   // ---- controls --------------------------------------------------------------------------
@@ -1251,10 +1427,29 @@ export function createFakeChromeApi(
     setAudible(tabId, audible) {
       const tab = mustTab(tabId);
       tab.audible = audible;
-      tabUpdated.emit(tab.id, {}, snapshot(tab));
+      tabUpdated.emit(tab.id, { audible }, snapshot(tab));
     },
     setIncognito(tabId, incognito) {
       mustTab(tabId).incognito = incognito;
+    },
+    setPermissionAnswer(grant) {
+      permissionAnswer = grant;
+    },
+    setPermission(name, isGranted) {
+      if (isGranted) granted.add(name);
+      else granted.delete(name);
+    },
+    notifications: {
+      shown: () => [...shown].map(([id, n]) => ({ id, ...n })),
+      click(id) {
+        if (!shown.has(id)) throw new Error(`No notification ${id}`);
+        notificationClicked.emit(id);
+      },
+    },
+    collapseGroup(groupId, collapsed) {
+      const g = mustGroup(groupId);
+      g.collapsed = collapsed;
+      groupUpdated.emit({ ...g });
     },
     fireAlarm(name) {
       const alarm = alarms.get(name);
@@ -1264,6 +1459,39 @@ export function createFakeChromeApi(
     },
     setDiscardKeepsId(keeps) {
       discardKeepsId = keeps;
+    },
+    setMemory(info) {
+      memory = { ...info };
+    },
+    setMemoryFree(fraction) {
+      memory = { ...memory, availableCapacity: Math.round(memory.capacity * fraction) };
+    },
+    advanceCpu(busyMs, idleMs) {
+      cpu = cpu.map((p) => ({
+        user: p.user + busyMs * 0.7,
+        kernel: p.kernel + busyMs * 0.3,
+        idle: p.idle + idleMs,
+      }));
+    },
+    setCpu(processors) {
+      cpu = processors.map((p) => ({ ...p }));
+    },
+    setMuted(tabId, muted) {
+      const tab = mustTab(tabId);
+      tab.muted = muted;
+      tabUpdated.emit(tab.id, { muted }, snapshot(tab));
+    },
+    setSplitView(tabIds) {
+      splitViewEnabled = true;
+      const id = nextSplitViewId++;
+      for (const t of tabIds) splitViewIds.set(mustTab(t).id, id);
+      return id;
+    },
+    enableSplitView(enabled) {
+      splitViewEnabled = enabled;
+    },
+    get offscreenDocument() {
+      return offscreenDoc ? { ...offscreenDoc } : undefined;
     },
     beginBookmarkImport() {
       importBegan.emit();
@@ -1326,6 +1554,10 @@ export function createFakeChromeApi(
         return reply === undefined ? undefined : clone(reply);
       },
     },
+    permissions: permissionsApi,
+    notifications: notificationsApi,
+    system: systemApi,
+    offscreen: offscreenApi,
     alarms: alarmsApi,
     fake,
   };

@@ -1,17 +1,29 @@
 import { useEffect, useState } from 'react';
 import { NoticeBanner } from './NoticeBanner';
+import { PerformanceView } from './PerformanceView';
 import { getDefaultExtensionTransport, type PaletteTransport } from './runtime-client';
 import { SettingsView } from './SettingsView';
 import { ShelfView, WelcomeCard } from './ShelfView';
 import { SitesView } from './SitesView';
 import { SnapshotsView } from './SnapshotsView';
+import { SnoozedView } from './SnoozedView';
 import { TaggedApp } from './TaggedApp';
 
-type Route = 'search' | 'shelf' | 'snapshots' | 'sites' | 'settings' | 'welcome';
+type Route =
+  | 'search'
+  | 'shelf'
+  | 'performance'
+  | 'snoozed'
+  | 'snapshots'
+  | 'sites'
+  | 'settings'
+  | 'welcome';
 
 const TAB_LABEL = {
   search: 'Find',
   shelf: 'Shelf',
+  performance: 'Performance',
+  snoozed: 'Snoozed',
   snapshots: 'Snapshots',
   sites: 'Sites',
   settings: 'Settings',
@@ -19,6 +31,8 @@ const TAB_LABEL = {
 
 export function routeOf(hash: string): Route {
   if (hash === '#shelf') return 'shelf';
+  if (hash === '#performance') return 'performance';
+  if (hash === '#snoozed') return 'snoozed';
   if (hash === '#snapshots') return 'snapshots';
   if (hash === '#sites' || hash.startsWith('#sites?')) return 'sites';
   if (hash === '#settings') return 'settings';
@@ -73,7 +87,9 @@ export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
   return (
     <>
       <div className="tabs tabs-border px-6 pt-3" role="tablist" aria-label="Tagged views">
-        {(['search', 'shelf', 'snapshots', 'sites', 'settings'] as const).map((id) => (
+        {(
+          ['search', 'shelf', 'performance', 'snoozed', 'snapshots', 'sites', 'settings'] as const
+        ).map((id) => (
           <button
             key={id}
             type="button"
@@ -88,6 +104,8 @@ export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
       </div>
       <NoticeBanner transport={shared} />
       {route === 'shelf' ? <ShelfView transport={shared} /> : null}
+      {route === 'performance' ? <PerformanceView transport={shared} /> : null}
+      {route === 'snoozed' ? <SnoozedView transport={shared} /> : null}
       {route === 'snapshots' ? <SnapshotsView transport={shared} /> : null}
       {route === 'welcome' ? <WelcomeCard transport={shared} onDone={() => go('search')} /> : null}
       {route === 'sites' ? (

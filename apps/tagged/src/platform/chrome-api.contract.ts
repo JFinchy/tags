@@ -1165,6 +1165,96 @@ export const chromeApiContractCases: ContractCase[] = [
     },
   },
   {
+    name: 'tabs.create at an index: strictly inside a group joins it; at its edges, it does not',
+    async run(api, assert, ctx) {
+      const { windowId, ids } = await groupedWindow(api, ctx, 4, [1, 2]);
+      const gid = (await api.tabs.get(ids[1] as number)).groupId as number;
+      const make = async (index: number) => {
+        const t = await api.tabs.create({
+          windowId,
+          index,
+          url: ctx.pageUrl(ctx.unique('ci')),
+          active: false,
+        });
+        ctx.cleanup(() => api.tabs.remove(t.id).catch(() => undefined));
+        return api.tabs.get(t.id);
+      };
+      // Real Chrome (143): a tab created strictly between two members of a group joins it, the
+      // same rule as `tabs.move`. Reopen paths therefore must not pass an `index` that falls
+      // inside a group the tab does not belong to.
+      assert.equal((await make(1)).groupId, TAB_GROUP_ID_NONE, 'the start edge: not joined');
+      // The group is now at indexes 2..3 (the new tab took index 1, before it).
+      const inside = await make(3);
+      assert.equal(inside.groupId, gid, 'strictly inside: joined');
+      assert.equal(inside.index, 3, 'and it sits at that index');
+      const members = (await api.tabs.query({ windowId })).filter((t) => t.groupId === gid);
+      const after = Math.max(...members.map((t) => t.index)) + 1;
+      assert.equal((await make(after)).groupId, TAB_GROUP_ID_NONE, 'the end edge: not joined');
+    },
+  },
+  {
+    name: 'tabs.group: tabs that are not next to each other end up in one contiguous run, and joining a group keeps it contiguous',
+    async run(api, assert, ctx) {
+      // Five tabs, group tabs 0 and 3 (not adjacent), then add tab 4 to that group.
+      const { windowId, ids } = await groupedWindow(api, ctx, 5, []);
+      const [a, , , d, e] = ids as [number, number, number, number, number];
+      const gid = await api.tabs.group({ tabIds: [a, d], createProperties: { windowId } });
+      const contiguous = async (group: number): Promise<number[]> => {
+        const tabs = await api.tabs.query({ windowId });
+        const at = tabs.filter((t) => t.groupId === group).map((t) => t.index);
+        return at.sort((x, y) => x - y);
+      };
+      const first = await contiguous(gid);
+      assert.equal(first.length, 2);
+      assert.equal((first[1] as number) - (first[0] as number), 1, 'the two members are adjacent');
+      await api.tabs.group({ tabIds: e, groupId: gid });
+      const second = await contiguous(gid);
+      assert.equal(second.length, 3);
+      assert.equal(
+        (second[2] as number) - (second[0] as number),
+        2,
+        'a joined tab sits inside the group, not apart from it'
+      );
+    },
+  },
+  {
+    name: 'tabGroups.onUpdated reports the new state when a group is collapsed, and stops after unsubscribing',
+    async run(api, assert, ctx) {
+      const { ids } = await groupedWindow(api, ctx, 3, [0, 1]);
+      const gid = (await api.tabs.get(ids[0] as number)).groupId as number;
+      const seen: Array<{ id: number; collapsed: boolean }> = [];
+      const off = api.tabGroups.onUpdated((g) => seen.push({ id: g.id, collapsed: g.collapsed }));
+      await api.tabGroups.update(gid, { collapsed: true });
+      await ctx.waitFor(
+        () => seen.some((s) => s.id === gid && s.collapsed),
+        'no onUpdated for the collapse'
+      );
+      off();
+      const count = seen.length;
+      await api.tabGroups.update(gid, { collapsed: false });
+      await new Promise((r) => setTimeout(r, 100));
+      assert.equal(seen.length, count, 'an unsubscribed listener hears nothing');
+    },
+  },
+  {
+    name: 'permissions.contains: an install-time permission is held, the optional notifications permission is not until requested; notifications.create then rejects',
+    async run(api, assert) {
+      // `permissions.request` needs a user gesture, so only `contains` (and the refusal that
+      // follows from not holding the grant) can be pinned here. The grant flow itself is checked
+      // by hand (manual-testing-inbox/tagged-m2b-groups.md).
+      assert.equal(await api.permissions.contains({ permissions: ['tabs'] }), true);
+      assert.equal(await api.permissions.contains({ permissions: ['tabs', 'tabGroups'] }), true);
+      assert.equal(await api.permissions.contains({ permissions: ['notifications'] }), false);
+      assert.equal(
+        await api.permissions.contains({ permissions: ['tabs', 'notifications'] }),
+        false,
+        'all of them, not any'
+      );
+      await assert.rejects(api.notifications.create('contract-n', { title: 't', message: 'm' }));
+      assert.equal(await api.notifications.clear('contract-n'), false);
+    },
+  },
+  {
     name: 'tabs.update autoDiscardable: new tabs are discardable, false sticks and true restores it',
     async run(api, assert, ctx) {
       const tab = await newTab(api, ctx, { url: ctx.pageUrl(ctx.unique('ad')), active: false });
@@ -1175,6 +1265,98 @@ export const chromeApiContractCases: ContractCase[] = [
       const on = await api.tabs.update(tab.id, { autoDiscardable: true });
       assert.equal(on.autoDiscardable, true);
       assert.equal((await api.tabs.get(tab.id)).autoDiscardable, true);
+    },
+  },
+  {
+    name: 'tabs.update muted: new tabs are not muted, true sticks and false restores it',
+    async run(api, assert, ctx) {
+      const tab = await newTab(api, ctx, { url: ctx.pageUrl(ctx.unique('mute')), active: false });
+      assert.equal(tab.muted === true, false, 'a new tab is not muted');
+      const on = await api.tabs.update(tab.id, { muted: true });
+      assert.equal(on.muted, true);
+      assert.equal((await api.tabs.get(tab.id)).muted, true, 'stored, not just echoed');
+      const off = await api.tabs.update(tab.id, { muted: false });
+      assert.equal(off.muted, false);
+      assert.equal((await api.tabs.get(tab.id)).muted, false);
+    },
+  },
+  {
+    name: 'alarms: a 30 second periodic alarm is accepted (the minimum period) and keeps its period',
+    async run(api, assert, ctx) {
+      const name = ctx.unique('alarm-30s');
+      await api.alarms.create(name, { delayInMinutes: 0.5, periodInMinutes: 0.5 });
+      ctx.cleanup(() => api.alarms.clear(name));
+      const alarm = await api.alarms.get(name);
+      assert.equal(
+        alarm?.periodInMinutes,
+        0.5,
+        'the 30 s period is kept, not rounded up to a minute'
+      );
+    },
+  },
+  {
+    name: 'system.memory.getInfo reports a positive capacity and an available amount within it',
+    async run(api, assert) {
+      const info = await api.system.memory.getInfo();
+      assert.ok(Number.isFinite(info.capacity) && info.capacity > 256 * 1024 * 1024, 'capacity');
+      assert.ok(
+        Number.isFinite(info.availableCapacity) &&
+          info.availableCapacity > 0 &&
+          info.availableCapacity <= info.capacity,
+        'available is within the capacity'
+      );
+    },
+  },
+  {
+    name: 'system.cpu.getInfo reports per-processor usage, and the counters never go backwards',
+    async run(api, assert) {
+      const first = await api.system.cpu.getInfo();
+      assert.ok(first.processors.length >= 1, 'at least one processor');
+      for (const p of first.processors) {
+        const { user, kernel, idle, total } = p.usage;
+        for (const n of [user, kernel, idle, total]) assert.ok(Number.isFinite(n) && n >= 0);
+        assert.ok(total >= idle, 'total includes idle');
+        assert.ok(total >= user + kernel, 'total includes user and kernel');
+      }
+      const second = await api.system.cpu.getInfo();
+      assert.equal(second.processors.length, first.processors.length);
+      const sum = (r: typeof first) => r.processors.reduce((a, p) => a + p.usage.total, 0);
+      assert.ok(sum(second) >= sum(first), 'cumulative totals only grow');
+    },
+  },
+  {
+    name: 'offscreen: one document at a time; a second create and a close with none both reject',
+    async run(api, assert, ctx) {
+      // The product's battery check opens one at startup (the default settings watch the battery),
+      // and the page's own report can recreate one as fast as we close it. So this never assumes an
+      // empty slot: it asserts the one-document rule and that create/close work at all.
+      const settle = async () => {
+        for (let i = 0; i < 20; i += 1) {
+          if (!(await api.offscreen.hasDocument())) return true;
+          await api.offscreen.closeDocument().catch(() => undefined);
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        return !(await api.offscreen.hasDocument());
+      };
+      await settle();
+      await api.offscreen.createDocument({
+        url: 'offscreen.html',
+        reasons: ['BATTERY_STATUS'],
+        justification: 'Contract test: read the battery state.',
+      });
+      ctx.cleanup(() => api.offscreen.closeDocument());
+      assert.equal(await api.offscreen.hasDocument(), true, 'created');
+      await assert.rejects(
+        api.offscreen.createDocument({
+          url: 'offscreen.html',
+          reasons: ['BATTERY_STATUS'],
+          justification: 'Contract test: a second one.',
+        }),
+        /single offscreen document/i
+      );
+      await api.offscreen.closeDocument();
+      assert.equal(await api.offscreen.hasDocument(), false, 'closed');
+      await assert.rejects(api.offscreen.closeDocument(), /no .*offscreen|no current/i);
     },
   },
   {

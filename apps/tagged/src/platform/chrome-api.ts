@@ -38,9 +38,33 @@ export interface Tab {
   discarded?: boolean;
   /** Whether Chrome's automatic discarding (Memory Saver) may unload the tab. Chrome defaults it to true. */
   autoDiscardable?: boolean;
+  /** The tab's audio is muted (`mutedInfo.muted`), by the user, an extension or Chrome. */
+  muted?: boolean;
+  /**
+   * The split view this tab is one pane of (Chrome 140+). ABSENT when the browser has no split view
+   * (feature-detect with `'splitViewId' in tab`, §7.16 rule 10); `SPLIT_VIEW_ID_NONE` when it has
+   * the feature and the tab is not in a split.
+   */
+  splitViewId?: number;
+}
+
+/** `tabs.SPLIT_VIEW_ID_NONE`: a tab that is not in a split view. */
+export const SPLIT_VIEW_ID_NONE = -1;
+
+/** What a save or tag action answers in a private window. */
+export const PRIVATE_WINDOW_MESSAGE = "Tagged doesn't save anything from private windows.";
+
+/**
+ * Private-window tabs are left out of every `tabs.query` unless the caller asks (§7.16): what the
+ * rest of Tagged never sees, it cannot list or store. Both adapters apply this.
+ */
+export function visibleTabs(tabs: Tab[], includePrivate: boolean | undefined): Tab[] {
+  return includePrivate ? tabs : tabs.filter((t) => t.incognito !== true);
 }
 
 export interface TabQuery {
+  /** Also return private-window tabs. Only to act on the tab the person is looking at. */
+  includePrivate?: boolean;
   /** Chrome match pattern(s), e.g. `https://*.example.com/*` or `<all_urls>`. */
   url?: string | string[];
   windowId?: number;
@@ -87,6 +111,8 @@ export interface TabUpdateProps {
   pinned?: boolean;
   /** `false` stops Chrome's automatic discarding of this tab; an explicit `tabs.discard` still works. */
   autoDiscardable?: boolean;
+  /** Mutes or unmutes the tab's audio (no permission needed). */
+  muted?: boolean;
 }
 
 export interface TabChangeInfo {
@@ -95,6 +121,10 @@ export interface TabChangeInfo {
   pinned?: boolean;
   status?: string;
   autoDiscardable?: boolean;
+  /** The new mute state (Chrome reports `mutedInfo`; the adapter flattens it). */
+  muted?: boolean;
+  /** The tab started or stopped playing sound. */
+  audible?: boolean;
 }
 
 export interface BrowserWindow {
@@ -165,6 +195,17 @@ export interface Alarm {
   periodInMinutes?: number;
 }
 
+/** One processor's cumulative CPU times in ms (`system.cpu.getInfo`): they only ever grow while the machine runs. */
+export interface CpuTimes {
+  user: number;
+  kernel: number;
+  idle: number;
+  total: number;
+}
+
+/** The offscreen document reasons Tagged uses (`BATTERY_STATUS` now; `WORKERS` joins it in M4). */
+export type OffscreenReason = 'BATTERY_STATUS' | 'WORKERS';
+
 export interface OmniboxSuggestResult {
   /** What `onInputEntered` receives as `text` when this row is chosen. */
   content: string;
@@ -221,6 +262,8 @@ export interface ChromeApi {
     move(groupId: number, props: { windowId?: number; index: number }): Promise<TabGroup>;
     /** Rejects when the group does not exist. */
     update(groupId: number, props: TabGroupUpdateProps): Promise<TabGroup>;
+    /** A group's title, colour or collapsed state changed (by the user or by us). Carries the new state. */
+    onUpdated: Subscribe<[group: TabGroup]>;
   };
   windows: {
     /** Rejects when the window does not exist. */
@@ -294,6 +337,51 @@ export interface ChromeApi {
      * not exist."), which real Chrome does promptly.
      */
     sendMessageToExtension(extensionId: string, message: unknown): Promise<unknown>;
+  };
+  /**
+   * Optional permissions (§7.2). `request` must run inside a user gesture (a click handler in an
+   * extension page), so the contract suite can only check `contains`: a request needs a person.
+   */
+  permissions: {
+    contains(request: { permissions: string[] }): Promise<boolean>;
+    request(request: { permissions: string[] }): Promise<boolean>;
+    /** Resolves whether the permissions were removed. */
+    remove(request: { permissions: string[] }): Promise<boolean>;
+  };
+  /**
+   * Desktop notifications, behind the OPTIONAL `notifications` permission. Without the grant the
+   * browser has no such API: `create` rejects, and subscribing does nothing until it is granted.
+   */
+  notifications: {
+    create(id: string, options: { title: string; message: string }): Promise<string>;
+    clear(id: string): Promise<boolean>;
+    onClicked: Subscribe<[notificationId: string]>;
+  };
+  /** `system.memory` and `system.cpu` (install-time permissions with no warning, §7.2). */
+  system: {
+    memory: {
+      /** Bytes. `availableCapacity` is what the OS reports as available for new work. */
+      getInfo(): Promise<{ capacity: number; availableCapacity: number }>;
+    };
+    cpu: {
+      /** One entry per logical processor, with cumulative times (see `CpuTimes`). */
+      getInfo(): Promise<{ processors: Array<{ usage: CpuTimes }> }>;
+    };
+  };
+  /**
+   * The offscreen document (`offscreen` permission, no warning). Chrome allows ONE per extension:
+   * `createDocument` rejects while one exists, `closeDocument` rejects when there is none. Callers
+   * go through the manager in `domain/performance/offscreen.ts`, which owns that rule.
+   */
+  offscreen: {
+    createDocument(props: {
+      url: string;
+      reasons: readonly OffscreenReason[];
+      justification: string;
+    }): Promise<void>;
+    closeDocument(): Promise<void>;
+    /** Whether an offscreen document exists right now (`runtime.getContexts`). */
+    hasDocument(): Promise<boolean>;
   };
   alarms: {
     /** Resolves `undefined` when there is no alarm of that name. */

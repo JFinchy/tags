@@ -81,7 +81,26 @@ export default defineConfig({
     // M1c adds tabGroups for stashing/restoring tab groups. M2 adds alarms for the Shelf sweep
     // (an install-time permission with no warning).
     // No host_permissions, no content_scripts: pinned by tests/manifest.test.ts.
-    permissions: ['tabs', 'bookmarks', 'storage', 'activeTab', 'scripting', 'tabGroups', 'alarms'],
+    permissions: [
+      'tabs',
+      'bookmarks',
+      'storage',
+      'activeTab',
+      'scripting',
+      'tabGroups',
+      'alarms',
+      // M2b-3. None of these three shows an install warning (§7.2, Chrome's permission list).
+      // system.memory: free memory for the memory policy and low power (§7.12, §7.14).
+      'system.memory',
+      // system.cpu: per-processor times for the CPU trigger of low power (§7.14).
+      'system.cpu',
+      // offscreen: the one offscreen document reads navigator.getBattery for low power (a worker
+      // has no battery API); M4 shares it for embedding workers (§7.16 rule 9).
+      'offscreen',
+    ],
+    // M2b-2: a notification when snoozed tabs come back. OPTIONAL, so the install warning list is
+    // unchanged; the settings toggle requests it from its click handler.
+    optional_permissions: ['notifications'],
     // No suggested_key yet: the default bindings are an open question (proposal §8 Q2).
     commands: {
       'open-palette': { description: 'Open the Tagged palette' },

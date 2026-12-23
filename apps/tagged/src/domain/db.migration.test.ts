@@ -523,3 +523,107 @@ describe('Dexie v6 to v7 upgrade (M2b-1 site notes)', () => {
     again.close();
   });
 });
+
+describe('Dexie v7 to v8 upgrade (M2b-2 snoozes)', () => {
+  async function v7Database() {
+    const idb = new IDBFactory();
+    const d = new Dexie('tagged', { indexedDB: idb, IDBKeyRange });
+    d.version(1).stores({ pendingClose: 'key, status, normalisedUrl', meta: 'key' });
+    d.version(2).stores({ tags: 'id, &key', pages: 'key, *tagIds, bookmarkId, updatedAt' });
+    d.version(3).stores({ stashedGroups: 'id, title, stashedAt' });
+    d.version(4).stores({ shelfLog: 'id, shelvedAt, bookmarkId' });
+    d.version(5).stores({ snapshots: 'id, takenAt, bytes' });
+    d.version(6).stores({ snapshots: 'id, takenAt, bytes, seq, restorable' });
+    d.version(7).stores({ siteNotes: 'id' });
+    await d.table('pendingClose').put({
+      key: 's|1',
+      sessionId: 's',
+      tabId: 1,
+      normalisedUrl: 'https://a.com',
+      url: 'https://a.com/',
+      title: 'A',
+      reason: 'shelf',
+      status: 'bookmarked',
+      bookmarkId: 'bm',
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    await d.table('stashedGroups').put({
+      id: 'g1',
+      title: 'Work',
+      color: 'blue',
+      pageKeys: ['https://a.com'],
+      stashedAt: 4,
+    });
+    await d.table('shelfLog').put({
+      id: 'l1',
+      sessionId: 's',
+      url: 'https://a.com/',
+      title: 'A',
+      bookmarkId: 'bm',
+      windowId: 1,
+      index: 0,
+      shelvedAt: 9,
+    });
+    await d.table('siteNotes').put({ id: 'r1', description: 'docs', updatedAt: 2 });
+    await d.table('meta').put({ key: 'k', value: 'v' });
+    d.close();
+    return idb;
+  }
+
+  it('adds an empty, indexed snoozes table and leaves every earlier table untouched', async () => {
+    const idb = await v7Database();
+    const db = new TaggedDb('tagged', { indexedDB: idb, IDBKeyRange });
+    expect(await db.snoozes.count()).toBe(0);
+    expect((await db.pendingClose.get('s|1'))?.reason).toBe('shelf');
+    expect((await db.stashedGroups.get('g1'))?.shelf).toBeUndefined();
+    expect((await db.shelfLog.get('l1'))?.groupStashId).toBeUndefined();
+    expect((await db.siteNotes.get('r1'))?.description).toBe('docs');
+    expect((await db.meta.get('k'))?.value).toBe('v');
+    const base = {
+      createdAt: 1,
+      items: [{ url: 'https://a.com/', title: 'A', pinned: false, index: 0 }],
+      sessionId: 's',
+    };
+    await db.snoozes.bulkPut([
+      { ...base, id: 'a', wakeAt: 300, status: 'sleeping' },
+      { ...base, id: 'b', wakeAt: 100, status: 'sleeping' },
+      { ...base, id: 'c', wakeAt: 200, status: 'woken' },
+    ]);
+    const due = await db.snoozes.where('wakeAt').belowOrEqual(250).toArray();
+    expect(due.map((r) => r.id).sort()).toEqual(['b', 'c']);
+    expect(await db.snoozes.where('status').equals('sleeping').count()).toBe(2);
+    db.close();
+  });
+
+  it('a database that already is at v8 reopens with its snoozes', async () => {
+    const idb = await v7Database();
+    const first = new TaggedDb('tagged', { indexedDB: idb, IDBKeyRange });
+    await first.snoozes.put({
+      id: 'x',
+      wakeAt: 5,
+      createdAt: 1,
+      items: [],
+      sessionId: 's',
+      status: 'sleeping',
+    });
+    first.close();
+    const again = new TaggedDb('tagged', { indexedDB: idb, IDBKeyRange });
+    expect((await again.snoozes.get('x'))?.wakeAt).toBe(5);
+    again.close();
+  });
+
+  it('journal replay still works on the upgraded database', async () => {
+    const idb = await v7Database();
+    const db = new TaggedDb('tagged', { indexedDB: idb, IDBKeyRange });
+    const api = createFakeChromeApi({ autoLoad: false });
+    const result = await replayJournal(api, db, {
+      now: () => 5,
+      locks: createInMemoryLockManager(),
+    });
+    expect(
+      result.completed + result.completedUnproven + result.needsAttention.length
+    ).toBeGreaterThan(0);
+    db.close();
+  });
+});

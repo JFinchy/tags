@@ -102,6 +102,7 @@ class FakeTransport implements PaletteTransport {
   siteSuggestions: MessageMap['tags.suggestForPage']['result'] = [];
   queryHandler?: (args: QueryArgs) => QueryResult | Promise<QueryResult>;
   hostTab?: { site?: string };
+  badge = 0;
   commandRunHandler?: (args: {
     id: PaletteCommandId;
     confirm?: string;
@@ -189,6 +190,22 @@ class FakeTransport implements PaletteTransport {
           count: this.pages.filter((p) => p.tagIds.includes(t.id)).length,
         }))
         .slice(0, suggest.limit ?? 8);
+    } else if (op === 'snooze.presets') {
+      value = {
+        presets: [
+          { id: 'tomorrow', label: 'Tomorrow', at: 5_000_000, detail: 'Fri, 9:00 AM' },
+          { id: 'next-week', label: 'Next week', at: 9_000_000, detail: 'Mon, 9:00 AM' },
+          { id: 'custom', label: 'Custom…' },
+        ],
+        badge: this.badge,
+      };
+      this.badge = 0;
+    } else if (op === 'snooze.create') {
+      const req = args as MessageMap['snooze.create']['args'];
+      value = {
+        summary: `Snoozed until ${req.wakeAt}`,
+        result: { status: 'snoozed', id: 's1', tabs: 1, wakeAt: req.wakeAt },
+      };
     } else if (op === 'popover.close') {
       value = { closed: true };
     } else if (op === 'tabs.bulkUndo') {
@@ -304,7 +321,11 @@ describe('TaggedApp palette', () => {
     await new Promise((r) => setTimeout(r, 80));
     expect(input.getAttribute('aria-busy')).toBe('false');
     expect(fake.callsFor('palette.query')).toHaveLength(1);
-    expect(mockBrowserSendMessage).toHaveBeenCalledTimes(1);
+    // One palette.query, plus the single snooze.presets ask for the back-from-snooze badge, plus
+    // the Performance chip's single performance.status ask. Three, once: not a render loop.
+    expect(fake.callsFor('performance.status')).toHaveLength(1);
+    expect(fake.callsFor('snooze.presets')).toHaveLength(1);
+    expect(mockBrowserSendMessage).toHaveBeenCalledTimes(3);
   });
 
   it.each([
@@ -1013,6 +1034,8 @@ describe('TaggedApp palette', () => {
     fireEvent.keyDown(input, { key: 'ArrowUp' });
     expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-tags');
     fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-snooze');
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
     expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-suspend');
     fireEvent.keyDown(input, { key: 'ArrowUp' });
     expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-stash');
@@ -1025,7 +1048,7 @@ describe('TaggedApp palette', () => {
     // Copy URL from actions panel still works.
     fireEvent.keyDown(input, { key: 'k', metaKey: true });
     await screen.findByRole('menu');
-    for (let i = 0; i < 5; i += 1) fireEvent.keyDown(input, { key: 'ArrowUp' });
+    for (let i = 0; i < 6; i += 1) fireEvent.keyDown(input, { key: 'ArrowUp' });
     expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-copy');
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('https://example.com/1'));
@@ -1484,5 +1507,101 @@ describe('TaggedApp palette', () => {
       await waitFor(() => expect(runs(transport)).toHaveLength(2));
       expect(runs(transport)[1]?.args).not.toHaveProperty('confirm');
     });
+  });
+});
+
+describe('TaggedApp snooze (§7.13)', () => {
+  beforeEach(() => {
+    window.history.replaceState(null, '', '/');
+    mockBrowserSendMessage.mockReset();
+  });
+
+  it('Cmd+K "Snooze…" opens the presets, Enter snoozes the open tab until the preset time', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport);
+    const input = await ready();
+    fireEvent.keyDown(input, { key: 'k', metaKey: true });
+    await screen.findByRole('menu');
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /Snooze…/ }));
+    const menu = await screen.findByRole('menu', { name: /Snooze Alpha/ });
+    expect(menu.textContent).toContain('Tomorrow');
+    expect(menu.textContent).toContain('Fri, 9:00 AM');
+    expect(input.getAttribute('aria-activedescendant')).toBe('tagged-snooze-tomorrow');
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(input.getAttribute('aria-activedescendant')).toBe('tagged-snooze-next-week');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await screen.findByText('Snoozed until 9000000');
+    const create = transport.calls.find((c) => c.op === 'snooze.create');
+    expect(create?.args).toEqual({ tabIds: [1], wakeAt: 9_000_000 });
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('Escape leaves the presets without snoozing', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport);
+    const input = await ready();
+    fireEvent.keyDown(input, { key: 'k', metaKey: true });
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /Snooze…/ }));
+    await screen.findByRole('menu', { name: /Snooze Alpha/ });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    expect(transport.calls.some((c) => c.op === 'snooze.create')).toBe(false);
+  });
+
+  it('Custom asks for a date and time, then snoozes until it', async () => {
+    const transport = new FakeTransport();
+    renderPalette(transport);
+    const input = await ready();
+    fireEvent.keyDown(input, { key: 'k', metaKey: true });
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /Snooze…/ }));
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /Custom/ }));
+    const field = (await screen.findByLabelText('Wake at')) as HTMLInputElement;
+    fireEvent.change(field, { target: { value: '2030-01-02T09:30' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Snooze' }));
+    await waitFor(() => expect(transport.calls.some((c) => c.op === 'snooze.create')).toBe(true));
+    const create = transport.calls.find((c) => c.op === 'snooze.create');
+    expect((create?.args as { wakeAt: number }).wakeAt).toBe(new Date(2030, 0, 2, 9, 30).getTime());
+  });
+
+  it('the > command "Snooze this tab…" snoozes the palette tab by scope; "Snooze group…" needs a group', async () => {
+    const transport = new FakeTransport();
+    transport.hostTab = { site: 'example.com' };
+    transport.activeGroup = { id: 4, title: 'Research', color: 'red', tabCount: 3, shared: false };
+    renderPalette(transport);
+    const input = await ready();
+    fireEvent.change(input, { target: { value: '>snooze' } });
+    expect(await screen.findByText('Snooze this tab…')).toBeTruthy();
+    expect(await screen.findByText('Snooze group…')).toBeTruthy();
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /Tomorrow/ }));
+    await waitFor(() => expect(transport.calls.some((c) => c.op === 'snooze.create')).toBe(true));
+    expect(transport.calls.find((c) => c.op === 'snooze.create')?.args).toMatchObject({
+      scope: 'group',
+      wakeAt: 5_000_000,
+    });
+  });
+
+  it('shows the back-from-snooze badge once, from the first snooze.presets answer', async () => {
+    const transport = new FakeTransport();
+    transport.badge = 3;
+    renderPalette(transport);
+    await ready();
+    expect(await screen.findByText('3 tabs back from snooze')).toBeTruthy();
+  });
+
+  it('shows no badge when nothing came back', async () => {
+    renderPalette(new FakeTransport());
+    await ready();
+    expect(screen.queryByText(/back from snooze/)).toBeNull();
+  });
+});
+
+describe('the popover on a private-window page', () => {
+  it('says why there is nothing to tag', async () => {
+    const transport = new FakeTransport();
+    transport.popoverContext = { mode: 'tag', tabId: 1, refusal: 'Not from a private window.' };
+    render(<TaggedApp surface="popover" transport={transport} />);
+    expect(await screen.findByText('Not from a private window.')).toBeTruthy();
   });
 });

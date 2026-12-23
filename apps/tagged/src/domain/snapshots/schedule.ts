@@ -1,5 +1,5 @@
 import type { ChromeApi } from '../../platform/chrome-api';
-import { type SnapshotDeps, takeSnapshot } from './store';
+import { newestSnapshot, type SnapshotDeps, takeSnapshot } from './store';
 
 /**
  * When snapshots are taken on their own (M2-3, §7.16 rules 2 and 4).
@@ -40,9 +40,13 @@ export function scheduleStartupSnapshot(api: ChromeApi): Promise<void> {
  * Subscribes the alarm listener. Call it synchronously at the top level of the background script;
  * `ready` then creates the periodic alarm.
  */
+/** While low power is on (§7.14) a periodic snapshot is skipped if the newest one is younger than this. */
+export const LOW_POWER_SNAPSHOT_MIN_GAP_MS = 29 * 60_000;
+
 export function registerSnapshots(
   deps: SnapshotDeps,
-  report: (message: string) => void = () => undefined
+  report: (message: string) => void = () => undefined,
+  options: { isLowPower?: () => boolean } = {}
 ): { stop(): void; ready: Promise<void> } {
   const off = deps.api.alarms.onAlarm((alarm) => {
     const reason =
@@ -52,7 +56,17 @@ export function registerSnapshots(
           ? 'startup'
           : undefined;
     if (reason === undefined) return;
-    takeSnapshot(deps, reason).then(
+    // Low power keeps the snapshots (they are the safety net) but never more often than every 30 minutes.
+    const run = async () => {
+      if (reason === 'alarm' && options.isLowPower?.()) {
+        const newest = await newestSnapshot(deps.db);
+        if (newest && deps.now() - newest.takenAt < LOW_POWER_SNAPSHOT_MIN_GAP_MS) {
+          return { status: 'deferred' as const };
+        }
+      }
+      return takeSnapshot(deps, reason);
+    };
+    run().then(
       (r) => {
         if (r.status === 'stored') report(`Snapshot saved (${r.snapshot.tabCount} tabs)`);
       },

@@ -196,6 +196,43 @@ describe('ShelfView', () => {
     expect(calls.find((c) => c.op === 'shelf.undo')?.args).toEqual({ id: 'e1' });
   });
 
+  it('shows the one-time tab-groups notice only when owed; "Turn on" sets unit and dismisses', async () => {
+    const quiet = transportFor(preview());
+    const { unmount } = render(<ShelfView transport={quiet.t} />);
+    await screen.findByTestId('shelf-status');
+    expect(screen.queryByTestId('groups-notice')).toBeNull();
+    unmount();
+
+    const { t, calls } = transportFor(preview({ groupsNotice: true }), {
+      'shelf.settings.set': { settings: DEFAULT_SHELF_SETTINGS },
+      'shelf.groupsNotice.dismiss': { dismissed: true },
+    });
+    render(<ShelfView transport={t} />);
+    expect(await screen.findByTestId('groups-notice')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on' }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.op === 'shelf.groupsNotice.dismiss')).toBe(true)
+    );
+    expect(calls.find((c) => c.op === 'shelf.settings.set')?.args).toEqual({
+      patch: { groups: 'unit' },
+    });
+  });
+
+  it('Dismiss only dismisses: the setting stays as it was', async () => {
+    const { t, calls } = transportFor(preview({ groupsNotice: true }), {
+      'shelf.groupsNotice.dismiss': { dismissed: true },
+    });
+    render(<ShelfView transport={t} />);
+    await screen.findByTestId('groups-notice');
+    fireEvent.click(
+      within(screen.getByTestId('groups-notice')).getByRole('button', { name: 'Dismiss' })
+    );
+    await waitFor(() =>
+      expect(calls.some((c) => c.op === 'shelf.groupsNotice.dismiss')).toBe(true)
+    );
+    expect(calls.some((c) => c.op === 'shelf.settings.set')).toBe(false);
+  });
+
   it('a failed action says nothing was changed instead of crashing', async () => {
     const { t } = transportFor(preview(), { 'shelf.sweep': new Error('boom') });
     render(<ShelfView transport={t} />);
@@ -317,6 +354,36 @@ describe('WelcomeCard (onboarding)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
     await waitFor(() => expect(done).toHaveBeenCalledTimes(1));
     expect(calls).toEqual([{ op: 'duplicates.set', args: { patch: { action: 'jump' } } }]);
+  });
+
+  it('the suspend opt-in is off by default and, when ticked, sets only memory.action to suspend', async () => {
+    const { t, calls } = transportFor(preview(), {
+      'shelf.settings.set': { settings: DEFAULT_SHELF_SETTINGS },
+      'performance.set': {
+        settings: {
+          memory: { freeThreshold: 0.15, action: 'suspend', tabBudget: 'off' },
+          lowPower: {
+            mode: 'auto',
+            cpuThreshold: 0.7,
+            battery: 'off',
+            suspendIdleMin: 15,
+          },
+        },
+      },
+    });
+    const done = vi.fn();
+    render(<WelcomeCard transport={t} onDone={done} />);
+    const box = screen.getByRole('checkbox', {
+      name: "Suspend tabs I haven't used in a while when memory runs low.",
+    }) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    await waitFor(() => expect(done).toHaveBeenCalledTimes(1));
+    // Exactly one field: never shelve-untagged, never the free-memory threshold (§7.16 rule 8).
+    expect(calls).toEqual([
+      { op: 'performance.set', args: { patch: { memory: { action: 'suspend' } } } },
+    ]);
   });
 
   it('if turning it on fails, it stays on the card and says Shelf stays off', async () => {

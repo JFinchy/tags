@@ -1,4 +1,9 @@
-import type { ChromeApi, Tab } from '../../platform/chrome-api';
+import {
+  type ChromeApi,
+  TAB_GROUP_ID_NONE,
+  type Tab,
+  type TabGroup,
+} from '../../platform/chrome-api';
 import type { TaggedDb } from '../db';
 import type { MruTracker } from '../mru';
 import type { ShelfSettings } from '../settings';
@@ -6,7 +11,14 @@ import type { SiteLookup } from '../sites/registry';
 import { isStashableUrl } from '../stash/stash';
 import { normalisedKey } from '../url-key';
 import { type ActivitySnapshot, loadActivity } from './activity';
-import { idleThreshold, type ShelfContext, type ShelfDecision, shelfDecision } from './decide';
+import {
+  type GroupMember,
+  groupDecision,
+  idleThreshold,
+  type ShelfContext,
+  type ShelfDecision,
+  shelfDecision,
+} from './decide';
 
 /** What the site rules say about one tab, for the Shelf: private, and its shelf override. */
 export function siteContext(
@@ -27,6 +39,11 @@ export interface EvaluatedTab {
   decision: ShelfDecision;
   /** now minus the idle baseline, for display. */
   idleMs: number;
+  /**
+   * Set when the tab belongs to a group Shelf decides as one unit (`shelf.groups: 'unit'`): every
+   * member carries the group's decision, and the sweep shelves them together or not at all.
+   */
+  unit?: { groupId: number; title: string; color: TabGroup['color']; size: number };
 }
 
 export interface Evaluation {
@@ -84,19 +101,76 @@ export async function evaluateTabs(
     loadActivity(api, sessionId, allTabs, now),
   ]);
   const pending = new Set(journal.map((r) => r.key));
-  const tabs = allTabs.map((tab): EvaluatedTab => {
-    const ctx: ShelfContext = {
-      tagged: isStashableUrl(tab.url) && tagged.has(normalisedKey(tab.url)),
-      hasPendingClose: pending.has(`${sessionId}|${tab.id}`),
-      lastActivated: activations.get(tab.id),
-      firstSeen: activity.firstSeen.get(tab.id),
-      ...siteContext(sites, tab.url),
-    };
+  // Group facts (shared or not, title, colour) are read only when some tab is grouped.
+  const grouped = allTabs.some((t) => t.groupId !== undefined && t.groupId !== TAB_GROUP_ID_NONE);
+  const groups = new Map<number, TabGroup>();
+  if (grouped && settings.groups !== 'never') {
+    for (const g of await api.tabGroups.query({}).catch(() => [] as TabGroup[]))
+      groups.set(g.id, g);
+  }
+  const contextOf = (tab: Tab): ShelfContext => ({
+    tagged: isStashableUrl(tab.url) && tagged.has(normalisedKey(tab.url)),
+    hasPendingClose: pending.has(`${sessionId}|${tab.id}`),
+    lastActivated: activations.get(tab.id),
+    firstSeen: activity.firstSeen.get(tab.id),
+    ...siteContext(sites, tab.url),
+  });
+  const evaluate = (tab: Tab, ctx: ShelfContext): EvaluatedTab => {
     const decision = shelfDecision(tab, ctx, settings, now);
     const baseline = decision.shelvesAt;
     const threshold = idleThreshold(ctx, settings);
     const idleMs = baseline !== undefined && threshold !== null ? now - (baseline - threshold) : 0;
     return { tab, tagged: ctx.tagged, decision, idleMs };
-  });
+  };
+
+  const unitMembers = new Map<number, Tab[]>();
+  const tabs: EvaluatedTab[] = [];
+  for (const tab of allTabs) {
+    const gid = tab.groupId;
+    const inGroup = gid !== undefined && gid !== TAB_GROUP_ID_NONE;
+    const ctx = contextOf(tab);
+    if (!inGroup || settings.groups === 'never') {
+      tabs.push(evaluate(tab, ctx));
+    } else if (settings.groups === 'tab') {
+      // Like any other tab, except that a shared group's tabs never shelve.
+      tabs.push(
+        evaluate(tab, {
+          ...ctx,
+          groupPolicy: 'tab',
+          sharedGroup: groups.get(gid)?.shared === true || !groups.has(gid),
+        })
+      );
+    } else {
+      const list = unitMembers.get(gid) ?? [];
+      list.push(tab);
+      unitMembers.set(gid, list);
+    }
+  }
+  for (const [gid, members] of unitMembers) {
+    const group = groups.get(gid);
+    // A group the browser would not describe is treated as shared: fail toward leaving it alone.
+    const shared = group?.shared === true || group === undefined;
+    const verdict = groupDecision(
+      members.map((tab): GroupMember => ({ tab, ctx: { ...contextOf(tab), sharedGroup: shared } })),
+      settings,
+      now
+    );
+    for (const tab of members) {
+      tabs.push({
+        tab,
+        tagged: members.some((m) => contextOf(m).tagged),
+        decision: verdict.decision,
+        idleMs: verdict.decision.shelvesAt === undefined ? 0 : Math.max(0, now - verdict.baseline),
+        unit: {
+          groupId: gid,
+          title: group?.title ?? '',
+          color: group?.color ?? 'grey',
+          size: members.length,
+        },
+      });
+    }
+  }
+  const position = new Map(allTabs.map((t, i) => [t.id, i]));
+  tabs.sort((a, b) => (position.get(a.tab.id) ?? 0) - (position.get(b.tab.id) ?? 0));
   return { tabs, activity, sessionId, allTabs };
 }

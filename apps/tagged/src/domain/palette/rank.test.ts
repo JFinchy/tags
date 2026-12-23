@@ -261,6 +261,24 @@ describe('filters apply to every group', () => {
     ).toEqual(['page:https://s.com']);
   });
 
+  it('is:snoozed keeps only saved pages that are asleep; -is:snoozed the others; never an open tab', () => {
+    const p = [page('https://z.com/'), page('https://s.com/')];
+    const idx = new ArchiveIndex(
+      resolveArchive(
+        p,
+        [...tagStore.values()],
+        new Set(),
+        new Set([normalisedKey('https://s.com/')])
+      )
+    );
+    const t = [tabOf(1, 'https://a.com/')];
+    expect(keys(run('is:snoozed ', { openTabs: t, archive: idx }))).toEqual(['page:https://s.com']);
+    expect(keys(run('-is:snoozed ', { openTabs: t, archive: idx }))).toEqual([
+      'tab:1',
+      'page:https://z.com',
+    ]);
+  });
+
   it('-is: negates a scope; reserved scopes (pr, flagged) filter nothing', () => {
     const t = [tabOf(1, 'https://a.com/', { pinned: true }), tabOf(2, 'https://b.com/')];
     expect(keys(run('-is:pinned ', { openTabs: t }))).toEqual(['tab:2']);
@@ -277,6 +295,12 @@ describe('filters apply to every group', () => {
     expect(keys(run('-is:dup ', { openTabs: t }))).toEqual(['tab:2']);
   });
 
+  it('is:flagged keeps only tabs flagged for memory or budget; -is:flagged the others', () => {
+    const t = [tabOf(1, 'https://a.com/', { flagged: true }), tabOf(2, 'https://b.com/')];
+    expect(keys(run('is:flagged ', { openTabs: t }))).toEqual(['tab:1']);
+    expect(keys(run('-is:flagged ', { openTabs: t }))).toEqual(['tab:2']);
+  });
+
   it('reserved scopes and kv filters are accepted and filter nothing yet', () => {
     expect(keys(run('is:pr repo:tags key:ENG-1 ', { pages })).length).toBe(4);
   });
@@ -286,8 +310,8 @@ describe('filters apply to every group', () => {
     ['negative', '-is:pinned '],
     ['reserved positive', 'is:pr '],
     ['reserved negative', '-is:pr '],
-    ['reserved flagged', 'is:flagged '],
-    ['reserved duplicate', 'is:dup '],
+    ['flagged', 'is:flagged '],
+    ['duplicate', 'is:dup '],
     ['kv', 'repo:tags '],
   ])('a %s scope or kv filter hides workspaces (they are not pages)', (_name, query) => {
     expect(keys(run('', { workspaces: ws }))).toEqual(['ws:wx', 'ws:wy']);

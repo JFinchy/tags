@@ -2,7 +2,7 @@ import Dexie, { type DexieOptions, type Table } from 'dexie';
 
 /**
  * Tagged's IndexedDB (Dexie). v1 (M0b): the close journal and `meta`. v2 (M1a): tags and page
- * metadata. v3 (M1c): stashed groups. v4 (M2): the Shelf log. v5 (M2-3): session snapshots. v6: snapshot `seq` and `restorable` indexes. v7 (M2b-1): site descriptions. The search index and embeddings arrive with their features.
+ * metadata. v3 (M1c): stashed groups. v4 (M2): the Shelf log. v5 (M2-3): session snapshots. v6: snapshot `seq` and `restorable` indexes. v7 (M2b-1): site descriptions. v8 (M2b-2): snoozes. The search index and embeddings arrive with their features.
  */
 
 /** Chrome's nine tab-group colours. A tag's colour is one of them, so a tag matches the group it opens as. */
@@ -87,8 +87,11 @@ export interface PendingClose {
   normalisedUrl: string;
   url: string;
   title: string;
-  /** `stash` is the user closing a tab on purpose; `shelf` is the automatic idle sweep (M2). */
-  reason: 'stash' | 'shelf';
+  /**
+   * `stash` is the user closing a tab on purpose; `shelf` is the automatic idle sweep (M2);
+   * `snooze` is closing a tab until a set time (M2b-2): the same pipeline, with a return alarm.
+   */
+  reason: 'stash' | 'shelf' | 'snooze';
   /** Where the tab sat, kept for `shelf` rows so a replayed close can still be undone. */
   windowId?: number;
   index?: number;
@@ -113,6 +116,17 @@ export interface StashedGroup {
   color: TagColor;
   pageKeys: string[];
   stashedAt: number;
+  /**
+   * Set when the Shelf sweep closed the group as one unit (M2b-2), so Undo can put it back. The
+   * tabs are in their old order with the bookmark each one got (in the dated subfolder).
+   */
+  shelf?: {
+    sessionId: string;
+    windowId: number;
+    /** The `Tagged › Shelf › <title> <date>` bookmark folder. */
+    folderId: string;
+    tabs: Array<{ url: string; title: string; index: number; bookmarkId: string }>;
+  };
 }
 
 /**
@@ -131,6 +145,13 @@ export interface ShelfLogEntry {
   undoneAt?: number;
   /** A sweep was interrupted (worker restart or browser quit) after the bookmark: the tab stayed open. */
   interrupted?: true;
+  /**
+   * Set when this one entry covers a whole group the sweep shelved as a unit (M2b-2): the id of its
+   * `stashedGroups` row. Then `url` and `title` are the group's first page and its title,
+   * `bookmarkId` is the dated subfolder, and `tabCount` says how many tabs it held.
+   */
+  groupStashId?: string;
+  tabCount?: number;
 }
 
 export type SnapshotReason = 'alarm' | 'startup' | 'before-bulk-close' | 'before-shelf' | 'manual';
@@ -197,6 +218,52 @@ export interface SiteNote {
   updatedAt: number;
 }
 
+/** One tab of a snooze: enough to open it again where it was. */
+export interface SnoozeItem {
+  url: string;
+  title: string;
+  pinned: boolean;
+  index: number;
+  /** The tab id it had (meaningful only in the snooze's `sessionId`): ties a journal row to this snooze. */
+  tabId?: number;
+  /** Set (with `openedTabId`) right after the wake opened it, so a retry never reopens it. */
+  openedAt?: number;
+  openedTabId?: number;
+}
+
+/**
+ * A tab, a selection or a group closed until a set time (§7.13, M2b-2). The pages are bookmarked in
+ * the Tagged folder like any stash, so they stay searchable and survive uninstalling. `waking` is
+ * the crash-safe middle step of a wake: the tabs may be (partly) open already, so a retry opens
+ * only what is not.
+ */
+export interface Snooze {
+  id: string;
+  wakeAt: number;
+  createdAt: number;
+  items: SnoozeItem[];
+  /** Set when the whole group was snoozed: it is recreated with this title and colour. */
+  group?: { title: string; color: TagColor };
+  /** The window the tabs sat in (meaningful only in `sessionId`'s browser session). */
+  windowId?: number;
+  sessionId: string;
+  /**
+   * `pending` is a snooze being created (the tabs may be open or closed; recovered at worker
+   * start); `failed` is a wake that gave up after repeated errors (the bookmark stays, "Wake now"
+   * tries once more).
+   */
+  status: 'pending' | 'sleeping' | 'waking' | 'woken' | 'cancelled' | 'failed';
+  /** Failed wake attempts so far, and the earliest time of the next one. */
+  attempts?: number;
+  nextAttemptAt?: number;
+  lastError?: string;
+  /** The group a wake created, so a retry joins it instead of making a second one. */
+  wakeGroupId?: number;
+  wokenAt?: number;
+  /** How many tabs the last wake opened (for the "3 tabs are back" line). */
+  reopened?: number;
+}
+
 export class TaggedDb extends Dexie {
   pendingClose!: Table<PendingClose, string>;
   meta!: Table<MetaRow, string>;
@@ -206,6 +273,7 @@ export class TaggedDb extends Dexie {
   shelfLog!: Table<ShelfLogEntry, string>;
   snapshots!: Table<Snapshot, string>;
   siteNotes!: Table<SiteNote, string>;
+  snoozes!: Table<Snooze, string>;
 
   constructor(name = 'tagged', options?: DexieOptions) {
     super(name, options);
@@ -257,5 +325,7 @@ export class TaggedDb extends Dexie {
       );
     // v7 (M2b-1): site-rule descriptions, keyed by rule id. Additive: v1 to v6 carry over untouched.
     this.version(7).stores({ siteNotes: 'id' });
+    // v8 (M2b-2): snoozes, found by wake time and status. Additive: v1 to v7 carry over untouched.
+    this.version(8).stores({ snoozes: 'id, wakeAt, status' });
   }
 }

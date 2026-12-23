@@ -1,4 +1,5 @@
 import type { ChromeApi, Tab } from '../../platform/chrome-api';
+import { sharedGroupIdsOrUnknown } from '../groups/shared';
 import { groupOf, siteKey, tabUrl } from './plan';
 
 /**
@@ -84,9 +85,37 @@ export function longestIncreasing(ranks: readonly number[]): Set<number> {
   return out;
 }
 
-/** The moves that turn the current order into the sorted one, in the order to perform them. */
-export function planSort(tabs: readonly Tab[]): SortMove[] {
+/**
+ * The moves that turn the current order into the sorted one, in the order to perform them.
+ * A SHARED group (`shared`) is a barrier: it never moves and nothing moves across it. The
+ * unpinned tabs on each side of it are sorted as separate runs, so every other tab keeps its side.
+ */
+export function planSort(
+  tabs: readonly Tab[],
+  shared: ReadonlySet<number> = new Set()
+): SortMove[] {
   const { pinned, units } = sortUnits(tabs);
+  const moves: SortMove[] = [];
+  let offset = pinned;
+  let run: SortUnit[] = [];
+  const flush = () => {
+    moves.push(...planRun(run, offset));
+    offset += run.reduce((n, u) => n + u.tabIds.length, 0);
+    run = [];
+  };
+  for (const unit of units) {
+    if (unit.groupId !== undefined && shared.has(unit.groupId)) {
+      flush();
+      offset += unit.tabIds.length;
+    } else {
+      run.push(unit);
+    }
+  }
+  flush();
+  return moves;
+}
+
+function planRun(units: readonly SortUnit[], base: number): SortMove[] {
   const target = [...units].sort(compareUnits);
   const rank = new Map(target.map((u, i) => [u, i]));
   const keep = longestIncreasing(units.map((u) => rank.get(u) as number));
@@ -99,7 +128,7 @@ export function planSort(tabs: readonly Tab[]): SortMove[] {
     // Just after the unit that precedes it in the sorted order (it is placed already), or first.
     const before = p === 0 ? -1 : without.indexOf(target[p - 1] as SortUnit);
     const at = before + 1;
-    const index = pinned + without.slice(0, at).reduce((n, u) => n + u.tabIds.length, 0);
+    const index = base + without.slice(0, at).reduce((n, u) => n + u.tabIds.length, 0);
     without.splice(at, 0, unit);
     current.splice(0, current.length, ...without);
     moves.push(
@@ -150,8 +179,11 @@ function afterMove(slots: readonly Slot[], move: SortMove): Slot[] {
  */
 export async function sortWindowBySite(api: ChromeApi, windowId: number): Promise<SortResult> {
   try {
+    // Shared groups stay where they are; if they cannot be listed, nothing is sorted.
+    let shared = await sharedGroupIdsOrUnknown(api, windowId);
+    if (shared === undefined) return { status: 'failed', error: 'Could not read the tab groups' };
     let tabs = await api.tabs.query({ windowId });
-    let moves = planSort(tabs);
+    let moves = planSort(tabs, shared);
     if (moves.length === 0) return { status: 'already-sorted', tabs: tabs.length };
     let expected = slotsOf(tabs);
     let replanned = false;
@@ -162,7 +194,9 @@ export async function sortWindowBySite(api: ChromeApi, windowId: number): Promis
         if (replanned) return { status: 'interrupted', moves: done };
         replanned = true;
         tabs = live;
-        moves = planSort(live);
+        shared = await sharedGroupIdsOrUnknown(api, windowId);
+        if (shared === undefined) return { status: 'interrupted', moves: done };
+        moves = planSort(live, shared);
         expected = slotsOf(live);
         i = 0;
         continue;

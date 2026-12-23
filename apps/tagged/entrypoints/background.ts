@@ -14,13 +14,27 @@ import { observeMruReady } from '@/src/background/startup';
 import { createBookmarkSync, subscribeBookmarkSync } from '@/src/domain/bookmarks';
 import { TaggedDb } from '@/src/domain/db';
 import { createOpenMarkers, refreshNoTwins, registerDuplicates } from '@/src/domain/duplicates';
+import { registerCollapsedGroups } from '@/src/domain/groups';
 import { createMruTracker } from '@/src/domain/mru';
+import {
+  BATTERY_MESSAGE_TYPE,
+  createPerformanceRuntime,
+  isOffscreenSender,
+  parseBatteryMessage,
+} from '@/src/domain/performance';
+import { grandfatherShelfGroups } from '@/src/domain/settings';
+import { moveFirstSeen } from '@/src/domain/shelf';
 import { createSiteRegistry, registerMemory, registerPrivatePurge } from '@/src/domain/sites';
 import { registerSnapshots, scheduleStartupSnapshot } from '@/src/domain/snapshots';
+import { recoverPendingSnoozes, registerSnooze } from '@/src/domain/snooze';
 import { replayJournal } from '@/src/domain/stash';
 import { createRealChromeApi } from '@/src/platform/chrome-api.real';
-import { createLockManager } from '@/src/platform/locks';
-import { createTestClock, registerTestHooks } from '@/src/testing/worker-hooks';
+import { createLockManager, STASH_LOCK } from '@/src/platform/locks';
+import {
+  createSystemOverrides,
+  createTestClock,
+  registerTestHooks,
+} from '@/src/testing/worker-hooks';
 
 export default defineBackground(() => {
   const realApi = createRealChromeApi();
@@ -44,6 +58,26 @@ export default defineBackground(() => {
   observeMruReady(mru);
   registerMemory({ api, sites });
   registerPrivatePurge({ api, sites, mru, db, locks });
+  // Snooze (§7.13) and collapsed-group suspend (§7.11): listeners are registered here,
+  // synchronously. Both recompute from stored state at every worker start.
+  // Existing Shelf users keep M2's behaviour for tab groups (§7.11); the parse rule already
+  // applies it everywhere, this records it once so the Shelf view can show its notice.
+  void grandfatherShelfGroups(api);
+  const snooze = registerSnooze({ api, db, locks, now, sites }, (m) =>
+    console.info(`[tagged] ${m}`)
+  );
+  void snooze.ready;
+  const collapsed = registerCollapsedGroups(
+    {
+      api,
+      sites,
+      now,
+      onReplaced: (oldId, newId) =>
+        locks.request(STASH_LOCK, () => moveFirstSeen(api, oldId, newId)),
+    },
+    (m) => console.info(`[tagged] ${m}`)
+  );
+  void collapsed.ready;
   // Duplicate handling (§7.10): listeners subscribe here, synchronously. Asking No Twins whether
   // it is handling duplicates is fire-and-forget (it never holds up startup).
   const duplicates = registerDuplicates({
@@ -72,6 +106,42 @@ export default defineBackground(() => {
     report: (m: string) => console.info(`[tagged] ${m}`),
   };
 
+  // Memory, CPU and low power (§7.12, §7.14): alarms, tab events and the offscreen battery
+  // document. Subscribed here, synchronously; `start()` then brings alarms and state in line. An
+  // e2e build may override what `system.memory` and `system.cpu` report (compiled out otherwise).
+  const systemOverrides = import.meta.env.MODE === 'e2e' ? createSystemOverrides() : undefined;
+  const performance = createPerformanceRuntime({
+    api: systemOverrides ? systemOverrides.wrap(api) : api,
+    db,
+    mru,
+    locks,
+    now,
+    sites,
+    extensionOrigin: deps.extensionOrigin,
+    onReplaced: (oldId, newId) => locks.request(STASH_LOCK, () => moveFirstSeen(api, oldId, newId)),
+  });
+  performance.register();
+  void performance.start();
+
+  // The offscreen page reports the battery. Only OUR offscreen page may (its own sender policy,
+  // separate from the page API's), and only the documented shape is accepted.
+  browser.runtime.onMessage.addListener((message, sender) => {
+    if ((message as { type?: unknown } | null)?.type !== BATTERY_MESSAGE_TYPE) return false;
+    const report = parseBatteryMessage(message);
+    if (
+      report &&
+      isOffscreenSender(sender, {
+        extensionId: browser.runtime.id,
+        origin: deps.extensionOrigin ?? '',
+      })
+    ) {
+      performance
+        .recordBattery(report)
+        .catch((e) => console.error('[tagged] battery report failed', e));
+    }
+    return false;
+  });
+
   // Listeners are registered synchronously at the top level, before any await (§7.16 rule 4),
   // so the event that woke the worker is not missed.
   browser.commands.onCommand.addListener((command) => {
@@ -99,7 +169,8 @@ export default defineBackground(() => {
       isPrivate: (url) => sites.isPrivateUrl(url),
       ready: () => sites.ready(),
     },
-    deps.report
+    deps.report,
+    { isLowPower: () => performance.isLowPower() }
   );
   void snapshots.ready;
   browser.runtime.onStartup.addListener(() => {
@@ -116,7 +187,15 @@ export default defineBackground(() => {
 
   // Bookmark observers (§7.1, §7.16 rule 6): subscribed synchronously, like every other listener.
   // They keep the index in step with the tree and repair a deleted Tagged folder.
-  const bookmarkSync = createBookmarkSync({ api, db, locks, now, sites, report: deps.report });
+  const bookmarkSync = createBookmarkSync({
+    api,
+    db,
+    locks,
+    now,
+    sites,
+    report: deps.report,
+    isLowPower: () => performance.isLowPower(),
+  });
   subscribeBookmarkSync(api, bookmarkSync);
   bookmarkSync.checkFolders().catch((e) => console.error('[tagged] folder check failed', e));
 
@@ -133,7 +212,16 @@ export default defineBackground(() => {
       import.meta.env.MODE === 'e2e' ? ['/tagged.html', '/harness.html'] : ['/tagged.html'],
   };
   const router = createMessageRouter(
-    { api, db, mru, locks, now, sites, appVersion: browser.runtime.getManifest().version },
+    {
+      api,
+      db,
+      mru,
+      locks,
+      now,
+      sites,
+      performance,
+      appVersion: browser.runtime.getManifest().version,
+    },
     senderPolicy
   );
   void router.warm(); // never rejects
@@ -176,7 +264,9 @@ export default defineBackground(() => {
     return true;
   });
 
-  if (testClock) registerTestHooks(deps, testClock, { omnibox });
+  if (testClock && systemOverrides) {
+    registerTestHooks(deps, testClock, { omnibox, performance, systemOverrides });
+  }
 
   // Finish what a previous worker life left half-done.
   replayJournal(api, db, { now, locks })
@@ -193,5 +283,9 @@ export default defineBackground(() => {
         console.info('[tagged] journal replay', r);
       }
     })
-    .catch((e) => console.error('[tagged] journal replay failed', e));
+    .catch((e) => console.error('[tagged] journal replay failed', e))
+    // A snooze a dead worker left `pending` becomes a real one (or is dropped) once the journal
+    // has been replayed: replay may have just finished closing its tabs.
+    .then(() => recoverPendingSnoozes({ api, db, locks, now }))
+    .catch((e) => console.error('[tagged] snooze recovery failed', e));
 });
