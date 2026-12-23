@@ -1,5 +1,6 @@
 import { type ChromeApi, TAB_GROUP_ID_NONE, type Tab } from '../../platform/chrome-api';
 import type { Snapshot, SnapshotGroup, SnapshotReason, SnapshotTab, SnapshotWindow } from '../db';
+import { splitIdOf } from '../layouts/panes';
 import { urlVerdict } from './restore';
 
 /**
@@ -53,11 +54,19 @@ function captureWindow(
     };
     const gid = tab.groupId;
     const group = gid !== undefined && gid !== TAB_GROUP_ID_NONE ? groups.get(gid) : undefined;
+    const split = splitIdOf(tab);
+    if (split !== undefined) entry.split = split;
     if (group && !tab.pinned) {
       entry.groupId = group.id;
       usedGroups.set(group.id, group);
     }
     kept.push(entry);
+  }
+  // A pane whose partner was left out (private, too long) is an ordinary tab.
+  for (const t of kept) {
+    if (t.split !== undefined && kept.filter((k) => k.split === t.split).length < 2) {
+      delete t.split;
+    }
   }
   if (kept.length === 0) return undefined;
   return {
@@ -128,7 +137,8 @@ export function hashWindows(windows: readonly SnapshotWindow[]): string {
         }
         slot = String(at);
       }
-      return `${t.pinned ? 'P' : 'u'}${slot}\t${t.url}`;
+      // Only marked when there is one, so snapshots taken before splits keep their hash.
+      return `${t.pinned ? 'P' : 'u'}${slot}\t${t.url}${t.split === undefined ? '' : '\t|'}`;
     });
     const groups = order.map((id) => {
       const g = w.groups.find((x) => x.id === id);

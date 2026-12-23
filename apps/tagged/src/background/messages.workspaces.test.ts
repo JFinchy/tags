@@ -51,6 +51,15 @@ describe('workspaces messages', () => {
     });
   });
 
+  it('says which excluded tags no longer exist', async () => {
+    await value('workspaces.save', { name: 'E', color: 'blue', include: ['w'], exclude: ['gone'] });
+    const preview = await value('workspaces.preview', { include: ['w'], exclude: ['gone'] });
+    expect(preview.emptyExcludes).toEqual(['gone']);
+    const list = await value('workspaces.list', {});
+    const [saved] = list.workspaces as unknown as Array<{ preview: { emptyExcludes: string[] } }>;
+    expect(saved?.preview.emptyExcludes).toEqual(['gone']);
+  });
+
   it('rejects a taken name, bad input, and editing from the popup', async () => {
     await value('workspaces.save', def);
     expect(await call('workspaces.save', { ...def, name: 'WORK' })).toEqual(bad);

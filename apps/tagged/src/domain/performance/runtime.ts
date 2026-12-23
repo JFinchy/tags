@@ -1,4 +1,6 @@
 import type { Alarm, Tab } from '../../platform/chrome-api';
+import { createCalm } from '../calm';
+import { partnerOf } from '../layouts/panes';
 import {
   type PerformanceSettings,
   readPerformanceSettings,
@@ -128,6 +130,8 @@ export interface PerformanceRuntime {
   toggleManual(): Promise<{ summary: string; state: LowPowerState }>;
   /** The offscreen page reported the battery. */
   recordBattery(report: BatteryReport): Promise<void>;
+  /** A browser start: everything low power did to pages and extensions is undone, then decided again. */
+  browserStarted(): Promise<void>;
   /** Synchronous, cached: for background work that must decide without awaiting. */
   isLowPower(): boolean;
   /** The first check of this worker life (alarms, offscreen, state). Never rejects. Call once. */
@@ -147,6 +151,7 @@ export function createPerformanceRuntime(
   const offscreen = options.offscreen ?? createOffscreenManager(api);
   let cached: LowPowerState = { ...INITIAL_LOW_POWER };
   let budgetOn = false;
+  const calm = createCalm({ api, locks: deps.locks, sites: deps.sites, now: deps.now });
   // Both the memory policy and low power move tabs around: ids that a discard swaps must be followed.
   const wiredDeps: PerformanceDeps = {
     ...deps,
@@ -274,10 +279,13 @@ export function createPerformanceRuntime(
   };
 
   const check = (source: CheckSource): Promise<CheckResult> =>
-    deps.locks.request(PERFORMANCE_LOCK, () => runCheck(source));
+    // Lighter pages and paused extensions follow the state, even when the rest of a check failed.
+    deps.locks
+      .request(PERFORMANCE_LOCK, () => runCheck(source))
+      .finally(() => calm.reconcile());
 
   async function setManual(on: boolean) {
-    return deps.locks.request(PERFORMANCE_LOCK, async () => {
+    const done = deps.locks.request(PERFORMANCE_LOCK, async () => {
       const { settings } = await readPerformanceSettings(api);
       const prev = await readLowPowerState(api);
       if (settings.lowPower.mode === 'off') {
@@ -318,6 +326,7 @@ export function createPerformanceRuntime(
         state: next,
       };
     });
+    return done.finally(() => calm.reconcile());
   }
 
   /** Mutes one tab that just started making sound in the background (low power is on). */
@@ -331,10 +340,17 @@ export function createPerformanceRuntime(
   }
 
   async function onActivated(tabId: number): Promise<void> {
-    if (!(await readClaims(api)).includes(tabId)) return;
-    // You switched to a tab Tagged muted: it must be audible now, low power or not.
-    await releaseClaim(api, tabId);
-    await api.tabs.update(tabId, { muted: false }).catch(() => undefined);
+    const claims = await readClaims(api);
+    if (claims.length === 0) return;
+    // You switched to a tab Tagged muted: it must be audible now, low power or not. A split comes
+    // on screen whole, so its other pane too.
+    const tabs = await api.tabs.query({});
+    const tab = tabs.find((t) => t.id === tabId);
+    for (const id of [tabId, tab && partnerOf(tabs, tab)?.id]) {
+      if (id === undefined || !claims.includes(id)) continue;
+      await releaseClaim(api, id);
+      await api.tabs.update(id, { muted: false }).catch(() => undefined);
+    }
   }
 
   let pendingBudgetCheck: ReturnType<typeof setTimeout> | undefined;
@@ -374,6 +390,10 @@ export function createPerformanceRuntime(
           : { supported: false, at };
       await writeBattery(api, reading);
       await check('battery');
+    },
+    browserStarted: async () => {
+      await calm.restoreAll();
+      await check('startup').catch(fail('startup check'));
     },
     isLowPower: () => cached.on,
     offscreen,
@@ -418,6 +438,7 @@ export function createPerformanceRuntime(
           );
         }),
         () => clearTimeout(pendingBudgetCheck),
+        calm.register(),
       ];
       return () => {
         for (const off of offs) off();

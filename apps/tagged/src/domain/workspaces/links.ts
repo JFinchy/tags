@@ -156,6 +156,13 @@ export async function syncLinksUnlocked(deps: LinkDeps): Promise<Links> {
 export const syncLinks = (deps: LinkDeps) =>
   deps.locks.request(WORKSPACE_LOCK, () => syncLinksUnlocked(deps));
 
+/** Runs the restart reconnection once more: groups can appear after a session's first sync. */
+export const relink = (deps: LinkDeps) =>
+  deps.locks.request(WORKSPACE_LOCK, async () => {
+    await deps.api.storage.session.remove(RELINKED_KEY);
+    await syncLinksUnlocked(deps);
+  });
+
 /** A rename made in Chrome becomes an offer. Our own title writes match the name and are ignored. */
 export function handleGroupUpdated(deps: LinkDeps, group: TabGroup): Promise<void> {
   return deps.locks.request(WORKSPACE_LOCK, async () => {
@@ -296,12 +303,7 @@ export function registerWorkspaceGroups(deps: LinkDeps): void {
   });
   deps.api.alarms.onAlarm((alarm) => {
     if (alarm.name !== RELINK_ALARM) return;
-    deps.locks
-      .request(WORKSPACE_LOCK, async () => {
-        await deps.api.storage.session.remove(RELINKED_KEY);
-        await syncLinksUnlocked(deps);
-      })
-      .catch(report);
+    relink(deps).catch(report);
   });
   syncLinks(deps).catch(report);
 }

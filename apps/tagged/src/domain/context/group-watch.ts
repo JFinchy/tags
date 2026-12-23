@@ -1,6 +1,7 @@
 import { type ChromeApi, TAB_GROUP_ID_NONE, type Tab } from '../../platform/chrome-api';
 import type { TaggedDb } from '../db';
 import type { SiteLookup } from '../sites/registry';
+import { tagCovers, termName } from '../tags/match';
 import { fold } from '../tags/names';
 import { isHttpUrl, normalisedKey } from '../url-key';
 import { readLinks } from '../workspaces/links';
@@ -79,11 +80,16 @@ async function offerTags(deps: GroupWatchDeps, tab: Tab, url: string, groupId: n
   const workspace = await deps.db.workspaces.get(workspaceId);
   if (!workspace) return;
   const page = await deps.db.pages.get(normalisedKey(url));
-  const own = new Set(
-    (await deps.db.tags.bulkGet(page?.tagIds ?? [])).flatMap((t) => (t ? [fold(t.name)] : []))
-  );
-  const excluded = new Set(workspace.exclude.map(fold));
-  const tags = workspace.include.filter((n) => !own.has(fold(n)) && !excluded.has(fold(n)));
+  const own = (await deps.db.tags.bulkGet(page?.tagIds ?? [])).flatMap((t) => (t ? [t.name] : []));
+  // Offer what the page does not already satisfy (a child of an included tag does).
+  const tags = [
+    ...new Set(
+      workspace.include
+        .filter((term) => !own.some((n) => tagCovers(term, n)))
+        .map(termName)
+        .filter((n) => !workspace.exclude.some((e) => tagCovers(e, n)))
+    ),
+  ];
   const others = (await readTagOffers(deps.api)).filter((o) => o.tabId !== tab.id);
   await writeTagOffers(
     deps.api,
@@ -196,4 +202,12 @@ export function registerGroupWatch(deps: GroupWatchDeps): { idle(): Promise<void
       await chain;
     },
   };
+}
+
+export async function purgePrivateTagOffers(api: ChromeApi, isPrivate: (url: string) => boolean) {
+  const offers = await readTagOffers(api);
+  await writeTagOffers(
+    api,
+    offers.filter((o) => !isPrivate(o.url))
+  );
 }

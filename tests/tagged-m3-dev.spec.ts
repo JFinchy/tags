@@ -33,7 +33,8 @@ const windowBounds = { left: 0, top: 0, width: 800, height: 600 };
 
 test.beforeAll(async () => {
   site = await startLocalSite();
-  launched = await launchExtension(TAGGED_EXTENSION, '');
+  // Without this Playwright resizes the window a tile has just made back to 1280x720, at random.
+  launched = await launchExtension(TAGGED_EXTENSION, '', { noViewportEmulation: true });
   try {
     harness = await openHarness(launched.context, launched.extensionId);
     harnessWindowId = await harness.page.evaluate(
@@ -280,15 +281,30 @@ test('compare environments opens the same path on the other origin, tiled in two
     expect(source).toBeTruthy();
     expect(other).toBeTruthy();
     // Left half: the original window, same origin, untouched URL. Right half: the other origin.
-    // Chrome will not make a window narrower than 500px, so on this small screen the halves overlap.
-    const atLeastMin = (w: number) => Math.max(w, 500);
-    expect(source).toMatchObject({ left: before.left, top: before.top, width: atLeastMin(half) });
+    expect(source).toMatchObject({ left: before.left, top: before.top });
     expect(other).toMatchObject({
       left: before.left + half,
       top: before.top,
-      width: atLeastMin(before.width - half),
       height: before.height,
     });
+    // Linux headless tiles to the exact halves. macOS Chrome will not make a window narrower than
+    // 500px, so there a smaller half comes out wider and the two overlap. That minimum is briefly a
+    // few px more on a window whose toolbar is still changing (501 to 520 seen): a range there only.
+    const widths = [
+      [source, half],
+      [other, before.width - half],
+    ] as const;
+    for (const [w, wanted] of widths) {
+      if (process.platform === 'darwin' && wanted < 500) {
+        expect(w?.width).toBeGreaterThanOrEqual(500);
+        expect(w?.width).toBeLessThanOrEqual(540);
+      } else {
+        expect(w?.width).toBe(wanted);
+      }
+    }
+    // They overlap by no more than what the left window has over its half.
+    const overlap = (source?.left ?? 0) + (source?.width ?? 0) - (other?.left ?? 0);
+    expect(overlap).toBeLessThanOrEqual((source?.width ?? 0) - half);
     expect(await tabUrl(id)).toBe(target);
     const otherTabs = (await allTabs()).filter((t) => t.windowId === (other?.id as number));
     expect(otherTabs.map((t) => t.url)).toEqual([`${site.altOrigin}/cmp/path?q=1`]);

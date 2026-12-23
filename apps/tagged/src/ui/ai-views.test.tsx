@@ -146,13 +146,20 @@ describe('every AI result says where it came from', () => {
         windowId: 1,
         method: 'site',
         left: 0,
-        groups: [{ name: 'A', color: 'blue', tabs: [{ tabId: 1, title: 'T', url: 'u' }] }],
+        groups: [
+          {
+            name: 'A',
+            color: 'blue',
+            source: 'namedBy' in named ? 'model' : 'none',
+            tabs: [{ tabId: 1, title: 'T', url: 'u' }],
+          },
+        ],
         ...named,
       },
     });
     render(<TidyView transport={t.port} />);
     fireEvent.click(screen.getByRole('button', { name: 'Preview groups' }));
-    expect((await screen.findByTestId('tidy-source')).textContent).toContain(label);
+    expect((await screen.findByTestId('tidy-name-source')).textContent).toContain(label);
   });
 });
 
@@ -236,5 +243,37 @@ describe('TidyView', () => {
         },
       ],
     });
+  });
+
+  it('labels each group with the source of its own name, until the person renames it', async () => {
+    const group = (name: string, source: string, tabId: number) => ({
+      name,
+      color: 'blue',
+      source,
+      tabs: [{ tabId, title: `T${tabId}`, url: `https://a.example/${tabId}` }],
+    });
+    const t = transport({
+      'tidy.plan': {
+        status: 'ok',
+        windowId: 1,
+        method: 'meaning',
+        namedBy: 'local',
+        namedModel: 'm',
+        left: 0,
+        groups: [group('Work', 'rule', 1), group('Db', 'model', 2), group('x', 'none', 3)],
+      },
+    });
+    render(<TidyView transport={t.port} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Preview groups' }));
+    const labels = async () =>
+      (await screen.findAllByTestId('tidy-name-source')).map((n) => n.textContent);
+    expect(await labels()).toEqual([
+      'From your rule',
+      'From m on this computer',
+      'Suggested without AI',
+    ]);
+    expect(screen.getByTestId('tidy-source').textContent).not.toContain('From m');
+    fireEvent.change(screen.getByLabelText('Name of group 1'), { target: { value: 'Mine' } });
+    expect(await labels()).toEqual(['From m on this computer', 'Suggested without AI']);
   });
 });

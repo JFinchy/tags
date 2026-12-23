@@ -134,6 +134,8 @@ export async function mergeIntoDb(
         name: incoming.name,
         key: incoming.key,
         color: incoming.color,
+        ...(incoming.colorSet ? { colorSet: true } : {}),
+        ...(incoming.inherits ? { inherits: true } : {}),
         createdAt: incoming.createdAt,
       };
       await db.tags.add(tag);
@@ -157,6 +159,7 @@ export async function mergeIntoDb(
               name,
               key,
               color: colorForName(name),
+              inherits: true,
               createdAt: p.createdAt,
             };
             await db.tags.add(tag);

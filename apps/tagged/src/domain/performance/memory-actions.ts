@@ -1,6 +1,7 @@
 import { TAB_GROUP_ID_NONE, type Tab } from '../../platform/chrome-api';
 import { STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
+import { partnerOf } from '../layouts/panes';
 import { type MemorySettings, workCollapseOptions } from '../settings';
 import { isTaggedUrl } from '../shelf/evaluate';
 import { shelfMode } from '../shelf/sweep';
@@ -8,7 +9,12 @@ import { ensureSafetySnapshot } from '../snapshots/store';
 import { ensureShelfFolder } from '../stash/folder';
 import { type FolderState, loadFolderState, stashOne } from '../stash/stash';
 import { suspendTabs } from '../suspend';
-import { exemptionContext, gatherCandidates, type PerformanceDeps } from './candidates';
+import {
+  exemptionContext,
+  gatherCandidates,
+  neverShelve,
+  type PerformanceDeps,
+} from './candidates';
 import { EMPTY_FLAGS, type FlagState, readFlagState, writeFlagState } from './flags';
 import {
   activeSplitIds,
@@ -158,9 +164,13 @@ function mergePicks(a: readonly Pick[], b: readonly Pick[]): Pick[] {
 const candidateOf = (candidates: readonly Candidate[], pick: Pick): Candidate =>
   candidates.find((c) => c.tab.id === pick.tab.id) as Candidate;
 
-/** A tab the shelve-untagged action may close: untagged and not in a tab group. */
+/** A tab the shelve-untagged action may close: untagged, ungrouped and not “never shelve”. */
 export function canShelve(c: Candidate): boolean {
-  return !c.tagged && (c.tab.groupId === undefined || c.tab.groupId === TAB_GROUP_ID_NONE);
+  return (
+    !c.tagged &&
+    !c.neverShelve &&
+    (c.tab.groupId === undefined || c.tab.groupId === TAB_GROUP_ID_NONE)
+  );
 }
 
 interface ShelveResult {
@@ -223,6 +233,8 @@ export async function shelveUntagged(
       if (
         exempt ||
         grouped ||
+        neverShelve(deps, fresh) ||
+        (await splitHeld(deps, fresh, pending, sessionId, split)) ||
         fresh.url === undefined ||
         (await isTaggedUrl(db, fresh.url, collapse))
       ) {
@@ -248,4 +260,22 @@ export async function shelveUntagged(
     }
     return result;
   });
+}
+
+/** Whether `tab` is one pane of a split with an exemption on either side: then both stay (§7.15). */
+async function splitHeld(
+  deps: PerformanceDeps,
+  tab: Tab,
+  pending: ReadonlySet<string>,
+  sessionId: string,
+  split: ReadonlySet<number>
+): Promise<boolean> {
+  const partner = partnerOf(await deps.api.tabs.query({ windowId: tab.windowId }), tab);
+  if (!partner) return false;
+  const exempt = candidateExemption(
+    partner,
+    exemptionContext(deps, partner, pending, sessionId, split)
+  );
+  // An unloaded partner is not a protected one.
+  return neverShelve(deps, partner) || (exempt !== undefined && exempt !== 'discarded');
 }

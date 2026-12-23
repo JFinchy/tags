@@ -1,3 +1,4 @@
+import type { ChromeApi } from '../../platform/chrome-api';
 /**
  * Query-param presets (§3.8, §7.10: "A query preset adds or removes only its own parameters;
  * everything else in the query stays"). The query is edited as raw `&` segments, never
@@ -95,3 +96,17 @@ export function togglePreset(
 /** Session-storage keys holding the query each preset replaced (they may hold tokens). */
 export const PRESET_MEMORY_PREFIX = 'devPreset:';
 export const presetMemoryKey = (id: string) => `${PRESET_MEMORY_PREFIX}${id}`;
+
+/** The remembered queries are keyed by page URL: private pages go. */
+export async function purgePrivatePresetMemory(
+  api: ChromeApi,
+  isPrivate: (url: string) => boolean
+) {
+  for (const [key, raw] of Object.entries(await api.storage.session.get())) {
+    if (!key.startsWith(PRESET_MEMORY_PREFIX) || !Array.isArray(raw)) continue;
+    const kept = raw.filter((m: { at?: unknown }) => typeof m.at === 'string' && !isPrivate(m.at));
+    if (kept.length === raw.length) continue;
+    if (kept.length === 0) await api.storage.session.remove(key);
+    else await api.storage.session.set({ [key]: kept });
+  }
+}

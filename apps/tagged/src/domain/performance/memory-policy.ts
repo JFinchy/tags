@@ -110,6 +110,8 @@ export interface Candidate {
   suspendFirst: boolean;
   /** The page carries a tag that still exists. */
   tagged: boolean;
+  /** The site's Shelf rule is `never`: suspended or flagged like any other, never closed. */
+  neverShelve?: boolean;
 }
 
 /** `suspend-first` sites first, then the longest idle, then the lowest id (a stable order). */

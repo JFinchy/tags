@@ -3,8 +3,10 @@ import { useState } from 'react';
 import type { ResultTarget } from '../background/messages';
 import type { TagColor } from '../domain/db';
 import type { RankedResult } from '../domain/palette';
+import { termName } from '../domain/tags/match';
 import { colorForName } from '../domain/tags/names';
 import { formatShelvesIn } from './shelf-format';
+import { chipProps } from './TagChip';
 import { WorkTitle } from './work-chip';
 
 export function resultTitle(result: RankedResult): string {
@@ -160,14 +162,24 @@ export function ResultRow({
               {showDomain ? ` · ${domain}` : ''}
               {result.kind === 'tab' && result.archived ? ' · also saved' : ''}
               {result.kind === 'archive' && result.shelved ? ' · Shelved' : ''}
+              {result.kind !== 'workspace' && result.work?.live?.checksOnGithub
+                ? ' · Checks: open on GitHub'
+                : ''}
             </span>
           </span>
           <span className="tagged-result-tags">
-            {tags.slice(0, 3).map((tag) => (
-              <span key={tag} className={`tg tg-${tagColors[tag] ?? colorForName(tag)} tagged-tag`}>
-                #{tag}
-              </span>
-            ))}
+            {tags.slice(0, 3).map((tag) => {
+              const chip = chipProps(tag);
+              return (
+                <span
+                  key={tag}
+                  className={`tg tg-${tagColors[termName(tag)] ?? colorForName(termName(tag))} tagged-tag`}
+                  title={chip.title}
+                >
+                  {chip.text}
+                </span>
+              );
+            })}
             {tags.length > 3 ? <span className="tagged-more-tags">+{tags.length - 3}</span> : null}
           </span>
           {result.kind === 'tab' && result.tab.shelvesAt !== undefined ? (

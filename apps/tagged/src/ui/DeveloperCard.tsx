@@ -5,6 +5,7 @@ import { profileOrigin, validateProfilePattern } from '../domain/dev/profiles';
 import { DeveloperOptions } from './DeveloperOptions';
 import { ProfileForm } from './ProfileForm';
 import type { PaletteTransport } from './runtime-client';
+import { SiteData } from './SiteData';
 
 type DevItem = MessageMap['dev.list']['result']['items'][number];
 
@@ -104,6 +105,7 @@ function DevItemList({
   onEdit,
   disconnected,
   onReconnect,
+  onClear,
 }: {
   label: string;
   empty: string;
@@ -115,6 +117,8 @@ function DevItemList({
   /** Ids whose host access is missing. */
   disconnected?: ReadonlySet<string>;
   onReconnect?: (item: DevItem) => void;
+  /** Environments only: ask to clear the site data of its origin. */
+  onClear?: (item: DevItem) => void;
 }) {
   if (items === undefined) {
     return <span className="loading loading-spinner" role="img" aria-label="Loading" />;
@@ -141,6 +145,17 @@ function DevItemList({
                 onClick={() => onReconnect(item)}
               >
                 Reconnect
+              </button>
+            ) : null}
+            {onClear ? (
+              <button
+                type="button"
+                className="btn btn-xs btn-ghost"
+                disabled={busy}
+                aria-label={`Clear site data for ${item.name}`}
+                onClick={() => onClear(item)}
+              >
+                Clear data
               </button>
             ) : null}
             <button
@@ -251,6 +266,7 @@ export function DeveloperCard({
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<DevItem>();
+  const [clearing, setClearing] = useState<DevItem>();
   const [editingProfile, setEditingProfile] = useState<ProfileView>();
   const alive = useRef(true);
   const profiles = items?.filter((item) => item.kind === 'profile');
@@ -522,7 +538,19 @@ export function DeveloperCard({
           busy={busy}
           onDelete={(item) => void remove(item)}
           onEdit={setEditing}
+          onClear={setClearing}
         />
+        {clearing ? (
+          <SiteData
+            key={clearing.id}
+            transport={transport}
+            environment={clearing}
+            onDone={(done) => {
+              setClearing(undefined);
+              if (done) setMessage(done);
+            }}
+          />
+        ) : null}
         <PairForm
           key={editingOf('environment')?.id ?? 'new-environment'}
           editing={editingOf('environment')}

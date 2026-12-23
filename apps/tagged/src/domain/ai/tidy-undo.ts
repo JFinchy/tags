@@ -133,3 +133,27 @@ export function undoTidyStash(deps: TidyUndoDeps, id: string): Promise<string> {
     return said.join(' · ');
   });
 }
+
+/** A site that turned private: its pages, their tags and any group holding them leave the record. */
+export function purgePrivateTidyUndo(
+  deps: { db: TaggedDb; locks: LockManager },
+  isPrivate: (url: string) => boolean
+): Promise<void> {
+  const { db } = deps;
+  return deps.locks.request(STASH_LOCK, async () => {
+    const record = (await db.meta.get(TIDY_UNDO_KEY))?.value as TidyMade | undefined;
+    if (!record) return;
+    const hidden = (made: TidyPageMade) =>
+      isPrivate(made.key) || isPrivate(made.after.url) || isPrivate(made.bookmark?.url ?? '');
+    const pages = record.pages.filter((made) => !hidden(made));
+    const groups = record.groups.filter((g) => !g.pageKeys.some(isPrivate));
+    if (pages.length === record.pages.length && groups.length === record.groups.length) return;
+    const used = new Set(pages.flatMap((made) => made.after.tagIds));
+    const tags = record.tags.filter((t) => used.has(t.id));
+    if (pages.length === 0 && groups.length === 0) await db.meta.delete(TIDY_UNDO_KEY);
+    else {
+      const value: TidyMade = { ...record, pages, groups, tags };
+      await db.meta.put({ key: TIDY_UNDO_KEY, value });
+    }
+  });
+}

@@ -138,6 +138,8 @@ export default defineConfig({
       // M4: the archive index and its vectors must not be evicted under storage pressure.
       // No install warning.
       'unlimitedStorage',
+      // M4b: the screens' work areas, for window tiling (§7.15). No install warning.
+      'system.display',
     ],
     // M4: bundled WASM for the search model. `wasm-unsafe-eval` allows compiling WebAssembly only:
     // no remote script, no JavaScript `eval`. Approved by the user; nothing may be added to it.
@@ -149,7 +151,9 @@ export default defineConfig({
     // M3: `cookies` for auth profiles (§3.8), also optional and also requested from a click
     // (the Developer card's profile-access toggle, §7.2). Sorted like the snapshot test.
     // M4-3b: `sessions` lists tabs from the person's other devices, asked from its Settings click.
-    optional_permissions: ['cookies', 'notifications', 'sessions'],
+    // M4b-3: `management` (pause the extensions the person picked in low power; Chrome warns) and
+    // `browsingData` (clear a dev environment's site data), each asked from its own click.
+    optional_permissions: ['browsingData', 'cookies', 'management', 'notifications', 'sessions'],
     // M3: the default scoped hosts of a profile pattern (§7.2) — localhost and 127.0.0.1 only,
     // portless so every port is covered. Optional: no install warning, requested from the same
     // click as `cookies`. User-added dev hosts are requested at runtime, never declared here.
@@ -159,8 +163,13 @@ export default defineConfig({
     commands: {
       'open-palette': { description: 'Open the Tagged palette' },
       'previous-tab': { description: 'Jump to the previous tab' },
-      'stash-tab': { description: 'Stash current tab' },
+      'stash-tab': { description: 'Stash current tab (both panes of a split)' },
       'tag-tab': { description: 'Tag current tab' },
+      // M4b: split view and tiling (§7.15). Bound by the person or not at all.
+      'swap-panes': { description: 'Swap split view sides' },
+      'tile-halves': { description: 'Tile windows in halves' },
+      'tile-left': { description: 'This window: left half' },
+      'tile-right': { description: 'This window: right half' },
     },
     // The omnibox keyword needs no permission (§7.1): `t` then Space searches open tabs and the archive.
     omnibox: { keyword: 't' },

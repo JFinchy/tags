@@ -94,6 +94,7 @@ export function createSystemOverrides() {
       return {
         ...api,
         system: {
+          display: api.system.display,
           memory: {
             getInfo: () => (memory ? Promise.resolve({ ...memory }) : api.system.memory.getInfo()),
           },

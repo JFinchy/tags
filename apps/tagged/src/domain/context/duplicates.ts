@@ -1,3 +1,4 @@
+import type { Table } from 'dexie';
 import { type ChromeApi, isBookmarkNotFound } from '../../platform/chrome-api';
 import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { loadScope, scopeOfNode } from '../bookmarks/scope';
@@ -7,6 +8,7 @@ import { mergePage } from '../data/merge';
 import type { PageMeta, TaggedDb } from '../db';
 import { ensureTaggedFolder } from '../stash/folder';
 import { isHttpUrl } from '../url-key';
+import { MERGE_UNDO_KEY, type MergedText } from './merge-undo-key';
 
 /**
  * Duplicate saved pages (§7.13 archive health): records that differ only by http/https, `www.`, a
@@ -16,7 +18,7 @@ import { isHttpUrl } from '../url-key';
  *    the Tagged folder, and only when nothing else points at it;
  *  - never involves adopted bookmarks (the person's own) or private sites.
  */
-export const MERGE_UNDO_KEY = 'archive.mergeUndo';
+export { MERGE_UNDO_KEY };
 const MAX_UNDO = 20;
 const TRACKING = /^(utm_[a-z]+|fbclid|gclid|mc_cid|mc_eid)$/i;
 
@@ -82,6 +84,8 @@ export interface MergeUndo {
   losers: PageMeta[];
   bookmarks: RemovedBookmark[];
   groups: Array<{ id: string; pageKeys: string[] }>;
+  /** The saved text and summaries of the pages as they were, and what the kept one was given. */
+  text?: MergedText;
   /** Set once Undo has put the records back, so running it again only finishes the bookmarks. */
   recordsDone?: boolean;
 }
@@ -184,8 +188,10 @@ async function mergeLocked(deps: HealthDeps, keys: string[]): Promise<MergeResul
 
   // Tags and notes can change while the bookmarks are read (the popup takes neither lock), so
   // everything is decided from what the pages say inside the transaction that changes them.
-  const written = await db.transaction('rw', db.pages, db.stashedGroups, db.meta, () =>
-    writeMerge(deps, [keeper, ...losers], candidates, fallbackId)
+  const written = await db.transaction(
+    'rw',
+    [db.pages, db.stashedGroups, db.meta, db.excerpts, db.summaries],
+    () => writeMerge(deps, [keeper, ...losers], candidates, fallbackId)
   );
   if (!written) return refused('Those pages changed just now. Try again.');
   const { undo, merged } = written;
@@ -249,6 +255,10 @@ async function writeMerge(
         ? candidates.filter((b) => byKey.get(b.pageKey)?.bookmarkId === b.id)
         : [],
     groups: groups.map((g) => ({ id: g.id, pageKeys: g.pageKeys })),
+    text: await moveText(
+      db,
+      still.map((p) => p.key)
+    ),
   };
   await writeMergeUndos(db, [...(await readMergeUndos(db)), undo]);
   await db.pages.put(merged);
@@ -258,6 +268,48 @@ async function writeMerge(
     await db.stashedGroups.update(g.id, { pageKeys });
   }
   return { undo, merged };
+}
+
+const present = <T>(rows: Array<T | undefined>) => rows.filter((r): r is T => r !== undefined);
+const newest = <T>(rows: T[], at: (row: T) => number) =>
+  rows.reduce<T | undefined>((best, r) => (!best || at(r) > at(best) ? r : best), undefined);
+
+/** Gives the kept page (`keys[0]`) the newest text and summary any of the pages had. */
+async function moveText(db: TaggedDb, keys: string[]): Promise<MergedText> {
+  const keeper = keys[0] as string;
+  const excerpts = present(await db.excerpts.bulkGet(keys));
+  const summaries = present(await db.summaries.bulkGet(keys));
+  const excerpt = newest(excerpts, (r) => r.capturedAt);
+  const summary = newest(summaries, (r) => r.createdAt);
+  const text: MergedText = { excerpts, summaries };
+  if (excerpt) {
+    text.keptExcerpt = { ...excerpt, key: keeper };
+    await db.excerpts.put(text.keptExcerpt);
+  }
+  if (summary) {
+    text.keptSummary = { ...summary, key: keeper };
+    await db.summaries.put(text.keptSummary);
+  }
+  return text;
+}
+
+/**
+ * Gives every page its own rows back. The kept page's row changes only while it is still the one
+ * the merge gave it, so anything captured or summarised since stays.
+ */
+async function restoreRows<T extends { key: string; text: string }>(
+  table: Table<T, string>,
+  rows: T[],
+  given: T | undefined,
+  keeper: string
+) {
+  for (const row of rows) {
+    if (row.key !== keeper && !(await table.get(row.key))) await table.put(row);
+  }
+  if (!given || (await table.get(keeper))?.text !== given.text) return;
+  const own = rows.find((r) => r.key === keeper);
+  if (own) await table.put(own);
+  else await table.delete(keeper);
 }
 
 /** With `#tags` in titles on, makes the kept bookmark's title say what its record says. */
@@ -327,7 +379,8 @@ export function undoMerge(deps: HealthDeps, undoId: string): Promise<{ summary: 
       if (!undo.recordsDone) {
         const removed = new Set(undo.bookmarks.map((b) => b.id));
         const losers = new Set(undo.losers.map((p) => p.key));
-        await db.transaction('rw', db.pages, db.stashedGroups, db.meta, async () => {
+        const tables = [db.pages, db.stashedGroups, db.meta, db.excerpts, db.summaries];
+        await db.transaction('rw', tables, async () => {
           for (const p of undo.losers) {
             const existing = await db.pages.get(p.key);
             const back =
@@ -343,6 +396,12 @@ export function undoMerge(deps: HealthDeps, undoId: string): Promise<{ summary: 
             if (!now) continue;
             const pageKeys = unmergeKeys(now.pageKeys, g.pageKeys, undo.merged.key, losers);
             await db.stashedGroups.update(g.id, { pageKeys });
+          }
+          const kept = undo.merged.key;
+          const { text } = undo;
+          if (text) {
+            await restoreRows(db.excerpts, text.excerpts, text.keptExcerpt, kept);
+            await restoreRows(db.summaries, text.summaries, text.keptSummary, kept);
           }
           await save(record);
         });

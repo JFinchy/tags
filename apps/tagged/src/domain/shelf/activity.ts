@@ -1,4 +1,5 @@
 import type { ChromeApi, Tab } from '../../platform/chrome-api';
+import { createLockManager } from '../../platform/locks';
 import { normalisedKey } from '../url-key';
 
 /**
@@ -25,6 +26,13 @@ interface SavedSeen {
   /** Normalised URL to first-seen ms. */
   entries: Record<string, number>;
 }
+
+/**
+ * The save and the private purge rewrite the same stored map, so they take turns: a save that
+ * judged a page before its site turned private finishes first, and the purge then removes it.
+ */
+const ledger = createLockManager();
+const LEDGER_LOCK = 'tagged-shelf-seen';
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -85,12 +93,24 @@ export async function loadActivity(
 }
 
 /** Writes the session map (by tab id) and the local copy (by URL). Callers treat failure as non-fatal. */
-export async function saveActivity(
+export function saveActivity(
   api: ChromeApi,
   sessionId: string,
   tabs: readonly Tab[],
   firstSeen: ReadonlyMap<number, number>,
   /** Private pages are never written to storage.local (§7.16 rule 5). Required on purpose. */
+  isPrivate: (url: string) => boolean
+): Promise<void> {
+  return ledger.request(LEDGER_LOCK, () =>
+    writeActivity(api, sessionId, tabs, firstSeen, isPrivate)
+  );
+}
+
+async function writeActivity(
+  api: ChromeApi,
+  sessionId: string,
+  tabs: readonly Tab[],
+  firstSeen: ReadonlyMap<number, number>,
   isPrivate: (url: string) => boolean
 ): Promise<void> {
   const byId: Record<string, number> = {};
@@ -118,10 +138,14 @@ export async function saveActivity(
  * Removes the saved URLs of pages that are private now (a site just became private). Their
  * in-session first-seen times are by tab id and stay. Never throws.
  */
-export async function purgePrivateActivity(
+export function purgePrivateActivity(
   api: ChromeApi,
   isPrivate: (url: string) => boolean
 ): Promise<void> {
+  return ledger.request(LEDGER_LOCK, () => dropPrivate(api, isPrivate));
+}
+
+async function dropPrivate(api: ChromeApi, isPrivate: (url: string) => boolean): Promise<void> {
   try {
     const saved = (await api.storage.local.get(SEEN_LOCAL_KEY))[SEEN_LOCAL_KEY];
     if (!isRecord(saved) || !isRecord(saved.entries)) return;

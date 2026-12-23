@@ -1,6 +1,7 @@
 import type { ChromeApi, Tab } from '../../platform/chrome-api';
 import type { LockManager } from '../../platform/locks';
 import type { Snapshot, SnapshotGroup, SnapshotTab, SnapshotWindow } from '../db';
+import { canSplit } from '../layouts/panes';
 import { normalisedKey } from '../url-key';
 import { discardWhenCommitted } from './lazy';
 
@@ -211,6 +212,7 @@ async function restoreWindow(
   counts.windows += 1;
   counts.tabs += created.length;
   const liveGroups = await regroup(api, win.id, created, planned.source.groups);
+  await splitAgain(api, created);
   if (options.lazy) {
     const settled = await discardWhenCommitted(
       api,
@@ -227,6 +229,27 @@ async function restoreWindow(
   }
   await collapseGroups(api, win.id, planned.source.groups, liveGroups);
   return win.id;
+}
+
+/**
+ * Splits the pairs that were split, where both pages were opened and the browser can. Otherwise, or
+ * if Chrome refuses, they stay two ordinary tabs (§7.15).
+ */
+async function splitAgain(
+  api: ChromeApi,
+  created: ReadonlyArray<{ snap: SnapshotTab; tab: Tab }>
+): Promise<void> {
+  if (!canSplit(api)) return;
+  for (const [i, left] of created.entries()) {
+    const right = created[i + 1];
+    if (left.snap.split === undefined || right?.snap.split !== left.snap.split) continue;
+    if (left.snap.pinned || right.snap.pinned) continue;
+    try {
+      await api.tabs.createSplit?.([left.tab.id, right.tab.id]);
+    } catch (e) {
+      console.error('[tagged] restore: could not split two tabs again', message(e));
+    }
+  }
 }
 
 /**

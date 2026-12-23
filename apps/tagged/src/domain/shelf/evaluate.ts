@@ -6,6 +6,7 @@ import {
   type TabGroup,
 } from '../../platform/chrome-api';
 import type { TaggedDb } from '../db';
+import { partnerOf } from '../layouts/panes';
 import type { MruTracker } from '../mru';
 import type { ShelfSettings } from '../settings';
 import type { SiteLookup } from '../sites/registry';
@@ -103,6 +104,23 @@ export async function isTaggedUrl(
 }
 
 /**
+ * A split is one unit (§7.15): a pane that is due waits until its partner is due too, and takes the
+ * partner's reason for waiting. Panes of a group Shelf decides as one are already decided together.
+ */
+function keepSplitsWhole(tabs: EvaluatedTab[]): void {
+  for (const t of tabs) {
+    if (t.unit || t.decision.action !== 'shelve') continue;
+    const partner = partnerOf(
+      tabs.map((x) => x.tab),
+      t.tab
+    );
+    const other = partner && tabs.find((x) => x.tab.id === partner.id);
+    if (!other || other.decision.action === 'shelve') continue;
+    t.decision = { ...other.decision, action: other.decision.action };
+  }
+}
+
+/**
  * Reads the world and decides for every open tab. Reads only: nothing is written, so the
  * palette's warning and the sweep share it. A tab first seen here has first-seen = `now`.
  * `collapse` is the pre-read Developer identity options (§7.17), read once by the caller.
@@ -196,6 +214,7 @@ export async function evaluateTabs(
       });
     }
   }
+  keepSplitsWhole(tabs);
   const position = new Map(allTabs.map((t, i) => [t.id, i]));
   tabs.sort((a, b) => (position.get(a.tab.id) ?? 0) - (position.get(b.tab.id) ?? 0));
   return { tabs, activity, sessionId, allTabs };

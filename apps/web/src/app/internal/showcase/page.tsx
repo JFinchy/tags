@@ -1,6 +1,6 @@
-"use client";
+'use client';
 
-import { Container, Stack, Grid } from '@tag-manager/ui';
+import { Container, Grid, Stack } from '@tag-manager/ui';
 
 export default function ShowcasePage() {
   return (
@@ -10,7 +10,11 @@ export default function ShowcasePage() {
 
         <section>
           <h2 className="text-2xl font-semibold mb-4">Container</h2>
-          <Container size="md" padding="md" className="bg-neutral-100 dark:bg-neutral-800 rounded-lg">
+          <Container
+            size="md"
+            padding="md"
+            className="bg-neutral-100 dark:bg-neutral-800 rounded-lg"
+          >
             <p>This is a container component. It centers its content and applies a max-width.</p>
           </Container>
         </section>
@@ -35,7 +39,6 @@ export default function ShowcasePage() {
             <div className="bg-secondary text-secondary-content p-4 rounded">Grid Item 6</div>
           </Grid>
         </section>
-
       </Stack>
     </Container>
   );

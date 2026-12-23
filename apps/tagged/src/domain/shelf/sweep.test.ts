@@ -850,6 +850,22 @@ describe('shelveOneTab ("Shelve now" on one row)', () => {
     expect(await e.db.pendingClose.count()).toBe(0);
   });
 
+  it('marks the panes of a split in Upcoming, so the view can say both go', async () => {
+    const a = e.idleTab(URL_A, 0);
+    const b = e.idleTab(URL_B, 0);
+    e.idleTab('https://example.com/c', 0);
+    e.api.fake.setSplitView([a.id, b.id]);
+    await e.seen();
+    e.clock.t += 23 * HOUR_MS + 30 * 60_000;
+    await e.keepAlive();
+    const { upcoming } = await shelfPreview(e.deps);
+    expect(Object.fromEntries(upcoming.map((u) => [u.url, u.split]))).toEqual({
+      [URL_A]: true,
+      [URL_B]: true,
+      'https://example.com/c': undefined,
+    });
+  });
+
   it('leaves exempt tabs open, and says why', async () => {
     const pinned = e.idleTab(URL_A, 0);
     await e.api.tabs.update(pinned.id, { pinned: true });

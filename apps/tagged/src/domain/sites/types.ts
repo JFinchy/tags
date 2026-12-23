@@ -5,8 +5,7 @@ import { parseSitePattern, SitePatternError } from './pattern';
  * A per-site rule (reset proposal §7.10). Stored in `storage.sync`, one item per rule
  * (`site:<id>`), validated field by field on every read. The long `description` lives in
  * IndexedDB (`siteNotes`), never here. Unknown keys are kept in `extra` and written back, so a
- * rule edited on a newer version keeps its newer fields. Room is left for M3 "Production" and M4b
- * "Open in" / "Home URL": they will arrive as new optional fields.
+ * rule edited on a newer version keeps its newer fields.
  */
 
 export const DUPLICATE_ACTIONS = ['allow', 'jump', 'close-old', 'flag'] as const;
@@ -37,10 +36,40 @@ export interface SiteRule {
    * sets it to false opts that site out, field by field like every other field.
    */
   autoTags?: boolean;
+  /** "Open in: beside this tab" (§7.15): a link to a matching page opens in a split. */
+  openBeside?: boolean;
+  /**
+   * "Open in" (§7.10, §7.11): where a NEW tab of a matching page goes. `anywhere` overrides a
+   * broader rule; `window` is the site's own window; `group:<name>` the tab group of that name.
+   */
+  openIn?: OpenIn;
+  /** "Home URL" (§7.10): a path on the site that "Back to home" returns a pinned tab to. */
+  homeUrl?: string;
   createdAt: number;
   updatedAt: number;
   /** Keys this version does not know, preserved on write. */
   extra?: Record<string, unknown>;
+}
+
+export type OpenIn = 'anywhere' | 'window' | `group:${string}`;
+export const MAX_HOME_URL = 2000;
+
+export function isOpenIn(v: unknown): v is OpenIn {
+  if (v === 'anywhere' || v === 'window') return true;
+  if (typeof v !== 'string' || !v.startsWith('group:')) return false;
+  const name = v.slice('group:'.length);
+  return name.trim() === name && name.length > 0 && name.length <= MAX_NAME;
+}
+
+/** A path on the same site: `/x`, never `//other.host`, a scheme or a backslash trick. */
+export function isHomePath(v: unknown): v is string {
+  return (
+    typeof v === 'string' &&
+    v.length <= MAX_HOME_URL &&
+    v.startsWith('/') &&
+    !v.startsWith('//') &&
+    ![...v].some((c) => c === '\\' || c <= ' ')
+  );
 }
 
 export const MAX_NAME = 100;
@@ -61,6 +90,9 @@ const KNOWN_KEYS = new Set([
   'memory',
   'private',
   'autoTags',
+  'openBeside',
+  'openIn',
+  'homeUrl',
   'createdAt',
   'updatedAt',
 ]);
@@ -141,6 +173,9 @@ export function parseSiteRule(raw: unknown, idHint?: string): SiteRule | undefin
   if (oneOf(MEMORY_MODES, raw.memory)) rule.memory = raw.memory;
   if (typeof raw.private === 'boolean') rule.private = raw.private;
   if (typeof raw.autoTags === 'boolean') rule.autoTags = raw.autoTags;
+  if (typeof raw.openBeside === 'boolean') rule.openBeside = raw.openBeside;
+  if (isOpenIn(raw.openIn)) rule.openIn = raw.openIn;
+  if (isHomePath(raw.homeUrl)) rule.homeUrl = raw.homeUrl;
   const extra = Object.fromEntries(Object.entries(raw).filter(([k]) => !KNOWN_KEYS.has(k)));
   if (Object.keys(extra).length > 0) rule.extra = extra;
   return rule;
@@ -158,6 +193,9 @@ export function serialiseSiteRule(rule: SiteRule): Record<string, unknown> {
   if (rule.memory !== undefined) out.memory = rule.memory;
   if (rule.private !== undefined) out.private = rule.private;
   if (rule.autoTags !== undefined) out.autoTags = rule.autoTags;
+  if (rule.openBeside !== undefined) out.openBeside = rule.openBeside;
+  if (rule.openIn !== undefined) out.openIn = rule.openIn;
+  if (rule.homeUrl !== undefined) out.homeUrl = rule.homeUrl;
   out.createdAt = rule.createdAt;
   out.updatedAt = rule.updatedAt;
   return out;
@@ -244,6 +282,25 @@ export function validateSiteRuleInput(
     if (typeof raw.autoTags !== 'boolean')
       throw new InvalidSiteRuleError('Auto-tags must be true or false.');
     out.autoTags = raw.autoTags;
+  }
+  if (raw.openBeside !== undefined) {
+    if (typeof raw.openBeside !== 'boolean')
+      throw new InvalidSiteRuleError('Open beside must be true or false.');
+    out.openBeside = raw.openBeside;
+  }
+  if (raw.openIn !== undefined) {
+    if (!isOpenIn(raw.openIn)) {
+      throw new InvalidSiteRuleError('Open in needs a group name, its own window or anywhere.');
+    }
+    out.openIn = raw.openIn;
+  }
+  if (raw.homeUrl !== undefined) {
+    if (!isHomePath(raw.homeUrl)) {
+      throw new InvalidSiteRuleError(
+        'The home address must be a path on the site, such as /inbox.'
+      );
+    }
+    out.homeUrl = raw.homeUrl;
   }
   return out;
 }

@@ -19,8 +19,10 @@ import {
 import type { TaggedDb } from '../domain/db';
 import type { SiteLookup } from '../domain/sites/registry';
 import { tagPage } from '../domain/tags';
-import { fold } from '../domain/tags/names';
+import { nestedNote } from '../domain/tags/finish';
+import { sameTag } from '../domain/tags/match';
 import { isHttpUrl, normalisedKey } from '../domain/url-key';
+import { relink } from '../domain/workspaces/links';
 import type { ChromeApi } from '../platform/chrome-api';
 import type { LockManager } from '../platform/locks';
 import { runSnapshotRestore } from './snapshots';
@@ -33,6 +35,8 @@ export interface ContextMessages {
       crash: { snapshotId: string; takenAt: number; tabs: number; total: number } | null;
       tags: TagOffer[];
       rules: LearnedRow[];
+      /** Some tags already had a `/` when nesting arrived (M4-4). */
+      nestedNote?: boolean;
     };
   };
   'crash.answer': { args: { restore: boolean }; result: { summary: string } };
@@ -127,6 +131,7 @@ export function createContextHandlers<Ctx>(wire: {
         crash: await crashOffer(deps),
         tags: (await readTagOffers(deps.api)).filter((o) => !deps.isPrivate(o.url)),
         rules: (await listLearned(deps.db)).filter((r) => r.status === 'offered'),
+        nestedNote: await nestedNote(deps.db),
       };
     }),
     'crash.answer': handler(own, ['restore'], async (args, deps) => {
@@ -138,6 +143,8 @@ export function createContextHandlers<Ctx>(wire: {
         summary = offer
           ? (await runSnapshotRestore(deps, { id: offer.snapshotId, confirmed: true })).summary
           : 'Those tabs are open already.';
+        // The groups are back under new ids: find their workspaces and threads again.
+        await relink(deps).catch((e) => console.error('[tagged] could not relink groups', e));
       }
       await clearCrashOffer(deps, !restore);
       return { summary };
@@ -149,14 +156,14 @@ export function createContextHandlers<Ctx>(wire: {
       let summary = 'Not tagged';
       if (args.tag !== undefined) {
         const tag = text(args.tag);
-        if (!offer.tags.some((t) => fold(t) === fold(tag)) || deps.isPrivate(offer.url)) {
+        if (!offer.tags.some((t) => sameTag(t, tag)) || deps.isPrivate(offer.url)) {
           throw wire.bad();
         }
         await tagPage(deps.db, { url: offer.url, title: offer.title }, [tag], deps);
         summary = `Tagged #${tag}`;
       }
       const left =
-        args.tag === undefined ? [] : offer.tags.filter((t) => fold(t) !== fold(String(args.tag)));
+        args.tag === undefined ? [] : offer.tags.filter((t) => !sameTag(t, String(args.tag)));
       await writeTagOffers(
         deps.api,
         offers.flatMap((o) => (o !== offer ? [o] : left.length ? [{ ...o, tags: left }] : []))

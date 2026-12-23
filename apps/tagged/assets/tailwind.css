@@ -17,6 +17,8 @@
 @plugin "daisyui" {
   themes: false;
   logs: false;
+  /* Unused here, but generated because their names are ordinary words in the source. */
+  exclude: chat, collapse, diff, dropdown, filter, join, label, menu, stack, stat, status, steps, swap, table, toast, validator;
 }
 
 @plugin "daisyui/theme" {

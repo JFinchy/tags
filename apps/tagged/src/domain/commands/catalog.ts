@@ -1,4 +1,5 @@
 import type { StashedGroup, TagColor } from '../db';
+import { LAYOUT_COMMAND_IDS } from '../layouts/commands';
 import { fold } from '../tags/names';
 
 export const STATIC_COMMAND_IDS = [
@@ -10,6 +11,8 @@ export const STATIC_COMMAND_IDS = [
   'suspend-others',
   'copy-chat',
   'review-pr',
+  'open-preview',
+  'shelve-merged',
   'copy-url',
   'copy-markdown',
   'copy-group-markdown',
@@ -42,6 +45,9 @@ export const STATIC_COMMAND_IDS = [
   'stash-tree',
   'group-tree',
   'other-devices',
+  ...LAYOUT_COMMAND_IDS,
+  'back-to-home',
+  'do-this',
 ] as const;
 
 export type StaticCommandId = (typeof STATIC_COMMAND_IDS)[number];
@@ -49,7 +55,9 @@ export type RestoreGroupCommandId = `restore-group:${string}`;
 export type OpenWorkspaceCommandId = `open-workspace:${string}`;
 export type OpenThreadCommandId = `open-thread:${string}`;
 export type OpenDeviceCommandId = `open-device:${string}`;
+export type OpenReviewCommandId = `open-review:${string}`;
 export type PaletteCommandId =
+  | OpenReviewCommandId
   | StaticCommandId
   | RestoreGroupCommandId
   | OpenWorkspaceCommandId
@@ -79,6 +87,10 @@ export interface HostTabContext {
   site?: string;
   /** How many open tabs it opened, directly or not. */
   children?: number;
+  /** It is pinned, its site has a Home URL and it is somewhere else (§7.10). */
+  home?: boolean;
+  /** It is a pane of a split view, so stashing it takes the other pane too (§7.15). */
+  split?: boolean;
 }
 
 export interface CommandCatalogContext {
@@ -87,8 +99,12 @@ export interface CommandCatalogContext {
   hostTab?: HostTabContext;
   stashedGroups: readonly StashedGroup[];
   workspaces?: ReadonlyArray<{ id: string; name: string; color: TagColor }>;
+  /** Split view and tiling (§7.15). Swap is listed only when it can work. */
+  layout?: { canSwap: boolean };
   /** Developer commands (§7.17): the tab can be copied for chat, a pull request can be reviewed. */
   dev?: { copyForChat: boolean; review?: string };
+  /** Connected GitHub: the preview link, merged tabs and the review queue. */
+  github?: readonly PaletteCommandItem[];
   /** Tabs from other devices; `undefined` when the `sessions` permission is off. */
   devices?: ReadonlyArray<{ sessionId: string; title: string; url: string; device: string }>;
 }
@@ -115,9 +131,20 @@ export function isValidCommandId(id: unknown): id is PaletteCommandId {
     STATIC_COMMAND_SET.has(id) ||
     parseRestoreGroupId(id) !== null ||
     parseOpenDeviceId(id) !== null ||
+    parseOpenReviewId(id) !== null ||
     parseOpenWorkspaceId(id) !== null ||
     parseOpenThreadId(id) !== null
   );
+}
+
+const OPEN_REVIEW_PREFIX = 'open-review:';
+export const openReviewCommandId = (key: string): OpenReviewCommandId =>
+  `${OPEN_REVIEW_PREFIX}${key}`;
+/** The review-queue row (`owner/repo#482`) a command id names. */
+export function parseOpenReviewId(id: string): string | null {
+  if (!id.startsWith(OPEN_REVIEW_PREFIX) || id.length > 220) return null;
+  const raw = id.slice(OPEN_REVIEW_PREFIX.length);
+  return /^[a-z0-9_.-]+\/[a-z0-9_.-]+#\d{1,9}$/.test(raw) ? raw : null;
 }
 
 const OPEN_DEVICE_PREFIX = 'open-device:';
@@ -147,6 +174,25 @@ export function parseOpenThreadId(id: string): string | null {
   if (!id.startsWith(OPEN_THREAD_PREFIX) || id.length > 200) return null;
   const raw = id.slice(OPEN_THREAD_PREFIX.length);
   return THREAD_ID.test(raw) ? raw : null;
+}
+
+function layoutCommands({ canSwap }: { canSwap: boolean }): PaletteCommandItem[] {
+  const item = (id: PaletteCommandId, title: string, subtitle: string): PaletteCommandItem => ({
+    id,
+    title,
+    subtitle,
+    keywords: ['window', 'tile', 'layout', 'arrange', 'split'],
+  });
+  return [
+    ...(canSwap ? [item('swap-panes', 'Swap split view sides', 'this tab and its pane')] : []),
+    item('tile-halves', 'Tile windows in halves', 'this window and the last one used'),
+    item('tile-main-side', 'Tile windows as main and side', 'two thirds and one third'),
+    item('tile-quarters', 'Tile windows in quarters', 'up to four windows'),
+    item('tile-left', 'This window: left half', 'of the screen it is on'),
+    item('tile-right', 'This window: right half', 'of the screen it is on'),
+    item('merge-windows', 'Merge windows', 'every window into this one, groups and pins kept'),
+    item('undo-layout', 'Undo tiling or merge', 'put the windows back'),
+  ];
 }
 
 /** The developer commands the tab makes possible, ahead of the plain copy ones. */
@@ -192,7 +238,7 @@ export function buildCommandCatalog(ctx: CommandCatalogContext): PaletteCommandI
   const items: PaletteCommandItem[] = [
     {
       id: 'stash-tab',
-      title: 'Stash current tab',
+      title: ctx.hostTab?.split ? 'Stash current tab and its split partner' : 'Stash current tab',
       subtitle: 'bookmark and close active tab',
       keywords: ['bookmark', 'close', 'save'],
     },
@@ -335,6 +381,15 @@ export function buildCommandCatalog(ctx: CommandCatalogContext): PaletteCommandI
     }
   );
 
+  if (ctx.hostTab?.home) {
+    items.push({
+      id: 'back-to-home',
+      title: 'Back to home',
+      subtitle: 'return this pinned tab to its site’s Home URL',
+      keywords: ['home', 'pinned', 'reset'],
+    });
+  }
+
   if (ctx.hostTab) {
     items.push(...bulkCommands(ctx.hostTab));
     items.push(
@@ -368,6 +423,8 @@ export function buildCommandCatalog(ctx: CommandCatalogContext): PaletteCommandI
     }
   }
 
+  if (ctx.layout) items.push(...layoutCommands(ctx.layout));
+
   for (const w of ctx.workspaces ?? []) {
     items.push({
       id: openWorkspaceCommandId(w.id),
@@ -377,6 +434,12 @@ export function buildCommandCatalog(ctx: CommandCatalogContext): PaletteCommandI
       keywords: ['workspace', 'group', 'jump', w.name],
     });
   }
+  items.push({
+    id: 'do-this',
+    title: 'Do this…',
+    subtitle: 'type what you want done; you see it before anything happens',
+    keywords: ['ask', 'request', 'ai', 'natural language'],
+  });
   items.push({
     id: 'tidy-tabs',
     title: 'Tidy my tabs',
@@ -536,5 +599,8 @@ export function filterCommands(
 }
 
 export function listCommands(ctx: CommandCatalogContext, filter: string): PaletteCommandItem[] {
-  return filterCommands([...buildCommandCatalog(ctx), ...deviceCommands(ctx, filter)], filter);
+  return filterCommands(
+    [...buildCommandCatalog(ctx), ...(ctx.github ?? []), ...deviceCommands(ctx, filter)],
+    filter
+  );
 }

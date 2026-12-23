@@ -1,24 +1,24 @@
 'use client';
 
-import { useState } from 'react';
-import Link from 'next/link';
-import { 
-  ArrowLeftIcon, 
-  PlusIcon, 
-  TagIcon, 
-  ClockIcon, 
-  StarIcon, 
-  BookmarkIcon,
-  EllipsisVerticalIcon,
+import {
+  AcademicCapIcon,
+  ArrowLeftIcon,
   ArrowsRightLeftIcon,
+  BookmarkIcon,
+  BriefcaseIcon,
+  ClockIcon,
+  Cog6ToothIcon,
   DocumentDuplicateIcon,
+  EllipsisVerticalIcon,
   PauseIcon,
   PlayIcon,
-  Cog6ToothIcon,
+  PlusIcon,
+  StarIcon,
+  TagIcon,
   UserGroupIcon,
-  BriefcaseIcon,
-  AcademicCapIcon
 } from '@heroicons/react/24/outline';
+import Link from 'next/link';
+import { useState } from 'react';
 
 interface Tab {
   id: string;
@@ -53,10 +53,31 @@ const mockWorkspaces: Workspace[] = [
     suspendedTabCount: 3,
     status: 'mixed',
     tabs: [
-      { id: '1a', name: 'GitHub Issues', icon: '🐙', url: 'github.com/repo/issues', status: 'active', workspaceId: '1' },
-      { id: '1b', name: 'Figma Design', icon: '🎨', url: 'figma.com/design', status: 'active', workspaceId: '1' },
-      { id: '1c', name: 'Slack', icon: '💬', url: 'slack.com/workspace', status: 'suspended', workspaceId: '1' },
-    ]
+      {
+        id: '1a',
+        name: 'GitHub Issues',
+        icon: '🐙',
+        url: 'github.com/repo/issues',
+        status: 'active',
+        workspaceId: '1',
+      },
+      {
+        id: '1b',
+        name: 'Figma Design',
+        icon: '🎨',
+        url: 'figma.com/design',
+        status: 'active',
+        workspaceId: '1',
+      },
+      {
+        id: '1c',
+        name: 'Slack',
+        icon: '💬',
+        url: 'slack.com/workspace',
+        status: 'suspended',
+        workspaceId: '1',
+      },
+    ],
   },
   {
     id: '2',
@@ -68,10 +89,31 @@ const mockWorkspaces: Workspace[] = [
     suspendedTabCount: 5,
     status: 'mixed',
     tabs: [
-      { id: '2a', name: 'Netflix', icon: '🎬', url: 'netflix.com', status: 'active', workspaceId: '2' },
-      { id: '2b', name: 'Reddit', icon: '🔴', url: 'reddit.com', status: 'suspended', workspaceId: '2' },
-      { id: '2c', name: 'YouTube', icon: '📺', url: 'youtube.com', status: 'active', workspaceId: '2' },
-    ]
+      {
+        id: '2a',
+        name: 'Netflix',
+        icon: '🎬',
+        url: 'netflix.com',
+        status: 'active',
+        workspaceId: '2',
+      },
+      {
+        id: '2b',
+        name: 'Reddit',
+        icon: '🔴',
+        url: 'reddit.com',
+        status: 'suspended',
+        workspaceId: '2',
+      },
+      {
+        id: '2c',
+        name: 'YouTube',
+        icon: '📺',
+        url: 'youtube.com',
+        status: 'active',
+        workspaceId: '2',
+      },
+    ],
   },
   {
     id: '3',
@@ -83,16 +125,37 @@ const mockWorkspaces: Workspace[] = [
     suspendedTabCount: 4,
     status: 'mixed',
     tabs: [
-      { id: '3a', name: 'Coursera', icon: '🎓', url: 'coursera.org', status: 'active', workspaceId: '3' },
-      { id: '3b', name: 'Documentation', icon: '📄', url: 'docs.example.com', status: 'suspended', workspaceId: '3' },
-    ]
-  }
+      {
+        id: '3a',
+        name: 'Coursera',
+        icon: '🎓',
+        url: 'coursera.org',
+        status: 'active',
+        workspaceId: '3',
+      },
+      {
+        id: '3b',
+        name: 'Documentation',
+        icon: '📄',
+        url: 'docs.example.com',
+        status: 'suspended',
+        workspaceId: '3',
+      },
+    ],
+  },
 ];
 
 const mockPopularTabs: Tab[] = [
   { id: 'p1', name: 'GitHub', icon: '🐙', url: 'github.com', status: 'active', workspaceId: '' },
   { id: 'p2', name: 'Gmail', icon: '📧', url: 'gmail.com', status: 'active', workspaceId: '' },
-  { id: 'p3', name: 'Calendar', icon: '📅', url: 'calendar.google.com', status: 'active', workspaceId: '' },
+  {
+    id: 'p3',
+    name: 'Calendar',
+    icon: '📅',
+    url: 'calendar.google.com',
+    status: 'active',
+    workspaceId: '',
+  },
   { id: 'p4', name: 'Notion', icon: '📝', url: 'notion.so', status: 'active', workspaceId: '' },
 ];
 
@@ -106,10 +169,8 @@ export default function WorkspaceManagerPage() {
   const [draggedTab, setDraggedTab] = useState<string | null>(null);
 
   const toggleTabSelection = (tabId: string) => {
-    setSelectedTabs(prev => 
-      prev.includes(tabId) 
-        ? prev.filter(id => id !== tabId)
-        : [...prev, tabId]
+    setSelectedTabs((prev) =>
+      prev.includes(tabId) ? prev.filter((id) => id !== tabId) : [...prev, tabId]
     );
   };
 
@@ -125,19 +186,27 @@ export default function WorkspaceManagerPage() {
 
   const getWorkspaceStatusColor = (status: string) => {
     switch (status) {
-      case 'active': return 'border-success';
-      case 'suspended': return 'border-base-300';
-      case 'mixed': return 'border-warning';
-      default: return 'border-base-300';
+      case 'active':
+        return 'border-success';
+      case 'suspended':
+        return 'border-base-300';
+      case 'mixed':
+        return 'border-warning';
+      default:
+        return 'border-base-300';
     }
   };
 
   const getWorkspaceStatusIcon = (status: string) => {
     switch (status) {
-      case 'active': return <PlayIcon className="w-4 h-4 text-success" />;
-      case 'suspended': return <PauseIcon className="w-4 h-4 text-base-content/50" />;
-      case 'mixed': return <div className="w-4 h-4 rounded-full bg-warning"></div>;
-      default: return null;
+      case 'active':
+        return <PlayIcon className="w-4 h-4 text-success" />;
+      case 'suspended':
+        return <PauseIcon className="w-4 h-4 text-base-content/50" />;
+      case 'mixed':
+        return <div className="w-4 h-4 rounded-full bg-warning"></div>;
+      default:
+        return null;
     }
   };
 
@@ -151,35 +220,51 @@ export default function WorkspaceManagerPage() {
               <ArrowLeftIcon className="h-4 w-4" />
             </Link>
             <h1 className="text-2xl font-bold">Workspace Manager</h1>
-            <Link href="/prototype/workspace-manager-new" className="badge badge-outline hover:badge-primary">
+            <Link
+              href="/prototype/workspace-manager-new"
+              className="badge badge-outline hover:badge-primary"
+            >
               Compare to new version →
             </Link>
           </div>
-          
+
           <div className="flex items-center gap-2">
-            <button 
+            <button
               onClick={() => setViewMode(viewMode === 'workspaces' ? 'tab-mover' : 'workspaces')}
               className="btn btn-outline btn-sm gap-2"
             >
               <ArrowsRightLeftIcon className="h-4 w-4" />
               {viewMode === 'workspaces' ? 'Tab Mover' : 'Workspaces'}
             </button>
-            
-            <Link href="/developer-mode" className="btn btn-ghost btn-square btn-sm" title="Developer Mode">
+
+            <Link
+              href="/developer-mode"
+              className="btn btn-ghost btn-square btn-sm"
+              title="Developer Mode"
+            >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"
+                />
               </svg>
             </Link>
-            
-            <button 
+
+            <button
               onClick={() => setShowSettings(!showSettings)}
               className="btn btn-ghost btn-square btn-sm"
               title="Settings"
             >
               <Cog6ToothIcon className="h-4 w-4" />
             </button>
-            
-            <Link href="/prototype/tag-manager" className="btn btn-ghost btn-square btn-sm" title="Tag Manager">
+
+            <Link
+              href="/prototype/tag-manager"
+              className="btn btn-ghost btn-square btn-sm"
+              title="Tag Manager"
+            >
               <TagIcon className="w-4 h-4" />
             </Link>
           </div>
@@ -205,13 +290,17 @@ export default function WorkspaceManagerPage() {
                   <div
                     key={workspace.id}
                     className={`card bg-base-200 shadow-sm hover:shadow-md transition-all cursor-pointer border-2 ${getWorkspaceStatusColor(workspace.status)}`}
-                    onClick={() => setSelectedWorkspace(selectedWorkspace === workspace.id ? null : workspace.id)}
+                    onClick={() =>
+                      setSelectedWorkspace(selectedWorkspace === workspace.id ? null : workspace.id)
+                    }
                   >
                     <div className="card-body p-6">
                       {/* Workspace Header */}
                       <div className="flex items-center justify-between mb-4">
                         <div className="flex items-center gap-3">
-                          <div className={`w-12 h-12 rounded-xl ${workspace.color} flex items-center justify-center text-2xl`}>
+                          <div
+                            className={`w-12 h-12 rounded-xl ${workspace.color} flex items-center justify-center text-2xl`}
+                          >
                             {workspace.icon}
                           </div>
                           <div>
@@ -222,28 +311,39 @@ export default function WorkspaceManagerPage() {
                             </div>
                           </div>
                         </div>
-                        
+
                         <div className="dropdown dropdown-end">
                           <button tabIndex={0} className="btn btn-ghost btn-square btn-sm">
                             <EllipsisVerticalIcon className="h-4 w-4" />
                           </button>
-                          <ul tabIndex={0} className="dropdown-content z-[1] menu p-2 shadow bg-base-100 rounded-box w-52">
-                            <li><a onClick={() => handleActivateWorkspace(workspace.id)}>
-                              <PlayIcon className="h-4 w-4" />
-                              Activate All Tabs
-                            </a></li>
-                            <li><a onClick={() => handleSuspendWorkspace(workspace.id)}>
-                              <PauseIcon className="h-4 w-4" />
-                              Suspend All Tabs
-                            </a></li>
-                            <li><a>
-                              <DocumentDuplicateIcon className="h-4 w-4" />
-                              Duplicate Workspace
-                            </a></li>
-                            <li><a>
-                              <Cog6ToothIcon className="h-4 w-4" />
-                              Settings
-                            </a></li>
+                          <ul
+                            tabIndex={0}
+                            className="dropdown-content z-[1] menu p-2 shadow bg-base-100 rounded-box w-52"
+                          >
+                            <li>
+                              <a onClick={() => handleActivateWorkspace(workspace.id)}>
+                                <PlayIcon className="h-4 w-4" />
+                                Activate All Tabs
+                              </a>
+                            </li>
+                            <li>
+                              <a onClick={() => handleSuspendWorkspace(workspace.id)}>
+                                <PauseIcon className="h-4 w-4" />
+                                Suspend All Tabs
+                              </a>
+                            </li>
+                            <li>
+                              <a>
+                                <DocumentDuplicateIcon className="h-4 w-4" />
+                                Duplicate Workspace
+                              </a>
+                            </li>
+                            <li>
+                              <a>
+                                <Cog6ToothIcon className="h-4 w-4" />
+                                Settings
+                              </a>
+                            </li>
                           </ul>
                         </div>
                       </div>
@@ -251,20 +351,29 @@ export default function WorkspaceManagerPage() {
                       {/* Tab Status */}
                       <div className="flex justify-between text-sm mb-4">
                         <span className="text-success">Active: {workspace.activeTabCount}</span>
-                        <span className="text-base-content/50">Suspended: {workspace.suspendedTabCount}</span>
+                        <span className="text-base-content/50">
+                          Suspended: {workspace.suspendedTabCount}
+                        </span>
                       </div>
 
                       {/* Tab Preview */}
                       {selectedWorkspace === workspace.id && (
                         <div className="space-y-2 max-h-40 overflow-y-auto">
                           {workspace.tabs.map((tab) => (
-                            <div key={tab.id} className="flex items-center gap-3 p-2 rounded-lg bg-base-100">
+                            <div
+                              key={tab.id}
+                              className="flex items-center gap-3 p-2 rounded-lg bg-base-100"
+                            >
                               <div className="text-lg">{tab.icon}</div>
                               <div className="flex-1 min-w-0">
                                 <div className="font-medium text-sm truncate">{tab.name}</div>
-                                <div className="text-xs text-base-content/70 truncate">{tab.url}</div>
+                                <div className="text-xs text-base-content/70 truncate">
+                                  {tab.url}
+                                </div>
                               </div>
-                              <div className={`w-2 h-2 rounded-full ${tab.status === 'active' ? 'bg-success' : 'bg-base-300'}`}></div>
+                              <div
+                                className={`w-2 h-2 rounded-full ${tab.status === 'active' ? 'bg-success' : 'bg-base-300'}`}
+                              ></div>
                             </div>
                           ))}
                         </div>
@@ -297,12 +406,17 @@ export default function WorkspaceManagerPage() {
 
               <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4">
                 {mockPopularTabs.map((tab) => (
-                  <div key={tab.id} className="card bg-base-200 shadow-sm hover:shadow-md transition-shadow group">
+                  <div
+                    key={tab.id}
+                    className="card bg-base-200 shadow-sm hover:shadow-md transition-shadow group"
+                  >
                     <div className="card-body p-4">
                       <div className="flex flex-col items-center text-center">
                         <div className="text-2xl mb-2">{tab.icon}</div>
                         <h3 className="font-medium text-sm mb-1">{tab.name}</h3>
-                        <div className="text-xs text-base-content/70 mb-3 truncate w-full">{tab.url}</div>
+                        <div className="text-xs text-base-content/70 mb-3 truncate w-full">
+                          {tab.url}
+                        </div>
                         <button className="btn btn-primary btn-xs opacity-0 group-hover:opacity-100 transition-opacity">
                           Add to Workspace
                         </button>
@@ -318,7 +432,9 @@ export default function WorkspaceManagerPage() {
           <div>
             <div className="mb-6">
               <h2 className="text-xl font-semibold mb-2">Move Tabs Between Workspaces</h2>
-              <p className="text-base-content/70">Drag and drop tabs between workspaces or use bulk actions</p>
+              <p className="text-base-content/70">
+                Drag and drop tabs between workspaces or use bulk actions
+              </p>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
@@ -330,12 +446,15 @@ export default function WorkspaceManagerPage() {
                   <option>Personal</option>
                   <option>Learning</option>
                 </select>
-                
+
                 <div className="space-y-2 max-h-96 overflow-y-auto">
                   {mockWorkspaces[0].tabs.map((tab) => (
-                    <div key={tab.id} className="flex items-center gap-3 p-3 rounded-lg bg-base-200 hover:bg-base-300 cursor-pointer">
-                      <input 
-                        type="checkbox" 
+                    <div
+                      key={tab.id}
+                      className="flex items-center gap-3 p-3 rounded-lg bg-base-200 hover:bg-base-300 cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
                         className="checkbox checkbox-sm"
                         checked={selectedTabs.includes(tab.id)}
                         onChange={() => toggleTabSelection(tab.id)}
@@ -359,7 +478,7 @@ export default function WorkspaceManagerPage() {
                   <option>Learning</option>
                   <option>+ New Workspace</option>
                 </select>
-                
+
                 <div className="flex flex-col gap-2">
                   <button className="btn btn-primary btn-sm" disabled={selectedTabs.length === 0}>
                     Move {selectedTabs.length} Selected Tab{selectedTabs.length !== 1 ? 's' : ''}
@@ -380,9 +499,14 @@ export default function WorkspaceManagerPage() {
           <div className="modal-box max-w-4xl">
             <div className="flex justify-between items-center mb-6">
               <h3 className="font-bold text-lg">Workspace Settings</h3>
-              <button className="btn btn-sm btn-circle btn-ghost" onClick={() => setShowSettings(false)}>✕</button>
+              <button
+                className="btn btn-sm btn-circle btn-ghost"
+                onClick={() => setShowSettings(false)}
+              >
+                ✕
+              </button>
             </div>
-            
+
             <div className="space-y-6">
               <div className="card bg-base-200">
                 <div className="card-body">
@@ -404,10 +528,12 @@ export default function WorkspaceManagerPage() {
                 </div>
               </div>
             </div>
-            
+
             <div className="modal-action">
               <button className="btn btn-primary">Save Changes</button>
-              <button className="btn" onClick={() => setShowSettings(false)}>Cancel</button>
+              <button className="btn" onClick={() => setShowSettings(false)}>
+                Cancel
+              </button>
             </div>
           </div>
         </div>

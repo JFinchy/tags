@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { makeEnv } from '../../test-support/env';
 import { UNDO_META_KEY } from '../bulk/close';
 import type { Snapshot, SnapshotWindow } from '../db';
@@ -65,9 +65,8 @@ describe('private URLs never reach storage.local', () => {
       // A rule change purges the stored entry.
       const off = registerPrivatePurge(deps(env));
       await env.sites.create({ pattern: 'secret.example', private: true });
-      await new Promise((r) => setTimeout(r, 20));
+      await vi.waitFor(async () => expect(await localUrls(env)).not.toContain('secret.example'));
       off();
-      expect(await localUrls(env)).not.toContain('secret.example');
       expect(await localUrls(env)).toContain('public.example');
       // And a save through the guard never writes it.
       await saveActivity(env.api, 's', [a, b], times, (u) => env.sites.isPrivateUrl(u));

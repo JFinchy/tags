@@ -1,11 +1,11 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  UnifiedModalLayout, 
-  WorkspaceManagerContent, 
-  TabSearchContent, 
-  TagManagerContent, 
-  DeveloperModeContent 
+import {
+  DeveloperModeContent,
+  TabSearchContent,
+  TagManagerContent,
+  UnifiedModalLayout,
+  WorkspaceManagerContent,
 } from '@tag-manager/ui';
+import React, { useEffect, useState } from 'react';
 import browser from 'webextension-polyfill';
 
 type ViewType = 'search' | 'workspaces' | 'tags' | 'developer' | null;
@@ -19,13 +19,13 @@ export default function ExtensionOverlay() {
     const handleMessage = (msg: any) => {
       console.log('ExtensionOverlay received message:', msg);
       if (msg.type === 'TOGGLE_TAB_SEARCH') {
-        setActiveView(current => {
+        setActiveView((current) => {
           const next = current === null ? 'search' : null;
           console.log('Switching view to:', next);
           return next;
         });
       } else if (msg.type === 'TOGGLE_TAG_MANAGER') {
-        setActiveView(current => {
+        setActiveView((current) => {
           const next = current === null ? 'tags' : null;
           console.log('Switching view to:', next);
           return next;
@@ -48,7 +48,7 @@ export default function ExtensionOverlay() {
 
     browser.runtime.onMessage.addListener(handleMessage);
     browser.storage.onChanged.addListener(handleStorageChange);
-    
+
     return () => {
       browser.runtime.onMessage.removeListener(handleMessage);
       browser.storage.onChanged.removeListener(handleStorageChange);
@@ -68,7 +68,10 @@ export default function ExtensionOverlay() {
   if (!activeView) return null;
 
   return (
-    <div data-theme={theme} className="fixed inset-0 w-full h-full font-sans text-base-content z-[2147483647] bg-black/40 backdrop-blur-sm flex items-center justify-center pointer-events-auto">
+    <div
+      data-theme={theme}
+      className="fixed inset-0 w-full h-full font-sans text-base-content z-[2147483647] bg-black/40 backdrop-blur-sm flex items-center justify-center pointer-events-auto"
+    >
       <div className="shadow-[0_0_50px_rgba(0,0,0,0.5)] rounded-xl overflow-hidden pointer-events-auto">
         <UnifiedModalLayout
           activeView={activeView as any}

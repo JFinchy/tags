@@ -37,7 +37,9 @@ export function OffersBanner({ transport }: { transport: PaletteTransport }) {
     }
     load();
   };
-  if (!offers?.crash && !offers?.tags?.length && !offers?.rules?.length && !status) return null;
+  const asked =
+    offers?.crash || offers?.tags?.length || offers?.rules?.length || offers?.nestedNote;
+  if (!asked && status === '') return null;
   const crash = offers?.crash;
   return (
     <section aria-label="Suggestions" className="mx-6 mt-3 grid gap-2">
@@ -61,6 +63,29 @@ export function OffersBanner({ transport }: { transport: PaletteTransport }) {
             onClick={() => void act(() => transport.send('crash.answer', { restore: false }))}
           >
             Dismiss
+          </button>
+        </div>
+      ) : null}
+      {offers?.nestedNote ? (
+        <div className="alert alert-info alert-soft" data-testid="nested-note">
+          <span>
+            Some of your tags contain "/". They are now shown under a parent (ci/cd under ci), and
+            #ci also finds them. No tag was renamed or split.
+          </span>
+          <a className="btn btn-xs" href="#tags">
+            Show tags
+          </a>
+          <button
+            type="button"
+            className="btn btn-xs"
+            onClick={() =>
+              void act(async () => {
+                await transport.send('tags.dismissNote', {});
+                return {};
+              })
+            }
+          >
+            Got it
           </button>
         </div>
       ) : null}

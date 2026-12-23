@@ -10,7 +10,7 @@ try {
   if (!container) {
     throw new Error('Root container #root not found in popup.html');
   }
-  
+
   const root = ReactDOM.createRoot(container);
   root.render(
     <React.StrictMode>

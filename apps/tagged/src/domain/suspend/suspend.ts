@@ -1,4 +1,5 @@
 import type { ChromeApi, Tab } from '../../platform/chrome-api';
+import { activeSplitPanes } from '../layouts/panes';
 import { isStashableUrl } from '../stash/stash';
 
 /**
@@ -28,7 +29,8 @@ export type SuspendSkipReason =
   | 'unsupported-url'
   | 'audible'
   | 'closed'
-  | 'refused';
+  | 'refused'
+  | 'split';
 
 export interface SuspendedTab {
   tabId: number;
@@ -75,7 +77,12 @@ export async function suspendTabs(
       result.skipped.push({ tabId, reason: 'closed' });
       continue;
     }
-    const reason = suspendSkipReason(tab, forceAudible);
+    const reason =
+      suspendSkipReason(tab, forceAudible) ??
+      // Both panes of the split on screen are in use (§7.15).
+      ((await activeSplitPanes(api, tab.windowId).catch((): number[] => [])).includes(tabId)
+        ? 'split'
+        : undefined);
     if (reason) {
       result.skipped.push({ tabId, reason });
       continue;
@@ -107,6 +114,7 @@ const SKIP_TEXT: Record<SuspendSkipReason, string> = {
   audible: 'playing audio',
   closed: 'already closed',
   refused: 'Chrome declined',
+  split: 'in the split view on screen',
 };
 
 /** One line for a toast: `Suspended 3 tabs · skipped 2 (1 playing audio, 1 the active tab)`. */

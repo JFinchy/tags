@@ -322,6 +322,39 @@ export const chromeApiContractCases: ContractCase[] = [
     },
   },
   {
+    name: 'windows.create with a tabId moves that tab, keeping its id and no group',
+    async run(api, assert, ctx) {
+      const tab = await newTab(api, ctx, { url: ctx.pageUrl(ctx.unique('own')), active: false });
+      await loaded(api, ctx, tab.id);
+      await api.tabs.group({ tabIds: tab.id, createProperties: { windowId: tab.windowId } });
+      const win = await api.windows.create({ tabId: tab.id, focused: false });
+      ctx.cleanup(() => api.windows.remove(win.id));
+      const inWindow = await api.tabs.query({ windowId: win.id });
+      assert.deepEqual(
+        inWindow.map((t) => t.id),
+        [tab.id]
+      );
+      assert.equal(inWindow[0]?.groupId ?? -1, -1);
+    },
+  },
+  {
+    name: 'scripting.insertCSS without host access rejects',
+    async run(api, assert, ctx) {
+      const tab = await newTab(api, ctx, { url: ctx.pageUrl(ctx.unique('css')) });
+      await loaded(api, ctx, tab.id);
+      await assert.rejects(api.scripting.insertCSS({ target: { tabId: tab.id }, css: 'a{}' }));
+    },
+  },
+  {
+    name: 'management and browsingData reject without their optional permissions',
+    async run(api, assert) {
+      await assert.rejects(api.management.getAll());
+      await assert.rejects(
+        api.browsingData.remove({ origins: ['https://example.com'] }, { localStorage: true })
+      );
+    },
+  },
+  {
     name: 'closing the last tab of a window closes the window',
     async run(api, assert, ctx) {
       const win = await api.windows.create({
@@ -493,6 +526,94 @@ export const chromeApiContractCases: ContractCase[] = [
     },
   },
   {
+    name: 'windows.create with tabId moves that tab into a new window, and the emptied window closes',
+    async run(api, assert, ctx) {
+      const source = await api.windows.create({
+        url: ctx.pageUrl(ctx.unique('mv')),
+        focused: false,
+      });
+      const [tab] = await api.tabs.query({ windowId: source.id });
+      assert.ok(tab, 'the new window has a tab');
+      const made = await api.windows.create({ tabId: (tab as Tab).id, focused: false });
+      ctx.cleanup(() => api.windows.remove(made.id));
+      assert.equal((await api.tabs.get((tab as Tab).id)).windowId, made.id);
+      await ctx.waitFor(
+        () =>
+          api.windows.get(source.id).then(
+            () => false,
+            () => true
+          ),
+        'the emptied window stayed'
+      );
+    },
+  },
+  {
+    name: 'moving to another window keeps a tab pinned, and a group its title and colour (merge)',
+    async run(api, assert, ctx) {
+      const from = await api.windows.create({ url: ctx.pageUrl(ctx.unique('p')), focused: false });
+      const to = await api.windows.create({ url: ctx.pageUrl(ctx.unique('q')), focused: false });
+      ctx.cleanup(() => api.windows.remove(to.id));
+      ctx.cleanup(() => api.windows.remove(from.id));
+      const [pin] = await api.tabs.query({ windowId: from.id });
+      const member = await api.tabs.create({ windowId: from.id, active: false });
+      await api.tabs.update((pin as Tab).id, { pinned: true });
+      const gid = await api.tabs.group({
+        tabIds: [member.id],
+        createProperties: { windowId: from.id },
+      });
+      await api.tabGroups.update(gid, { title: 'merge', color: 'red' });
+      await api.tabs.move((pin as Tab).id, { windowId: to.id, index: 0 });
+      await api.tabs.update((pin as Tab).id, { pinned: true });
+      await api.tabGroups.move(gid, { windowId: to.id, index: -1 });
+      const group = await api.tabGroups.get(gid);
+      assert.deepEqual([group.windowId, group.title, group.color], [to.id, 'merge', 'red']);
+      const tabs = await api.tabs.query({ windowId: to.id });
+      assert.equal(tabs.find((t) => t.id === (pin as Tab).id)?.pinned, true);
+      assert.equal(tabs.find((t) => t.id === member.id)?.groupId, gid);
+    },
+  },
+  {
+    name: 'system.display.getInfo lists the screens with a work area',
+    async run(api, assert) {
+      const displays = await api.system.display.getInfo();
+      assert.ok(displays.some((d) => d.isPrimary));
+      for (const d of displays) assert.ok(d.workArea.width > 0 && d.workArea.height > 0);
+    },
+  },
+  {
+    name: 'split view: createSplit pairs adjacent tabs, unsplit frees them, create joins a split',
+    async run(api, assert, ctx) {
+      const win = await api.windows.create({ url: ctx.pageUrl(ctx.unique('sv')), focused: true });
+      ctx.cleanup(() => api.windows.remove(win.id));
+      const [first] = await api.tabs.query({ windowId: win.id });
+      const a = (first as Tab).id;
+      const b = (await api.tabs.create({ windowId: win.id, active: false })).id;
+      await api.tabs.createSplit?.([a, b]);
+      const split = (await api.tabs.get(a)).splitViewId as number;
+      assert.ok(split >= 0);
+      assert.equal((await api.tabs.get(b)).splitViewId, split);
+      await api.tabs.unsplit?.(split);
+      assert.equal((await api.tabs.get(a)).splitViewId, -1);
+      await api.tabs.remove(b);
+      // The documented refusals of `splitWithTabId`: another window, a place that is not adjacent.
+      const other = await api.windows.create({ url: ctx.pageUrl(ctx.unique('sv2')) });
+      ctx.cleanup(() => api.windows.remove(other.id));
+      const count = async () => (await api.tabs.query({})).length;
+      const before = await count();
+      const wrong = [{ windowId: other.id }, { windowId: win.id, index: 99 }, { pinned: true }];
+      for (const bad of wrong) {
+        const refused = await api.tabs.create({ windowId: win.id, ...bad, splitWithTabId: a }).then(
+          () => false,
+          () => true
+        );
+        assert.ok(refused, `accepted ${JSON.stringify(bad)}`);
+      }
+      assert.equal(await count(), before);
+      const c = await api.tabs.create({ windowId: win.id, splitWithTabId: a, active: false });
+      assert.equal((await api.tabs.get(c.id)).splitViewId, (await api.tabs.get(a)).splitViewId);
+    },
+  },
+  {
     name: 'action.openPopup resolves from an extension page, matching real Chrome',
     async run(api) {
       // Real Chrome permits this call from an extension page without a separate gesture; the
@@ -569,6 +690,36 @@ export const chromeApiContractCases: ContractCase[] = [
       await api.tabs.move(ids[0] as number, { index: -1 });
       const order = (await api.tabs.query({ windowId })).map((t) => ids.indexOf(t.id));
       assert.deepEqual(order, [1, 2, 0]);
+    },
+  },
+  {
+    name: 'tabs.onMoved fires for a move within a window, not for a tab Chrome groups as it opens',
+    async run(api, assert, ctx) {
+      const { ids, windowId } = await groupedWindow(api, ctx, 3, [0, 1]);
+      const { groupId } = await api.tabs.get(ids[0] as number);
+      const moved: number[] = [];
+      ctx.cleanup(api.tabs.onMoved((id) => moved.push(id)));
+      const index = (await api.tabs.get(ids[1] as number)).index;
+      const inside = await newTab(api, ctx, {
+        windowId,
+        index,
+        url: ctx.pageUrl(ctx.unique('in-group')),
+        active: false,
+      });
+      await api.tabs.move(ids[2] as number, { index: 0 });
+      await ctx.waitFor(() => moved.includes(ids[2] as number), 'onMoved never fired');
+      assert.equal((await api.tabs.get(inside.id)).groupId, groupId);
+      assert.equal(moved.includes(inside.id), false);
+    },
+  },
+  {
+    name: 'tabs.sendMessage rejects when nothing in the tab is listening',
+    async run(api, assert, ctx) {
+      const tab = await newTab(api, ctx, { url: ctx.pageUrl(ctx.unique('quiet')), active: false });
+      await loaded(api, ctx, tab.id);
+      await assert.rejects(api.tabs.sendMessage(tab.id, { type: 'x' }), /Receiving end/);
+      const off = api.permissions.onRemoved(() => undefined);
+      off();
     },
   },
   {

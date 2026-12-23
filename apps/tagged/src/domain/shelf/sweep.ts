@@ -1,7 +1,9 @@
+import type { RecogniseOptions } from '@tag-manager/url';
 import { type ChromeApi, TAB_GROUP_ID_NONE, type Tab } from '../../platform/chrome-api';
 import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
 import type { TaggedDb } from '../db';
+import { partnerOf, splitIdOf } from '../layouts/panes';
 import type { MruTracker } from '../mru';
 import { readEffectiveShelfSettings } from '../performance/shelf-scale';
 import { readShelfSettings, type ShelfSettings, workCollapseOptions } from '../settings';
@@ -17,7 +19,13 @@ import {
   writeLastSweep,
 } from './activity';
 import { type ShelfContext, shelfDecision } from './decide';
-import { type EvaluatedTab, evaluateTabs, isTaggedUrl, siteContext } from './evaluate';
+import {
+  type EvaluatedTab,
+  type Evaluation,
+  evaluateTabs,
+  isTaggedUrl,
+  siteContext,
+} from './evaluate';
 import { shelveGroup } from './group-shelf';
 import { pruneShelfLog, recordShelfLog, shelfLogId } from './log';
 
@@ -145,6 +153,47 @@ export function shelfMode(
   };
 }
 
+/** The sweep's decision for one tab, from the browser and the database as they are now. */
+async function decideAgain(
+  deps: ShelfDeps,
+  evaluation: Evaluation,
+  settings: ShelfSettings,
+  fresh: Tab,
+  collapse: RecogniseOptions | undefined
+) {
+  const { api, db, now } = deps;
+  return shelfDecision(
+    fresh,
+    {
+      tagged: await isTaggedUrl(db, fresh.url, collapse),
+      hasPendingClose: false,
+      lastActivated: (await deps.mru.activations()).get(fresh.id),
+      firstSeen: evaluation.activity.firstSeen.get(fresh.id),
+      ...siteContext(deps.sites, fresh.url),
+      ...(await groupContext(api, fresh, settings.groups)),
+    },
+    settings,
+    now()
+  );
+}
+
+async function allStillDue(
+  deps: ShelfDeps,
+  evaluation: Evaluation,
+  settings: ShelfSettings,
+  tabs: readonly EvaluatedTab[]
+): Promise<boolean> {
+  const collapse = await workCollapseOptions(deps.api);
+  for (const t of tabs) {
+    const fresh = await deps.api.tabs.get(t.tab.id).catch(() => undefined);
+    if (!fresh) return false;
+    if ((await decideAgain(deps, evaluation, settings, fresh, collapse)).action !== 'shelve') {
+      return false;
+    }
+  }
+  return true;
+}
+
 async function sweepLocked(deps: ShelfDeps): Promise<ShelfSweepResult> {
   const { api, db, now } = deps;
   const { settings } = await readEffectiveShelfSettings(api);
@@ -229,7 +278,7 @@ async function sweepLocked(deps: ShelfDeps): Promise<ShelfSweepResult> {
     return folder;
   };
 
-  for (const unit of units) {
+  sweep: for (const unit of units) {
     if (unit.groupId !== undefined) {
       const r = await shelveGroup(
         {
@@ -256,58 +305,52 @@ async function sweepLocked(deps: ShelfDeps): Promise<ShelfSweepResult> {
       }
       continue;
     }
-    const candidate = unit.tabs[0] as EvaluatedTab;
-    // Re-read the tab and decide again, as late as possible: it may have been used, navigated,
-    // pinned, grouped or started playing since the evaluation above.
-    let fresh: Tab;
-    try {
-      fresh = await api.tabs.get(candidate.tab.id);
-    } catch {
-      continue; // closed by the user meanwhile
-    }
-    // Settings and tags may have changed while the sweep ran (the user turned Shelf off, picked a
-    // longer idle time, or tagged this page): read them again for every close.
-    const current = (await readEffectiveShelfSettings(api)).settings;
-    if (!current.enabled) {
-      result.stopped = 'Shelf was turned off';
-      break;
-    }
-    if (
-      current.untaggedIdleMs !== settings.untaggedIdleMs ||
-      current.taggedIdleMs !== settings.taggedIdleMs ||
-      current.groups !== settings.groups
-    ) {
-      result.stopped = 'Shelf settings changed';
-      break;
-    }
-    const again = shelfDecision(
-      fresh,
-      {
-        tagged: await isTaggedUrl(db, fresh.url, collapse),
-        hasPendingClose: false,
-        lastActivated: (await deps.mru.activations()).get(fresh.id),
-        firstSeen: evaluation.activity.firstSeen.get(fresh.id),
-        ...siteContext(deps.sites, fresh.url),
-        ...(await groupContext(api, fresh, current.groups)),
-      },
-      current,
-      now()
-    );
-    if (again.action !== 'shelve' || fresh.url === undefined) {
-      result.leftOpen += 1;
+    // A split goes whole: both panes are looked at again before either is closed.
+    if (unit.tabs.length > 1 && !(await allStillDue(deps, evaluation, settings, unit.tabs))) {
+      result.leftOpen += unit.tabs.length;
       continue;
     }
+    for (const candidate of unit.tabs) {
+      // Re-read the tab and decide again, as late as possible: it may have been used, navigated,
+      // pinned, grouped or started playing since the evaluation above.
+      let fresh: Tab;
+      try {
+        fresh = await api.tabs.get(candidate.tab.id);
+      } catch {
+        continue; // closed by the user meanwhile
+      }
+      // Settings and tags may have changed while the sweep ran (the user turned Shelf off, picked a
+      // longer idle time, or tagged this page): read them again for every close.
+      const current = (await readEffectiveShelfSettings(api)).settings;
+      if (!current.enabled) {
+        result.stopped = 'Shelf was turned off';
+        break sweep;
+      }
+      if (
+        current.untaggedIdleMs !== settings.untaggedIdleMs ||
+        current.taggedIdleMs !== settings.taggedIdleMs ||
+        current.groups !== settings.groups
+      ) {
+        result.stopped = 'Shelf settings changed';
+        break sweep;
+      }
+      const again = await decideAgain(deps, evaluation, current, fresh, collapse);
+      if (again.action !== 'shelve' || fresh.url === undefined) {
+        result.leftOpen += 1;
+        continue;
+      }
 
-    const outcome = await stashOne(api, db, fresh, fresh.url, now, getSession, getFolder, mode);
-    if (outcome.kind === 'stashed') result.shelved += 1;
-    else if (outcome.kind === 'alreadyClosed') continue;
-    else if (outcome.error === 'navigated') result.leftOpen += 1;
-    else {
-      result.failed += 1;
-      result.failures.push({ url: fresh.url, reason: outcome.error });
-      if (outcome.fatal) {
-        result.stopped = outcome.error;
-        break;
+      const outcome = await stashOne(api, db, fresh, fresh.url, now, getSession, getFolder, mode);
+      if (outcome.kind === 'stashed') result.shelved += 1;
+      else if (outcome.kind === 'alreadyClosed') continue;
+      else if (outcome.error === 'navigated') result.leftOpen += 1;
+      else {
+        result.failed += 1;
+        result.failures.push({ url: fresh.url, reason: outcome.error });
+        if (outcome.fatal) {
+          result.stopped = outcome.error;
+          break sweep;
+        }
       }
     }
   }
@@ -338,10 +381,18 @@ export function takeBatch(
 ): { batch: EvaluatedTab[]; units: Unit[] } {
   const units: Unit[] = [];
   const byGroup = new Map<number, Unit>();
+  const bySplit = new Map<number, Unit>();
   for (const t of due) {
     const gid = t.unit?.groupId;
     if (gid === undefined) {
-      units.push({ tabs: [t] });
+      const split = splitIdOf(t.tab);
+      const pair = split === undefined ? undefined : bySplit.get(split);
+      if (pair) pair.tabs.push(t);
+      else {
+        const unit = { tabs: [t] };
+        units.push(unit);
+        if (split !== undefined) bySplit.set(split, unit);
+      }
       continue;
     }
     let u = byGroup.get(gid);
@@ -408,7 +459,14 @@ export function summariseShelveOne(r: ShelveOneResult): string {
  * decided the idle time, so only the exemptions apply (pinned, audible, active, grouped, loading,
  * not http(s), a close already pending). Needs Shelf on, so a stale button cannot close a tab.
  */
-export function shelveOneTab(deps: ShelfDeps, tabId: number): Promise<ShelveOneResult> {
+export function shelveOneTab(
+  deps: ShelfDeps,
+  tabId: number,
+  /** Asked again under the lock: a tab that has moved on since the click is left alone. */
+  accepts?: (url: string) => boolean,
+  /** The click named this tab and no other: a split partner stays open (Chrome ends the split). */
+  partnerStays?: boolean
+): Promise<ShelveOneResult> {
   return deps.locks.request(STASH_LOCK, async (): Promise<ShelveOneResult> => {
     try {
       const { api, db, now } = deps;
@@ -420,6 +478,9 @@ export function shelveOneTab(deps: ShelfDeps, tabId: number): Promise<ShelveOneR
         tab = await api.tabs.get(tabId);
       } catch {
         return { status: 'not-found' };
+      }
+      if (accepts && !accepts(tab.pendingUrl || tab.url || '')) {
+        return { status: 'kept', reason: 'the tab changed.' };
       }
       const sessionId = await getOrCreateSessionId(api);
       const collapse = await workCollapseOptions(api);
@@ -445,16 +506,49 @@ export function shelveOneTab(deps: ShelfDeps, tabId: number): Promise<ShelveOneR
       if (verdict.action !== 'shelve' || tab.url === undefined) {
         return { status: 'kept', reason: EXEMPT_TEXT[verdict.reason] ?? verdict.reason };
       }
-      const outcome = await stashOne(
-        api,
-        db,
-        tab,
-        tab.url,
-        now,
-        async () => sessionId,
-        () => loadFolderState(api, db, ensureShelfFolder),
-        shelfMode(api, db, now, settings.groups === 'tab' ? 'tab' : 'never')
-      );
+      // A split goes whole (§7.15): the other pane must be free to go too, the active-tab rule aside.
+      const partner = partnerStays
+        ? undefined
+        : partnerOf(await api.tabs.query({ windowId: tab.windowId }), tab);
+      if (partner) {
+        // "Never shelve" on either pane keeps both, even the one that was clicked.
+        if (siteContext(deps.sites, tab.url).shelfOverride === 'never') {
+          return { status: 'kept', reason: EXEMPT_TEXT.never as string };
+        }
+        const other = shelfDecision(
+          { ...partner, active: false },
+          {
+            tagged: await isTaggedUrl(db, partner.url, collapse),
+            hasPendingClose: false,
+            lastActivated: 1,
+            firstSeen: 1,
+            ...siteContext(deps.sites, partner.url),
+            ...(settings.groups === 'tab' ? await groupContext(api, partner, 'tab') : {}),
+          },
+          { ...settings, untaggedIdleMs: 1, taggedIdleMs: 1 },
+          1e15
+        );
+        if (other.action !== 'shelve') {
+          return {
+            status: 'kept',
+            reason: `the other pane of its split cannot be shelved: ${EXEMPT_TEXT[other.reason] ?? other.reason}`,
+          };
+        }
+      }
+      const shelve = (t: Tab) =>
+        stashOne(
+          api,
+          db,
+          t,
+          t.url as string,
+          now,
+          async () => sessionId,
+          () => loadFolderState(api, db, ensureShelfFolder),
+          shelfMode(api, db, now, settings.groups === 'tab' ? 'tab' : 'never')
+        );
+      const outcome = await shelve(tab);
+      // A pane that stays (it is on screen, or changed) is simply an ordinary tab again.
+      if (outcome.kind === 'stashed' && partner) await shelve(partner);
       if (outcome.kind === 'stashed') return { status: 'shelved', title: tab.title || tab.url };
       if (outcome.kind === 'alreadyClosed') return { status: 'not-found' };
       if (outcome.error === 'navigated') return { status: 'kept', reason: 'the tab changed.' };
@@ -476,4 +570,5 @@ const EXEMPT_TEXT: Record<string, string> = {
   'pending-close': 'it is already being closed.',
   incognito: 'it is in a private window.',
   private: 'its site is marked private.',
+  never: 'its site is set to never shelve.',
 };

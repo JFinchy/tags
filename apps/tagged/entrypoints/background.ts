@@ -20,14 +20,19 @@ import { registerGroupWatch } from '@/src/domain/context/group-watch';
 import { createMoveMarkers } from '@/src/domain/context/own-moves';
 import { TaggedDb } from '@/src/domain/db';
 import { createOpenMarkers, refreshNoTwins, registerDuplicates } from '@/src/domain/duplicates';
+import { createGithubService } from '@/src/domain/github/service';
 import { registerCollapsedGroups } from '@/src/domain/groups';
+import { registerBesideRule } from '@/src/domain/layouts/beside-rule';
+import { registerLayoutUndo } from '@/src/domain/layouts/undo';
 import { createMruTracker } from '@/src/domain/mru';
 import {
   BATTERY_MESSAGE_TYPE,
+  type BatteryReport,
   createOffscreenManager,
   createPerformanceRuntime,
   isOffscreenSender,
   parseBatteryMessage,
+  readBattery,
 } from '@/src/domain/performance';
 import { createCapture, setBeforeClose } from '@/src/domain/search/capture';
 import { createFakeHost } from '@/src/domain/search/fake-host';
@@ -37,13 +42,16 @@ import { createMeaningService, type MeaningService } from '@/src/domain/search/s
 import { grandfatherShelfGroups } from '@/src/domain/settings';
 import { moveFirstSeen } from '@/src/domain/shelf';
 import { createSiteRegistry, registerMemory, registerPrivatePurge } from '@/src/domain/sites';
+import { registerRouting } from '@/src/domain/sites/routing';
 import { registerSnapshots, scheduleStartupSnapshot } from '@/src/domain/snapshots';
 import { recoverPendingSnoozes, registerSnooze } from '@/src/domain/snooze';
 import { replayJournal } from '@/src/domain/stash';
+import { startTagChanges } from '@/src/domain/tags/finish';
 import { registerTicketLearning } from '@/src/domain/work/learn';
 import { registerWorkspaceGroups, scheduleRelink } from '@/src/domain/workspaces';
 import { createRealChromeApi } from '@/src/platform/chrome-api.real';
 import { createLockManager, STASH_LOCK } from '@/src/platform/locks';
+import { trustStorageOnly } from '@/src/platform/storage-access';
 import {
   createSystemOverrides,
   createTestClock,
@@ -51,6 +59,8 @@ import {
 } from '@/src/testing/worker-hooks';
 
 export default defineBackground(() => {
+  // Tokens and keys are not for scripts injected into pages.
+  void trustStorageOnly(browser.storage.local);
   const realApi = createRealChromeApi();
   const db = new TaggedDb();
   const locks = createLockManager();
@@ -110,6 +120,21 @@ export default defineBackground(() => {
     detectBrowserStart: import.meta.env.MODE !== 'e2e',
   });
   void refreshNoTwins(api, now);
+  // Site rules that open a link beside the tab it came from (§7.15). Subscribed synchronously.
+  registerLayoutUndo(api);
+  const beside = registerBesideRule({ api, locks, sites });
+  // "Open in" site rules (§7.11): new tabs only, and only those "open beside" did not take.
+  const routing = registerRouting({
+    api,
+    db,
+    locks,
+    now,
+    sites,
+    markers,
+    isOwnMove: moves.isOwn,
+    besideTook: beside.took,
+    detectBrowserStart: import.meta.env.MODE !== 'e2e',
+  });
   const deps = {
     api,
     db,
@@ -188,22 +213,28 @@ export default defineBackground(() => {
 
   // The offscreen page reports the battery. Only OUR offscreen page may (its own sender policy,
   // separate from the page API's), and only the documented shape is accepted.
+  // An e2e build never takes the host's real values, like its memory and CPU: a laptop running low
+  // would otherwise turn low power on under any test. It records that a report got through, as a
+  // full battery on the charger, and only when no test has injected a reading.
+  const recordPageReport = (report: BatteryReport) =>
+    import.meta.env.MODE !== 'e2e'
+      ? performance.recordBattery(report)
+      : readBattery(deps.api).then((injected) =>
+          injected
+            ? undefined
+            : performance.recordBattery({ supported: true, level: 1, charging: true })
+        );
   browser.runtime.onMessage.addListener((message, sender) => {
     if ((message as { type?: unknown } | null)?.type !== BATTERY_MESSAGE_TYPE) return false;
     const report = parseBatteryMessage(message);
-    // An e2e build ignores the host's real battery, like its memory and CPU: a laptop running low
-    // would otherwise turn low power on under any test.
     if (
-      import.meta.env.MODE !== 'e2e' &&
       report &&
       isOffscreenSender(sender, {
         extensionId: browser.runtime.id,
         origin: deps.extensionOrigin ?? '',
       })
     ) {
-      performance
-        .recordBattery(report)
-        .catch((e) => console.error('[tagged] battery report failed', e));
+      recordPageReport(report).catch((e) => console.error('[tagged] battery report failed', e));
     }
     return false;
   });
@@ -241,6 +272,8 @@ export default defineBackground(() => {
   void snapshots.ready;
   browser.runtime.onStartup.addListener(() => {
     duplicates.engine.noteBrowserStart();
+    routing.noteBrowserStart();
+    performance.browserStarted().catch((e) => console.error('[tagged] start restore failed', e));
     scheduleStartupSnapshot(api).catch((e) =>
       console.error('[tagged] could not schedule the startup snapshot', e)
     );
@@ -291,6 +324,16 @@ export default defineBackground(() => {
     shelfPages:
       import.meta.env.MODE === 'e2e' ? ['/tagged.html', '/harness.html'] : ['/tagged.html'],
   };
+  // Connected GitHub (§7.17 Tier 1): read-only; its alarm listener is registered here.
+  const github = createGithubService({
+    api,
+    db,
+    locks,
+    now,
+    sites,
+    fetch: (url, init) => fetch(url, init),
+  });
+  void github.register().ready;
   const router = createMessageRouter(
     {
       api,
@@ -302,6 +345,7 @@ export default defineBackground(() => {
       performance,
       meaning,
       ai,
+      github,
       appVersion: browser.runtime.getManifest().version,
     },
     senderPolicy
@@ -370,4 +414,7 @@ export default defineBackground(() => {
     // has been replayed: replay may have just finished closing its tabs.
     .then(() => recoverPendingSnoozes({ api, db, locks, now }))
     .catch((e) => console.error('[tagged] snooze recovery failed', e));
+
+  // A tag change cut off by a crash is finished; the nested-tags note is decided once.
+  void startTagChanges({ api, db, locks, sites, now });
 });

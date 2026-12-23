@@ -16,6 +16,17 @@ export type MoveSiteResult =
   | { status: 'nothing'; reason: 'no-tabs' | 'whole-window' }
   | { status: 'failed'; error: string };
 
+/** The tabs of `site` in this window that a move takes. */
+export const movableTabs = (
+  inWindow: readonly Tab[],
+  shared: ReadonlySet<number>,
+  site: string
+): Tab[] =>
+  inWindow.filter(
+    (t) =>
+      !t.pinned && t.incognito !== true && !inSharedGroup(t, shared) && siteKey(tabUrl(t)) === site
+  );
+
 export function moveSiteToNewWindow(
   api: ChromeApi,
   locks: LockManager,
@@ -28,13 +39,7 @@ export function moveSiteToNewWindow(
       // Tabs of a shared group are never moved (and an unreadable group list means none move).
       const shared = await sharedGroupIdsOrUnknown(api, host.windowId);
       if (shared === undefined) return { status: 'failed', error: 'Could not read the tab groups' };
-      const movable = inWindow.filter(
-        (t) =>
-          !t.pinned &&
-          t.incognito !== true &&
-          !inSharedGroup(t, shared) &&
-          siteKey(tabUrl(t)) === site
-      );
+      const movable = movableTabs(inWindow, shared, site);
       if (movable.length === 0) return { status: 'nothing', reason: 'no-tabs' };
       const staying = inWindow.filter((t) => !movable.includes(t));
       if (staying.length === 0) return { status: 'nothing', reason: 'whole-window' };

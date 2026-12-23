@@ -4,7 +4,9 @@ import { mergePage } from '../data/merge';
 import type { PageMeta, TaggedDb } from '../db';
 import type { SiteLookup } from '../sites/registry';
 import { getStoredShelfFolderId, getStoredTaggedFolderId } from '../stash/folder';
+import { sameTag } from '../tags/match';
 import { fold } from '../tags/names';
+import { pageHash, readPending } from '../tags/subtree';
 import { setPageTags } from '../tags/tags';
 import { isHttpUrl, normalisedKey, stripCredentials } from '../url-key';
 import { ADOPT_LOCK, isEmptyRecord, reconcileAdoption } from './adopt';
@@ -299,6 +301,11 @@ export function createBookmarkSync(deps: SyncDeps): BookmarkSync {
         if (pointed && pointed.key !== key) await rekeyPage(db, pointed, key, url);
       }
 
+      // Until a tag change has rewritten this title, it may carry names from before the change.
+      const pending = enabled ? await readPending(db) : undefined;
+      const former = pending?.titles.includes(pageHash(key)) ? pending.former : [];
+      const isFormer = (name: string) => former.some((f) => sameTag(f, name));
+
       let page = await db.pages.get(key);
       // Tagged's own bookmark for a page (a stash, which journals the title it creates with): the
       // whole title is the page's title, hashtags and all. Nothing in it is a tag.
@@ -355,30 +362,34 @@ export function createBookmarkSync(deps: SyncDeps): BookmarkSync {
         const current = await representableTagNames(db, page);
         // No tag tokens in the title: the page keeps its tags (see the trade-off in the header),
         // and the title is left as the user (or another device) wrote it.
-        const sameTags = read.tags === undefined || keysOf(read.tags) === keysOf(current);
+        // A title from before a tag change only adds what is new in it; it replaces nothing.
+        const wanted = read.tags?.some(isFormer)
+          ? [...current, ...read.tags.filter((t) => !isFormer(t))]
+          : read.tags;
+        const sameTags = wanted === undefined || keysOf(wanted) === keysOf(current);
         let next = page;
-        if (!sameTags && read.tags !== undefined) {
-          next = (await setPageTags(db, key, read.tags, deps, isUnwritableTag)) ?? page;
+        if (!sameTags && wanted !== undefined) {
+          next = (await setPageTags(db, key, wanted, deps, isUnwritableTag)) ?? page;
         }
         if (read.base && (next.title !== read.base || next.titleBase !== read.base)) {
           next = { ...next, title: read.base, titleBase: read.base, updatedAt: deps.now() };
           await db.pages.put(next);
         }
         // Same tags (any order or spacing): the user's own formatting stays, nothing is written.
-        if (sameTags) return;
+        if (sameTags && !read.tags?.some(isFormer)) return;
         page = next;
       } else if (parsed) {
         // Created, moved in or reconciled: ADD the tags the title carries; never remove what the
         // page has. Read with the page's own base title (as the changed path does), so a hashtag
         // that belongs to the page's title ("Cool video #shorts") is not mistaken for a tag.
-        const added = readTitle(node.title, page).tags ?? [];
+        const added = (readTitle(node.title, page).tags ?? []).filter((t) => !isFormer(t));
         if (added.length > 0) {
           const current = await representableTagNames(db, page);
           const updated = await setPageTags(db, key, [...current, ...added], deps, isUnwritableTag);
           if (updated) page = updated;
         }
       }
-      await retitleBookmark(deps, ctx, node, page);
+      await retitleBookmark(deps, ctx, node, page, former);
     });
   }
 

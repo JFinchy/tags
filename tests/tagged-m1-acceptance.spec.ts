@@ -301,6 +301,11 @@ test('3. Layered Esc unwinds text -> chips -> close on capability-authorized pop
   const { page, popFrame, capKey } = await mountAuthorizedPopover(context, harness, '/esc-unwind');
 
   try {
+    // Content scripts are shut out of storage.local (`setAccessLevel`); the popover is an extension
+    // page inside a web page and must not be.
+    expect(
+      await popFrame.evaluate(() => chrome.storage.local.get(null).then(() => 'read', String))
+    ).toBe('read');
     const input = popFrame.getByRole('combobox');
 
     // L6 diagnostic check (report-only, no brittle threshold).

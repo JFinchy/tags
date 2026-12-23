@@ -13,7 +13,7 @@ import { matchesRulePattern } from '@tag-manager/url';
  *    `*.example.com` (subdomains only, not the bare host), `example.com/docs/*`, `example.com/x/*\/edit`.
  *
  * A query (`?`), fragment (`#`) or userinfo (`@`) is not allowed. The host is case-insensitive and
- * may be Unicode; the path is case-sensitive. The scheme is ignored (a pasted URL works).
+ * may be Unicode; the path is case-sensitive, except a GitHub owner and repo. The scheme is ignored.
  *
  * Without a `*` the match is exactly `matchesRulePattern` (the code No Twins runs). With a `*` a
  * linear-time glob matcher decides (no regex, no `URLPattern`: both can backtrack catastrophically
@@ -155,9 +155,17 @@ export function normaliseUrlForRules(url: string): URL | null {
   return u;
 }
 
+const GITHUB_HOST = /^(www\.)?github\.com$/;
+
+/** GitHub reads owner and repo without regard to case, so a rule for them must too. */
+const foldRepo = (path: string) => path.replace(/^(\/[^/]*){1,2}/, (s) => s.toLowerCase());
+
 function globMatcher(p: ParsedSitePattern): (u: URL) => boolean {
-  const pathBase = p.path === null ? null : p.path.endsWith('/*') ? p.path.slice(0, -2) : p.path;
+  const base = p.path === null ? null : p.path.endsWith('/*') ? p.path.slice(0, -2) : p.path;
   return (u) => {
+    const github = GITHUB_HOST.test(u.hostname);
+    const pathBase = base !== null && github ? foldRepo(base) : base;
+    const pathname = github ? foldRepo(u.pathname) : u.pathname;
     if (!globMatch(p.host, u.hostname)) return false;
     // A URL reports its scheme's default port as the empty string: `:443` means https only and
     // `:80` http only, as for a pattern without a wildcard (`matchesRulePattern`).
@@ -166,7 +174,7 @@ function globMatcher(p: ParsedSitePattern): (u: URL) => boolean {
     }
     if (pathBase === null) return true;
     // `base` itself or anything under it, at a segment boundary.
-    return globMatch(pathBase, u.pathname) || globMatch(`${pathBase}/*`, u.pathname);
+    return globMatch(pathBase, pathname) || globMatch(`${pathBase}/*`, pathname);
   };
 }
 
@@ -203,7 +211,13 @@ export function compileSitePattern(raw: string, options: CompileOptions = {}): S
       ...base,
       test: (url) => {
         const u = normaliseUrlForRules(url);
-        return u !== null && matchesRulePattern(u.href, parsed.canonical);
+        if (u === null) return false;
+        if (!GITHUB_HOST.test(u.hostname) || parsed.path === null) {
+          return matchesRulePattern(u.href, parsed.canonical);
+        }
+        u.pathname = foldRepo(u.pathname);
+        const folded = parsed.canonical.slice(0, -parsed.path.length) + foldRepo(parsed.path);
+        return matchesRulePattern(u.href, folded);
       },
     };
   }

@@ -7,8 +7,9 @@ import { undoShelf } from '../shelf';
 import { tagPage } from '../tags';
 import { normalisedKey } from '../url-key';
 import type { PerformanceDeps } from './candidates';
+import { applyFlagAction } from './flag-actions';
 import { readFlagState } from './flags';
-import { applyMemoryPolicy, type MemoryOutcome } from './memory-actions';
+import { applyMemoryPolicy, type MemoryOutcome, shelveUntagged } from './memory-actions';
 import { MEMORY_STEP } from './memory-policy';
 
 let e: ShelfEnv;
@@ -349,6 +350,26 @@ describe('shelve-untagged: the existing Shelf close path', () => {
     expect(r.shelved).toBe(2);
   });
 
+  it.each([
+    'audible',
+    'never shelve',
+    'keep loaded',
+  ])('leaves both panes of an off-screen split when one is %s', async (why) => {
+    e.api.fake.enableSplitView(true);
+    const a = e.idleTab('https://plain.test/a', 90 * HOUR_MS);
+    const b = e.idleTab('https://held.test/b', 90 * HOUR_MS);
+    e.api.fake.setSplitView([a.id, b.id]);
+    if (why === 'audible') e.api.fake.setAudible(b.id, true);
+    else {
+      const rule = why === 'never shelve' ? { shelf: 'never' } : { memory: 'keep-loaded' };
+      await e.sites.create({ pattern: 'held.test', ...rule });
+    }
+    const r = await run(withAction('shelve-untagged'), LOW, { step: 5 });
+    expect(r.shelved).toBe(0);
+    expect(await tabExists(e.api, a.id)).toBe(true);
+    expect(await tabExists(e.api, b.id)).toBe(true);
+  });
+
   it('does not close a pinned, audible, private or keep-loaded tab, and never the active one', async () => {
     await e.sites.create({ pattern: 'secret.test', private: true });
     await e.sites.create({ pattern: 'keep.test', memory: 'keep-loaded' });
@@ -365,6 +386,41 @@ describe('shelve-untagged: the existing Shelf close path', () => {
     const r = await run(withAction('shelve-untagged'));
     expect(r.shelved).toBe(2);
     for (const t of [...keepers, active]) expect(await tabExists(e.api, t.id)).toBe(true);
+  });
+
+  it.each([
+    'the memory step',
+    'the flagged button',
+  ])('never closes a single tab whose site is “never shelve” (%s)', async (path) => {
+    await e.sites.create({ pattern: 'held.test', shelf: 'never' });
+    const kept = e.idleTab('https://held.test/x', 90 * HOUR_MS);
+    plainTabs(2);
+    if (path === 'the memory step') {
+      const r = await run(withAction('shelve-untagged'), LOW, { step: 2 });
+      // It does not use up the step either.
+      expect(r.shelved).toBe(2);
+    } else {
+      await run(flagMemory);
+      expect(await flaggedUrls()).toContain('https://held.test/x');
+      const r = await applyFlagAction(deps(), 'shelve-untagged');
+      expect(r.shelved).toBe(2);
+    }
+    expect(await tabExists(e.api, kept.id)).toBe(true);
+    expect(await flaggedUrls()).toEqual(['https://held.test/x']);
+  });
+
+  it.each([
+    'never shelve',
+    'pinned',
+    'audible',
+  ])('reads a tab again before closing it: %s since it was picked', async (why) => {
+    const t = e.idleTab('https://late.test/x', 90 * HOUR_MS);
+    const pick = { tab: await e.api.tabs.get(t.id), reasons: [] };
+    if (why === 'never shelve') await e.sites.create({ pattern: 'late.test', shelf: 'never' });
+    if (why === 'pinned') await e.api.tabs.update(t.id, { pinned: true });
+    if (why === 'audible') e.api.fake.setAudible(t.id, true);
+    expect(await shelveUntagged(deps(), [pick])).toEqual({ shelved: 0, notShelved: 1 });
+    expect(await tabExists(e.api, t.id)).toBe(true);
   });
 
   it('right after a browser start (allowClose false) nothing is closed: the picks are only flagged', async () => {
@@ -385,6 +441,43 @@ describe('shelve-untagged: the existing Shelf close path', () => {
     expect(r.shelved).toBe(0);
     expect(r.notShelved).toBeGreaterThanOrEqual(1);
     expect(await tabExists(e.api, t.id)).toBe(true);
+  });
+});
+
+describe('"Suspend these" looks at each tab again at the click', () => {
+  it.each(['pinned', 'audible', 'active'])('leaves a tab that became %s loaded', async (why) => {
+    plainTabs(15);
+    await run(flagMemory);
+    const [first] = await flaggedUrls();
+    const id = (await e.api.tabs.query({})).find((t) => t.url === first)!.id;
+    if (why === 'pinned') await e.api.tabs.update(id, { pinned: true });
+    if (why === 'audible') e.api.fake.setAudible(id, true);
+    if (why === 'active') await e.api.tabs.update(id, { active: true });
+    const r = await applyFlagAction(deps(), 'suspend');
+    expect((await e.api.tabs.get(id)).discarded).not.toBe(true);
+    expect(r.summary).toContain('skipped');
+    expect(r.suspended).toBeGreaterThan(0);
+  });
+});
+
+describe('"Suspend these" leaves alone a site marked since it was flagged', () => {
+  it.each([
+    ['keep loaded', { memory: 'keep-loaded' as const }],
+    ['private', { private: true as const }],
+  ])('%s: its tabs stay loaded and are counted', async (_, rule) => {
+    plainTabs(15);
+    await run(flagMemory);
+    const flagged = await flaggedUrls();
+    await e.sites.create({ pattern: 'example.com/p14', ...rule });
+    await e.sites.create({ pattern: 'example.com/p13', ...rule });
+    const r = await applyFlagAction(deps(), 'suspend');
+    const tabs = await e.api.tabs.query({});
+    for (const n of [13, 14]) {
+      expect(flagged).toContain(url(n));
+      expect(tabs.find((t) => t.url === url(n))?.discarded).not.toBe(true);
+    }
+    expect(r.suspended).toBe(flagged.length - 2);
+    expect(r.summary).toBe(`Suspended ${flagged.length - 2} tabs · skipped 2`);
   });
 });
 

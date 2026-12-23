@@ -47,6 +47,7 @@ describe('command catalog & validation', () => {
       'open-snapshots',
       'restore-last-snapshot',
       'undo-bulk-close',
+      'do-this',
       'tidy-tabs',
       'open-workspaces',
     ]);
@@ -193,4 +194,12 @@ describe('command catalog & validation', () => {
       expect(isValidCommandId(bad), String(bad)).toBe(false);
     }
   });
+});
+
+it('says before stashing that one half of a split takes its partner along', () => {
+  const title = (split: boolean) =>
+    listCommands({ stashedGroups: [], hostTab: { split } }, '').find((c) => c.id === 'stash-tab')
+      ?.title;
+  expect(title(true)).toBe('Stash current tab and its split partner');
+  expect(title(false)).toBe('Stash current tab');
 });

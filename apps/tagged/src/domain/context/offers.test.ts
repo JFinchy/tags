@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FakeChromeApi } from '../../platform/chrome-api.fake';
 import { makeEnv } from '../../test-support/env';
 import { takeSnapshot } from '../snapshots';
+import { tagPage } from '../tags';
 import { linkGroup } from '../workspaces/links';
 import { saveWorkspace } from '../workspaces/store';
 import {
@@ -102,6 +103,19 @@ describe('learned rules and tag on drag', () => {
     expect(
       (await learnedRuleFor(e.db, 'https://docs.example/c', () => true)).group
     ).toBeUndefined();
+  });
+
+  it('keeps nothing about a tab created in a private window, not even its group title', async () => {
+    const win = await api.windows.create({ url: 'https://private.example/' });
+    const [first] = await api.tabs.query({ windowId: win.id });
+    api.fake.setIncognito(first?.id as number, true);
+    start();
+    await watch.idle();
+    const created = await api.tabs.create({ windowId: win.id, url: 'https://p.example/' });
+    expect(created.incognito).toBe(true);
+    await watch.idle();
+    const seen = (await api.storage.session.get(LAST_GROUP_KEY))[LAST_GROUP_KEY] ?? {};
+    expect(Object.keys(seen)).not.toContain(String(created.id));
   });
 
   it('a declined rule is never offered again; one page moved back and forth is once', async () => {
@@ -233,6 +247,21 @@ describe('learned rules and tag on drag', () => {
     await drag(s.tab.id, s.to.id);
     expect(await readTagOffers(api)).toMatchObject([{ workspace: 'Deep', tags: ['research'] }]);
     expect(await e.db.pages.count()).toBe(0);
+  });
+
+  it('offers nothing a child tag already satisfies (M4-4)', async () => {
+    const s = await setup();
+    const w = await saveWorkspace(
+      e.db,
+      { name: 'Deep', color: 'blue', include: ['research', 'other'], exclude: [] },
+      1
+    );
+    await tagPage(e.db, { url: s.tab.url as string }, ['research/ai'], { now: e.now });
+    await linkGroup({ api, db: e.db, locks: e.locks, now: e.now }, w.id, s.to.id);
+    start();
+    await watch.idle();
+    await drag(s.tab.id, s.to.id);
+    expect(await readTagOffers(api)).toMatchObject([{ tags: ['other'] }]);
   });
 
   /** A workspace group with one tab in it, and the watcher running. */
@@ -492,5 +521,26 @@ describe('crash recovery', () => {
     api.fake.setIncognito(t.id, true);
     await checkAfterStart(deps());
     expect((await readCrashState(api))?.count).toBe(0);
+  });
+});
+
+describe('learned tag rules with nested tags (M4-4)', () => {
+  it('"drop X" means exactly X, never what is under it', () => {
+    const rules = { dropTags: ['work'], addTags: ['job'] };
+    expect(applyTagRules(['work/a', 'workshop', 'Work'], rules)).toEqual([
+      'work/a',
+      'workshop',
+      'job',
+    ]);
+  });
+
+  it('replaces a parent with its child', () => {
+    const rules = { dropTags: ['work'], addTags: ['work/client-a'] };
+    expect(applyTagRules(['work'], rules)).toEqual(['work/client-a']);
+  });
+
+  it('never drops what another rule adds', () => {
+    const rules = { dropTags: ['work', 'client'], addTags: ['client', 'work'] };
+    expect(applyTagRules(['work'], rules)).toEqual(['client', 'work']);
   });
 });

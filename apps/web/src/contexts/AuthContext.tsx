@@ -1,6 +1,7 @@
-"use client";
+'use client';
 
-import React, { createContext, useContext, useState, useEffect } from "react";
+import type React from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 
 // This will be replaced with Better Auth types in the future
 export interface User {
@@ -41,11 +42,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Mock user data for prototype
   const mockUsers = [
     {
-      id: "1",
-      email: "user@example.com",
-      password: "password123",
-      name: "Demo User",
-      avatar: "https://api.dicebear.com/7.x/avataaars/svg?seed=demo",
+      id: '1',
+      email: 'user@example.com',
+      password: 'password123',
+      name: 'Demo User',
+      avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=demo',
     },
   ];
 
@@ -55,14 +56,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         // In a real implementation, this would verify the session with the server
         // For the prototype, we'll check localStorage
-        const storedUser = localStorage.getItem("auth_user");
-        
+        const storedUser = localStorage.getItem('auth_user');
+
         if (storedUser) {
           const parsedUser = JSON.parse(storedUser);
           setUser(parsedUser);
         }
       } catch (error) {
-        console.error("Auth initialization error:", error);
+        console.error('Auth initialization error:', error);
       } finally {
         setIsLoading(false);
       }
@@ -74,26 +75,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Sign in implementation
   const signIn = async (email: string, password: string) => {
     setIsLoading(true);
-    
+
     try {
       // Simulate API call delay
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+
       // Mock authentication logic
-      const foundUser = mockUsers.find(u => u.email === email && u.password === password);
-      
+      const foundUser = mockUsers.find((u) => u.email === email && u.password === password);
+
       if (!foundUser) {
-        throw new Error("Invalid email or password");
+        throw new Error('Invalid email or password');
       }
-      
+
       // Create the user object without the password
       const { password: _, ...userWithoutPassword } = foundUser;
       setUser(userWithoutPassword);
-      
+
       // Store in localStorage for persistence
-      localStorage.setItem("auth_user", JSON.stringify(userWithoutPassword));
+      localStorage.setItem('auth_user', JSON.stringify(userWithoutPassword));
     } catch (error) {
-      console.error("Sign in error:", error);
+      console.error('Sign in error:', error);
       throw error;
     } finally {
       setIsLoading(false);
@@ -103,16 +104,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Sign up implementation
   const signUp = async (email: string, password: string, name: string) => {
     setIsLoading(true);
-    
+
     try {
       // Simulate API call delay
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+
       // Check if user already exists
-      if (mockUsers.some(u => u.email === email)) {
-        throw new Error("User already exists with this email");
+      if (mockUsers.some((u) => u.email === email)) {
+        throw new Error('User already exists with this email');
       }
-      
+
       // Create new user
       const newUser = {
         id: String(mockUsers.length + 1),
@@ -121,18 +122,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         name,
         avatar: `https://api.dicebear.com/7.x/avataaars/svg?seed=${email}`,
       };
-      
+
       // Add to mock users (in a real app, this would be saved to a database)
       mockUsers.push(newUser);
-      
+
       // Create the user object without the password
       const { password: _, ...userWithoutPassword } = newUser;
       setUser(userWithoutPassword);
-      
+
       // Store in localStorage for persistence
-      localStorage.setItem("auth_user", JSON.stringify(userWithoutPassword));
+      localStorage.setItem('auth_user', JSON.stringify(userWithoutPassword));
     } catch (error) {
-      console.error("Sign up error:", error);
+      console.error('Sign up error:', error);
       throw error;
     } finally {
       setIsLoading(false);
@@ -144,33 +145,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       // Clear user data
       setUser(null);
-      
+
       // Remove from localStorage
-      localStorage.removeItem("auth_user");
+      localStorage.removeItem('auth_user');
     } catch (error) {
-      console.error("Sign out error:", error);
+      console.error('Sign out error:', error);
       throw error;
     }
   };
 
   // Update profile implementation
   const updateProfile = async (data: Partial<User>) => {
-    if (!user) throw new Error("Not authenticated");
-    
+    if (!user) throw new Error('Not authenticated');
+
     try {
       // Simulate API call delay
-      await new Promise(resolve => setTimeout(resolve, 500));
-      
+      await new Promise((resolve) => setTimeout(resolve, 500));
+
       // Update user data
       const updatedUser = { ...user, ...data };
       setUser(updatedUser);
-      
+
       // Update in localStorage
-      localStorage.setItem("auth_user", JSON.stringify(updatedUser));
-      
+      localStorage.setItem('auth_user', JSON.stringify(updatedUser));
+
       return updatedUser;
     } catch (error) {
-      console.error("Update profile error:", error);
+      console.error('Update profile error:', error);
       throw error;
     }
   };
@@ -191,19 +192,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
 /**
  * TODO: Better Auth Integration
- * 
+ *
  * This is a placeholder for future Better Auth integration.
  * When integrating with Better Auth, you'll need to:
- * 
+ *
  * 1. Install Better Auth: npm install better-auth
  * 2. Replace this context with Better Auth's provider
  * 3. Use Better Auth's hooks and methods instead of the mock implementations
- * 
+ *
  * Example Better Auth integration:
- * 
+ *
  * ```tsx
  * import { BetterAuthProvider, useBetterAuth } from 'better-auth';
- * 
+ *
  * // In your root layout
  * <BetterAuthProvider
  *   config={{
@@ -214,7 +215,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
  * >
  *   {children}
  * </BetterAuthProvider>
- * 
+ *
  * // In your components
  * const { user, signIn, signOut } = useBetterAuth();
  * ```

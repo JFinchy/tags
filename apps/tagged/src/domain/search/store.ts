@@ -2,7 +2,9 @@
  * The derived search tables (`embeddings`, `excerpts`): rebuildable, never exported, and gone when
  * their page is deleted or its site turns private.
  */
+
 import Dexie from 'dexie';
+import { MERGE_UNDO_KEY } from '../context/merge-undo-key';
 import type { TaggedDb } from '../db';
 
 export interface EmbeddingRow {
@@ -84,8 +86,17 @@ export async function clearDerived(db: TaggedDb): Promise<void> {
     await db.embeddings.clear();
     await db.excerpts.clear();
     await db.meta.delete(FAILED_KEY);
+    await dropMergeText(db);
   });
   bumpRevision(db);
+}
+
+/** "Delete the captured text" also means the copies kept to undo a merge. */
+async function dropMergeText(db: TaggedDb) {
+  const row = await db.meta.get(MERGE_UNDO_KEY);
+  if (!Array.isArray(row?.value)) return;
+  const value = row.value.map(({ text: _text, ...undo }: { text?: unknown }) => undo);
+  await db.meta.put({ key: MERGE_UNDO_KEY, value });
 }
 
 /** Every way a page record goes (delete, bulkDelete, clear) takes its derived rows with it. */

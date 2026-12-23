@@ -233,3 +233,31 @@ describe('learning ticket prefixes', () => {
     expect(await listTicketPrefixes(e.api)).toEqual([]);
   });
 });
+
+describe('review and threads with a connected GitHub account', () => {
+  const tab = (id: number, url: string) => ({ id, url, title: '' }) as never;
+  const pr = tab(1, 'https://github.com/acme/tags/pull/1');
+  const PREVIEW = 'https://tags-abc.vercel.app/';
+
+  it('puts the deployment’s tab beside the files, over any guess', () => {
+    const tabs = [pr, tab(2, 'https://tags-other.vercel.app/'), tab(3, `${PREVIEW}deep`)];
+    expect(planReview(tabs, {}, () => PREVIEW)?.page?.id).toBe(3);
+  });
+
+  it('asks for the deployment when no tab holds it, rather than a preview that is not it', () => {
+    const plan = planReview([pr, tab(2, 'https://tags-other.vercel.app/')], {}, () => PREVIEW);
+    expect(plan).toMatchObject({ previewUrl: PREVIEW });
+    expect(plan?.page).toBeUndefined();
+    expect(plan?.unsure).toBeUndefined();
+  });
+
+  it('lists a page under the ticket its branch names, unless GitHub is switched off', () => {
+    const page = { url: 'https://github.com/acme/tags/pull/1', title: 't', tagNames: [] };
+    const ref = { type: 'ticket', key: 'ENG-142' } as const;
+    expect(mentions({ ...page, tickets: ['ENG-142'] }, ref, {})).toBe(true);
+    expect(mentions(page, ref, {})).toBe(false);
+    expect(mentions({ ...page, tickets: ['ENG-142'] }, ref, { providers: { github: false } })).toBe(
+      false
+    );
+  });
+});

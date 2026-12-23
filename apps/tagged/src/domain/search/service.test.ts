@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeMeaningEnv } from '../../test-support/meaning-env';
 import { buildExport } from '../data/export';
 import { resetData } from '../data/reset';
+import { updatePerformanceSettings } from '../settings';
 import { saveWorkspace } from '../workspaces/store';
 import { backfill } from './backfill';
 import { fakeEmbed } from './fake';
@@ -498,6 +499,19 @@ describe('all-sites access', () => {
     e.api.fake.setPermission('http://localhost/*', true);
     await run();
     expect(await e.api.permissions.contains({ origins: ['http://localhost/*'] })).toBe(true);
+  });
+
+  it.each([
+    ['"index every page" is turned off', () => e.service.set({ indexAll: false })],
+    ['turning it off', () => e.service.set({ enabled: false })],
+    ['the model is removed', () => e.service.remove()],
+  ])('stays while page lightening uses it: %s', async (_name, run) => {
+    await e.on();
+    await grant();
+    await updatePerformanceSettings(e.api, { lowPower: { lightenPages: true } });
+    await run();
+    expect(await held()).toBe(true);
+    expect((await e.service.status()).lightening).toBe(true);
   });
 
   it('takes the localhost access inside it along, as Chrome does', async () => {

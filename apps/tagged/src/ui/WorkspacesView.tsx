@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MessageMap } from '../background/messages';
 import type { WorkspacePreview, WorkspaceView } from '../background/messages.workspaces';
 import { TAG_COLORS, type TagColor } from '../domain/db';
-import { colorForName, tagKey } from '../domain/tags/names';
+import { sameTag, showTerm, termName } from '../domain/tags/match';
+import { colorForName } from '../domain/tags/names';
 import { MAX_WORKSPACE_NAME, type WorkspaceInput } from '../domain/workspaces/types';
 import type { PaletteTransport } from './runtime-client';
+import { chipProps } from './TagChip';
 
 type List = MessageMap['workspaces.list']['result'];
 interface Draft {
@@ -35,22 +37,34 @@ function Chip({
   negated?: boolean;
   colors: Record<string, TagColor>;
 }) {
-  const color =
-    Object.entries(colors).find(([name]) => tagKey(name) === tagKey(tag))?.[1] ?? colorForName(tag);
+  const name = termName(tag);
+  const color = Object.entries(colors).find(([n]) => sameTag(n, name))?.[1] ?? colorForName(name);
+  const chip = chipProps(tag);
   return (
-    <span className={`tg tg-${color} tagged-tag${negated ? ' tg-neg' : ''}`}>
-      {negated ? '-' : ''}#{tag}
+    <span className={`tg tg-${color} tagged-tag${negated ? ' tg-neg' : ''}`} title={chip.title}>
+      {negated ? '-' : ''}
+      {chip.text}
     </span>
+  );
+}
+
+/** An exclude that names no tag keeps nothing out, and must not look as if it did. */
+function EmptyExcludes({ terms }: { terms: readonly string[] }) {
+  if (terms.length === 0) return null;
+  return (
+    <p className="text-warning text-sm">
+      Excludes {terms.map(showTerm).join(', ')}, but no tag has that name, so it keeps nothing out.
+    </p>
   );
 }
 
 function Preview({ preview }: { preview: WorkspacePreview }) {
   return (
     <div className="text-sm space-y-1" data-testid="workspace-preview">
+      <EmptyExcludes terms={preview.emptyExcludes} />
       {preview.conflicts.length > 0 ? (
         <p className="text-warning">
-          {preview.conflicts.map((t) => `#${t}`).join(', ')} is both included and excluded; exclude
-          wins.
+          {preview.conflicts.map(showTerm).join(', ')} is both included and excluded; exclude wins.
         </p>
       ) : null}
       <p>
@@ -72,7 +86,7 @@ function Preview({ preview }: { preview: WorkspacePreview }) {
               <li key={p.url} className="flex gap-2">
                 <span className="truncate">{p.title}</span>
                 <span className="ml-auto shrink-0">
-                  bumped because {p.because.map((t) => `#${t}`).join(', ')}
+                  bumped because {p.because.map(showTerm).join(', ')}
                 </span>
               </li>
             ))}
@@ -320,6 +334,7 @@ export function WorkspacesView({ transport }: { transport: PaletteTransport }) {
               <h2 className="font-semibold">@{w.name}</h2>
               <span className="ml-auto badge badge-sm">{w.grouped ? 'open' : 'closed'}</span>
             </div>
+            <EmptyExcludes terms={w.preview.emptyExcludes} />
             <div className="flex flex-wrap gap-1.5 text-xs">
               include{' '}
               {w.include.map((t) => (

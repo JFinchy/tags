@@ -120,7 +120,7 @@ describe('built manifest (production, chrome-mv3)', () => {
     expect(manifest.name).toBe('Tagged');
   });
 
-  it('requests exactly the M2b-3 permissions: M2b-3 plus unlimitedStorage for M4 (none warns)', () => {
+  it('requests exactly the M2b-3 permissions: plus unlimitedStorage (M4) and system.display (M4b), none warns', () => {
     expect([...(manifest.permissions ?? [])].sort()).toEqual([
       'activeTab',
       'alarms',
@@ -129,6 +129,8 @@ describe('built manifest (production, chrome-mv3)', () => {
       'scripting',
       'storage',
       'system.cpu',
+      // M4b: work areas for window tiling. No install warning.
+      'system.display',
       'system.memory',
       'tabGroups',
       'tabs',
@@ -143,10 +145,14 @@ describe('built manifest (production, chrome-mv3)', () => {
     // no user-added hosts here; those arrive through `permissions.request` at runtime.
     // M4-3b: `sessions` (tabs from other devices), requested from the Settings click.
     expect([...(manifest.optional_permissions ?? [])].sort()).toEqual([
+      'browsingData',
       'cookies',
+      'management',
       'notifications',
       'sessions',
     ]);
+    expect(manifest.permissions ?? []).not.toContain('browsingData');
+    expect(manifest.permissions ?? []).not.toContain('management');
     expect(manifest.permissions ?? []).not.toContain('sessions');
     expect(manifest.permissions ?? []).not.toContain('cookies');
     expect(manifest.permissions ?? []).not.toContain('notifications');
@@ -203,12 +209,16 @@ describe('built manifest (production, chrome-mv3)', () => {
     });
   });
 
-  it('declares the four commands with no suggested key (defaults are an open question, §8 Q2)', () => {
+  it('declares the commands with no suggested key (defaults are an open question, §8 Q2)', () => {
     expect(Object.keys(manifest.commands ?? {}).sort()).toEqual([
       'open-palette',
       'previous-tab',
       'stash-tab',
+      'swap-panes',
       'tag-tab',
+      'tile-halves',
+      'tile-left',
+      'tile-right',
     ]);
     for (const [name, command] of Object.entries(manifest.commands ?? {})) {
       expect(command.suggested_key, name).toBeUndefined();

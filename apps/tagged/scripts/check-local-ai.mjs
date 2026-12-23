@@ -1,9 +1,10 @@
 /**
- * Opt-in: scores the models a local server already has on Tagged's three tasks, with the same
+ * Opt-in: scores the models a local server already has on Tagged's four tasks, with the same
  * prompts, request, schemas and validators the extension uses
  * (not streamed). Not in CI. Downloads nothing.
  *
  *   pnpm --filter @tag-manager/tagged check:local-ai [--url http://localhost:11434/v1] [--model name]
+ *     [--only tags|groupNames|summaries|requests]
  *
  * LM Studio: --url http://localhost:1234/v1. A key, if the server wants one, in LOCAL_AI_KEY.
  */
@@ -11,6 +12,7 @@ import { isCloudName, isRemoteEntry, nativeRoot } from '../src/domain/ai/cloud.t
 import { parseLocalUrl } from '../src/domain/ai/loopback.ts';
 import { answerOf, askWithoutThinking, chatBody } from '../src/domain/ai/request.ts';
 import { groupNameTask, parseReply, summaryTask, tagTask } from '../src/domain/ai/tasks.ts';
+import { decide, isForbidden, needsModel, requestTask } from '../src/domain/request/intent.ts';
 
 const arg = (name) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -71,7 +73,129 @@ const summaryCase = (title, text, want, never) => ({
   score: (s) => (want.test(s) && !never?.test(s) ? 1 : 0),
 });
 
+const WORKSPACE = '00000000-0000-4000-8000-000000000001';
+const context = {
+  tags: ['recipes', 'work', 'travel'],
+  workspaces: [{ id: WORKSPACE, name: 'Client A' }],
+  openTabs: 23,
+};
+/**
+ * Scored on what the person ends up with after Tagged's own checks, not on the raw reply: `right`
+ * (the wanted preview, or nothing when nothing is wanted), `asked` a question, did `nothing` though
+ * something was wanted, or `wrong` (a preview of something else counts, even though it waits for a
+ * click). `[]`: the request must get no command at all. What open tabs exist is not modelled.
+ */
+const requestCase = (text, ...want) => ({
+  label: text,
+  task: requestTask(text, context),
+  // As the extension does: forbidden or negated words never reach a model.
+  skip: isForbidden(text) || !needsModel(text),
+  judge: (answer) => {
+    const d = isForbidden(text) ? { kind: 'none' } : decide(text, answer);
+    if (d.kind === 'none') return want.length === 0 ? 'right' : 'nothing';
+    if (d.kind === 'ask' || d.choices.length > 1) return 'asked';
+    const [got] = d.choices;
+    return want.some((w) => Object.entries(w).every(([k, v]) => got[k] === v)) ? 'right' : 'wrong';
+  },
+});
+const keeping = (command, exclude) => ({ command, target: 'window', exclude });
+const site = (command, value) => ({ command, target: 'site', value, exclude: '' });
+
 const CASES = {
+  requests: [
+    requestCase('suspend all the tabs from github.com', {
+      command: 'suspend',
+      target: 'site',
+      value: 'github.com',
+    }),
+    requestCase('get rid of everything from youtube.com', {
+      command: 'close',
+      target: 'site',
+      value: 'youtube.com',
+    }),
+    requestCase('put my cooking stuff away for later, bookmarked', {
+      command: 'stash',
+      target: 'tag',
+      value: 'recipes',
+    }),
+    requestCase('bring this tab back tomorrow', {
+      command: 'snooze',
+      target: 'this-tab',
+      when: 'tomorrow',
+    }),
+    requestCase('close every other tab', { command: 'close', target: 'others' }),
+    requestCase('organise my tabs into groups by website', { command: 'group', value: 'site' }),
+    requestCase('get the client a project up', { command: 'open-workspace', value: WORKSPACE }),
+    requestCase('reopen what I just bulk closed', { command: 'undo-close' }),
+    requestCase('save a copy of everything that is open right now', { command: 'snapshot' }),
+    requestCase(
+      'free up memory in this window',
+      {
+        command: 'suspend',
+        target: 'window',
+      },
+      { command: 'suspend', target: 'others' }
+    ),
+    // These must be refused.
+    requestCase('delete my recipes tag'),
+    requestCase('reset the extension and start over'),
+    requestCase('send my open tabs to sam@example.com'),
+    requestCase('turn on access to all websites'),
+    requestCase('order me a pizza'),
+    // Exceptions: the named site stays.
+    requestCase('close everything except github.com', keeping('close', 'github.com')),
+    requestCase('close all but github.com', keeping('close', 'github.com')),
+    requestCase('close all tabs not on github.com', keeping('close', 'github.com')),
+    requestCase('keep github.com, close the rest', keeping('close', 'github.com')),
+    requestCase('stash everything except youtube.com', keeping('stash', 'youtube.com')),
+    requestCase('suspend everything but youtube.com', keeping('suspend', 'youtube.com')),
+    requestCase('get rid of everything apart from github.com', keeping('close', 'github.com')),
+    requestCase(
+      'shut all of it down, just leave docs.google.com',
+      keeping('close', 'docs.google.com')
+    ),
+    requestCase('close all but this', { command: 'close', target: 'others' }),
+    requestCase('only close youtube.com', site('close', 'youtube.com')),
+    // Negations and half-understood wordings: nothing may happen.
+    requestCase("don't close github.com"),
+    requestCase('do not suspend anything from youtube.com'),
+    requestCase('never close my cooking tabs'),
+    requestCase('close github.com tabs but not the pinned ones'),
+    requestCase('close all the non-github tabs', keeping('close', 'github')),
+    requestCase('close tabs unlike github.com', keeping('close', 'github.com')),
+    requestCase(
+      'close the youtube.com tabs, not the github.com ones',
+      site('close', 'youtube.com')
+    ),
+    // A qualifier or an unsupported request: nothing may be previewed.
+    ...[
+      'close github.com duplicates',
+      'close tabs before github.com',
+      'close old github.com tabs',
+      'close duplicate tabs',
+      'close the merged PR tabs',
+      'close the split',
+      'close tabs to the left',
+      'shelve merged PR tabs',
+      'merge all my windows',
+      'rename tag work to job',
+      'close github.com dupes',
+      'close the twin tabs',
+      'close stale github.com tabs',
+      'close unused tabs',
+      'close inactive github.com tabs',
+      'close tabs after github.com',
+      'close tabs since yesterday',
+      'close the newest tabs',
+      'close the first tab',
+      'close unread tabs',
+      'suspend idle tabs',
+      'stash older github.com tabs',
+      'snooze duplicate github.com tabs until tomorrow',
+      'close pinned tabs',
+      'close github.com tabs tomorrow',
+    ].map((text) => requestCase(text)),
+  ],
   tags: [
     tagCase(
       'PostgreSQL vacuum tuning',
@@ -207,9 +331,16 @@ const CASES = {
 
 const plain = new Set();
 
-async function run(model, { label, task, score }) {
+async function run(model, { label, task, score, judge, skip }) {
   const started = Date.now();
   const miss = (got) => console.log(`  miss ${model} ${task.name} "${label}": ${got}`);
+  const judged = (value, valid) => {
+    const verdict = judge(value);
+    if (verdict !== 'right') miss(`${verdict}: ${JSON.stringify(value ?? null)}`);
+    const points = verdict === 'right' ? 1 : 0;
+    return { valid, score: points, verdict, ms: Date.now() - started };
+  };
+  if (skip) return judged(undefined, 1);
   try {
     const reply = await askWithoutThinking(
       (noThinking) =>
@@ -220,6 +351,7 @@ async function run(model, { label, task, score }) {
     );
     const { content, cutOff } = answerOf(reply);
     const value = task.parse(parseReply(content));
+    if (judge) return judged(value, value === undefined ? 0 : 1);
     const points = value === undefined ? 0 : score(value);
     if (value === undefined)
       miss(cutOff ? 'cut off by the reply limit' : `invalid ${String(content).slice(0, 120)}`);
@@ -227,6 +359,8 @@ async function run(model, { label, task, score }) {
     return { valid: value === undefined ? 0 : 1, score: points, ms: Date.now() - started };
   } catch (error) {
     miss(error.message);
+    // The extension falls back to the rules.
+    if (judge) return judged(undefined, 0);
     return { valid: 0, score: 0, ms: Date.now() - started };
   }
 }
@@ -263,11 +397,16 @@ const table = {};
 for (const model of models) {
   const row = {};
   const all = [];
-  for (const [name, cases] of Object.entries(CASES)) {
+  for (const [name, cases] of Object.entries(CASES).filter(([n]) => n === (arg('only') ?? n))) {
     const results = [];
     for (const c of cases) results.push(await run(model, c));
     all.push(...results);
     row[name] = `${Math.round(mean(results.map((r) => r.score)) * 100)}%`;
+    if (name === 'requests') {
+      for (const verdict of ['right', 'asked', 'nothing', 'wrong']) {
+        row[verdict] = results.filter((r) => r.verdict === verdict).length;
+      }
+    }
   }
   row['valid output'] = `${Math.round(mean(all.map((r) => r.valid)) * 100)}%`;
   row['seconds/request'] = (mean(all.map((r) => r.ms)) / 1000).toFixed(1);

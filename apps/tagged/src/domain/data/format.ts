@@ -24,6 +24,9 @@ export interface ExportedTag {
   name: string;
   key: string;
   color: TagColor;
+  /** The person chose the colour (M4-4). */
+  colorSet?: boolean;
+  inherits?: boolean;
   createdAt: number;
 }
 

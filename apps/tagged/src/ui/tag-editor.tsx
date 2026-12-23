@@ -1,9 +1,11 @@
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import type { MessageMap, PopoverTagTarget } from '../background/messages';
 import type { TagColor } from '../domain/db';
-import { normaliseTagName, tagKey } from '../domain/tags/names';
+import { sameTag, segmentPrefix } from '../domain/tags/match';
+import { MAX_NEW_LEVELS, normaliseTagName, tagKey } from '../domain/tags/names';
 import { AiPageHelp } from './AiPageHelp';
 import { cachedSend, type PaletteTransport } from './runtime-client';
+import { chipProps } from './TagChip';
 
 type Suggestions = MessageMap['tags.suggest']['result'];
 type PageSuggestions = MessageMap['tags.suggestForPage']['result'];
@@ -132,12 +134,11 @@ export function TagEditor({
     ? []
     : siteTags.filter((tag) => !ownKeys.has(tagKey(tag.name))).slice(0, 5);
 
-  const cleanDraft = normaliseTagName(draft);
+  // What would be created: the same rules the worker applies to a new tag.
+  const cleanDraft = normaliseTagName(draft).split('/').filter(Boolean).join('/');
+  const tooDeep = cleanDraft.split('/').length > MAX_NEW_LEVELS;
   const matchingSuggestions = useMemo(
-    () =>
-      suggestions.filter((item) =>
-        queryPrefix ? tagKey(item.name).startsWith(queryPrefix) : true
-      ),
+    () => suggestions.filter((item) => segmentPrefix(tagKey(item.name), queryPrefix)),
     [suggestions, queryPrefix]
   );
   const options = useMemo<TagOption[]>(() => {
@@ -149,12 +150,13 @@ export function TagEditor({
     }));
     if (
       cleanDraft &&
-      !matchingSuggestions.some((item) => tagKey(item.name) === tagKey(cleanDraft))
+      !tooDeep &&
+      !matchingSuggestions.some((item) => sameTag(item.name, cleanDraft))
     ) {
       list.push({ kind: 'create', name: cleanDraft, color: 'green' });
     }
     return list;
-  }, [matchingSuggestions, cleanDraft]);
+  }, [matchingSuggestions, cleanDraft, tooDeep]);
 
   useEffect(() => {
     if (optionIndex >= options.length) setOptionIndex(Math.max(0, options.length - 1));
@@ -186,7 +188,7 @@ export function TagEditor({
     // With nothing typed or picked, the highlighted suggestion is not what they chose instead.
     reportRemoved(cleanDraft || picked.current ? name : undefined);
     const names = [...defaults, ...(name ? [name] : [])].filter(
-      (n, i, all) => all.findIndex((m) => tagKey(m) === tagKey(n)) === i
+      (n, i, all) => all.findIndex((m) => sameTag(m, n)) === i
     );
     for (const n of names) await onAdd(n);
     if (names.length === 0) await onAdd(name);
@@ -258,7 +260,7 @@ export function TagEditor({
               aria-label={`Remove default tag ${name}`}
               onClick={() => setDefaults((old) => old.filter((n) => n !== name))}
             >
-              #{name} ×
+              <span title={chipProps(name).title}>{chipProps(name).text}</span> ×
             </button>
           ))}
         </fieldset>
@@ -275,7 +277,7 @@ export function TagEditor({
               title={tag.scope === 'host' ? 'Used on this site' : 'Used on this domain'}
               onClick={() => choose(tag.name)}
             >
-              #{tag.name}
+              <span title={chipProps(tag.name).title}>{chipProps(tag.name).text}</span>
             </button>
           ))}
         </fieldset>
@@ -288,6 +290,9 @@ export function TagEditor({
           busy={busy}
           onAdd={onAdd}
         />
+      ) : null}
+      {tooDeep && options.length === 0 ? (
+        <p className="tagged-muted">A new tag can be at most {MAX_NEW_LEVELS} levels deep.</p>
       ) : null}
       {error ? (
         <p role="alert" className="tagged-editor-error">

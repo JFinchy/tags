@@ -3,6 +3,8 @@ import { makeEnv, OTHER_BOOKMARKS } from '../../test-support/env';
 import type { PageMeta } from '../db';
 import { ensureTaggedFolder } from '../stash/folder';
 import { tagPage } from '../tags';
+import { repairDanglingTags } from '../tags/finish';
+import { applyChange, type TagChange, undoChange } from '../tags/subtree';
 import { normalisedKey } from '../url-key';
 import { checkLinks, isLocalHost, LINK_BATCH, type LinkDeps } from './dead-links';
 import {
@@ -75,6 +77,55 @@ describe('duplicate saved pages', () => {
     expect(await tagNames(back)).toEqual(['two']);
     expect((await e.api.bookmarks.get(back.bookmarkId as string)).url).toBe(B);
     expect(await readMergeUndos(e.db)).toEqual([]);
+  });
+
+  describe('a tag change between a merge and its Undo', () => {
+    const merge = async () => {
+      const r = await mergeDuplicates(deps, [A, B].map(normalisedKey));
+      return (r as { undoId: string }).undoId;
+    };
+    const change = (c: TagChange) => applyChange(e.db, c, e.now(), { rules: [] });
+    const gone: TagChange = { op: 'delete', name: 'two', scope: 'only' };
+    const into: TagChange = { op: 'rename', name: 'two', to: 'one' };
+    beforeEach(async () => {
+      await saved(A, ['one']);
+      await saved(B, ['two']);
+    });
+
+    it.each([gone, into])('$op: the page comes back without the old id', async (c) => {
+      const id = await merge();
+      await change(c);
+      await undoMerge(deps, id);
+      expect(await repairDanglingTags(e.db, e.now())).toBe(0);
+      expect(await tagNames(await page(B))).toEqual(c === into ? ['one'] : []);
+      expect((await e.db.tags.toArray()).map((t) => t.name)).toEqual(['one']);
+    });
+
+    it.each([gone, into])('$op then its Undo: the page has its tag', async (c) => {
+      const id = await merge();
+      await change(c);
+      await undoChange(e.db, e.now(), []);
+      await undoMerge(deps, id);
+      expect(await tagNames(await page(B))).toEqual(['two']);
+      expect(await tagNames(await page(A))).toEqual(['one']);
+    });
+
+    it.each([gone, into])('$op, merge, Undo the change, Undo the merge', async (c) => {
+      await change(c);
+      const id = await merge();
+      await undoChange(e.db, e.now(), []);
+      await undoMerge(deps, id);
+      expect(await tagNames(await page(B))).toEqual(['two']);
+      expect(await tagNames(await page(A))).toEqual(['one']);
+    });
+
+    it('merge, change, Undo the merge, Undo the change', async () => {
+      const id = await merge();
+      await change(gone);
+      await undoMerge(deps, id);
+      await undoChange(e.db, e.now(), []);
+      expect(await tagNames(await page(B))).toEqual(['two']);
+    });
   });
 
   it('never removes a bookmark outside the Tagged folder, or one the Shelf log needs', async () => {

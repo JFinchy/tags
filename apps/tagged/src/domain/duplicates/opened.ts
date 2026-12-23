@@ -30,6 +30,8 @@ export interface OpenMarkers {
    * two restored tabs on one page use up two marks.
    */
   consume(tabId: number, url: string | undefined): Promise<boolean>;
+  /** Whether Tagged is opening this tab now, consuming nothing (routing leaves such tabs be). */
+  peek(tabId: number, url: string | undefined): boolean;
 }
 
 export function createOpenMarkers(deps: { api: ChromeApi; now: () => number }): OpenMarkers {
@@ -89,6 +91,10 @@ export function createOpenMarkers(deps: { api: ChromeApi; now: () => number }): 
         },
       };
     },
+    peek(tabId, url) {
+      prune();
+      return tabIds.has(tabId) || (isHttpUrl(url) && urls.has(normalisedKey(url)));
+    },
     async consume(tabId, url) {
       prune();
       if (tabIds.has(tabId)) return true;
@@ -115,4 +121,13 @@ export function createOpenMarkers(deps: { api: ChromeApi; now: () => number }): 
       return true;
     },
   };
+}
+
+export async function purgePrivateOpenings(api: ChromeApi, isPrivate: (url: string) => boolean) {
+  const raw = (await api.storage.session.get(OPENING_KEY))[OPENING_KEY];
+  if (!raw || typeof raw !== 'object') return;
+  const kept = Object.entries(raw).filter(([key]) => !isPrivate(key));
+  if (kept.length === Object.keys(raw).length) return;
+  if (kept.length === 0) await api.storage.session.remove(OPENING_KEY);
+  else await api.storage.session.set({ [OPENING_KEY]: Object.fromEntries(kept) });
 }

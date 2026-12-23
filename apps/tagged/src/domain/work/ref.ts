@@ -62,6 +62,8 @@ export interface ThreadPage {
   url: string;
   title: string;
   tagNames: readonly string[];
+  /** Ticket keys the connected GitHub account says this pull request names. */
+  tickets?: readonly string[] | undefined;
 }
 
 const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -74,6 +76,7 @@ export function mentions(page: ThreadPage, ref: ThreadRef, options: RecogniseOpt
     // The URL answers to its own provider's switch; titles and tags to "Ticket keys in titles".
     if (recogniseWorkObject(page.url, '', options)?.ticketKey === ref.key) return true;
     if (!on('custom')) return false;
+    if (on('github') && page.tickets?.includes(ref.key)) return true;
     const provider = recogniseWorkObject(page.url, '')?.provider;
     const words = provider && !on(provider) ? [page.title, ...page.tagNames].join('\n') : text;
     const prefix = ref.key.slice(0, ref.key.indexOf('-'));

@@ -15,14 +15,17 @@ function stripCredentials(url: string): string {
   }
 }
 
-import { renameWorkspaceTag } from '../workspaces/store';
+import { segmentPrefix, tagCovers } from './match';
 import {
   colorForName,
+  fold,
+  MAX_NEW_LEVELS,
   MAX_TAG_NAME_LENGTH,
   naturalCompare,
   normaliseTagName,
   tagKey,
 } from './names';
+import { applyChange } from './subtree';
 
 /**
  * The tags model (reset proposal §5.2): tags, and page metadata keyed by STRICT normalised URL.
@@ -54,8 +57,17 @@ export interface Clock {
 }
 
 export interface TagPageOptions extends Clock {
-  /** Colour used only when creating a tag that does not exist yet. */
+  /** A chosen colour (a Chrome group's), used only when creating a tag that does not exist yet. */
   initialColor?: TagColor;
+  /** The names were typed by the person: a NEW tag follows the nesting rules (see `newTagName`). */
+  typed?: boolean;
+}
+
+/** A typed name for a new tag: no empty segments, no leading or trailing slash, at most 3 levels. */
+export function newTagName(raw: string): string {
+  const parts = normaliseTagName(raw).split('/').filter(Boolean);
+  if (parts.length === 0 || parts.length > MAX_NEW_LEVELS) throw new InvalidTagNameError(raw);
+  return validName(parts.join('/'));
 }
 
 function validName(raw: string): string {
@@ -74,18 +86,24 @@ async function ensureTag(
   db: TaggedDb,
   raw: string,
   now: number,
-  initialColor?: TagColor
+  initialColor?: TagColor,
+  typed?: boolean
 ): Promise<Tag> {
-  const name = validName(raw);
-  const existing = await tagByName(db, name);
+  let name = validName(raw);
+  let existing = await tagByName(db, name);
   if (existing) return existing;
-  const color =
-    initialColor && TAG_COLORS.includes(initialColor) ? initialColor : colorForName(name);
+  if (typed) {
+    name = newTagName(name);
+    existing = await tagByName(db, name);
+    if (existing) return existing;
+  }
+  const chosen = initialColor !== undefined && TAG_COLORS.includes(initialColor);
   const tag: Tag = {
     id: crypto.randomUUID(),
     name,
     key: tagKey(name),
-    color,
+    color: chosen ? initialColor : colorForName(name),
+    ...(chosen ? { colorSet: true } : { inherits: true }),
     createdAt: now,
   };
   await db.tags.add(tag);
@@ -120,7 +138,9 @@ export async function tagPage(
     const cleanUrl = stripCredentials(page.url);
     const key = normalisedKey(cleanUrl);
     const tags: Tag[] = [];
-    for (const name of names) tags.push(await ensureTag(db, name, now, clock.initialColor));
+    for (const name of names) {
+      tags.push(await ensureTag(db, name, now, clock.initialColor, clock.typed));
+    }
     const existing = await db.pages.get(key);
     const tagIds = [...new Set([...(existing?.tagIds ?? []), ...tags.map((t) => t.id)])];
     const next: PageMeta = existing
@@ -206,10 +226,10 @@ export type RenameResult =
   | { status: 'missing' };
 
 /**
- * Renames a tag. A new name that matches a different existing tag (case-insensitively) merges
- * into that tag, which keeps its own spelling and colour. A case-only change of the same tag
- * ("auth" to "Auth") is a plain rename. The colour of a renamed tag is kept (it does not follow
- * the new name's hash), so a rename never recolours your chips.
+ * Renames a tag and everything under it (subtree.ts). A new name that matches a different existing
+ * tag (case-insensitively) merges into that tag, which keeps its own spelling and colour. A
+ * case-only change of the same tag ("auth" to "Auth") is a plain rename. The colour of a renamed
+ * tag is kept, so a rename never recolours your chips. `tag` is what `from` itself became.
  */
 export async function renameTag(
   db: TaggedDb,
@@ -218,25 +238,18 @@ export async function renameTag(
   clock: Clock
 ): Promise<RenameResult> {
   const newName = validName(to);
-  return db.transaction('rw', db.tags, db.pages, db.workspaces, async () => {
-    const source = await tagByName(db, from);
-    if (!source) return { status: 'missing' } as const;
-    const target = await tagByName(db, newName);
-    if (!target || target.id === source.id) {
-      const tag: Tag = { ...source, name: newName, key: tagKey(newName) };
-      await db.tags.put(tag);
-      await renameWorkspaceTag(db, source.key, tag.name, clock.now());
-      return { status: 'renamed', tag } as const;
-    }
-    const now = clock.now();
-    const affected = await db.pages.where('tagIds').equals(source.id).toArray();
-    for (const page of affected) {
-      const tagIds = [...new Set(page.tagIds.map((id) => (id === source.id ? target.id : id)))];
-      await db.pages.put({ ...page, tagIds, updatedAt: now });
-    }
-    await db.tags.delete(source.id);
-    await renameWorkspaceTag(db, source.key, target.name, now);
-    return { status: 'merged', tag: target, pagesChanged: affected.length } as const;
+  return db.transaction('rw', [db.tags, db.pages, db.workspaces, db.learned, db.meta], async () => {
+    const done = await applyChange(
+      db,
+      { op: 'rename', name: normaliseTagName(from), to: newName },
+      clock.now()
+    );
+    if (!done) return { status: 'missing' } as const;
+    const first = done.moved[0]!;
+    const tag = (await db.tags.get(first.finalId as string)) as Tag;
+    return first.finalId === first.before.id
+      ? ({ status: 'renamed', tag } as const)
+      : ({ status: 'merged', tag, pagesChanged: done.pagesChanged } as const);
   });
 }
 
@@ -263,42 +276,42 @@ export async function setColor(db: TaggedDb, name: string, color: TagColor): Pro
   if (!TAG_COLORS.includes(color)) throw new Error(`Not a Chrome tab-group colour: ${color}`);
   const tag = await tagByName(db, name);
   if (!tag) return false;
-  await db.tags.put({ ...tag, color });
+  await db.tags.put({ ...tag, color, colorSet: true });
   return true;
 }
 
 /**
- * Pages carrying every `include` tag and none of the `exclude` tags (exclude wins). Names are
- * matched case-insensitively. Uses the multi-entry `tagIds` index for the first include tag, so
- * the cost follows that tag's size, not the page count; with no includes it scans once.
+ * Pages matching every `include` term and no `exclude` term (exclude wins). A name covers its
+ * subtree, `=#name` the tag alone (match.ts). Uses the multi-entry `tagIds` index for the first
+ * include term, so the cost follows that subtree's size; with no includes it scans once.
  */
 export async function pagesForTags(
   db: TaggedDb,
   include: string[],
   exclude: string[] = []
 ): Promise<PageMeta[]> {
-  const resolve = async (names: string[]) => {
-    const keys = [...new Set(names.map(tagKey).filter(Boolean))];
-    const tags = keys.length ? await db.tags.where('key').anyOf(keys).toArray() : [];
-    return { keys, tags };
-  };
-  const inc = await resolve(include);
-  const exc = await resolve(exclude);
-  const excludeIds = new Set(exc.tags.map((t) => t.id));
-  // Exclude wins: a tag named in both lists can never match.
-  if (inc.tags.some((t) => excludeIds.has(t.id))) return [];
-  // An include tag that does not exist matches nothing.
-  if (inc.tags.length < inc.keys.length) return [];
-  const includeIds = inc.tags.map((t) => t.id);
-  const first = includeIds[0];
+  const tags = await db.tags.toArray();
+  const idsOf = (term: string) => tags.filter((t) => tagCovers(term, t.name)).map((t) => t.id);
+  const terms = (names: string[]) => [...new Set(names.map(tagKey).filter(Boolean))];
+  const inc = terms(include).map(idsOf);
+  const excludeIds = new Set(terms(exclude).flatMap(idsOf));
+  // An include term that covers no tag matches nothing.
+  if (inc.some((ids) => ids.length === 0)) return [];
+  const first = inc[0];
   const candidates =
     first === undefined
       ? await db.pages.toArray()
-      : await db.pages.where('tagIds').equals(first).toArray();
+      : first.length === 1
+        ? // One tag (the common case) needs no de-duplication.
+          await db.pages
+            .where('tagIds')
+            .equals(first[0] as string)
+            .toArray()
+        : await db.pages.where('tagIds').anyOf(first).distinct().toArray();
   return candidates
     .filter(
       (p) =>
-        includeIds.every((id) => p.tagIds.includes(id)) &&
+        inc.every((ids) => ids.some((id) => p.tagIds.includes(id))) &&
         !p.tagIds.some((id) => excludeIds.has(id))
     )
     .sort((a, b) => b.updatedAt - a.updatedAt || a.key.localeCompare(b.key));
@@ -310,19 +323,27 @@ export interface TagSuggestion {
   count: number;
 }
 
-/** Tags whose name starts with `prefix` (case-insensitive, a leading `#` ignored), most used first, then by name. */
+/**
+ * Tags with a segment that starts with `prefix` (case-insensitive, a leading `#` ignored), most used
+ * first, then by name. With `isPrivate`, pages of private sites are not counted.
+ */
 export async function suggestTags(
   db: TaggedDb,
   prefix: string,
-  limit = 8
+  limit = 8,
+  isPrivate?: (url: string) => boolean
 ): Promise<TagSuggestion[]> {
-  const p = prefix.normalize('NFC').trim().replace(/^#+/, '').toLowerCase();
-  const matches = p ? await db.tags.where('key').startsWith(p).toArray() : await db.tags.toArray();
+  const p = fold(prefix.trim().replace(/^=?#+/, ''));
+  const matches = (await db.tags.toArray()).filter((t) => segmentPrefix(t.key, p));
   const counted = await Promise.all(
-    matches.map(async (tag) => ({
-      tag,
-      count: await db.pages.where('tagIds').equals(tag.id).count(),
-    }))
+    matches.map(async (tag) => {
+      const pages = db.pages.where('tagIds').equals(tag.id);
+      // A page's primary key is its normalised URL, so no page needs reading.
+      const count = isPrivate
+        ? ((await pages.primaryKeys()) as string[]).filter((key) => !isPrivate(key)).length
+        : await pages.count();
+      return { tag, count };
+    })
   );
   return counted
     .sort((a, b) => b.count - a.count || naturalCompare(a.tag.key, b.tag.key))
@@ -354,7 +375,8 @@ export async function suggestTagsForUrl(
   db: TaggedDb,
   url: string,
   existingTagIds: readonly string[],
-  limit = 5
+  limit = 5,
+  isPrivate: (url: string) => boolean = () => false
 ): Promise<DomainTagSuggestion[]> {
   const host = hostOf(url);
   if (!host || limit < 1) return [];
@@ -377,7 +399,7 @@ export async function suggestTagsForUrl(
   };
 
   await db.pages.each((page) => {
-    if (page.key === ownKey || page.tagIds.length === 0) return;
+    if (page.key === ownKey || page.tagIds.length === 0 || isPrivate(page.url)) return;
     const pageHost = hostOf(page.url);
     if (!pageHost) return;
     const sameHost = pageHost === host;

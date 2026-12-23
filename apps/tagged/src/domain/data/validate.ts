@@ -187,6 +187,8 @@ export function parseExport(text: unknown, colorForName: (n: string) => TagColor
       name,
       key,
       color: color(own(row, 'color'), name, colorForName),
+      ...(own(row, 'colorSet') === true ? { colorSet: true } : {}),
+      ...(own(row, 'inherits') === true ? { inherits: true } : {}),
       createdAt,
     });
     usedIds.add(id);

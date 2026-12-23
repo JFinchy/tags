@@ -1,5 +1,6 @@
 import { getOrCreateSessionId } from '../../platform/session';
 import type { ShelfLogEntry, TaggedDb } from '../db';
+import { splitIdOf } from '../layouts/panes';
 import { readEffectiveShelfSettings } from '../performance/shelf-scale';
 import {
   groupsNoticePending,
@@ -30,6 +31,8 @@ export interface UpcomingTab {
    * carries the same `shelvesAt`, and the Shelf view lists the group as one row.
    */
   group?: { id: number; title: string; color: string; size: number };
+  /** A pane of a split view: "Shelve now" takes the other pane with it (§7.15). */
+  split?: boolean;
 }
 
 export interface ShelfPreview {
@@ -138,6 +141,7 @@ export async function shelfPreview(deps: Omit<ShelfDeps, 'locks'>): Promise<Shel
               },
             }
           : {}),
+        ...(splitIdOf(t.tab) === undefined ? {} : { split: true }),
         tagNames: (t.tab.url !== undefined ? (pageOf(t.tab.url)?.tagIds ?? []) : [])
           .map((id) => tagNameOf.get(id))
           .filter((n): n is string => n !== undefined),

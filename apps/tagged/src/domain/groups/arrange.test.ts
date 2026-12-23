@@ -111,6 +111,25 @@ describe('Group tabs by tag', () => {
     expect(await groupOf(none.id)).toBe(TAB_GROUP_ID_NONE);
   });
 
+  it('one group per subtree, named for what covers it; workshop is apart (M4-4)', async () => {
+    const w = await win();
+    const [a, b, c, d, e] = ['1', '2', '3', '4', '5'].map((p) => tab(`https://a.example/${p}`));
+    await tagIt('https://a.example/1', 'work/client-a');
+    await tagIt('https://a.example/2', 'work/client-b');
+    await tagIt('https://a.example/3', 'workshop');
+    await tagIt('https://a.example/4', 'ci/cd');
+    await tagIt('https://a.example/5', 'ci/cd');
+    await groupUngroupedTabs(deps, w, 'tag');
+    const title = async (id: number) =>
+      (await env.api.tabGroups.get((await groupOf(id)) as number)).title;
+    expect(await title(a.id)).toBe('work');
+    expect(await groupOf(b.id)).toBe(await groupOf(a.id));
+    expect(await groupOf(c.id)).toBe(TAB_GROUP_ID_NONE);
+    // Tabs of one tag keep that tag's full name.
+    expect(await title(d.id)).toBe('ci/cd');
+    expect(await groupOf(e.id)).toBe(await groupOf(d.id));
+  });
+
   it('a sub-page tab groups by the tags on its base record (one PR = one page, review R2)', async () => {
     const w = await win();
     const PR = 'https://github.com/ledger/ledger/pull/482';

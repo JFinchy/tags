@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
+import { MergedView } from './MergedView';
 import { NoticeBanner } from './NoticeBanner';
 import { OffersBanner } from './OffersBanner';
+import { PausedBanner } from './PausedBanner';
 import { PerformanceView } from './PerformanceView';
 import { getDefaultExtensionTransport, type PaletteTransport } from './runtime-client';
 import { SettingsView } from './SettingsView';
@@ -9,6 +11,7 @@ import { SitesView } from './SitesView';
 import { SnapshotsView } from './SnapshotsView';
 import { SnoozedView } from './SnoozedView';
 import { TaggedApp } from './TaggedApp';
+import { TagsView } from './TagsView';
 import { TidyView } from './TidyView';
 import { WorkspacesView } from './WorkspacesView';
 
@@ -19,8 +22,10 @@ type Route =
   | 'snoozed'
   | 'snapshots'
   | 'sites'
+  | 'tags'
   | 'workspaces'
   | 'tidy'
+  | 'merged'
   | 'settings'
   | 'welcome';
 
@@ -31,6 +36,7 @@ const TAB_LABEL = {
   snoozed: 'Snoozed',
   snapshots: 'Snapshots',
   sites: 'Sites',
+  tags: 'Tags',
   workspaces: 'Workspaces',
   tidy: 'Tidy',
   settings: 'Settings',
@@ -43,7 +49,9 @@ export function routeOf(hash: string): Route {
   if (hash === '#snapshots') return 'snapshots';
   if (hash === '#sites' || hash.startsWith('#sites?')) return 'sites';
   if (hash === '#workspaces') return 'workspaces';
+  if (hash === '#tags') return 'tags';
   if (hash === '#tidy') return 'tidy';
+  if (hash === '#merged') return 'merged';
   if (hash === '#settings') return 'settings';
   if (hash === '#welcome') return 'welcome';
   return 'search';
@@ -104,6 +112,7 @@ export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
             'snoozed',
             'snapshots',
             'sites',
+            'tags',
             'workspaces',
             'tidy',
             'settings',
@@ -123,6 +132,7 @@ export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
       </div>
       <NoticeBanner transport={shared} />
       <OffersBanner transport={shared} />
+      <PausedBanner transport={shared} />
       {route === 'shelf' ? <ShelfView transport={shared} /> : null}
       {route === 'performance' ? <PerformanceView transport={shared} /> : null}
       {route === 'snoozed' ? <SnoozedView transport={shared} /> : null}
@@ -131,8 +141,10 @@ export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
       {route === 'sites' ? (
         <SitesView transport={shared} initialPattern={sitePatternOf(window.location.hash)} />
       ) : null}
+      {route === 'tags' ? <TagsView transport={shared} /> : null}
       {route === 'workspaces' ? <WorkspacesView transport={shared} /> : null}
       {route === 'tidy' ? <TidyView transport={shared} /> : null}
+      {route === 'merged' ? <MergedView transport={shared} /> : null}
       {route === 'settings' ? <SettingsView transport={shared} /> : null}
       {route === 'search' ? (
         <TaggedApp key={find.n} transport={shared} initialQuery={find.q} />

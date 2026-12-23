@@ -23,6 +23,9 @@ const LISTENERS = [
   'registerMemory(',
   'registerPrivatePurge(',
   'registerDuplicates(',
+  'registerBesideRule(',
+  'registerLayoutUndo(',
+  'registerRouting(',
   'registerTicketLearning(',
   'registerShelf(',
   'registerSnapshots(',
@@ -39,6 +42,10 @@ const LISTENERS = [
 describe('background listeners are registered synchronously (§7.16 rule 4)', () => {
   it('registers every listener, the omnibox and bookmark ones included', () => {
     for (const marker of LISTENERS) expect(code, marker).toContain(marker);
+  });
+
+  it('repairs and finishes a cut-off tag change at start', () => {
+    expect(code).toContain('startTagChanges({');
   });
 
   it('the background function is not async', () => {

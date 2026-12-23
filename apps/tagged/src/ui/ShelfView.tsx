@@ -265,6 +265,7 @@ export function ShelfView({ transport }: { transport: PaletteTransport }) {
                   <div className="text-xs font-mono text-base-content/45 truncate">
                     {domainOf(row.tab.url)} · idle {formatAge(row.tab.idleMs)} ·{' '}
                     {row.tab.tagged ? 'tagged' : 'untagged'}
+                    {row.tab.split ? ' · split view' : ''}
                   </div>
                 </div>
                 <span className="badge badge-sm badge-soft badge-warning gap-1 whitespace-nowrap shrink-0">
@@ -292,10 +293,10 @@ export function ShelfView({ transport }: { transport: PaletteTransport }) {
                     type="button"
                     className="btn btn-xs"
                     disabled={busy}
-                    aria-label={`Shelve now ${row.tab.title}`}
+                    aria-label={`${row.tab.split ? 'Shelve both panes' : 'Shelve now'} ${row.tab.title}`}
                     onClick={() => void shelveOne(row.tab.tabId)}
                   >
-                    Shelve now
+                    {row.tab.split ? 'Shelve both panes' : 'Shelve now'}
                   </button>
                 </div>
               </li>

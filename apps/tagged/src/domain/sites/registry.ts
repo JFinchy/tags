@@ -1,6 +1,7 @@
 import type { ChromeApi } from '../../platform/chrome-api';
 import type { LockManager } from '../../platform/locks';
 import type { TaggedDb } from '../db';
+import { cyrb53 } from '../snapshots/capture';
 import { isHttpUrl } from '../url-key';
 import { isBuiltinSiteRule, withBuiltinSiteRules } from './builtins';
 import { resolveSiteRules, type SiteResolution, type SiteSettings } from './resolve';
@@ -74,6 +75,20 @@ export interface RegistryDeps {
 export const SITES_LOCK = 'tagged-sites';
 const RETRY_EVERY_MS = 60_000;
 const MEMO_MAX = 2000;
+
+type PrivateGuard = (url: string | undefined) => Promise<boolean>;
+const guards = new WeakMap<TaggedDb, PrivateGuard>();
+
+/** The private guard of the registry over `db`, for code handed only the database. Fails closed. */
+export const privateGuardOf = (db: TaggedDb): PrivateGuard => guards.get(db) ?? (async () => true);
+
+const marks = new WeakMap<TaggedDb, () => string>();
+
+/**
+ * Changes whenever the rules that decide what is private do. For a record that holds only a
+ * fingerprint of an address: it cannot be asked `isPrivateUrl` later, so it goes when this differs.
+ */
+export const privateMarkOf = (db: TaggedDb): string => marks.get(db)?.() ?? '';
 
 export function createSiteRegistry(deps: RegistryDeps): SiteRegistry {
   const { api, db } = deps;
@@ -244,6 +259,19 @@ export function createSiteRegistry(deps: RegistryDeps): SiteRegistry {
       else await db.siteNotes.put({ id, description, updatedAt: deps.now() });
     },
   };
+  marks.set(db, () =>
+    cyrb53(
+      JSON.stringify(
+        [...rules.values()]
+          .flatMap((r) => (r.private === undefined ? [] : [`${r.private} ${r.pattern}`]))
+          .sort()
+      )
+    )
+  );
+  guards.set(db, async (url) => {
+    await registry.ready();
+    return registry.isPrivateUrl(url);
+  });
   return registry;
 }
 

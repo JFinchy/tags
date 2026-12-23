@@ -22,7 +22,7 @@ function make(handlers: Partial<Record<MessageOp, Handler>>) {
   return { t, calls, sent: (op: string) => calls.filter((c) => c.op === op).map((c) => c.args) };
 }
 
-const preview = { matched: [], bumped: [], conflicts: [], truncated: false };
+const preview = { matched: [], bumped: [], conflicts: [], emptyExcludes: [], truncated: false };
 const space = {
   id: 'w1',
   name: 'work',

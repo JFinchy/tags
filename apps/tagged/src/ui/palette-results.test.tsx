@@ -65,4 +65,31 @@ describe('palette-results components', () => {
       expect(evt.defaultPrevented, `${key} on row action button must not be prevented`).toBe(false);
     }
   });
+
+  it('says where checks are when the chip has none to show', () => {
+    const base = tabWithIcon() as Extract<RankedResult, { kind: 'tab' }>;
+    const live = {
+      text: 'open',
+      tone: 'good' as const,
+      stale: false,
+      checksOnGithub: true as const,
+    };
+    const { container } = render(
+      <Command shouldFilter={false} label="Row test">
+        <ResultRow
+          result={{ ...base, work: { provider: 'github', kind: 'pr', label: 'PR #1', live } }}
+          active
+          picked={false}
+          tagColors={{}}
+          onActivate={vi.fn()}
+          onOpen={vi.fn()}
+          onToggle={vi.fn()}
+          onActions={vi.fn()}
+        />
+      </Command>
+    );
+    expect(container.querySelector('.tagged-result-meta')?.textContent).toContain(
+      'Checks: open on GitHub'
+    );
+  });
 });

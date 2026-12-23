@@ -1,3 +1,4 @@
+import { ONLY_PREFIX, showTerm, termName } from '../tags/match';
 import { fold, tagKey } from '../tags/names';
 
 /**
@@ -12,6 +13,7 @@ import { fold, tagKey } from '../tags/names';
  *             do not apply.
  *   #tag      include a tag.   -#tag  exclude a tag.   The name is folded like a tag key:
  *             `#Auth` is `auth`, `##auth` is `auth`, `#a:b` is the tag "a:b".
+ *   =#tag     the tag alone (`#tag` also covers `tag/…`). `-=#tag` excludes it alone.
  *   -term     exclude pages whose title or URL contains `term`. Applies live while typing.
  *   is:<v>    scope. Known: pinned untagged suspended shelved snoozed open, plus the reserved pr issue
  *             ticket flagged dup (parsed now, filtered when their data exists). `-is:<v>` negates a
@@ -117,6 +119,11 @@ interface Classified {
 function classify(token: string): Classified {
   const negated = token.startsWith('-');
   const body = negated ? token.slice(1) : token;
+  // `=#work`: the tag alone, not what is under it.
+  if (body.startsWith(ONLY_PREFIX)) {
+    const name = tagKey(body.slice(ONLY_PREFIX.length));
+    return { kind: 'tag', negated, value: name && `${ONLY_PREFIX}${name}`, valid: name !== '' };
+  }
   if (body.startsWith('#')) {
     const value = tagKey(body);
     return { kind: 'tag', negated, value, valid: value.length > 0 };
@@ -180,7 +187,7 @@ export function parse(input: string, options: ParseOptions = {}): ParsedQuery {
     const c = classify(token);
     if (c.kind === 'tag') {
       if (!c.valid) return;
-      const exactKnown = options.knownTags?.has(c.value) ?? false;
+      const exactKnown = options.knownTags?.has(termName(c.value)) ?? false;
       if (c.negated) pushUnique(result.exclude, seen.exclude, c.value, c.value);
       else if (!partial || exactKnown) pushUnique(result.include, seen.include, c.value, c.value);
     } else if (c.kind === 'scope') {
@@ -250,8 +257,8 @@ export function parse(input: string, options: ParseOptions = {}): ParsedQuery {
 export function serialize(q: ParsedQuery): string {
   if (q.mode !== 'all') return MODE_PREFIX[q.mode] + q.terms.join(' ');
   const parts = [
-    ...q.include.map((t) => `#${t}`),
-    ...q.exclude.map((t) => `-#${t}`),
+    ...q.include.map(showTerm),
+    ...q.exclude.map((t) => `-${showTerm(t)}`),
     ...q.scopes.map((s) => `is:${s}`),
     ...q.negScopes.map((s) => `-is:${s}`),
     ...q.kv.map(([k, v]) => `${k}:${v}`),
@@ -306,7 +313,8 @@ export function commit(input: string, cursor: number, options: CommitOptions = {
   if (c0.kind === 'tag') token = token.replace(/[,.;:!?]+$/u, '');
   if (c0.kind === 'tag' && options.completeTag !== undefined) {
     const name = tagKey(options.completeTag);
-    if (name) token = `${c0.negated ? '-' : ''}#${name}`;
+    const only = c0.value.startsWith(ONLY_PREFIX);
+    if (name) token = `${c0.negated ? '-' : ''}${only ? '=' : ''}#${name}`;
   } else if (c0.kind === 'scope' && options.completeScope !== undefined) {
     const scope = fold(options.completeScope);
     if (KNOWN_SCOPES.includes(scope)) token = `${c0.negated ? '-' : ''}is:${scope}`;
@@ -315,7 +323,7 @@ export function commit(input: string, cursor: number, options: CommitOptions = {
   const isChip = c.kind !== 'term' ? c.valid : c.negated && c.valid;
   if (!isChip) return no;
   let raw: string;
-  if (c.kind === 'tag') raw = `${c.negated ? '-' : ''}#${c.value}`;
+  if (c.kind === 'tag') raw = `${c.negated ? '-' : ''}${showTerm(c.value)}`;
   else if (c.kind === 'term') raw = `-${c.value}`;
   else if (c.kind === 'scope') raw = `${c.negated ? '-' : ''}is:${c.value}`;
   else raw = `${c.key}:${c.value}`;

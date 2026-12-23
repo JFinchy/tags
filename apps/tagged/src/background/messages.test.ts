@@ -623,6 +623,30 @@ describe('the router', () => {
     expect(await hasPopoverCapability(env.api, TAB.id, grantRace)).toBe(false);
   });
 
+  it('tells the palette and the command list which tabs are panes of a split', async () => {
+    const a = env.api.fake.addTab({ url: 'https://one.example/', title: 'one', active: true });
+    const b = env.api.fake.addTab({ url: 'https://two.example/', title: 'two' });
+    env.api.fake.addTab({ url: 'https://three.example/', title: 'three' });
+    env.api.fake.setSplitView([a.id, b.id]);
+    await env.api.tabs.update(a.id, { active: true });
+    const found = (await call('palette.query', { input: '' })) as MessageResponse<'palette.query'>;
+    if (!found.ok) throw new Error(found.error);
+    expect(
+      Object.fromEntries(
+        found.value.results.flatMap((r) => (r.kind === 'tab' ? [[r.tab.title, r.tab.split]] : []))
+      )
+    ).toEqual({ one: true, two: true, three: undefined });
+    const listed = (await call(
+      'commands.list',
+      { filter: 'stash current' },
+      { id: ID, origin: ORIGIN, url: `${ORIGIN}/popup.html` }
+    )) as MessageResponse<'commands.list'>;
+    if (!listed.ok) throw new Error(listed.error);
+    expect(listed.value.commands.map((c) => c.title)).toContain(
+      'Stash current tab and its split partner'
+    );
+  });
+
   it('commands.list validates arguments and lists active/shared group and recent stashed groups', async () => {
     for (const bad of [null, [], {}, { filter: 1 }, { filter: 'x'.repeat(201) }]) {
       expect(await call('commands.list', bad), JSON.stringify(bad)).toEqual({

@@ -1,7 +1,7 @@
+import { TagManagerProvider } from '@tag-manager/ui';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import ExtensionOverlay from '@/components/ExtensionOverlay';
-import { TagManagerProvider } from '@tag-manager/ui';
 import '@/styles/popup.css';
 
 export default defineContentScript({
@@ -22,21 +22,23 @@ export default defineContentScript({
           container.append(wrapper);
 
           const root = ReactDOM.createRoot(wrapper);
-          
+
           // Use React.createElement to bypass any JSX compiler issues with jsxDEV in production
           root.render(
-            React.createElement(TagManagerProvider, { isMock: false }, 
+            React.createElement(
+              TagManagerProvider,
+              { isMock: false },
               React.createElement(ExtensionOverlay, null)
             )
           );
-          
+
           return root;
         },
         onRemove: (root) => {
           root.unmount();
         },
       });
-      
+
       ui.mount();
 
       // Force host element to have max z-index and fixed position

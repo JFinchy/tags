@@ -188,6 +188,46 @@ const subscribeNotificationClicks: Subscribe<[string]> = (listener) => {
   };
 };
 
+const toExtension = (e: {
+  id: string;
+  name: string;
+  enabled: boolean;
+  type: string;
+  mayDisable: boolean;
+  installType: string;
+}) => ({
+  id: e.id,
+  name: e.name,
+  enabled: e.enabled,
+  type: String(e.type),
+  mayDisable: e.mayDisable,
+  installType: String(e.installType),
+});
+
+/** `browser.management.getAll` and friends do not exist until the optional permission is granted. */
+function management() {
+  if (!browser.management?.getAll) throw new Error('The management permission is not granted');
+  return browser.management;
+}
+
+/** As for notification clicks: attach now if the API is there, and again once it is granted. */
+const subscribeExtensionEnabled: Subscribe<[info: ReturnType<typeof toExtension>]> = (listener) => {
+  const wrapped = (e: Parameters<typeof toExtension>[0]) => listener(toExtension(e));
+  let attached = false;
+  const attach = () => {
+    if (attached || !browser.management?.onEnabled) return;
+    browser.management.onEnabled.addListener(wrapped as never);
+    attached = true;
+  };
+  attach();
+  const onAdded = () => attach();
+  browser.permissions.onAdded.addListener(onAdded);
+  return () => {
+    browser.permissions.onAdded.removeListener(onAdded);
+    if (attached) browser.management?.onEnabled.removeListener(wrapped as never);
+  };
+};
+
 /**
  * `tabs.createSplit` (Chrome 155+) as an optional port method: present only when the browser
  * has it, so `typeof api.tabs.createSplit === 'function'` is a truthful feature detection
@@ -196,13 +236,20 @@ const subscribeNotificationClicks: Subscribe<[string]> = (listener) => {
 function createSplitMethod(): Partial<ChromeApi['tabs']> {
   const tabs = browser.tabs as unknown as {
     createSplit?: (tabIds: [number, number]) => Promise<unknown>;
+    unsplit?: (splitViewId: number) => Promise<unknown>;
   };
-  if (typeof tabs.createSplit !== 'function') return {};
-  return {
-    createSplit: async (tabIds) => {
+  const out: Partial<ChromeApi['tabs']> = {};
+  if (typeof tabs.createSplit === 'function') {
+    out.createSplit = async (tabIds) => {
       await tabs.createSplit?.(tabIds);
-    },
-  };
+    };
+  }
+  if (typeof tabs.unsplit === 'function') {
+    out.unsplit = async (splitViewId) => {
+      await tabs.unsplit?.(splitViewId);
+    };
+  }
+  return out;
 }
 
 export function createRealChromeApi(): ChromeApi {
@@ -223,6 +270,12 @@ export function createRealChromeApi(): ChromeApi {
 
   return {
     scripting: {
+      insertCSS: async (injection) => {
+        await browser.scripting.insertCSS(injection);
+      },
+      removeCSS: async (injection) => {
+        await browser.scripting.removeCSS(injection);
+      },
       executeScript: async (injection) => {
         const frames = await browser.scripting.executeScript(injection);
         // Chrome has already awaited the page function; the port exposes that value as Result.
@@ -268,6 +321,11 @@ export function createRealChromeApi(): ChromeApi {
         ({ tabId, windowId }) => [{ tabId, windowId }]
       ),
       onReplaced: subscribe(() => browser.tabs.onReplaced),
+      onMoved: subscribe(
+        () => browser.tabs.onMoved,
+        (tabId) => [tabId]
+      ),
+      sendMessage: (tabId, message) => browser.tabs.sendMessage(tabId, message),
       move: async (tabId, props) => {
         const moved = await browser.tabs.move(tabId, props);
         const tab = Array.isArray(moved) ? moved[0] : moved;
@@ -414,6 +472,10 @@ export function createRealChromeApi(): ChromeApi {
       contains: (request) => browser.permissions.contains(request as never),
       request: (request) => browser.permissions.request(request as never),
       remove: (request) => browser.permissions.remove(request as never),
+      onRemoved: subscribe(
+        () => browser.permissions.onRemoved,
+        () => []
+      ),
     },
     cookies: {
       set: async (props) => {
@@ -444,8 +506,32 @@ export function createRealChromeApi(): ChromeApi {
       clear: async (id) => (browser.notifications ? browser.notifications.clear(id) : false),
       onClicked: subscribeNotificationClicks,
     },
+    management: {
+      getSelf: async () => toExtension(await browser.management.getSelf()),
+      getAll: async () => (await management().getAll()).map(toExtension),
+      get: async (id) => toExtension(await management().get(id)),
+      setEnabled: async (id, enabled) => {
+        await management().setEnabled(id, enabled);
+      },
+      onEnabled: subscribeExtensionEnabled,
+    },
+    browsingData: {
+      remove: async (options, data) => {
+        if (!browser.browsingData) throw new Error('The browsingData permission is not granted');
+        await browser.browsingData.remove(options as never, data as never);
+      },
+    },
     system: {
       memory: { getInfo: () => browser.system.memory.getInfo() },
+      display: {
+        getInfo: async () =>
+          (await browser.system.display.getInfo()).map((d) => ({
+            id: d.id,
+            isPrimary: d.isPrimary,
+            bounds: d.bounds,
+            workArea: d.workArea,
+          })),
+      },
       cpu: {
         getInfo: async () => {
           const info = await browser.system.cpu.getInfo();

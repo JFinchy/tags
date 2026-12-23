@@ -1,4 +1,6 @@
 import type { TaggedDb } from '../domain/db';
+import { LAYOUT_SHORTCUTS, runLayoutCommand } from '../domain/layouts/commands';
+import { withPartners } from '../domain/layouts/pairs';
 import { focusTab, type MruTracker } from '../domain/mru';
 import type { SiteLookup } from '../domain/sites/registry';
 import { siteStashOptions } from '../domain/sites/stash-options';
@@ -59,6 +61,7 @@ export type CommandResult =
   | { status: 'stashed'; summary: string; result: StashResult }
   | { status: 'jumped'; tabId: number; windowId: number }
   | { status: 'no-previous-tab' }
+  | { status: 'layout'; summary: string }
   | { status: 'no-active-tab' }
   | { status: 'popover-opened'; tabId: number }
   | { status: 'popup-opened'; reason: 'no-active-tab' | 'unsupported-page' | 'injection-failed' }
@@ -85,6 +88,11 @@ async function openPalette(deps: BackgroundDeps, mode: PopoverMode): Promise<Com
     }
   };
   if (!tab || tab.id === undefined) return fallback('no-active-tab');
+  // The popover cannot work without a session grant naming the tab, and a private tab gets none.
+  if (tab.incognito) {
+    deps.report?.(PRIVATE_WINDOW_MESSAGE);
+    return { status: 'failed', error: PRIVATE_WINDOW_MESSAGE };
+  }
   if (!canInjectPopover(tab)) return fallback('unsupported-page');
   let minted = false;
   try {
@@ -140,6 +148,14 @@ export async function handleCommand(command: string, deps: BackgroundDeps): Prom
     if (!current) return { status: 'no-active-tab' };
     return jumpToPreviousTab(deps.api, deps.mru, current.id);
   }
+  const layout = LAYOUT_SHORTCUTS[command];
+  if (layout) {
+    const [tab] = await deps.api.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!tab) return { status: 'no-active-tab' };
+    const summary = await runLayoutCommand(layout, deps, tab);
+    deps.report?.(summary);
+    return { status: 'layout', summary };
+  }
   if (command !== 'stash-tab') {
     return { status: 'unknown-command', command };
   }
@@ -154,7 +170,7 @@ export async function handleCommand(command: string, deps: BackgroundDeps): Prom
     return { status: 'failed', error: PRIVATE_WINDOW_MESSAGE };
   }
   await deps.sites.ready();
-  const result = await stashTabs(deps.api, deps.db, [current], {
+  const result = await stashTabs(deps.api, deps.db, await withPartners(deps.api, [current]), {
     now: deps.now,
     locks: deps.locks,
     ...siteStashOptions(deps.sites, deps.api),

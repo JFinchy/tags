@@ -78,3 +78,6 @@ playwright-report/
 blob-report/
 *.tsbuildinfo
 .ruv-swarm/
+
+# Local agent handoff notes
+HANDOFF.md

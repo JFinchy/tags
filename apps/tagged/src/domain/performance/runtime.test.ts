@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { makeEnv } from '../../test-support/env';
 import { updatePerformanceSettings, updateShelfSettings } from '../settings';
-import { readClaims } from './mute';
+import { muteTabs, readClaims } from './mute';
 import {
   CPU_WATCH_ALARM,
   CPU_WATCH_PERIOD_MIN,
@@ -286,6 +286,31 @@ describe('a private tab that starts playing in low power', () => {
       expect(await readClaims(t.api)).toEqual([normal.id]);
     } finally {
       off();
+      t.e.close();
+    }
+  });
+});
+
+describe('switching to a split Tagged muted', () => {
+  it('unmutes both panes, since both are on screen, and nothing else', async () => {
+    const t = setup();
+    try {
+      const [a, b, c] = ['a', 'b', 'c'].map((n) =>
+        t.api.fake.addTab({ url: `https://example.com/${n}`, active: false })
+      );
+      t.api.fake.addTab({ url: 'https://example.com/front', active: true });
+      t.api.fake.setSplitView([a!.id, b!.id]);
+      await muteTabs(t.api, [a!, b!, c!]);
+      const off = t.runtime.register();
+      await t.api.tabs.update(a!.id, { active: true });
+      await vi.waitFor(async () => {
+        expect((await t.api.tabs.get(b!.id)).muted).toBe(false);
+      });
+      expect((await t.api.tabs.get(a!.id)).muted).toBe(false);
+      expect((await t.api.tabs.get(c!.id)).muted).toBe(true);
+      expect(await readClaims(t.api)).toEqual([c!.id]);
+      off();
+    } finally {
       t.e.close();
     }
   });

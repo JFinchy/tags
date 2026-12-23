@@ -10,7 +10,13 @@ import { siteOf } from '../tags';
 
 export const BULK_CONFIRM_ABOVE = 10;
 
-export type CloseAction = 'close-site' | 'close-site-all' | 'close-right' | 'close-others';
+/** `close-listed`: exactly the tabs of a preview, in any window. Always with `only`. */
+export type CloseAction =
+  | 'close-site'
+  | 'close-site-all'
+  | 'close-right'
+  | 'close-others'
+  | 'close-listed';
 
 /** The URL a tab shows: the committed one, else the one it is loading. */
 export const tabUrl = (t: Pick<Tab, 'url' | 'pendingUrl'>): string =>
@@ -103,6 +109,8 @@ function matches(action: CloseAction, tab: Tab, host: Tab, site: string): boolea
       return tab.index > host.index;
     case 'close-others':
       return tab.id !== host.id;
+    case 'close-listed':
+      return true;
   }
 }
 
@@ -115,7 +123,8 @@ export function planClose(action: CloseAction, tabs: readonly Tab[], ctx: PlanCo
   for (const tab of ordered) {
     // Private windows are never touched: nothing of them may reach the snapshot or the undo record.
     if (tab.incognito === true) continue;
-    if (action !== 'close-site-all' && tab.windowId !== host.windowId) continue;
+    const anyWindow = action === 'close-site-all' || action === 'close-listed';
+    if (!anyWindow && tab.windowId !== host.windowId) continue;
     if (!matches(action, tab, host, site)) continue;
     if (ctx.normalWindowIds && !ctx.normalWindowIds.has(tab.windowId)) skipped.unrecoverable += 1;
     else if (ctx.protectedIds.has(tab.id)) skipped.host += 1;

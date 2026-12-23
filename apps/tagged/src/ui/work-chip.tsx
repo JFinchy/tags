@@ -16,6 +16,14 @@ const MARKS: Record<WorkProvider, { mark: string; name: string }> = {
   custom: { mark: '#', name: 'Ticket' },
 };
 
+// Classes the stylesheet already has: its size is capped by the manifest test.
+const TONES = {
+  good: 'badge-soft',
+  bad: 'badge-soft badge-warning',
+  done: 'badge-soft badge-info',
+  muted: 'badge-ghost opacity-60',
+};
+
 /** `GH PR #482 · tags  Fix stash journal [files]` in place of the long tab title (§7.17). */
 export function WorkTitle({ work }: { work: WorkChip }) {
   const { mark, name } = MARKS[work.provider];
@@ -26,6 +34,15 @@ export function WorkTitle({ work }: { work: WorkChip }) {
       </span>
       <span data-testid="work-chip">{work.label}</span>
       {work.sub ? <span className="badge badge-xs badge-ghost ml-1">{work.sub}</span> : null}
+      {work.live ? (
+        <span
+          className={`badge badge-xs ml-1 ${TONES[work.live.tone]}`}
+          data-testid="work-live"
+          data-stale={work.live.stale}
+        >
+          {work.live.text}
+        </span>
+      ) : null}
       {work.title ? <span className="ml-1 opacity-60">{work.title}</span> : null}
     </>
   );

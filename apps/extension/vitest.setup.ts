@@ -7,9 +7,9 @@ const browserMock = {
     sendMessage: vi.fn(),
     id: 'test-id',
     onMessage: {
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-    }
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+    },
   },
   tabs: {
     query: vi.fn(),
@@ -33,7 +33,7 @@ const browserMock = {
   },
 };
 
-// @ts-ignore
+// @ts-expect-error
 global.browser = browserMock;
 
 // Also mock the module import

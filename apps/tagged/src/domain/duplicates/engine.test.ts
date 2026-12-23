@@ -397,6 +397,74 @@ describe('shared tab groups (§7.11): never closed by jump or close-old', () => 
   });
 });
 
+describe('a split on screen is never closed (§7.15)', () => {
+  /** A window with `old` and another page side by side, the other page the active one. */
+  async function besideInAnotherWindow(active = true) {
+    const win = raw.fake.addWindow({ focused: false });
+    const old = raw.fake.addTab({ windowId: win.id, url: URL_A, active: false });
+    const partner = raw.fake.addTab({ windowId: win.id, url: 'https://other.test/', active });
+    raw.fake.setSplitView([old.id, partner.id]);
+    return { old, partner };
+  }
+
+  it('close-old: a pane visible in any window is kept and flagged', async () => {
+    await setAction('close-old');
+    const { old } = await besideInAnotherWindow();
+    const fresh = await userOpens(URL_A);
+    expect(await exists(old.id)).toBe(true);
+    expect(await flagged()).toEqual(new Set([old.id, fresh.id]));
+    expect(await db.snapshots.count()).toBe(0);
+  });
+
+  it('close-old: a pane of a split nobody is looking at still closes', async () => {
+    await setAction('close-old');
+    const { old } = await besideInAnotherWindow(false);
+    await userOpens(URL_A);
+    expect(await exists(old.id)).toBe(false);
+  });
+
+  it('close-old: looks again right before closing', async () => {
+    await setAction('close-old');
+    const { old, partner } = await besideInAnotherWindow(false);
+    // The split comes on screen while the safety snapshot is being written.
+    const put = db.snapshots.put.bind(db.snapshots);
+    vi.spyOn(db.snapshots, 'put').mockImplementation(((row: never) => {
+      void raw.tabs.update(partner.id, { active: true });
+      return put(row);
+    }) as never);
+    await userOpens(URL_A);
+    expect(await db.snapshots.count()).toBe(1); // it got as far as the net
+    expect(await exists(old.id)).toBe(true);
+  });
+
+  /** A new active tab, put beside another page before `after` more reads of a tab. */
+  async function newTabInSplit(skip: number) {
+    const existing = await userOpens(URL_A, { active: false });
+    const partner = await userOpens('https://other.test/', { active: false });
+    const fresh = await raw.tabs.create({ url: URL_A, active: true });
+    const split = () => void raw.fake.setSplitView([partner.id, fresh.id]);
+    if (skip === 0) split();
+    else raw.fake.beforeCall('tabs.get', split, { skip });
+    raw.fake.completeLoad(fresh.id);
+    await engine.idle();
+    return { existing, fresh };
+  }
+
+  it('jump: a new tab that is a pane of the split on screen is kept, with no jump', async () => {
+    await setAction('jump');
+    const { existing, fresh } = await newTabInSplit(0);
+    expect(await exists(fresh.id)).toBe(true);
+    expect((await raw.tabs.get(fresh.id)).active).toBe(true);
+    expect(await flagged()).toEqual(new Set([existing.id, fresh.id]));
+  });
+
+  it('jump: a new tab put into a split while jumping is kept', async () => {
+    await setAction('jump');
+    const { fresh } = await newTabInSplit(1);
+    expect(await exists(fresh.id)).toBe(true);
+  });
+});
+
 describe('close-old re-read of the URL', () => {
   it('an old tab that navigated away while the snapshot was taken is not closed', async () => {
     await setAction('close-old');

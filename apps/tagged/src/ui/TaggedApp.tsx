@@ -16,11 +16,13 @@ import type { TagColor } from '../domain/db';
 import { formatMarkdownLinks } from '../domain/markdown';
 import type { RankedResult } from '../domain/palette';
 import { backspaceTarget, type CommitResult, commit, commitOnKey } from '../domain/palette/parse';
+import { looksLikeRequest } from '../domain/request/intent';
 import { mergeMeaning } from '../domain/search/merge';
 import { colorForName, normaliseTagName } from '../domain/tags/names';
 import type { Elsewhere } from '../domain/workspaces/open';
 import { PerformanceChip } from './PerformanceChip';
 import { ResultRow, resultDomId, resultTarget, resultTitle, resultUrl } from './palette-results';
+import { DO_ROW_ID, DoRow, RequestPanel } from './RequestPanel';
 import { getDefaultExtensionTransport, type PaletteTransport } from './runtime-client';
 import { TagEditor } from './tag-editor';
 import { completionAtCursor, usePaletteQuery } from './usePaletteQuery';
@@ -86,10 +88,12 @@ interface TaggedAppProps {
   initialQuery?: string;
 }
 
-type Panel = 'results' | 'actions' | 'tags' | 'snooze';
+type Panel = 'results' | 'actions' | 'tags' | 'snooze' | 'request';
 type ActionId =
   | 'open'
   | 'new-tab'
+  | 'beside'
+  | 'replace'
   | 'copy'
   | 'copy-markdown'
   | 'stash'
@@ -104,6 +108,7 @@ type SnoozeTarget =
 type SnoozePresetItem = MessageMap['snooze.presets']['result']['presets'][number];
 type PaletteMode = 'all' | 'commands' | 'workspaces' | 'dev';
 type DevItem = MessageMap['dev.list']['result']['items'][number];
+const devKey = (item: DevItem) => `dev:${item.kind}:${item.id}`;
 type ActionItem = { id: ActionId; label: string; hint?: string };
 type ResultGroup = { kind: 'tab' | 'archive' | 'workspace'; label: string; items: RankedResult[] };
 
@@ -159,7 +164,8 @@ function computeEscHint(opts: {
 export function buildActions(
   activeResult: RankedResult | undefined,
   results: readonly RankedResult[],
-  selected: ReadonlySet<string>
+  selected: ReadonlySet<string>,
+  canReplace = false
 ): ActionItem[] {
   if (!activeResult || activeResult.kind === 'workspace') return [];
   const picked = results.filter((result) => selected.has(result.key));
@@ -173,6 +179,9 @@ export function buildActions(
       hint: '↵',
     },
     { id: 'new-tab', label: 'Open in new tab', hint: '⌘/Ctrl ↵' },
+    { id: 'beside', label: 'Open beside this tab', hint: '⌥ ↵' },
+    // Only when this tab is in a split the browser lets us change.
+    ...(canReplace ? [{ id: 'replace' as const, label: 'Replace the other pane', hint: '' }] : []),
     { id: 'copy', label: 'Copy URL', hint: '' },
     // A selection with nothing copyable (workspaces only) has no Markdown to copy.
     ...(copyableCount > 0
@@ -191,14 +200,20 @@ export function buildActions(
     },
   ];
   const pickedTabs = picked.filter((result) => result.kind === 'tab');
+  const halves = (pickedTabs.length > 0 ? pickedTabs : [activeResult]).some(
+    (result) => result.kind === 'tab' && result.tab.split
+  );
+  const stashLabel =
+    pickedTabs.length > 0
+      ? `Stash ${pickedTabs.length} selected open tabs${halves ? ' and their split partners' : ''}`
+      : `Stash tab${halves ? ' and its split partner' : ''}`;
   if (activeResult.kind === 'tab' || pickedTabs.length > 0) {
     list.splice(
       list.findIndex((a) => a.id === 'tags'),
       0,
       {
         id: 'stash',
-        label:
-          pickedTabs.length > 0 ? `Stash ${pickedTabs.length} selected open tabs` : 'Stash tab',
+        label: stashLabel,
         hint: '⌘/Ctrl ⌫',
       },
       {
@@ -234,7 +249,8 @@ function ChipList({
       {chips.map((chip, index) => {
         const excluded = chip.startsWith('-');
         const body = excluded ? chip.slice(1) : chip;
-        const tagName = body.startsWith('#') ? body.slice(1) : undefined;
+        const tagName =
+          body.startsWith('#') || body.startsWith('=#') ? body.replace(/^=?#/, '') : undefined;
         const color = tagName ? (tagColors?.[tagName] ?? colorForName(tagName)) : 'grey';
         const flippable = canFlipChip(chip);
         return (
@@ -671,7 +687,7 @@ const toLocalInputValue = (ms: number): string => {
 
 const canFlipChip = (chip: string): boolean => {
   const body = chip.startsWith('-') ? chip.slice(1) : chip;
-  return body.startsWith('#') || body.startsWith('is:');
+  return body.startsWith('#') || body.startsWith('=#') || body.startsWith('is:');
 };
 
 const flipChip = (chip: string) => (chip.startsWith('-') ? chip.slice(1) : `-${chip}`);
@@ -724,7 +740,9 @@ export function TaggedApp({
 }: TaggedAppProps) {
   const [input, setInput] = useState(initialQuery);
   const [chips, setChips] = useState<string[]>([]);
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [storedIndex, setActiveIndex] = useState(0);
+  // The row the user highlighted. Late results move around it; only the user moves the highlight.
+  const [pinned, setPinned] = useState<string>();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [panel, setPanel] = useState<Panel>('results');
   const [panelTargets, setPanelTargets] = useState<PopoverTagTarget[]>([]);
@@ -732,11 +750,14 @@ export function TaggedApp({
   const [tagEditorError, setTagEditorError] = useState('');
   const [actionIndex, setActionIndex] = useState(0);
   const [status, setStatus] = useState('');
+  const [canReplace, setCanReplace] = useState(false);
   // A command waiting for Enter again (above 10 tabs, a restore), and the Undo of the last bulk close.
   const [confirm, setConfirm] = useState<{ commandId: PaletteCommandId; token: string } | null>(
     null
   );
   const [undo, setUndo] = useState<{ id: string } | null>(null);
+  // What the "Do this…" box starts with.
+  const [requestText, setRequestText] = useState('');
   // What the last workspace open found outside its group: rows to jump to, and pages to add.
   const [found, setFound] = useState<{
     id: string;
@@ -767,6 +788,7 @@ export function TaggedApp({
     pendingNavRef.current = [];
     setConfirm(null);
     setActiveIndex(0);
+    setPinned(undefined);
     setPanel('results');
     setCursor(nextCursor);
     setInput(next);
@@ -774,6 +796,7 @@ export function TaggedApp({
   const updateChips = (next: SetStateAction<string[]>) => {
     pendingNavRef.current = [];
     setActiveIndex(0);
+    setPinned(undefined);
     setPanel('results');
     setChips(next);
   };
@@ -782,7 +805,6 @@ export function TaggedApp({
     pendingCursorRef.current ?? inputRef.current?.selectionStart ?? cursor ?? input.length;
   const palette = usePaletteQuery(transport, input, chips, cursorForSuggest);
   const activeIndexRef = useRef(0);
-  activeIndexRef.current = activeIndex;
   const groups = useMemo(() => {
     const keyword = palette.results ?? [];
     // Merged once, when an answer arrives: the rows down to the selected one stay where they are.
@@ -817,9 +839,30 @@ export function TaggedApp({
 
   const actionableRef = useRef<RankedResult[]>([]);
   actionableRef.current = palette.current ? results : [];
-  const activeResult = results[Math.min(activeIndex, Math.max(0, results.length - 1))] as
-    | RankedResult
-    | undefined;
+  // "Do this…" sits after the results and never moves them.
+  const offerRequest = mode === 'all' && chips.length === 0 && looksLikeRequest(input);
+  const rows = results.length + (offerRequest ? 1 : 0);
+  const rowKeys =
+    mode === 'commands'
+      ? commands.map((c) => c.id as string)
+      : mode === 'dev'
+        ? devItems.map(devKey)
+        : [...results.map((r) => r.key), ...(offerRequest ? [DO_ROW_ID] : [])];
+  const pinnedAt = pinned === undefined ? -1 : rowKeys.indexOf(pinned);
+  const activeIndex = pinnedAt < 0 ? storedIndex : pinnedAt;
+  activeIndexRef.current = activeIndex;
+  const highlight = (index: number) => {
+    setActiveIndex(index);
+    setPinned(rowKeys[index]);
+  };
+  const onDoRow = offerRequest && activeIndex >= results.length;
+  const activeResult = (
+    onDoRow ? undefined : results[Math.min(activeIndex, Math.max(0, results.length - 1))]
+  ) as RankedResult | undefined;
+  const openRequest = (text: string) => {
+    setRequestText(text);
+    setPanel('request');
+  };
   const activeCommand =
     mode === 'commands'
       ? (commands[Math.min(activeIndex, Math.max(0, commands.length - 1))] as
@@ -830,7 +873,9 @@ export function TaggedApp({
     mode === 'dev'
       ? (devItems[Math.min(activeIndex, Math.max(0, devItems.length - 1))] as DevItem | undefined)
       : undefined;
-  const activeDomId = computeActiveDomId(panel, mode, activeCommand, activeResult, activeDev);
+  const activeDomId = onDoRow
+    ? DO_ROW_ID
+    : computeActiveDomId(panel, mode, activeCommand, activeResult, activeDev);
 
   useEffect(() => {
     // Moving to another command withdraws a pending confirmation.
@@ -855,16 +900,24 @@ export function TaggedApp({
   });
 
   useEffect(() => {
+    // "Do this…" keeps its highlight however it got it: Enter must never open a page instead.
+    if (palette.current && onDoRow) setPinned(DO_ROW_ID);
+  }, [palette.current, onDoRow]);
+
+  useEffect(() => {
+    if (storedIndex !== activeIndex) setActiveIndex(activeIndex);
+  }, [storedIndex, activeIndex]);
+
+  useEffect(() => {
     if (!palette.current) return;
-    const count =
-      mode === 'commands' ? commands.length : mode === 'dev' ? devItems.length : results.length;
+    const count = mode === 'commands' ? commands.length : mode === 'dev' ? devItems.length : rows;
     if (activeIndex >= count) setActiveIndex(Math.max(0, count - 1));
     const keys = new Set(results.map((result) => result.key));
     setSelected((old) => {
       const next = new Set([...old].filter((key) => keys.has(key)));
       return next.size === old.size ? old : next;
     });
-  }, [results, commands.length, devItems.length, mode, activeIndex, palette.current]);
+  }, [results, rows, commands.length, devItems.length, mode, activeIndex, palette.current]);
 
   useEffect(() => {
     if (!palette.current || pendingNavRef.current.length === 0) return;
@@ -888,6 +941,7 @@ export function TaggedApp({
     }
     if (picked.length > 0) setSelected((old) => new Set([...old, ...picked]));
     setActiveIndex(index);
+    setPinned(results[index]?.key);
   }, [palette.current, results, mode, activeIndex]);
 
   useEffect(() => {
@@ -995,6 +1049,21 @@ export function TaggedApp({
           : `Opened ${resultTitle(result)} in tab ${opened.tabId}`
       );
       if (surface !== 'full-tab') await closeSurface();
+    });
+  };
+
+  const openBesideResult = async (result: RankedResult | undefined, replace = false) => {
+    if (!result || result.kind === 'workspace') return;
+    if (!actionableRef.current.some((item) => item.key === result.key)) return;
+    await perform(async () => {
+      const reply = await transport.send('layouts.openBeside', {
+        ...(result.kind === 'tab' ? { tabId: result.tab.id } : { key: result.page.key }),
+        ...(replace ? { replace } : {}),
+      });
+      if (!mounted.current) return;
+      setStatus(reply.summary);
+      // A refusal keeps the palette open, with the reason.
+      if (reply.done && surface !== 'full-tab') await closeSurface();
     });
   };
 
@@ -1173,6 +1242,7 @@ export function TaggedApp({
   const runCommand = async (cmd: PaletteCommandItem | undefined, add = false) => {
     // "Add them" is a button of its own, not a row that may be stale.
     if (!cmd || !(add || palette.current)) return;
+    if (cmd.id === 'do-this') return openRequest('');
     const workspaceId = parseOpenWorkspaceId(cmd.id);
     if (workspaceId) return openWorkspaceResult(workspaceId, false);
     if (cmd.id === 'snooze-tab' || cmd.id === 'snooze-group') {
@@ -1272,9 +1342,24 @@ export function TaggedApp({
   };
 
   const actions = useMemo(
-    () => buildActions(activeResult, results, selected),
-    [activeResult, results, selected]
+    () => buildActions(activeResult, results, selected, canReplace),
+    [activeResult, results, selected, canReplace]
   );
+
+  // Asked when the action list opens: the split may have changed since the palette did.
+  useEffect(() => {
+    if (panel !== 'actions') return;
+    let live = true;
+    transport
+      .send('layouts.state', {})
+      .then((r) => {
+        if (live) setCanReplace(r?.canReplace === true);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [transport, panel]);
 
   useEffect(() => {
     if (panel === 'actions' && actions.length === 0) setPanel('results');
@@ -1348,6 +1433,8 @@ export function TaggedApp({
     setPanel('results');
     if (id === 'open') await openResult(activeResult);
     else if (id === 'new-tab') await openResult(activeResult, true);
+    else if (id === 'beside') await openBesideResult(activeResult);
+    else if (id === 'replace') await openBesideResult(activeResult, true);
     else if (id === 'copy') await copyResult(activeResult);
     else if (id === 'copy-markdown') await copyMarkdownResults(targetResults());
     else if (id === 'stash') await stashResults(targetResults());
@@ -1427,13 +1514,13 @@ export function TaggedApp({
     if (down || up) {
       event.preventDefault();
       if (commands.length === 0 || !palette.current) return;
-      setActiveIndex((activeIndex + (down ? 1 : -1) + commands.length) % commands.length);
+      highlight((activeIndex + (down ? 1 : -1) + commands.length) % commands.length);
       return;
     }
     if (event.key === 'Home' || event.key === 'End') {
       if (commands.length > 0) {
         event.preventDefault();
-        setActiveIndex(event.key === 'Home' ? 0 : commands.length - 1);
+        highlight(event.key === 'Home' ? 0 : commands.length - 1);
       }
       return;
     }
@@ -1470,13 +1557,13 @@ export function TaggedApp({
     if (down || up) {
       event.preventDefault();
       if (devItems.length === 0 || !palette.current) return;
-      setActiveIndex((activeIndex + (down ? 1 : -1) + devItems.length) % devItems.length);
+      highlight((activeIndex + (down ? 1 : -1) + devItems.length) % devItems.length);
       return;
     }
     if (event.key === 'Home' || event.key === 'End') {
       if (devItems.length > 0) {
         event.preventDefault();
-        setActiveIndex(event.key === 'Home' ? 0 : devItems.length - 1);
+        highlight(event.key === 'Home' ? 0 : devItems.length - 1);
       }
       return;
     }
@@ -1509,11 +1596,11 @@ export function TaggedApp({
         }
         return true;
       }
-      if (results.length === 0) return true;
+      if (rows === 0) return true;
       const direction = down ? 1 : -1;
       const next = event.shiftKey
         ? Math.max(0, Math.min(results.length - 1, activeIndex + direction))
-        : (activeIndex + direction + results.length) % results.length;
+        : (activeIndex + direction + rows) % rows;
       if (event.shiftKey) {
         const currentKey = activeResult?.key;
         const nextKey = results[next]?.key;
@@ -1524,13 +1611,13 @@ export function TaggedApp({
           return nextSet;
         });
       }
-      setActiveIndex(next);
+      highlight(next);
       return true;
     }
     if (event.key === 'Home' || event.key === 'End') {
       if (results.length > 0) {
         event.preventDefault();
-        setActiveIndex(event.key === 'Home' ? 0 : results.length - 1);
+        highlight(event.key === 'Home' ? 0 : results.length - 1);
       }
       return true;
     }
@@ -1565,7 +1652,10 @@ export function TaggedApp({
     if (handleResultsNavigationKey(event, down, up)) return;
     if (event.key === 'Enter') {
       event.preventDefault();
-      if (palette.current) await openResult(activeResult, mod);
+      if (!palette.current) return;
+      if (onDoRow) openRequest(input);
+      else if (event.altKey) await openBesideResult(activeResult);
+      else await openResult(activeResult, mod);
       return;
     }
     if (event.key === 'Tab') {
@@ -1602,7 +1692,7 @@ export function TaggedApp({
 
   const onKeyDown = async (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-    if (panel === 'tags') return;
+    if (panel === 'tags' || panel === 'request') return;
     const mod = event.metaKey || event.ctrlKey;
     if (panel === 'actions' || panel === 'snooze') {
       await handleActionsKeyDown(event, mod);
@@ -1745,6 +1835,9 @@ export function TaggedApp({
               >
                 Stash {selectedResults().filter((result) => result.kind === 'tab').length || ''}{' '}
                 open
+                {selectedResults().some((result) => result.kind === 'tab' && result.tab.split)
+                  ? ' + split partners'
+                  : ''}
               </button>
               <button
                 type="button"
@@ -1783,7 +1876,7 @@ export function TaggedApp({
               error={palette.error}
               emptyMessage={emptyMessage}
               onRefresh={palette.refresh}
-              onSelectIndex={setActiveIndex}
+              onSelectIndex={highlight}
               onRun={(item) => void runDev(item)}
             />
           ) : mode === 'commands' ? (
@@ -1794,7 +1887,7 @@ export function TaggedApp({
               error={palette.error}
               emptyMessage={emptyMessage}
               onRefresh={palette.refresh}
-              onSelectIndex={setActiveIndex}
+              onSelectIndex={highlight}
               onRun={(cmd) => void runCommand(cmd)}
             />
           ) : (
@@ -1809,16 +1902,42 @@ export function TaggedApp({
               error={palette.error}
               emptyMessage={emptyMessage}
               onRefresh={palette.refresh}
-              onSelectIndex={setActiveIndex}
+              onSelectIndex={highlight}
               onOpen={(result, newTab) => void openResult(result, newTab)}
               onToggle={toggleSelected}
               onActions={(idx) => {
-                setActiveIndex(idx);
+                highlight(idx);
                 setActionIndex(0);
                 setPanel('actions');
               }}
             />
           )}
+          {offerRequest && panel !== 'request' ? (
+            <DoRow
+              input={input}
+              active={onDoRow}
+              onActivate={() => highlight(results.length)}
+              onOpen={() => openRequest(input)}
+            />
+          ) : null}
+          {panel === 'request' ? (
+            <RequestPanel
+              transport={transport}
+              initialText={requestText}
+              onClose={() => {
+                setPanel('results');
+                inputRef.current?.focus();
+              }}
+              onSearch={(text) => {
+                updateInput(text, text.length);
+                inputRef.current?.focus();
+              }}
+              onFinished={async () => {
+                if (surface !== 'full-tab') await closeSurface();
+                else palette.refresh();
+              }}
+            />
+          ) : null}
           {panel === 'actions' && actions.length > 0 ? (
             <div
               className="tagged-action-panel"

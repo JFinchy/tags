@@ -17,6 +17,13 @@ export function createMoveMarkers({ now }: { now: () => number }) {
     wrap(inner: ChromeApi): ChromeApi {
       return {
         ...inner,
+        windows: {
+          ...inner.windows,
+          create: (props) => {
+            if (props?.tabId !== undefined) mark(props.tabId);
+            return inner.windows.create(props);
+          },
+        },
         tabs: {
           ...inner.tabs,
           group: (options) => {

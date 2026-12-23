@@ -74,26 +74,3 @@ export function saveWorkspace(
     return row;
   });
 }
-
-/** Rewrites a renamed or merged tag in every workspace. Call inside a transaction on `workspaces`. */
-export async function renameWorkspaceTag(
-  db: TaggedDb,
-  fromKey: string,
-  to: string,
-  now: number
-): Promise<void> {
-  const swap = (list: string[]) => [
-    ...new Map(
-      list.map((n) => (tagKey(n) === fromKey ? to : n)).map((n) => [tagKey(n), n])
-    ).values(),
-  ];
-  for (const w of await db.workspaces.toArray()) {
-    if (![...w.include, ...w.exclude].some((n) => tagKey(n) === fromKey)) continue;
-    await db.workspaces.put({
-      ...w,
-      include: swap(w.include),
-      exclude: swap(w.exclude),
-      updatedAt: now,
-    });
-  }
-}

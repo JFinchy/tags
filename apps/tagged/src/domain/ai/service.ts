@@ -110,7 +110,7 @@ export function createAiService(deps: AiDeps) {
   }
 
   /** Tag names on saved pages that are not private, most used first. */
-  async function vocabulary(): Promise<string[]> {
+  async function vocabulary(max = VOCABULARY): Promise<string[]> {
     const [tags, pages] = await Promise.all([db.tags.toArray(), db.pages.toArray()]);
     const count = new Map<string, number>();
     for (const page of pages) {
@@ -120,7 +120,7 @@ export function createAiService(deps: AiDeps) {
     return tags
       .filter((t) => count.has(t.id))
       .sort((a, b) => (count.get(b.id) ?? 0) - (count.get(a.id) ?? 0) || (a.key < b.key ? -1 : 1))
-      .slice(0, VOCABULARY)
+      .slice(0, max)
       .map((t) => t.name);
   }
 
@@ -174,6 +174,7 @@ export function createAiService(deps: AiDeps) {
     local,
     chain,
     cancellable,
+    vocabulary,
 
     cancel(id: string): void {
       cancelled.add(id);

@@ -1,15 +1,15 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import Link from 'next/link';
-import { 
-  HomeIcon, 
+import {
   ArrowPathIcon,
-  ExclamationTriangleIcon,
   BugAntIcon,
+  ClipboardDocumentIcon,
   CpuChipIcon,
-  ClipboardDocumentIcon
+  ExclamationTriangleIcon,
+  HomeIcon,
 } from '@heroicons/react/24/outline';
+import Link from 'next/link';
+import { useEffect, useState } from 'react';
 
 interface ErrorProps {
   error: Error & { digest?: string };
@@ -25,7 +25,9 @@ export default function Error({ error, reset }: ErrorProps) {
   useEffect(() => {
     // Simulate browser memory fluctuation
     const interval = setInterval(() => {
-      setMemoryUsage(prev => Math.max(60, Math.min(99, prev + Math.floor(Math.random() * 10) - 5)));
+      setMemoryUsage((prev) =>
+        Math.max(60, Math.min(99, prev + Math.floor(Math.random() * 10) - 5))
+      );
     }, 1000);
     return () => clearInterval(interval);
   }, []);
@@ -45,7 +47,7 @@ Digest: ${error.digest || 'N/A'}
 Time: ${new Date().toISOString()}
 User Agent: ${navigator.userAgent}
 `;
-    
+
     try {
       await navigator.clipboard.writeText(errorInfo);
       setErrorCopied(true);
@@ -56,17 +58,17 @@ User Agent: ${navigator.userAgent}
   };
 
   const errorMessages = [
-    "Your browser just had a moment... like when you have too many tabs open",
-    "Something crashed harder than Chrome with 200 tabs",
+    'Your browser just had a moment... like when you have too many tabs open',
+    'Something crashed harder than Chrome with 200 tabs',
     "The digital equivalent of 'Have you tried turning it off and on again?'",
-    "Error 500: Even our tab manager needs some tab management"
+    'Error 500: Even our tab manager needs some tab management',
   ];
 
   const [currentMessage, setCurrentMessage] = useState(0);
 
   useEffect(() => {
     const messageInterval = setInterval(() => {
-      setCurrentMessage(prev => (prev + 1) % errorMessages.length);
+      setCurrentMessage((prev) => (prev + 1) % errorMessages.length);
     }, 4000);
     return () => clearInterval(messageInterval);
   }, []);
@@ -75,7 +77,7 @@ User Agent: ${navigator.userAgent}
     { icon: '🔄', text: 'Try refreshing the page', action: () => window.location.reload() },
     { icon: '🧹', text: 'Clear your browser cache', action: null },
     { icon: '📱', text: 'Close some tabs (we know you have 40+)', action: null },
-    { icon: '🆘', text: 'Report this error to our team', action: copyErrorInfo }
+    { icon: '🆘', text: 'Report this error to our team', action: copyErrorInfo },
   ];
 
   return (
@@ -87,8 +89,12 @@ User Agent: ${navigator.userAgent}
           <span className="text-sm font-medium text-red-800">Browser Alert</span>
         </div>
         <div className="text-sm text-red-700">
-          <div>Memory Usage: <span className="font-bold text-red-600">{memoryUsage}%</span></div>
-          <div>Tabs Affected: <span className="font-bold text-red-600">{tabsAffected}</span></div>
+          <div>
+            Memory Usage: <span className="font-bold text-red-600">{memoryUsage}%</span>
+          </div>
+          <div>
+            Tabs Affected: <span className="font-bold text-red-600">{tabsAffected}</span>
+          </div>
         </div>
       </div>
 
@@ -99,7 +105,7 @@ User Agent: ${navigator.userAgent}
           <div className="mb-8">
             <div className="relative inline-block">
               <div className="text-9xl font-bold text-gray-200 select-none">500</div>
-              
+
               {/* Crashed Browser Window */}
               <div className="absolute top-0 left-1/2 transform -translate-x-1/2 -translate-y-4">
                 <div className="bg-white border-2 border-red-300 rounded-lg shadow-xl p-4 animate-pulse">
@@ -108,9 +114,7 @@ User Agent: ${navigator.userAgent}
                     <div className="w-3 h-3 bg-red-400 rounded-full"></div>
                     <div className="w-3 h-3 bg-red-300 rounded-full"></div>
                   </div>
-                  <div className="text-xs text-red-600 font-mono">
-                    💥 CRASH DETECTED
-                  </div>
+                  <div className="text-xs text-red-600 font-mono">💥 CRASH DETECTED</div>
                 </div>
               </div>
             </div>
@@ -123,9 +127,7 @@ User Agent: ${navigator.userAgent}
               Houston, we have a problem
             </h1>
             <div className="text-xl text-gray-600 mb-6 max-w-2xl mx-auto min-h-[2rem]">
-              <p className="transition-all duration-500">
-                {errorMessages[currentMessage]}
-              </p>
+              <p className="transition-all duration-500">{errorMessages[currentMessage]}</p>
             </div>
           </div>
 
@@ -157,7 +159,7 @@ User Agent: ${navigator.userAgent}
                     </span>
                   </div>
                 </div>
-                
+
                 <button
                   onClick={copyErrorInfo}
                   className={`mt-3 btn btn-sm btn-outline gap-2 ${errorCopied ? 'btn-success' : ''}`}
@@ -171,9 +173,7 @@ User Agent: ${navigator.userAgent}
 
           {/* Troubleshooting Steps */}
           <div className="mb-8">
-            <h2 className="text-xl font-semibold text-gray-800 mb-4">
-              Let's try to fix this:
-            </h2>
+            <h2 className="text-xl font-semibold text-gray-800 mb-4">Let's try to fix this:</h2>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-2xl mx-auto">
               {troubleshootingSteps.map((step, index) => (
                 <button
@@ -181,8 +181,8 @@ User Agent: ${navigator.userAgent}
                   onClick={step.action || undefined}
                   disabled={!step.action}
                   className={`group bg-white rounded-lg border border-gray-200 p-4 text-left transition-all duration-200 ${
-                    step.action 
-                      ? 'hover:shadow-md hover:border-primary-300 cursor-pointer' 
+                    step.action
+                      ? 'hover:shadow-md hover:border-primary-300 cursor-pointer'
                       : 'opacity-60 cursor-not-allowed'
                   }`}
                 >
@@ -211,19 +211,13 @@ User Agent: ${navigator.userAgent}
               )}
               {isRestarting ? 'Restarting...' : 'Try Again'}
             </button>
-            
-            <Link
-              href="/"
-              className="btn btn-outline btn-lg gap-2 group"
-            >
+
+            <Link href="/" className="btn btn-outline btn-lg gap-2 group">
               <HomeIcon className="h-5 w-5 group-hover:scale-110 transition-transform" />
               Go Home Safely
             </Link>
 
-            <Link
-              href="/internal/modal-demo"
-              className="btn btn-ghost btn-lg gap-2 group"
-            >
+            <Link href="/internal/modal-demo" className="btn btn-ghost btn-lg gap-2 group">
               <span className="group-hover:rotate-12 transition-transform">🎭</span>
               Test Modal Demo
             </Link>
@@ -236,8 +230,8 @@ User Agent: ${navigator.userAgent}
               <div className="text-left">
                 <h3 className="font-medium text-blue-900 mb-1">Pro Tip</h3>
                 <p className="text-sm text-blue-700">
-                  If this keeps happening, try closing some browser tabs. 
-                  We know you have at least {tabsAffected} open right now.
+                  If this keeps happening, try closing some browser tabs. We know you have at least{' '}
+                  {tabsAffected} open right now.
                 </p>
               </div>
             </div>
@@ -264,7 +258,7 @@ User Agent: ${navigator.userAgent}
               left: `${Math.random() * 100}%`,
               top: `${Math.random() * 100}%`,
               animationDelay: `${i * 0.3}s`,
-              animationDuration: `${2 + Math.random() * 2}s`
+              animationDuration: `${2 + Math.random() * 2}s`,
             }}
           >
             {['💥', '❌', '⚠️', '🔧', '🐛', '💀', '🚨', '⛔'][i]}

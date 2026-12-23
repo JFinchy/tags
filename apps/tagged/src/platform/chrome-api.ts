@@ -106,6 +106,12 @@ export interface TabCreateProps {
   pinned?: boolean;
   index?: number;
   openerTabId?: number;
+  /**
+   * Chrome 155+: the new tab is created as the other pane of a split with this tab (which must be
+   * unsplit and in the same window; `index`, if given, must be next to it). Pass it only when
+   * `tabs.createSplit` exists: older browsers reject the property.
+   */
+  splitWithTabId?: number;
 }
 
 export interface TabUpdateProps {
@@ -208,6 +214,22 @@ export interface Alarm {
   periodInMinutes?: number;
 }
 
+/** A rectangle in screen coordinates. `left`/`top` are negative on screens left of or above the main one. */
+export interface Rect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface DisplayInfo {
+  id: string;
+  isPrimary: boolean;
+  bounds: Rect;
+  /** The bounds without the space the system keeps for its own bars. */
+  workArea: Rect;
+}
+
 /** One processor's cumulative CPU times in ms (`system.cpu.getInfo`): they only ever grow while the machine runs. */
 export interface CpuTimes {
   user: number;
@@ -243,6 +265,26 @@ export interface Device {
   tabs: DeviceTab[];
 }
 
+export interface ExtensionInfo {
+  id: string;
+  name: string;
+  enabled: boolean;
+  /** `extension`, `theme` or one of Chrome's app types. */
+  type: string;
+  mayDisable: boolean;
+  /** `admin` means a policy installed it. */
+  installType: string;
+}
+
+/** The `browsingData` types Tagged clears: each limited to exactly the origin, so never cookies. */
+export type SiteDataType =
+  | 'cacheStorage'
+  | 'cache'
+  | 'fileSystems'
+  | 'indexedDB'
+  | 'localStorage'
+  | 'serviceWorkers';
+
 export interface ChromeApi {
   /** Behind the OPTIONAL `sessions` permission: rejects without the grant. */
   sessions: {
@@ -271,6 +313,13 @@ export interface ChromeApi {
     onActivated: Subscribe<[activeInfo: { tabId: number; windowId: number }]>;
     /** A tab was swapped for another (prerender, discard): `removedTabId`'s id is now `addedTabId`. */
     onReplaced: Subscribe<[addedTabId: number, removedTabId: number]>;
+    /** A tab moved within its window (a move to another window does not fire this). */
+    onMoved: Subscribe<[tabId: number]>;
+    /**
+     * Sends a message to the content scripts of a tab; no host access needed. Rejects when nothing
+     * in the tab is listening.
+     */
+    sendMessage(tabId: number, message: unknown): Promise<unknown>;
     /** Moves a tab (keeping its id) to another window or position. Rejects when it does not exist. */
     move(tabId: number, props: { windowId?: number; index: number }): Promise<Tab>;
     /** Adds one or more tabs to an existing group or creates a new group and returns its id. */
@@ -289,6 +338,8 @@ export interface ChromeApi {
      * modelled (M3 never reads it, and Chrome 155 is not available to verify against).
      */
     createSplit?(tabIds: [number, number]): Promise<void>;
+    /** `tabs.unsplit` (Chrome 155+): the two panes become ordinary tabs. ABSENT like `createSplit`. */
+    unsplit?(splitViewId: number): Promise<void>;
   };
   tabGroups: {
     /** Rejects when the group does not exist. */
@@ -309,7 +360,8 @@ export interface ChromeApi {
     get(windowId: number): Promise<BrowserWindow>;
     /** Every window of the profile, including private ones (when allowed) and non-normal types. */
     getAll(): Promise<BrowserWindow[]>;
-    create(props?: { url?: string; focused?: boolean }): Promise<BrowserWindow>;
+    /** `tabId` moves that tab into the new window instead of opening a page in it. */
+    create(props?: { url?: string; tabId?: number; focused?: boolean }): Promise<BrowserWindow>;
     /**
      * `state: 'normal'` plus `left`/`top`/`width`/`height` positions and sizes the window
      * (Chrome's own combination for tiling, §7.15). Bounds are ignored while the window is
@@ -323,7 +375,7 @@ export interface ChromeApi {
         top?: number;
         width?: number;
         height?: number;
-        state?: 'normal' | 'minimized' | 'maximized';
+        state?: 'normal' | 'minimized' | 'maximized' | 'fullscreen';
       }
     ): Promise<BrowserWindow>;
     remove(windowId: number): Promise<void>;
@@ -356,6 +408,10 @@ export interface ChromeApi {
   };
   /** Fixed worker-owned injection functions only; callers never supply source text. */
   scripting: {
+    /** A fixed stylesheet only (§7.14); needs host access to the tab. */
+    insertCSS(injection: { target: { tabId: number }; css: string }): Promise<void>;
+    /** Removes one sheet inserted with the same `css`; resolves when there is none. */
+    removeCSS(injection: { target: { tabId: number }; css: string }): Promise<void>;
     executeScript<Args extends unknown[], Result>(injection: {
       target: { tabId: number; documentIds?: string[] };
       func: (...args: Args) => Result;
@@ -403,6 +459,8 @@ export interface ChromeApi {
     request(request: { permissions?: string[]; origins?: string[] }): Promise<boolean>;
     /** Resolves whether the permissions were removed. */
     remove(request: { permissions?: string[]; origins?: string[] }): Promise<boolean>;
+    /** Access was taken away, by Tagged or in Chrome's own settings. */
+    onRemoved: Subscribe<[]>;
   };
   /**
    * Cookies, behind the OPTIONAL `cookies` permission (§7.2, M3 profiles). Without the grant the
@@ -446,6 +504,10 @@ export interface ChromeApi {
       /** One entry per logical processor, with cumulative times (see `CpuTimes`). */
       getInfo(): Promise<{ processors: Array<{ usage: CpuTimes }> }>;
     };
+    /** `system.display` (install permission, no warning): the screens, for window tiling (§7.15). */
+    display: {
+      getInfo(): Promise<DisplayInfo[]>;
+    };
   };
   /**
    * The offscreen document (`offscreen` permission, no warning). Chrome allows ONE per extension:
@@ -461,6 +523,26 @@ export interface ChromeApi {
     closeDocument(): Promise<void>;
     /** Whether an offscreen document exists right now (`runtime.getContexts`). */
     hasDocument(): Promise<boolean>;
+  };
+  /**
+   * Other extensions, behind the OPTIONAL `management` permission (§7.14): every method but
+   * `getSelf` rejects without the grant.
+   */
+  management: {
+    getSelf(): Promise<ExtensionInfo>;
+    getAll(): Promise<ExtensionInfo[]>;
+    /** Rejects when the extension is not installed. */
+    get(id: string): Promise<ExtensionInfo>;
+    setEnabled(id: string, enabled: boolean): Promise<void>;
+    /** Someone (the person, or us) turned an extension on. */
+    onEnabled: Subscribe<[info: ExtensionInfo]>;
+  };
+  /** Behind the OPTIONAL `browsingData` permission: rejects without the grant. */
+  browsingData: {
+    remove(
+      options: { origins: [string] },
+      data: Partial<Record<SiteDataType, boolean>>
+    ): Promise<void>;
   };
   alarms: {
     /** Resolves `undefined` when there is no alarm of that name. */

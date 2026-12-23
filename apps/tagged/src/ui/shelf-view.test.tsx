@@ -133,6 +133,16 @@ describe('ShelfView', () => {
     expect(calls.filter((c) => c.op === 'shelf.sweep')).toEqual([]);
   });
 
+  it('says before the click that "Shelve now" on one half of a split takes both panes', async () => {
+    const state = preview();
+    (state.upcoming[0] as { split?: boolean }).split = true;
+    const { t } = transportFor(state);
+    render(<ShelfView transport={t} />);
+    const button = await screen.findByRole('button', { name: 'Shelve both panes Hacker News' });
+    expect(button.textContent).toBe('Shelve both panes');
+    expect(screen.getByText(/split view/)).toBeTruthy();
+  });
+
   it('Tag to keep opens the tag editor for that page, and adding a tag keeps the existing ones', async () => {
     const state = preview();
     (state.upcoming[0] as { tagNames: string[] }).tagNames = ['old'];

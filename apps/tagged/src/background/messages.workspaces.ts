@@ -1,6 +1,7 @@
 import type { TagColor, TaggedDb } from '../domain/db';
 import type { SiteLookup } from '../domain/sites/registry';
 import type { tagPage } from '../domain/tags';
+import { effectiveColors, tagCovers } from '../domain/tags/match';
 import { fold } from '../domain/tags/names';
 import {
   collectPages,
@@ -45,6 +46,8 @@ export interface WorkspacePreview {
   bumped: Array<PreviewPage & { because: string[] }>;
   /** Tags in both lists. */
   conflicts: string[];
+  /** Excluded names that no tag has, so they keep nothing out. */
+  emptyExcludes: string[];
   /** There are more matches than the rows here. */
   truncated: boolean;
 }
@@ -107,12 +110,14 @@ const row = (p: WorkspacePage): PreviewPage => ({
 
 function previewOf(
   def: Pick<WorkspaceInput, 'include' | 'exclude'>,
-  m: MatchResult<WorkspacePage>
+  m: MatchResult<WorkspacePage>,
+  tags: ReadonlyArray<{ name: string }>
 ): WorkspacePreview {
   return {
     matched: m.matched.slice(0, PREVIEW_LIMIT).map(row),
     bumped: m.bumped.slice(0, PREVIEW_LIMIT).map((b) => ({ ...row(b.item), because: b.because })),
     conflicts: conflictingTags(def),
+    emptyExcludes: def.exclude.filter((term) => !tags.some((t) => tagCovers(term, t.name))),
     truncated: m.matched.length > PREVIEW_LIMIT,
   };
 }
@@ -150,7 +155,7 @@ export function createWorkspaceHandlers<C extends { senderTabId?: number }>(guar
         const group = await groupOfWorkspace(deps, w);
         workspaces.push({
           ...w,
-          preview: previewOf(w, m),
+          preview: previewOf(w, m, tags),
           grouped: group !== undefined,
           linkable: group
             ? []
@@ -167,7 +172,7 @@ export function createWorkspaceHandlers<C extends { senderTabId?: number }>(guar
       return {
         workspaces,
         renames,
-        tagColors: Object.fromEntries(tags.map((t) => [t.name, t.color])),
+        tagColors: effectiveColors(tags),
       };
     },
     async 'workspaces.preview'(raw: unknown, deps: WorkspaceHandlerDeps, ctx?: C) {
@@ -179,7 +184,8 @@ export function createWorkspaceHandlers<C extends { senderTabId?: number }>(guar
       } catch (e) {
         return invalid(e);
       }
-      return previewOf(def, matchWorkspace(def, await collectPages(deps.api, deps.db, deps.sites)));
+      const pages = await collectPages(deps.api, deps.db, deps.sites);
+      return previewOf(def, matchWorkspace(def, pages), await deps.db.tags.toArray());
     },
     async 'workspaces.save'(raw: unknown, deps: WorkspaceHandlerDeps, ctx?: C) {
       requireFullTab(ctx);

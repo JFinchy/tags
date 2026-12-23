@@ -831,6 +831,16 @@ describe('TaggedApp palette', () => {
     await waitFor(() => expect(transport.callsFor('stash.tabs')).toEqual([{ tabIds: [1, 2] }]));
   });
 
+  it('the bulk bar says when stashing takes split partners along', async () => {
+    const transport = new FakeTransport();
+    transport.openTabs = transport.openTabs.map((t, i) => (i === 0 ? { ...t, split: true } : t));
+    renderPalette(transport);
+    const input = await ready();
+    fireEvent.keyDown(input, { key: 'ArrowDown', shiftKey: true });
+    await screen.findByText('2 selected');
+    expect(screen.getByRole('button', { name: 'Stash 2 open + split partners' })).toBeTruthy();
+  });
+
   it('Suspend in the bulk bar suspends only the selected open tabs and shows the toast text', async () => {
     const transport = new FakeTransport();
     renderPalette(transport);
@@ -1469,6 +1479,18 @@ describe('TaggedApp palette', () => {
     expect(ids(['t1', 'w1'])).toContain('copy-markdown');
   });
 
+  it('says before stashing that one half of a split takes its partner along', () => {
+    const half = { kind: 'tab', key: 't1', tab: { id: 1, url: 'https://a.example', split: true } };
+    const plain = { kind: 'tab', key: 't2', tab: { id: 2, url: 'https://b.example' } };
+    const results = [half, plain] as unknown as Parameters<typeof buildActions>[1];
+    const label = (active: number, selected: string[] = []) =>
+      buildActions(results[active], results, new Set(selected)).find((a) => a.id === 'stash')
+        ?.label;
+    expect(label(0)).toBe('Stash tab and its split partner');
+    expect(label(1)).toBe('Stash tab');
+    expect(label(1, ['t1', 't2'])).toBe('Stash 2 selected open tabs and their split partners');
+  });
+
   it('defaultClipboard falls back to execCommand copy and restores focus cleanly (Blocker #1)', async () => {
     const originalClipboard = navigator.clipboard;
     const originalExecCommand = document.execCommand;
@@ -1859,6 +1881,28 @@ describe('the popover on a private-window page', () => {
     transport.popoverContext = { mode: 'tag', tabId: 1, refusal: 'Not from a private window.' };
     render(<TaggedApp surface="popover" transport={transport} />);
     expect(await screen.findByText('Not from a private window.')).toBeTruthy();
+  });
+});
+
+describe('open beside', () => {
+  it('sends the highlighted tab with Alt+Enter and shows a refusal', async () => {
+    const transport = new FakeTransport();
+    const real = transport.send.bind(transport);
+    const sent: unknown[] = [];
+    transport.send = (async (op: MessageOp, args: unknown) => {
+      if (op === 'layouts.openBeside') {
+        sent.push(args);
+        return { done: false, summary: 'Pinned tabs are not put in a split view.' };
+      }
+      return real(op as never, args as never);
+    }) as never;
+    render(<TaggedApp transport={transport} />);
+    const input = await ready();
+    await screen.findByText('Alpha');
+    fireEvent.keyDown(input, { key: 'Enter', altKey: true });
+    expect(await screen.findByText('Pinned tabs are not put in a split view.')).toBeTruthy();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ tabId: expect.any(Number) });
   });
 });
 

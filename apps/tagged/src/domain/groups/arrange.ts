@@ -10,6 +10,7 @@ import { TAG_COLORS, type Tag, type TagColor, type TaggedDb } from '../db';
 import { workCollapseOptions } from '../settings';
 import type { SiteLookup } from '../sites/registry';
 import { cyrb53 } from '../snapshots/capture';
+import { commonName, effectiveColors, rootKey, sameTag } from '../tags/match';
 import { fold } from '../tags/names';
 import { siteOf } from '../tags/site';
 import { isHttpUrl, normalisedKey, pageIdentityKeys } from '../url-key';
@@ -204,7 +205,17 @@ async function tagCandidates(
   deps: ArrangeDeps,
   tabs: readonly Tab[]
 ): Promise<{ candidates: GroupCandidate[]; untagged: number }> {
-  const tags = await liveTags(deps, tabs);
+  const [tags, all] = await Promise.all([liveTags(deps, tabs), deps.db.tags.toArray()]);
+  const colors = effectiveColors(all);
+  // One group per subtree (M4-4): `#work`'s group holds work and everything under it. It is named
+  // for the deepest tag that covers its tabs, so tabs of one tag keep that tag's full name.
+  const names = new Map<string, string[]>();
+  for (const list of tags) {
+    const first = list[0];
+    if (!first) continue;
+    const root = rootKey(first.key);
+    names.set(root, [...(names.get(root) ?? []), first.name]);
+  }
   const candidates: GroupCandidate[] = [];
   let untagged = 0;
   tabs.forEach((tab, i) => {
@@ -213,12 +224,15 @@ async function tagCandidates(
       untagged += 1;
       return;
     }
+    const key = rootKey(first.key);
+    const title = commonName(names.get(key) as string[]);
+    const named = all.find((t) => sameTag(t.name, title)) ?? first;
     candidates.push({
       tabId: tab.id,
       index: tab.index,
-      key: first.key,
-      title: first.name,
-      color: first.color,
+      key,
+      title,
+      color: colors[named.name] ?? named.color,
     });
   });
   return { candidates, untagged };
@@ -273,11 +287,25 @@ export function groupUngroupedTabs(
 }
 
 async function groupLocked(deps: ArrangeDeps, windowId: number, by: GroupBy): Promise<GroupResult> {
+  const planned = await planWindowGrouping(deps, windowId, by);
+  if (!('plan' in planned)) return { status: 'nothing', reason: planned.reason };
+  return applyGroupPlan(deps, windowId, planned.tabs, planned.plan, planned.eligible);
+}
+
+/** What "Group tabs by" would do in this window now. Moves nothing. */
+export async function planWindowGrouping(
+  deps: ArrangeDeps,
+  windowId: number,
+  by: GroupBy
+): Promise<
+  | { reason: 'no-window' | 'no-candidates' | 'private-window' }
+  | { tabs: Tab[]; plan: GroupPlanEntry[]; eligible: number }
+> {
   const { api } = deps;
   await deps.sites.ready();
   const win = await api.windows.get(windowId).catch(() => undefined);
-  if (!win) return { status: 'nothing', reason: 'no-window' };
-  if (win.incognito === true) return { status: 'nothing', reason: 'private-window' };
+  if (!win) return { reason: 'no-window' };
+  if (win.incognito === true) return { reason: 'private-window' };
   const [tabs, groups] = await Promise.all([
     api.tabs.query({ windowId }),
     api.tabGroups.query({ windowId }),
@@ -285,7 +313,7 @@ async function groupLocked(deps: ArrangeDeps, windowId: number, by: GroupBy): Pr
   const eligible = tabs.filter(
     (t) => isCandidateTab(t) && !deps.sites.isPrivateUrl(t.url || t.pendingUrl)
   );
-  if (eligible.length === 0) return { status: 'nothing', reason: 'no-candidates' };
+  if (eligible.length === 0) return { reason: 'no-candidates' };
 
   let candidates: GroupCandidate[];
   if (by === 'tag') candidates = (await tagCandidates(deps, eligible)).candidates;
@@ -299,9 +327,9 @@ async function groupLocked(deps: ArrangeDeps, windowId: number, by: GroupBy): Pr
         ?.id;
   }
   const plan = planGrouping(candidates, groups, linked);
-  if (plan.length === 0) return { status: 'nothing', reason: 'no-candidates' };
+  if (plan.length === 0) return { reason: 'no-candidates' };
 
-  return applyGroupPlan(deps, windowId, tabs, plan, eligible.length);
+  return { tabs, plan, eligible: eligible.length };
 }
 
 /**

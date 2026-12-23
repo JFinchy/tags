@@ -40,11 +40,13 @@ export {
 export {
   BATTERY_TRIGGERS,
   type BatteryTrigger,
+  CALM_SWITCHES_KEY,
   CPU_THRESHOLDS,
   type CpuThreshold,
   DEFAULT_LOW_POWER_SETTINGS,
   DEFAULT_MEMORY_SETTINGS,
   DEFAULT_PERFORMANCE_SETTINGS,
+  dropSyncedSwitches,
   FREE_THRESHOLDS,
   type FreeThreshold,
   LOW_POWER_MODES,

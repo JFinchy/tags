@@ -71,6 +71,17 @@ describe('lineage', () => {
     expect(found.map((t) => t.id)).toEqual([f.child.id, f.grandchild.id]);
   });
 
+  it('stops at a private tab: what it opened is neither counted nor stashed', async () => {
+    const f = family();
+    const beyond = e.api.fake.addTab({
+      url: 'https://beyond.example/',
+      openerTabId: f.secret.id,
+      active: false,
+    });
+    await value('commands.run', { id: 'stash-tree' });
+    expect((await everyTab()).map((t) => t.id)).toContain(beyond.id);
+  });
+
   it('search says which tab opened a result', async () => {
     family();
     const r = await value('palette.query', { input: 'c.example' });
@@ -248,6 +259,53 @@ describe('who may ask', () => {
   });
 });
 
+describe('tag suggestions for a page', () => {
+  it('leave out what an accepted rule says to drop', async () => {
+    await tagPage(e.db, { url: 'https://docs.example/a' }, ['keep', 'Noise'], { now: e.deps.now });
+    const ask = async () =>
+      (
+        (await value('tags.suggestForPage', {
+          url: 'https://docs.example/b',
+        })) as unknown as Array<{
+          name: string;
+        }>
+      )
+        .map((t) => t.name)
+        .sort();
+    expect(await ask()).toEqual(['Noise', 'keep'].sort());
+    await e.db.learned.put({
+      id: 'r',
+      kind: 'tag',
+      host: 'docs.example',
+      value: 'noise',
+      status: 'accepted',
+      count: 2,
+      pages: [],
+      updatedAt: 1,
+    } as never);
+    expect(await ask()).toEqual(['keep']);
+  });
+
+  it('drop exactly that tag, and still offer what is under it', async () => {
+    await tagPage(e.db, { url: 'https://docs.example/a' }, ['noise', 'noise/x'], {
+      now: e.deps.now,
+    });
+    await e.db.learned.put({
+      id: 'r',
+      kind: 'tag',
+      host: 'docs.example',
+      value: 'noise',
+      status: 'accepted',
+      count: 2,
+      updatedAt: 1,
+    });
+    const found = (await value('tags.suggestForPage', {
+      url: 'https://docs.example/b',
+    })) as unknown as Array<{ name: string }>;
+    expect(found.map((t) => t.name)).toEqual(['noise/x']);
+  });
+});
+
 describe('crash banner restore', () => {
   it('opens only what is not open, and only the first time', async () => {
     await e.api.storage.local.set({
@@ -287,6 +345,85 @@ describe('crash banner restore', () => {
       expect(open.filter((u) => u === url)).toHaveLength(1);
     }
     expect((await value('offers.get', {})).crash).toBeNull();
+  });
+});
+
+describe('crash restore relinks groups', () => {
+  /** A crash: two linked groups are gone, and only the snapshot and the records are left. */
+  async function crashed(titles: string[]) {
+    await e.api.storage.local.set({
+      'tagged.crash': { session: 's', count: 4, at: 1, offer: { snapshotId: 'snap' } },
+      taggedWorkspaceLinkRecords: {
+        w1: { title: 'Work', color: 'blue' },
+        'thread:a/b#1': { title: 'b#1', color: 'red' },
+      },
+    });
+    // This session has had its first sync already.
+    await e.api.storage.session.set({ taggedWorkspaceRelinked: true });
+    await e.db.workspaces.put({
+      id: 'w1',
+      name: 'Work',
+      key: 'work',
+      color: 'blue',
+      include: ['x'],
+      exclude: [],
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    const groups = titles.map((title, i) => ({
+      id: i + 1,
+      title,
+      color: (title === 'b#1' ? 'red' : 'blue') as 'red' | 'blue',
+      collapsed: false,
+    }));
+    await e.db.snapshots.add({
+      id: 'snap',
+      takenAt: 1,
+      reason: 'manual',
+      windows: [
+        {
+          windowId: 1,
+          focused: true,
+          state: 'normal',
+          groups,
+          tabs: groups.map((g, index) => ({
+            url: `https://lost${index}.example/`,
+            title: 'lost',
+            index,
+            pinned: false,
+            active: index === 0,
+            groupId: g.id,
+          })),
+        },
+      ],
+      tabCount: groups.length,
+      hash: 'h',
+      bytes: 1,
+      seq: 1,
+      restorable: groups.length,
+    });
+    await value('crash.answer', { restore: true });
+  }
+  const linked = async () => {
+    const links = ((await e.api.storage.session.get('taggedWorkspaceLinks')).taggedWorkspaceLinks ??
+      {}) as Record<string, string>;
+    const groups = await e.api.tabGroups.query({});
+    return Object.entries(links)
+      .map(([id, to]) => [groups.find((g) => g.id === Number(id))?.title, to])
+      .sort();
+  };
+
+  it('links the workspace group and the thread group it brought back', async () => {
+    await crashed(['Work', 'b#1']);
+    expect(await linked()).toEqual([
+      ['Work', 'w1'],
+      ['b#1', 'thread:a/b#1'],
+    ]);
+  });
+
+  it('keeps the restart rules: two groups that match are left unlinked', async () => {
+    await crashed(['Work', 'Work']);
+    expect(await linked()).toEqual([]);
   });
 });
 

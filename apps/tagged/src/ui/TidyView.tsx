@@ -3,7 +3,12 @@ import type { TidyMode, TidyPlan, TidyResult } from '../domain/ai/tidy';
 import { problemText, sourceText } from './ai-problem';
 import type { PaletteTransport } from './runtime-client';
 
-type Preview = Extract<TidyPlan, { status: 'ok' }>;
+type Plan = Extract<TidyPlan, { status: 'ok' }>;
+type Preview = Omit<Plan, 'groups'> & {
+  groups: Array<
+    Omit<Plan['groups'][number], 'source'> & { source?: Plan['groups'][number]['source'] }
+  >;
+};
 
 const NOTHING = {
   'private-window': 'Tidy is not available in private windows.',
@@ -102,8 +107,7 @@ export function TidyView({ transport }: { transport: PaletteTransport }) {
       {preview ? (
         <>
           <p className="text-sm" data-testid="tidy-source">
-            Grouped by {preview.method === 'meaning' ? 'meaning' : 'site'}. Names:{' '}
-            {sourceText(preview.namedBy, preview.namedModel)}.
+            Grouped by {preview.method === 'meaning' ? 'meaning' : 'site'}.
             {preview.left > 0 ? ` ${preview.left} left alone.` : ''}
             {preview.problem ? ` ${problemText(preview.problem)}` : ''}
           </p>
@@ -122,7 +126,10 @@ export function TidyView({ transport }: { transport: PaletteTransport }) {
                   value={group.name}
                   onChange={(e) =>
                     edit(
-                      preview.groups.map((g, j) => (j === i ? { ...g, name: e.target.value } : g))
+                      // A name the person typed has no source to show.
+                      preview.groups.map((g, j) =>
+                        j === i ? { ...g, name: e.target.value, source: undefined } : g
+                      )
                     )
                   }
                 />
@@ -134,6 +141,15 @@ export function TidyView({ transport }: { transport: PaletteTransport }) {
                   Remove group
                 </button>
               </div>
+              {group.source ? (
+                <p className="text-xs opacity-70" data-testid="tidy-name-source">
+                  {group.source === 'rule'
+                    ? 'From your rule'
+                    : group.source === 'model'
+                      ? sourceText(preview.namedBy, preview.namedModel)
+                      : sourceText()}
+                </p>
+              ) : null}
               <ul>
                 {group.tabs.map((tab) => (
                   <li key={tab.tabId} className="flex gap-2 items-center text-sm">

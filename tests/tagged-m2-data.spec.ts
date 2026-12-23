@@ -204,8 +204,10 @@ test('export -> reset -> import round-trips search results, tags and retrieval c
   const key = (hit?.kind === 'archive' ? hit.page.key : '') as string;
   const opened = await harness.request('results.open', { target: { kind: 'archive', key } });
   expect(opened.kind).toBe('archive');
-  const tab = launched.context.pages().find((p) => p.url() === urlA);
-  await tab?.close();
+  // The reply can arrive before the navigation commits.
+  const page = () => launched.context.pages().find((p) => p.url() === urlA);
+  await expect.poll(() => !!page()).toBe(true);
+  await page()?.close();
 
   const before = {
     a: await archiveRows('rt-'),

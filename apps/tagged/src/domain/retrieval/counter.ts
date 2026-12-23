@@ -221,3 +221,16 @@ export async function readRetrievalStats(
 export async function clearRetrievals(db: TaggedDb): Promise<void> {
   await db.meta.delete(RETRIEVAL_META_KEY);
 }
+
+/** The de-duplication keys are page URLs: private ones go. The weekly counts have none. */
+export function purgePrivateRecent(db: TaggedDb, isPrivate: (url: string) => boolean) {
+  return db.transaction('rw', db.meta, async () => {
+    const row = await db.meta.get(RETRIEVAL_META_KEY);
+    if (!row) return;
+    const stored = sanitiseCounter(row.value);
+    const kept = Object.entries(stored.recent).filter(([key]) => !isPrivate(key));
+    if (kept.length === Object.keys(stored.recent).length) return;
+    stored.recent = Object.fromEntries(kept);
+    await db.meta.put({ key: RETRIEVAL_META_KEY, value: stored });
+  });
+}

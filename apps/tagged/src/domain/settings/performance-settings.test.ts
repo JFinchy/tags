@@ -14,7 +14,14 @@ describe('performance settings', () => {
   it('default to flag (never close), no budget, free-memory 15%, low power auto', () => {
     expect(DEFAULT_PERFORMANCE_SETTINGS).toEqual({
       memory: { freeThreshold: 0.15, action: 'flag', tabBudget: 'off' },
-      lowPower: { mode: 'auto', cpuThreshold: 0.7, battery: 0.2, suspendIdleMin: 15 },
+      lowPower: {
+        mode: 'auto',
+        cpuThreshold: 0.7,
+        battery: 0.2,
+        suspendIdleMin: 15,
+        lightenPages: false,
+        pauseExtensions: false,
+      },
     });
     expect(parsePerformanceSettings(undefined)).toEqual(DEFAULT_PERFORMANCE_SETTINGS);
     expect(parsePerformanceSettings({ memory: 'nope', lowPower: [] })).toEqual(
@@ -30,7 +37,14 @@ describe('performance settings', () => {
       })
     ).toEqual({
       memory: { freeThreshold: 0.1, action: 'flag', tabBudget: 50 },
-      lowPower: { mode: 'on', cpuThreshold: 0.7, battery: 'unplugged', suspendIdleMin: 30 },
+      lowPower: {
+        mode: 'on',
+        cpuThreshold: 0.7,
+        battery: 'unplugged',
+        suspendIdleMin: 30,
+        lightenPages: false,
+        pauseExtensions: false,
+      },
     });
   });
 

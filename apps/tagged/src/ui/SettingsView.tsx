@@ -5,6 +5,7 @@ import { ContextCard } from './ContextCard';
 import { DataCard } from './DataCard';
 import { DeveloperCard } from './DeveloperCard';
 import { DuplicatesCard } from './DuplicatesCard';
+import { GitHubCard } from './GitHubCard';
 import { GroupsCard } from './GroupsCard';
 import { PerformanceCard } from './PerformanceCard';
 import type { PaletteTransport } from './runtime-client';
@@ -229,6 +230,7 @@ export function SettingsView({ transport }: { transport: PaletteTransport }) {
       <DataCard transport={transport} onReset={() => setResets((n) => n + 1)} />
 
       <DeveloperCard key={resets} transport={transport} />
+      <GitHubCard key={`github-${resets}`} transport={transport} />
 
       <output aria-live="polite" className="text-sm min-h-5 block">
         {message}

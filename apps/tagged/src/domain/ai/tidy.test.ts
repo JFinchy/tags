@@ -5,6 +5,7 @@ import { type FakeModelServer, startFakeModelServer } from '../../test-support/f
 import { UNDO_META_KEY } from '../bulk/close';
 import { undoBulkClose } from '../bulk/undo';
 import { undoGrouping } from '../groups/arrange';
+import { tagPage } from '../tags';
 import { applyTidy, cluster, planTidy, type TidyDeps, type TidyPlan } from './tidy';
 
 let server: FakeModelServer;
@@ -112,6 +113,47 @@ describe('planTidy', () => {
     deps.ruleFor = async () => 'Work';
     const plan = await okPlan();
     expect(plan.groups).toMatchObject([{ name: 'Work', tabs: [{ tabId: x.id }, { tabId: y.id }] }]);
+  });
+
+  it('a rule and a cluster with one name are one group, the rule named as its source', async () => {
+    const x = open('https://a.example/', 'A');
+    const y = open('https://github.example/one', 'One');
+    const z = open('https://github.example/two', 'Two');
+    // One lone ruled tab, its rule named like the cluster (in another case).
+    deps.ruleFor = async (p) => (p.url.includes('a.example') ? 'GitHub.Example' : undefined);
+    const plan = await okPlan();
+    expect(plan.groups).toHaveLength(1);
+    expect(plan.groups[0]).toMatchObject({ name: 'GitHub.Example', source: 'rule' });
+    expect(plan.groups[0]?.tabs.map((t) => t.tabId)).toEqual([x.id, y.id, z.id]);
+    expect(plan.left).toBe(0);
+  });
+
+  it('names a meaning cluster for a parent tag its tabs share (M4-4)', async () => {
+    open('https://db.example/x', 'PostgreSQL vacuum');
+    open('https://other.example/y', 'database bloat cleanup');
+    await tagPage(e.db, { url: 'https://db.example/x' }, ['ops/postgres'], e.deps);
+    await tagPage(e.db, { url: 'https://other.example/y' }, ['ops/storage'], e.deps);
+    await e.on();
+    const plan = await okPlan();
+    expect(plan.method).toBe('meaning');
+    expect(plan.groups[0]?.name).toBe('ops');
+  });
+
+  it('each name says whether the rule, the model or no AI gave it', async () => {
+    open('https://a.example/', 'A');
+    open('https://b.example/', 'B');
+    open('https://c.example/1', 'C1');
+    open('https://c.example/2', 'C2');
+    deps.ruleFor = async (p) => (/\/\/[ab]\./.test(p.url) ? 'Work' : undefined);
+    const plain = await okPlan();
+    expect(plain.groups.map((g) => g.source)).toEqual(['rule', 'none']);
+    await e.connect();
+    delete server.replies.group_names;
+    const named = await okPlan();
+    expect(named.groups.map((g) => g.source)).toEqual(['rule', 'model']);
+    server.replies.group_names = { names: ['a', 'b', 'c'] };
+    expect((await okPlan()).groups.map((g) => g.source)).toEqual(['rule', 'none']);
+    delete server.replies.group_names;
   });
 
   it('only proposes: nothing moves, closes or is saved', async () => {

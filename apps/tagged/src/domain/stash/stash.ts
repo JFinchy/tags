@@ -7,6 +7,7 @@ import {
 import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
 import type { PageMeta, PendingClose, TaggedDb } from '../db';
+import { recordSplitClose } from '../layouts/pairs';
 import { beforeClose } from '../search/capture';
 import { tagPage } from '../tags';
 import { normalisedKey } from '../url-key';
@@ -477,6 +478,8 @@ export async function finishStash(
 ): Promise<Outcome> {
   const { tab, url, title, normalisedUrl, key, bookmark, reused, row, mode, now } = p;
   const fail = (error: string): Outcome => ({ kind: 'failed', error });
+  // Closing one pane ends the split: note the pair first (never stops the stash).
+  await recordSplitClose(api, db, tab, normalisedUrl, row.sessionId, now());
   // 4. Close if the tab is still on that page. A failed close keeps the row for replay.
   if (mode.canClose && !(await mode.canClose(tab).catch(() => false))) return fail('navigated');
   const closed = await closeIfUnchanged(api, tab.id, normalisedUrl, mode.guards(tab));

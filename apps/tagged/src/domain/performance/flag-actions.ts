@@ -1,3 +1,4 @@
+import type { Tab } from '../../platform/chrome-api';
 import { suspendTabs } from '../suspend';
 import { gatherCandidates, type PerformanceDeps } from './candidates';
 import { readFlagState, writeFlagState } from './flags';
@@ -20,6 +21,15 @@ export interface FlagActionResult {
   suspended: number;
   shelved: number;
   dismissed: number;
+}
+
+/** The site's own rules say not to unload it. */
+function siteHolds(deps: PerformanceDeps, tab: Tab): boolean {
+  return [tab.url, tab.pendingUrl].some(
+    (url) =>
+      !!url &&
+      (deps.sites.isPrivateUrl(url) || deps.sites.resolve(url).fields.memory === 'keep-loaded')
+  );
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -47,9 +57,21 @@ export async function applyFlagAction(
   }
 
   if (action === 'suspend') {
-    const r = await suspendTabs(api, [...flaggedIds], {
-      ...(deps.onReplaced ? { onReplaced: deps.onReplaced } : {}),
-    });
+    // Pinned, or its site set to Keep loaded or private, since it was flagged: left loaded, as
+    // flagging itself would have left it. `suspendTabs` itself re-reads audible and active.
+    await deps.sites.ready();
+    const held = new Set(
+      (await api.tabs.query({}))
+        .filter((t) => flaggedIds.has(t.id) && (t.pinned || siteHolds(deps, t)))
+        .map((t) => t.id)
+    );
+    const r = await suspendTabs(
+      api,
+      [...flaggedIds].filter((id) => !held.has(id)),
+      {
+        ...(deps.onReplaced ? { onReplaced: deps.onReplaced } : {}),
+      }
+    );
     result.suspended = r.suspended.length;
     const remaining = { ...state.flags };
     for (const s of r.suspended) delete remaining[String(s.tabId)];
@@ -58,7 +80,7 @@ export async function applyFlagAction(
         delete remaining[String(s.tabId)];
     }
     await writeFlagState(api, { flags: remaining, dismissed: state.dismissed });
-    const left = r.skipped.length;
+    const left = r.skipped.length + held.size;
     return {
       ...result,
       summary: `Suspended ${plural(result.suspended, 'tab')}${left > 0 ? ` · skipped ${left}` : ''}`,

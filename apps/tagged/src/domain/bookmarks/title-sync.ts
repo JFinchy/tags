@@ -2,6 +2,7 @@ import type { BookmarkNode, ChromeApi } from '../../platform/chrome-api';
 import type { LockManager } from '../../platform/locks';
 import type { PageMeta, Tag, TaggedDb } from '../db';
 import { readSection } from '../settings';
+import { tagCovers } from '../tags/match';
 import { fold } from '../tags/names';
 import { type Clock, deleteTag, getTag, renameTag, untagPage } from '../tags/tags';
 import { isHttpUrl, normalisedKey, stripCredentials } from '../url-key';
@@ -139,14 +140,16 @@ export async function retitleBookmark(
   deps: { api: ChromeApi; db: TaggedDb },
   ctx: ScopeContext,
   node: BookmarkNode,
-  page: PageMeta
+  page: PageMeta,
+  /** Names the page's title may still carry after a rename or delete (M4-4). */
+  former: readonly string[] = []
 ): Promise<boolean> {
   const { api, db } = deps;
   const fresh = await writableNow(api, ctx, node.id);
   if (!fresh) return false;
   const current = (await db.pages.get(page.key)) ?? page;
   const names = await representableTagNames(db, current);
-  const base = current.titleBase ?? deriveTitleBase(fresh.title, names, current);
+  const base = current.titleBase ?? deriveTitleBase(fresh.title, [...names, ...former], current);
   const want = composeTitle(base, names);
   if (fresh.title === want) return false;
   if (current.titleBase === undefined) await db.pages.update(current.key, { titleBase: base });
@@ -242,7 +245,8 @@ export async function applyTitleTags(
  */
 export async function syncTitlesForPages(
   deps: TitleDeps,
-  keys: readonly string[]
+  keys: readonly string[],
+  former: readonly string[] = []
 ): Promise<number> {
   const { api, db } = deps;
   if (keys.length === 0 || !(await titleTagsEnabled(api))) return 0;
@@ -265,7 +269,7 @@ export async function syncTitlesForPages(
         if (n.url !== undefined && normalisedKey(n.url) === key) candidates.set(n.id, n);
       }
       for (const node of candidates.values()) {
-        if (await retitleBookmark(deps, ctx, node, page)) rewritten += 1;
+        if (await retitleBookmark(deps, ctx, node, page, former)) rewritten += 1;
       }
     }
     return rewritten;
@@ -303,8 +307,8 @@ export async function renameTagAndSync(
   to: string,
   clock: Clock
 ): Promise<Awaited<ReturnType<typeof renameTag>>> {
-  const source = await getTag(deps.db, from);
-  const keys = source ? await pageKeysWithTag(deps.db, source.id) : [];
+  const moving = (await deps.db.tags.toArray()).filter((t) => tagCovers(from, t.name));
+  const keys = (await Promise.all(moving.map((t) => pageKeysWithTag(deps.db, t.id)))).flat();
   const result = await renameTag(deps.db, from, to, clock);
   if (result.status !== 'missing') await syncQuietly(deps, keys);
   return result;

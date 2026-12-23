@@ -8,16 +8,26 @@ export interface ContextPermissions {
   contains(p: { permissions?: string[]; origins?: string[] }): Promise<boolean>;
   request(p: { permissions?: string[]; origins?: string[] }): Promise<boolean>;
   remove(p: { permissions?: string[]; origins?: string[] }): Promise<boolean>;
+  onChange?(listener: () => void): () => void;
 }
 
 const browserPermissions: ContextPermissions = {
   contains: async (p) => browser.permissions.contains(p as never),
   request: (p) => browser.permissions.request(p as never),
   remove: (p) => browser.permissions.remove(p as never),
+  onChange: (listener) => {
+    const events = [browser?.permissions?.onAdded, browser?.permissions?.onRemoved];
+    for (const event of events) event?.addListener(listener);
+    return () => {
+      for (const event of events) event?.removeListener(listener);
+    };
+  },
 };
 
 const SESSIONS = { permissions: ['sessions'] };
 const ALL = { origins: ['<all_urls>'] };
+/** Set once this page has seen all-sites access, so that losing it can be said. */
+const HAD_ACCESS = 'tagged.hadAllSites';
 
 type Rules = MessageMap['learned.list']['result']['rules'];
 type Duplicates = MessageMap['health.duplicates']['result'];
@@ -178,14 +188,21 @@ function ArchiveHealth({
   }, [load]);
   useEffect(() => {
     let alive = true;
-    permissions
-      .contains(ALL)
-      .then((v) => alive && setAccess(v))
-      .catch(() => undefined);
+    const read = () =>
+      void permissions
+        .contains(ALL)
+        .then((v) => alive && setAccess(v))
+        .catch(() => undefined);
+    read();
+    const off = permissions.onChange?.(read);
     return () => {
       alive = false;
+      off?.();
     };
   }, [permissions]);
+  useEffect(() => {
+    if (access) localStorage.setItem(HAD_ACCESS, '1');
+  }, [access]);
 
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -245,6 +262,11 @@ function ArchiveHealth({
         sign-out, unsubscribe, confirm or delete link, or one carrying a token) are not checked.
         Nothing is deleted.
       </p>
+      {!access && localStorage.getItem(HAD_ACCESS) ? (
+        <p role="alert" className="text-sm text-warning">
+          Needs access again: access to all sites was removed.
+        </p>
+      ) : null}
       <button
         type="button"
         className="btn btn-xs w-fit"

@@ -13,6 +13,8 @@ export interface ReviewPlan {
   page?: Tab;
   /** Preview pages are open but none is clearly this pull request's: ask, do not guess. */
   unsure?: boolean;
+  /** The head commit's deployment, to open when no tab holds it. */
+  previewUrl?: string;
 }
 
 const FILES: Partial<Record<WorkObject['provider'], string>> = {
@@ -51,7 +53,9 @@ const isLoopback = (tab: Tab) => LOOPBACK.test(new URL(urlOf(tab)).hostname);
  */
 export function planReview(
   tabs: readonly Tab[],
-  options: RecogniseOptions
+  options: RecogniseOptions,
+  /** The connected account's preview deployment for a pull request's tab. */
+  previewFor?: (url: string) => string | undefined
 ): ReviewPlan | undefined {
   for (const prTab of tabs) {
     const pr = objectOf(prTab, options);
@@ -59,16 +63,21 @@ export function planReview(
     if (!pr?.baseUrl || !files || (pr.kind !== 'pr' && pr.kind !== 'mr')) continue;
     const others = tabs.filter((t) => t.id !== prTab.id);
     const current = others.find((t) => t.id === tabs[0]?.id);
-    const page =
-      others.find((t) => isTiedPreview(t, pr, options)) ??
-      others.find(isLoopback) ??
-      (current && isPreview(current, options) ? current : undefined);
+    const link = previewFor?.(urlOf(prTab));
+    // GitHub names this pull request's deployment, so a tab on it beats any guess.
+    const page = link
+      ? (others.find((t) => new URL(urlOf(t)).origin === new URL(link).origin) ??
+        others.find(isLoopback))
+      : (others.find((t) => isTiedPreview(t, pr, options)) ??
+        others.find(isLoopback) ??
+        (current && isPreview(current, options) ? current : undefined));
     return {
       prTab,
       label: pr.displayKey,
       filesUrl: `${pr.baseUrl}/${files}`,
       ...(page ? { page } : {}),
-      ...(!page && others.some((t) => isPreview(t, options)) ? { unsure: true } : {}),
+      ...(!page && link ? { previewUrl: link } : {}),
+      ...(!page && !link && others.some((t) => isPreview(t, options)) ? { unsure: true } : {}),
     };
   }
   return undefined;

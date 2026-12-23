@@ -31,6 +31,7 @@ let launched: LaunchedExtension;
 let harness: Harness;
 
 let permissions: string[];
+let hasSplit: boolean;
 
 test.beforeAll(async () => {
   site = await startLocalSite();
@@ -39,6 +40,9 @@ test.beforeAll(async () => {
   try {
     harness = await openHarness(launched.context, launched.extensionId);
     permissions = await harness.manifestPermissions();
+    hasSplit = await harness.page.evaluate(
+      () => typeof (chrome.tabs as { createSplit?: unknown }).createSplit === 'function'
+    );
   } catch (error) {
     await launched.close();
     throw error;
@@ -52,6 +56,10 @@ test.afterAll(async () => {
 
 for (const contractCase of chromeApiContractCases) {
   test(contractCase.name, async () => {
+    test.skip(
+      contractCase.name.startsWith('split view:') && !hasSplit,
+      'this Chrome has no tabs.createSplit/unsplit (Chrome 155+): check by hand on a newer Chrome'
+    );
     for (const { prefix, permission } of NEEDS_PERMISSION) {
       test.skip(
         contractCase.name.startsWith(prefix) && !permissions.includes(permission),

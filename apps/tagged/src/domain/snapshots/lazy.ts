@@ -1,4 +1,5 @@
 import type { ChromeApi, Tab } from '../../platform/chrome-api';
+import { activeSplitPanes } from '../layouts/panes';
 
 /**
  * Lazy loading for tabs a restore (or an Undo) has just created (§7.14): they are created, and
@@ -66,6 +67,14 @@ async function settleOne(api: ChromeApi, tab: Tab, deadlineAt: number): Promise<
   }
 }
 
+async function onScreenSplits(api: ChromeApi, tabs: readonly Tab[]): Promise<Set<number>> {
+  const out = new Set<number>();
+  for (const windowId of new Set(tabs.map((t) => t.windowId))) {
+    for (const id of await activeSplitPanes(api, windowId).catch(() => [])) out.add(id);
+  }
+  return out;
+}
+
 /**
  * Discards each tab once its URL has committed. Results are in the order of `tabs`. Never throws.
  * `deadlineAt` is a `Date.now()` instant after which tabs that have not committed stay loaded.
@@ -76,11 +85,16 @@ export async function discardWhenCommitted(
   options: { deadlineAt?: number; concurrency?: number } = {}
 ): Promise<Settled[]> {
   const deadlineAt = options.deadlineAt ?? Date.now() + 30_000;
+  // Never unload a pane of the split that is on screen (§7.15).
+  const shown = await onScreenSplits(api, tabs);
   const out: Settled[] = new Array(tabs.length);
   let next = 0;
   const worker = async () => {
     for (let i = next++; i < tabs.length; i = next++) {
-      out[i] = await settleOne(api, tabs[i] as Tab, deadlineAt);
+      const tab = tabs[i] as Tab;
+      out[i] = shown.has(tab.id)
+        ? { outcome: 'loading', tab }
+        : await settleOne(api, tab, deadlineAt);
     }
   };
   const width = Math.max(1, Math.min(options.concurrency ?? COMMIT_CONCURRENCY, tabs.length));

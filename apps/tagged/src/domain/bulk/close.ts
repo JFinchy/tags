@@ -68,6 +68,8 @@ export interface BulkCloseRequest {
   protectedIds: ReadonlySet<number>;
   /** The token of a confirmation prompt, when the caller is answering one. */
   confirm?: string;
+  /** Close nothing outside this set: what a preview listed (M4-5). */
+  only?: ReadonlySet<number>;
 }
 
 export type BulkCloseResult =
@@ -97,9 +99,9 @@ async function pendingJournalTabIds(api: ChromeApi, db: TaggedDb): Promise<Set<n
   return new Set(rows.filter((r) => r.sessionId === sessionId).map((r) => r.tabId));
 }
 
-async function planNow(deps: BulkDeps, req: BulkCloseRequest) {
+export async function planNow(deps: BulkDeps, req: BulkCloseRequest) {
   const [tabs, journalTabIds, windows] = await Promise.all([
-    req.action === 'close-site-all'
+    req.action === 'close-site-all' || req.action === 'close-listed'
       ? deps.api.tabs.query({})
       : deps.api.tabs.query({ windowId: req.host.windowId }),
     pendingJournalTabIds(deps.api, deps.db),
@@ -120,7 +122,10 @@ async function planNow(deps: BulkDeps, req: BulkCloseRequest) {
     normalWindowIds,
     isPrivate: deps.isPrivate,
   };
-  return planClose(req.action, tabs, ctx);
+  const plan = planClose(req.action, tabs, ctx);
+  const { only } = req;
+  if (!only) return req.action === 'close-listed' ? { ...plan, candidates: [] } : plan;
+  return { ...plan, candidates: plan.candidates.filter((t) => only.has(t.id)) };
 }
 
 /** What a close would do right now, without doing it. */

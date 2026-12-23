@@ -17,6 +17,7 @@ import {
   setAdoption,
   syncTitlesForPages,
 } from '../domain/bookmarks';
+import { releaseAllSites } from '../domain/calm/access';
 import {
   type ActiveGroupContext,
   isValidCommandId,
@@ -26,6 +27,7 @@ import {
   type PaletteCommandId,
   type PaletteCommandItem,
   parseOpenDeviceId,
+  parseOpenReviewId,
   parseOpenThreadId,
   parseOpenWorkspaceId,
   parseRestoreGroupId,
@@ -72,7 +74,11 @@ import {
   readNoTwinsState,
   refreshNoTwins,
 } from '../domain/duplicates';
+import type { GithubService } from '../domain/github/service';
 import { groupUngroupedTabs, summariseGrouping, undoGrouping } from '../domain/groups';
+import { isLayoutCommand, runLayoutCommand } from '../domain/layouts/commands';
+import { withPartners } from '../domain/layouts/pairs';
+import { canSwap, splitIdOf } from '../domain/layouts/panes';
 import { formatMarkdownLink, formatMarkdownLinks } from '../domain/markdown';
 import { focusTab, type MruTracker } from '../domain/mru';
 import {
@@ -157,6 +163,7 @@ import {
   type SiteResolution,
   validateSitePattern,
 } from '../domain/sites';
+import { goHome, homeTarget } from '../domain/sites/home';
 import type { SiteRule } from '../domain/sites/types';
 import { MAX_DESCRIPTION } from '../domain/sites/types';
 import {
@@ -175,6 +182,7 @@ import {
 import { restoreStashedGroup, stashGroup, stashTabs, stashWindow } from '../domain/stash';
 import { type SuspendSkipReason, summariseSuspend, suspendTabs } from '../domain/suspend';
 import { siteOf, suggestTags, suggestTagsForUrl, tagPage } from '../domain/tags';
+import { ancestorNames, effectiveColors, sameTag } from '../domain/tags/match';
 import { colorForName, fold } from '../domain/tags/names';
 import { normalisedKey, pageIdentityKeys } from '../domain/url-key';
 import { chipOf } from '../domain/work/chip';
@@ -210,7 +218,19 @@ import {
 import { jumpToPreviousTab, stashSummaryDetails, summariseStash } from './commands';
 import { meaningRows } from './meaning';
 import { type AiMessages, createAiHandlers } from './messages.ai';
+import { type CalmMessages, createCalmHandlers } from './messages.calm';
 import { type ContextMessages, createContextHandlers } from './messages.context';
+import {
+  createGithubHandlers,
+  type GithubMessages,
+  githubCommands,
+  githubLookup,
+  runOpenPreview,
+  runOpenReview,
+} from './messages.github';
+import { createLayoutHandlers, type LayoutMessages } from './messages.layouts';
+import { createRequestHandlers, type RequestMessages } from './messages.request';
+import { createTagHandlers, type TagMessages } from './messages.tags';
 import { createWorkspaceHandlers, type WorkspaceMessages } from './messages.workspaces';
 import { openArchivePage } from './open';
 import {
@@ -259,7 +279,15 @@ export interface PopoverContext {
   refusal?: string;
 }
 
-export interface MessageMap extends WorkspaceMessages, AiMessages, ContextMessages {
+export interface MessageMap
+  extends CalmMessages,
+    TagMessages,
+    WorkspaceMessages,
+    AiMessages,
+    ContextMessages,
+    GithubMessages,
+    LayoutMessages,
+    RequestMessages {
   /** Meaning search (M4). `query` answers any palette page; the rest only the full tab. */
   'meaning.query': {
     args: { input: string; chips?: string[] };
@@ -696,6 +724,7 @@ export function isTrustedSender(sender: SenderLike | undefined, policy: SenderPo
 }
 
 export interface MessageDeps {
+  github?: GithubService;
   api: ChromeApi;
   db: TaggedDb;
   mru: Pick<MruTracker, 'order' | 'previousTab' | 'activations' | 'flush'>;
@@ -725,11 +754,12 @@ export interface MessageDeps {
  * stash through `deps` itself (it is passed as the stash options), so a new stash path cannot
  * forget them.
  */
-type FullDeps = Required<Omit<MessageDeps, 'meaning' | 'ai' | 'fetch' | 'online'>> & {
+type FullDeps = Required<Omit<MessageDeps, 'meaning' | 'ai' | 'fetch' | 'online' | 'github'>> & {
   fetch?: FetchLike;
   online?: () => boolean;
   meaning?: MeaningService;
   ai?: AiService;
+  github?: GithubService;
   isPrivate: (url: string) => boolean;
   /** The site rule’s defaults plus §7.17 auto-tags; async (it reads the Developer settings). */
   defaultTagsFor: (url: string, title?: string) => Promise<readonly string[]>;
@@ -814,6 +844,8 @@ const SAVING_COMMANDS: ReadonlySet<string> = new Set([
   'save-group-workspace',
   // Opens the page's URL as new tabs, which a normal window would put in its history.
   'review-pr',
+  'open-preview',
+  'shelve-merged',
 ]);
 
 async function syncArchive(deps: FullDeps) {
@@ -840,6 +872,8 @@ type HandlerContext = {
   policyOrigin: string;
   shelfPages: readonly string[];
   popover?: { tabId: number; mode: PopoverMode };
+  /** Target tabs only in the surface's own window (`request.*`). */
+  ownWindow?: boolean;
 };
 
 interface ResolvedCommandTarget {
@@ -853,9 +887,13 @@ interface ResolvedCommandTarget {
 
 async function latestNonExtensionTab(
   deps: FullDeps,
-  policyOrigin: string
+  policyOrigin: string,
+  windowId?: number
 ): Promise<Tab | undefined> {
-  const [tabs, order] = await Promise.all([deps.api.tabs.query({}), deps.mru.order()]);
+  const [tabs, order] = await Promise.all([
+    deps.api.tabs.query(windowId === undefined ? {} : { windowId }),
+    deps.mru.order(),
+  ]);
   const byId = new Map(tabs.map((t) => [t.id, t]));
   const isOwnExtensionPage = (t: Tab) => {
     const url = t.url || t.pendingUrl;
@@ -906,7 +944,11 @@ async function resolveCommandTarget(
     });
     if (!active) return {};
     const targetTab = isOwnExtension(active)
-      ? await latestNonExtensionTab(deps, ctx.policyOrigin)
+      ? await latestNonExtensionTab(
+          deps,
+          ctx.policyOrigin,
+          ctx.ownWindow ? active.windowId : undefined
+        )
       : active;
     return { targetTab, windowId: active.windowId, previousOriginTabId: active.id };
   }
@@ -930,7 +972,7 @@ async function resolveCommandTarget(
     senderTab && !isOwnExtension(senderTab)
       ? senderTab
       : ctx?.policyOrigin
-        ? await latestNonExtensionTab(deps, ctx.policyOrigin)
+        ? await latestNonExtensionTab(deps, ctx.policyOrigin, ctx.ownWindow ? windowId : undefined)
         : fallbackFocused;
   return { targetTab, windowId, previousOriginTabId };
 }
@@ -999,6 +1041,7 @@ async function developerCommands(
   filter: string
 ): Promise<{
   dev?: { copyForChat: boolean; review?: string };
+  github?: PaletteCommandItem[];
   open: PaletteCommandItem[];
 }> {
   const work = await workOptions(deps.api);
@@ -1012,16 +1055,18 @@ async function developerCommands(
     copyForChat: chatLink(current, target?.title ?? '', work) !== undefined,
     ...(review ? { review: review.label } : {}),
   };
+  const github = await githubCommands(deps, work, all, current);
   const typed = parseRef(/^\s*open\s+(\S+)\s*$/i.exec(filter)?.[1] ?? '');
-  if (!typed) return { dev, open: [] };
+  if (!typed) return { dev, github, open: [] };
   await syncArchive(deps);
   const ref = resolveRef(
     typed,
     reposInView(deps, all, mru, work).map((r) => r.repo)
   );
-  if (!ref) return { dev, open: [] };
+  if (!ref) return { dev, github, open: [] };
   return {
     dev,
+    github,
     open: [
       {
         id: openThreadCommandId(refId(ref)),
@@ -1049,6 +1094,8 @@ async function runOpenThread(
   if (!ref) throw new BadRequest();
   const name = refName(ref);
   const at = deps.now();
+  await deps.sites.ready();
+  const github = await githubLookup(deps, work);
   const workspaceId = `${THREAD_PREFIX}${refId(ref)}`;
   const r = await openWorkspace(
     deps,
@@ -1065,7 +1112,7 @@ async function runOpenThread(
         createdAt: at,
         updatedAt: at,
       },
-      matches: (page) => mentions(page, ref, work),
+      matches: (page) => mentions({ ...page, tickets: github?.ticketsOf(page.url) }, ref, work),
     }
   );
   if (r.status === 'confirm') {
@@ -1110,7 +1157,12 @@ async function runReviewPr(
   const [all, mru] = await Promise.all([deps.api.tabs.query({}), deps.mru.order()]);
   const recent = recentFirst(all, mru);
   const tabs = usableTabs(target ? [target, ...recent] : recent, deps.isPrivate);
-  const plan = planReview([...new Map(tabs.map((t) => [t.id, t])).values()], work);
+  const github = await githubLookup(deps, work);
+  const plan = planReview(
+    [...new Map(tabs.map((t) => [t.id, t])).values()],
+    work,
+    github?.previewFor
+  );
   if (!plan) return { summary: 'No open pull request to review.' };
   // A review already set up is brought forward: no second Files tab, nothing resized again.
   const files = tabs.find((t) => isSubPageOf(urlOf(t), plan.filesUrl));
@@ -1124,15 +1176,20 @@ async function runReviewPr(
       summary: `Not sure which preview belongs to ${plan.label}. Switch to the page to review against and run this again.`,
     };
   }
-  if (!plan.page) {
+  const page =
+    plan.page ??
+    (plan.previewUrl
+      ? await deps.api.tabs.create({ url: plan.previewUrl, active: true })
+      : undefined);
+  if (!page) {
     await deps.api.tabs.create({ url: plan.filesUrl, active: true });
     return {
       summary: `No localhost or preview page is open, so only Files of ${plan.label} opened.`,
       closeSurface: true,
     };
   }
-  await focusTab(deps.api, plan.page.id);
-  const { mode } = await openBeside(deps.api, plan.page, plan.filesUrl);
+  await focusTab(deps.api, page.id);
+  const { mode } = await openBeside(deps.api, page, plan.filesUrl);
   const how = mode === 'split' ? 'side by side' : 'in its own window';
   return { summary: `Reviewing ${plan.label} ${how}`, closeSurface: true };
 }
@@ -1401,10 +1458,16 @@ async function runStaticCommand(
 ): Promise<MessageMap['commands.run']['result']> {
   const bulk = await runBulkOrSnapshotCommand(id, deps, resolved, ctx, confirm);
   if (bulk) return bulk;
+  if (isLayoutCommand(id)) {
+    const tab = resolved.targetTab;
+    if (!tab) return { summary: 'No tab to act on.' };
+    return { summary: await runLayoutCommand(id, deps, tab) };
+  }
   switch (id) {
     case 'stash-tab': {
       if (!resolved.targetTab) return { summary: 'No active tab to stash.' };
-      const result = await stashTabs(deps.api, deps.db, [resolved.targetTab], deps);
+      const unit = await withPartners(deps.api, [resolved.targetTab]);
+      const result = await stashTabs(deps.api, deps.db, unit, deps);
       return { summary: summariseStash(result) };
     }
     case 'stash-window': {
@@ -1442,6 +1505,18 @@ async function runStaticCommand(
       return runCopyForChat(deps, resolved.targetTab);
     case 'review-pr':
       return runReviewPr(deps, resolved.targetTab);
+    case 'shelve-merged':
+      return runOpenTaggedTabCommand(deps, ctx?.policyOrigin, '#merged');
+    case 'open-preview':
+      await deps.sites.ready();
+      return runOpenPreview(
+        deps,
+        await workOptions(deps.api),
+        resolved.targetTab && resolved.targetTab.incognito !== true ? urlOf(resolved.targetTab) : ''
+      );
+    case 'do-this':
+      // The palette opens its own box for this one.
+      return { summary: 'Type what you want done in the palette.' };
     case 'tidy-tabs':
       return runOpenTaggedTabCommand(deps, ctx?.policyOrigin, '#tidy');
     case 'open-workspaces':
@@ -1507,6 +1582,13 @@ async function runStaticCommand(
       return runOpenTaggedTabCommand(deps, ctx?.policyOrigin, '#performance');
     case 'low-power':
       return { summary: (await deps.performance.toggleManual()).summary };
+    case 'back-to-home': {
+      await deps.sites.ready();
+      const went =
+        resolved.targetTab !== undefined &&
+        (await goHome(deps.api, resolved.targetTab.id, deps.sites.rules()));
+      return { summary: went ? 'Back home.' : 'This tab has no other home to go back to.' };
+    }
     case 'add-site-rule': {
       const site = siteOf(resolved.targetTab?.url || resolved.targetTab?.pendingUrl);
       if (site === undefined) return { summary: 'This page has no site to add a rule for.' };
@@ -1773,6 +1855,16 @@ function parseTarget(raw: unknown): ResultTarget {
   throw new BadRequest();
 }
 
+async function touchCurrent(deps: FullDeps, ctx: HandlerContext | undefined): Promise<void> {
+  try {
+    const { targetTab } = await resolveCommandTarget(deps, ctx);
+    if (!targetTab || targetTab.incognito === true || (await inPrivateWindow(deps, ctx))) return;
+    await deps.github?.refresh([urlOf(targetTab)]);
+  } catch {
+    console.error('[tagged] GitHub refresh failed');
+  }
+}
+
 /** `@ENG-142`, `@tags#482`: the thread `@` mode was asked for, if it is one. */
 function threadFor(
   deps: FullDeps,
@@ -1840,9 +1932,11 @@ export async function runPaletteQuery(
   const flagged = await flaggedTabIds(deps.api, tabs);
   const query = parse(input, {
     committedChips: chips ? [...chips] : undefined,
-    knownTags: new Set(tags.map((t) => t.key)),
+    // Parents that exist only through their children are known too, so `#work` is whole-segment.
+    knownTags: new Set(tags.flatMap((t) => [t.key, ...ancestorNames(t.key)])),
   });
   const thread = work && threadFor(deps, query, tabs, mruOrder, work);
+  const github = await githubLookup(deps, work);
   const byId = new Map(tabs.map((t) => [t.id, t]));
   const results = rank({
     query: anyWords ? { ...query, terms: [] } : query,
@@ -1859,6 +1953,7 @@ export async function runPaletteQuery(
         lastAccessed: t.lastAccessed,
         favIconUrl: t.favIconUrl,
         ...openedFromOf(t, byId, deps.isPrivate),
+        ...(splitIdOf(t) === undefined ? {} : { split: true }),
         ...(warnings.has(t.id) ? { shelvesAt: warnings.get(t.id) } : {}),
         ...(dups.has(t.id) ? { duplicate: true } : {}),
         ...(flagged.has(t.id) ? { flagged: true } : {}),
@@ -1875,8 +1970,10 @@ export async function runPaletteQuery(
     ...(anyWords ? {} : { limitPerGroup: 50 }),
     devOrigins: new Set(environments.map((e) => e.origin)),
     ...(work ? { work, thread } : {}),
+    ...(github ? { ticketsOf: github.ticketsOf } : {}),
   });
-  return { tags, tabs, query, results: work ? withChips(results, work) : results };
+  const chipped = work ? withChips(results, work) : results;
+  return { tags, tabs, query, results: github ? github.chips(chipped) : chipped };
 }
 
 function openedFromOf(
@@ -1907,6 +2004,11 @@ const MEANING_ACTIONS = ['retry', 'cancel', 'remove', 'deleteText'] as const;
 const isMeaningAction = (v: unknown): v is (typeof MEANING_ACTIONS)[number] =>
   (MEANING_ACTIONS as readonly unknown[]).includes(v);
 
+const layoutHandlers = createLayoutHandlers<HandlerContext, FullDeps>({
+  current: async (deps, ctx) => (await resolveCommandTarget(deps, ctx)).targetTab,
+  badRequest: () => new BadRequest(),
+});
+
 const workspaceHandlers = createWorkspaceHandlers<HandlerContext>({
   bad: () => new BadRequest(),
   requireFullTab: requireShelfPage,
@@ -1929,10 +2031,61 @@ const contextHandlers = createContextHandlers<HandlerContext>({
   fromPrivate: (deps, ctx, url) => privatelyAsked(deps as FullDeps, ctx, url),
 });
 
+const calmHandlers = createCalmHandlers<HandlerContext>({
+  requirePage: requireShelfPage,
+  bad: () => new BadRequest(),
+});
+
+const tagHandlers = createTagHandlers<HandlerContext>({
+  bad: () => new BadRequest(),
+  requireFullTab: requireShelfPage,
+  refusePopover: (ctx) => {
+    if (!ctx || ctx.popover) throw new BadRequest();
+  },
+});
+
+const githubHandlers = createGithubHandlers<HandlerContext>({
+  bad: () => new BadRequest(),
+  requireFullTab: requireShelfPage,
+});
+
+/** "This window" is the one a request was made in, not wherever the last web tab is. */
+const inOwnWindow = (ctx: HandlerContext | undefined) => ctx && { ...ctx, ownWindow: true };
+
+const requestHandlers = createRequestHandlers<HandlerContext, FullDeps>({
+  bad: () => new BadRequest(),
+  inPrivateWindow,
+  resolveDeps: (deps) => ({ ...arrangeDeps(deps), bulk: snapshotDeps(deps) }),
+  place: async (deps, ctx) => {
+    const resolved = await resolveCommandTarget(deps, inOwnWindow(ctx));
+    return {
+      host: resolved.targetTab,
+      windowId: resolved.windowId,
+      protectedIds: protectedTabIds(resolved, ctx),
+    };
+  },
+  command: (id, confirm, deps, ctx) =>
+    handlers['commands.run'](
+      { id, ...(confirm === undefined ? {} : { confirm }) },
+      deps,
+      inOwnWindow(ctx)
+    ),
+  commands: async (deps, ctx) =>
+    (await handlers['commands.list']({ filter: '' }, deps, ctx)).commands,
+  onReplaced: rekeyShelf,
+  summariseStash,
+  summariseSnooze,
+});
+
 const handlers: Handlers = {
+  ...(tagHandlers as unknown as Pick<Handlers, keyof TagMessages>),
+  ...(calmHandlers as unknown as Pick<Handlers, keyof CalmMessages>),
+  ...(githubHandlers as unknown as Pick<Handlers, keyof GithubMessages>),
+  ...(requestHandlers as unknown as Pick<Handlers, keyof RequestMessages>),
   ...(aiHandlers as unknown as Pick<Handlers, keyof AiMessages>),
   ...(contextHandlers as unknown as Pick<Handlers, keyof ContextMessages>),
   ...(workspaceHandlers as unknown as Pick<Handlers, keyof WorkspaceMessages>),
+  ...(layoutHandlers as unknown as Pick<Handlers, keyof LayoutMessages>),
   async 'meaning.query'(raw, deps) {
     const args = raw as Partial<MessageMap['meaning.query']['args']> | null;
     if (!args || !isString(args.input) || args.input.length > MAX_INPUT) throw new BadRequest();
@@ -1978,8 +2131,11 @@ const handlers: Handlers = {
     if (!args || !isString(args.input) || args.input.length > MAX_INPUT) throw new BadRequest();
     if (args.chips !== undefined && !isStringArray(args.chips, 20, 200)) throw new BadRequest();
     const { tags, tabs, query, results } = await runPaletteQuery(deps, args.input, args.chips);
-    const tagColors = Object.fromEntries(tags.map((tag) => [tag.name, tag.color]));
+    const tagColors = effectiveColors(tags);
     const now = deps.now();
+    // Opening the palette on a pull request asks GitHub about that one. Not awaited: the answer
+    // shows on the next keystroke, and the palette never waits for the network.
+    if (args.input === '' && deps.github) void touchCurrent(deps, ctx);
     if (!ctx?.popover) return { query, results, tagColors, now };
     const hostTab = tabs.find((t) => t.id === ctx.popover?.tabId);
     const popoverContext: PopoverContext =
@@ -2056,7 +2212,7 @@ const handlers: Handlers = {
       else missingBeforeLock += 1;
     }
     if (tabs.some((t) => t.incognito)) return { summary: PRIVATE_WINDOW_MESSAGE, stashed: 0 };
-    const result = await stashTabs(deps.api, deps.db, tabs, deps);
+    const result = await stashTabs(deps.api, deps.db, await withPartners(deps.api, tabs), deps);
     const combined = { ...result, alreadyClosed: result.alreadyClosed + missingBeforeLock };
     return { summary: summariseStash(combined), stashed: combined.stashed };
   },
@@ -2079,7 +2235,10 @@ const handlers: Handlers = {
     }
     await refusePrivate(deps, ctx, args.url);
     try {
-      const page = await tagPage(deps.db, { url: args.url, title: args.title }, args.tags, deps);
+      const page = await tagPage(deps.db, { url: args.url, title: args.title }, args.tags, {
+        now: deps.now,
+        typed: true,
+      });
       // `#tags` in titles (a no-op unless that setting is on). A failure here must not undo the tagging.
       await syncTitlesForPages(deps, [page.key]).catch(() => undefined);
       const tags = await deps.db.tags.bulkGet(page.tagIds);
@@ -2095,8 +2254,10 @@ const handlers: Handlers = {
     if (!isString(args?.prefix) || args.prefix.length > MAX_TAG_LENGTH) throw new BadRequest();
     const limit = args.limit ?? 8;
     if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new BadRequest();
-    const found = await suggestTags(deps.db, args.prefix, limit);
-    return found.map(({ tag, count }) => ({ name: tag.name, color: tag.color, count }));
+    await deps.sites.ready();
+    const found = await suggestTags(deps.db, args.prefix, limit, deps.isPrivate);
+    const colors = effectiveColors(await deps.db.tags.toArray());
+    return found.map(({ tag, count }) => ({ name: tag.name, color: colors[tag.name]!, count }));
   },
 
   async 'tags.suggestForPage'(raw, deps) {
@@ -2119,17 +2280,16 @@ const handlers: Handlers = {
       await Promise.all(pageIdentityKeys(args.url, collapse).map((k) => deps.db.pages.get(k)))
     ).filter((p) => p !== undefined);
     const ownTagIds = [...new Set(ownPages.flatMap((p) => p.tagIds))];
-    const suggested = await suggestTagsForUrl(deps.db, args.url, ownTagIds, limit);
+    const suggested = await suggestTagsForUrl(deps.db, args.url, ownTagIds, limit, deps.isPrivate);
+    const colors = effectiveColors(await deps.db.tags.toArray());
     const found = suggested.map(({ tag, count, scope }) => ({
       name: tag.name,
-      color: tag.color,
+      color: colors[tag.name]!,
       count,
       scope,
     }));
-    const dropped = new Set(
-      (await learnedRuleFor(deps.db, args.url, deps.isPrivate)).dropTags.map(fold)
-    );
-    return found.filter((t) => !dropped.has(fold(t.name)));
+    const { dropTags } = await learnedRuleFor(deps.db, args.url, deps.isPrivate);
+    return found.filter((t) => !dropTags.some((d) => sameTag(d, t.name)));
   },
 
   async 'sites.list'(raw, deps, ctx) {
@@ -2347,12 +2507,15 @@ const handlers: Handlers = {
         ? {
             site: siteOf(targetTab.url || targetTab.pendingUrl),
             children: (await childTabs(deps, targetTab)).length,
+            home: homeTarget(targetTab, deps.sites.rules()) !== undefined,
+            split: splitIdOf(targetTab) !== undefined,
           }
         : undefined;
     const devices = (await hasSessions(deps.api))
       ? await listDeviceTabs(deps.api, deps.isPrivate)
       : undefined;
     const workspaces = await listWorkspaces(deps.db);
+    await deps.sites.ready();
     const developer = await developerCommands(deps, targetTab, raw.filter);
     const commands = listCommands(
       {
@@ -2360,7 +2523,9 @@ const handlers: Handlers = {
         hostTab,
         stashedGroups,
         workspaces,
+        ...(targetTab ? { layout: { canSwap: await canSwap(deps.api, targetTab) } } : {}),
         dev: developer.dev,
+        ...(developer.github ? { github: developer.github } : {}),
         ...(devices ? { devices } : {}),
       },
       raw.filter
@@ -2393,6 +2558,12 @@ const handlers: Handlers = {
     const thread = parseOpenThreadId(raw.id);
     if (thread !== null) {
       return runOpenThread(deps, thread, resolved.windowId, raw.confirm, raw.add === true);
+    }
+    const review = parseOpenReviewId(raw.id);
+    if (review !== null) {
+      if (await inPrivateWindow(deps, ctx)) return { summary: PRIVATE_WINDOW_MESSAGE };
+      await deps.sites.ready();
+      return runOpenReview(deps, await workOptions(deps.api), review);
     }
     const restoreGroupUuid = parseRestoreGroupId(raw.id);
     if (restoreGroupUuid !== null) {
@@ -2964,6 +3135,8 @@ const handlers: Handlers = {
     // Apply now (alarms, the offscreen document, low power); the storage listener does the same
     // for a change from another device.
     await deps.performance.sync().catch(() => undefined);
+    // Lightening just went off: access nothing else uses goes back.
+    if (patch.lowPower?.lightenPages === false) await releaseAllSites(deps);
     return { settings };
   },
 

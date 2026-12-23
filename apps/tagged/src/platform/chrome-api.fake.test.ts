@@ -9,7 +9,16 @@ import {
 } from './chrome-api.contract';
 import { createFakeChromeApi } from './chrome-api.fake';
 
-runChromeApiContract('in-memory fake', () => createFakeChromeApi(), { describe, it });
+runChromeApiContract(
+  'in-memory fake',
+  () => {
+    const api = createFakeChromeApi();
+    // The split case needs Chrome 155's calls; no other case looks at them.
+    api.fake.setCreateSplit('ok');
+    return api;
+  },
+  { describe, it }
+);
 
 // The shipped manifest holds no host access, so the run above only sees the refusal. Real Chrome
 // covers this path in tests/tagged-m3-dev.spec.ts, on the build with access granted.

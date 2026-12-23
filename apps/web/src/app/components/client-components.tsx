@@ -1,7 +1,7 @@
-"use client";
+'use client';
 
-import { ReactNode, useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
+import { ReactNode, useEffect, useState } from 'react';
 
 // This file contains client-side only components that can't be rendered on the server
 
@@ -21,11 +21,11 @@ export function ClientStagewiseToolbar() {
   try {
     // Dynamic import is safe here because we're in a client component
     // and we've already checked that we're on the client side
-    const StagewiseToolbar = require("@stagewise/toolbar-next").StagewiseToolbar;
-    const ReactPlugin = require("@stagewise-plugins/react").ReactPlugin;
-    
+    const StagewiseToolbar = require('@stagewise/toolbar-next').StagewiseToolbar;
+    const ReactPlugin = require('@stagewise-plugins/react').ReactPlugin;
+
     return (
-      <StagewiseToolbar 
+      <StagewiseToolbar
         config={{
           plugins: [ReactPlugin],
         }}
@@ -33,7 +33,7 @@ export function ClientStagewiseToolbar() {
     );
   } catch (error) {
     // Fallback if the module isn't available
-    console.warn("StagewiseToolbar not available:", error);
+    console.warn('StagewiseToolbar not available:', error);
     return null;
   }
 }

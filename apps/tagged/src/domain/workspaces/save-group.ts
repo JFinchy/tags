@@ -1,7 +1,8 @@
 import { TAB_GROUP_ID_NONE } from '../../platform/chrome-api';
 import { confirmTokenValid, issueConfirmToken } from '../confirm-token';
 import { tagPage } from '../tags';
-import { normaliseTagName, tagKey } from '../tags/names';
+import { sameTag } from '../tags/match';
+import { normaliseTagName } from '../tags/names';
 import { isHttpUrl, normalisedKey } from '../url-key';
 import { ownGroups, setLink, WORKSPACE_LOCK } from './links';
 import type { OpenWorkspaceDeps } from './open';
@@ -55,7 +56,7 @@ export function saveGroupAsWorkspace(
         ? {
             ...existing,
             color: group.color,
-            include: existing.include.some((n) => tagKey(n) === tagKey(tag))
+            include: existing.include.some((n) => sameTag(n, tag))
               ? existing.include
               : [...existing.include, tag],
           }
@@ -71,7 +72,7 @@ export function saveGroupAsWorkspace(
       const page = await deps.db.pages.get(normalisedKey(url));
       const had = (await deps.db.tags.bulkGet(page?.tagIds ?? [])).flatMap((x) => (x ? [x] : []));
       const names = had.map((x) => x.name);
-      if (!had.some((x) => x.key === tagKey(tag))) names.push(tag);
+      if (!had.some((x) => sameTag(x.name, tag))) names.push(tag);
       await tagPage(deps.db, { url, title: t.title }, names, tagDeps);
       tagged += 1;
     }

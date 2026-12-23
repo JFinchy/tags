@@ -5,6 +5,7 @@ export {
   bulkClose,
   type ClosedTab,
   confirmToken,
+  planNow,
   previewBulkClose,
   UNDO_META_KEY,
   type UndoRecord,

@@ -1,5 +1,6 @@
 import type { ChromeApi, TabGroup } from '../../platform/chrome-api';
 import type { PageMeta, StashedGroup, TagColor, TaggedDb } from '../db';
+import { resplit } from '../layouts/pairs';
 import { MAX_TAG_NAME_LENGTH, normaliseTagName, tagPage } from '../tags';
 import { normalisedKey } from '../url-key';
 import { ownGroups } from '../workspaces/links';
@@ -202,6 +203,7 @@ export async function restoreStashedGroup(
       );
     }
     if (added.length > 0) await api.tabs.group({ tabIds: added, groupId: existing.group.id });
+    await resplit(api, db, added);
     await api.windows.update(existing.group.windowId, { focused: true });
     await countRetrieval(db, resolved, options.isPrivate);
     return {
@@ -249,6 +251,7 @@ export async function restoreStashedGroup(
     throw error;
   }
 
+  await resplit(api, db, tabIds);
   await countRetrieval(db, resolved, options.isPrivate);
 
   return {

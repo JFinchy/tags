@@ -9,6 +9,7 @@ import { getOrCreateSessionId } from '../../platform/session';
 import type { Snooze, SnoozeItem, TaggedDb } from '../db';
 import { reopenAt } from '../groups/reopen';
 import { inSharedGroup, isGrouped, sharedGroupIdsOrUnknown } from '../groups/shared';
+import { resplit } from '../layouts/pairs';
 import type { SiteLookup } from '../sites/registry';
 import { discardWhenCommitted } from '../snapshots/lazy';
 import { openKeys } from '../snapshots/restore';
@@ -542,6 +543,13 @@ async function wakeOne(deps: SnoozeDeps, row: Snooze, manual: boolean): Promise<
       console.error('[tagged] snooze: could not regroup the tabs', message(e));
     }
   }
+
+  // Panes of a split come back as a split (§7.15), before anything is unloaded.
+  await resplit(
+    api,
+    db,
+    live.map((t) => t.id)
+  );
 
   // 4. Lazy: the tabs load when the person gets to them.
   await discardWhenCommitted(

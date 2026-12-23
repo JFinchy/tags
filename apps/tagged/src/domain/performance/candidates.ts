@@ -95,6 +95,7 @@ export async function gatherCandidates(
       idleMs,
       suspendFirst: deps.sites.resolve(tab.url ?? '').fields.memory === 'suspend-first',
       tagged: options.withTagged ? await isTaggedUrl(db, tab.url, collapse) : false,
+      neverShelve: neverShelve(deps, tab),
     });
   }
   return {
@@ -108,6 +109,10 @@ export async function gatherCandidates(
     split,
   };
 }
+
+/** Whether a site rule says this tab's page is never shelved. */
+export const neverShelve = (deps: Pick<PerformanceDeps, 'sites'>, tab: Tab): boolean =>
+  deps.sites.resolve(tab.url ?? '').fields.shelf === 'never';
 
 /** The per-tab facts `candidateExemption` needs, from the site rules and the close journal. */
 export function exemptionContext(

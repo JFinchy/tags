@@ -21,6 +21,8 @@ const NAMED: Record<Table, string | null> = {
   embeddings: 'vectors',
   excerpts: 'captured page text',
   summaries: 'summaries',
+  splitPairs: 'split pairs',
+  githubItems: 'what was read with it',
   meta: null,
   pendingClose: null,
   snapshots: 'snapshots',
@@ -45,5 +47,6 @@ describe('the Reset warning', () => {
     expect(deleted).toContain('the local AI connection and its key');
     expect(kept).toContain('Login profiles are not in exports');
     expect(deleted).toContain('merge Undo history');
+    expect(deleted).toContain('the GitHub token');
   });
 });

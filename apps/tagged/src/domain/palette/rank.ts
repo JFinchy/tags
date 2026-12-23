@@ -2,6 +2,7 @@ import { type RecogniseOptions, recogniseWorkObject, type WorkObject } from '@ta
 import MiniSearch from 'minisearch';
 import type { PageMeta, Tag, TagColor } from '../db';
 import { pageOrigin } from '../dev/environments';
+import { keyCovers, segmentPrefix, termName, termWithin } from '../tags/match';
 import { fold, naturalCompare } from '../tags/names';
 import { normalisedKey } from '../url-key';
 import type { WorkChip } from '../work/chip';
@@ -57,6 +58,8 @@ export interface OpenTab {
   shelvesAt?: number;
   /** The title of the tab that opened this one (lineage). */
   openedFrom?: string;
+  /** A pane of a split view: stashing it takes the other pane too (§7.15). */
+  split?: boolean;
   /** Another open tab has the same page (§7.10 duplicates, action `flag`): `is:dup` matches it. */
   duplicate?: boolean;
   /** Tagged flagged it for memory or tab-budget pressure (§7.12): `is:flagged` matches it. */
@@ -122,6 +125,8 @@ export interface RankInput {
   work?: RecogniseOptions;
   /** `@` mode only: also list this thread's tabs and saved pages. */
   thread?: ThreadRef;
+  /** Ticket keys the connected GitHub account names for a pull request's page. */
+  ticketsOf?: (url: string) => readonly string[] | undefined;
 }
 
 /** Joins pages with their tag names. Unknown tag ids are dropped, and so are ghost records (see below). */
@@ -284,7 +289,7 @@ function isDevPage(
   tagKeys: readonly string[],
   devOrigins: ReadonlySet<string> | undefined
 ): boolean {
-  if (tagKeys.includes('dev')) return true;
+  if (tagKeys.some((k) => keyCovers('dev', k))) return true;
   if (devOrigins === undefined || devOrigins.size === 0) return false;
   const origin = pageOrigin(url);
   return origin !== undefined && devOrigins.has(origin);
@@ -353,10 +358,10 @@ function matches(f: Filterable, input: RankInput): boolean {
   const include = q.include;
   const prefix =
     q.partialToken?.kind === 'tag' && !q.partialToken.negated && q.completion
-      ? q.completion.prefix
+      ? termName(q.completion.prefix)
       : '';
   // `dev` is membership of the widened `#dev` set (tag or dev origin); other tags are the page's own.
-  const has = (t: string) => (t === 'dev' ? f.dev : f.tagKeys.includes(t));
+  const has = (t: string) => (t === 'dev' ? f.dev : f.tagKeys.some((k) => keyCovers(t, k)));
   // Exclude wins, so test it first.
   if (q.exclude.some((t) => has(t))) return false;
   if (include.some((t) => !has(t))) return false;
@@ -364,7 +369,7 @@ function matches(f: Filterable, input: RankInput): boolean {
   // tag exists yet (knownTags then keeps the token partial), so the widened set counts here too.
   if (
     prefix &&
-    !f.tagKeys.some((t) => t.startsWith(prefix)) &&
+    !f.tagKeys.some((t) => segmentPrefix(t, prefix)) &&
     !(f.dev && 'dev'.startsWith(prefix))
   ) {
     return false;
@@ -404,7 +409,7 @@ function rankOpenTabs(input: RankInput, archived: Map<string, ArchiveInput>): Ra
         duplicate: tab.duplicate ?? false,
         flagged: tab.flagged ?? false,
         dev: isDevPage(tab.url, tagKeys, input.devOrigins),
-        page: { url: tab.url, title: tab.title, tagNames },
+        page: { url: tab.url, title: tab.title, tagNames, tickets: input.ticketsOf?.(tab.url) },
       },
       input
     );
@@ -451,7 +456,12 @@ function rankArchive(input: RankInput, openKeys: ReadonlySet<string>): RankedRes
         duplicate: false,
         flagged: false,
         dev: isDevPage(e.input.page.url, e.tagKeys, input.devOrigins),
-        page: { url: e.input.page.url, title: e.input.page.title, tagNames: e.input.tagNames },
+        page: {
+          url: e.input.page.url,
+          title: e.input.page.title,
+          tagNames: e.input.tagNames,
+          tickets: input.ticketsOf?.(e.input.page.url),
+        },
       },
       input
     );
@@ -500,8 +510,9 @@ function rankWorkspaces(input: RankInput): RankedResult[] {
     const name = fold(w.name);
     const tagKeys = w.tags.map(fold);
     if (!workspaceMode) {
-      if (q.exclude.some((t) => tagKeys.includes(t))) continue;
-      if (q.include.some((t) => !tagKeys.includes(t))) continue;
+      // The stub's tags are its include terms, so a term within the query term answers it.
+      if (q.exclude.some((t) => tagKeys.some((k) => termWithin(k, t)))) continue;
+      if (q.include.some((t) => !tagKeys.some((k) => termWithin(k, t)))) continue;
       if (q.negTerms.some((t) => name.includes(t))) continue;
     }
     if (terms.some((t) => !name.includes(t))) continue;

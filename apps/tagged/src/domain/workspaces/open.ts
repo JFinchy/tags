@@ -1,6 +1,7 @@
 import { TAB_GROUP_ID_NONE, type Tab, type TabGroup } from '../../platform/chrome-api';
 import { confirmTokenValid, issueConfirmToken } from '../confirm-token';
 import { recordGathering } from '../groups/arrange';
+import { resplit } from '../layouts/pairs';
 import { focusTab } from '../mru';
 import { readGroupSettings, workCollapseOptions } from '../settings';
 import type { SiteLookup } from '../sites/registry';
@@ -353,6 +354,11 @@ export async function openWorkspace(
         adding ? existing : undefined,
         made.windowId,
         untitled
+      );
+      await resplit(
+        deps.api,
+        deps.db,
+        made.tabs.map((t) => t.id)
       );
       await focusTab(deps.api, landing.id).catch(() => undefined);
       if (groupId !== undefined) await collapseOthers(deps, groupId);

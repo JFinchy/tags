@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Env, makeEnv, OTHER_BOOKMARKS } from '../../test-support/env';
 import { updateSection } from '../settings';
 import { stashTabs } from '../stash';
 import { ensureShelfFolder, ensureTaggedFolder } from '../stash/folder';
-import { listTags, tagPage, untagPage } from '../tags';
+import { getTag, listTags, tagPage, untagPage } from '../tags';
+import { applyChange, type TagChange } from '../tags/subtree';
 import { normalisedKey } from '../url-key';
 import { ADOPT_LOCK } from './adopt';
 import { getNotice } from './notice';
@@ -876,7 +877,19 @@ describe('storms', () => {
     await writeSelection(e.api, { all: false, folderIds: [reading.id] });
     await sync.reconcile();
     await sync.idle();
-    sync.stats.adoptRescans = 0;
+    // A debounce far longer than any stall between two removals, so the burst cannot split.
+    off();
+    sync = createBookmarkSync({
+      api: e.api,
+      db: e.db,
+      locks: e.locks,
+      now: e.now,
+      sites: e.sites,
+      report: (m) => reports.push(m),
+      adoptRescanDelayMs: 1_000,
+      adoptRescanMaxWaitMs: 60_000,
+    });
+    off = subscribeBookmarkSync(e.api, sync);
     let release!: () => void;
     const held = e.locks.request(
       ADOPT_LOCK,
@@ -885,8 +898,12 @@ describe('storms', () => {
           release = r;
         })
     ); // an adopt.set is running
+    const asked = vi.spyOn(e.locks, 'request');
     for (const id of ids) await e.api.bookmarks.remove(id);
-    await new Promise((r) => setTimeout(r, 120)); // longer than the debounce
+    // The debounce is over once the rescan asks for the lock.
+    await vi.waitFor(() => expect(asked).toHaveBeenCalledWith(ADOPT_LOCK, expect.any(Function)), {
+      timeout: 4_000,
+    });
     expect(sync.stats.adoptRescans).toBe(0); // waiting for adopt.set, not overlapping it
     release();
     await held;
@@ -982,5 +999,55 @@ describe('storms', () => {
     await sync.idle();
     expect(sync.stats.handled - before).toBeLessThanOrEqual(2);
     expect((await page('https://x.test/'))?.title).toBe('Latest');
+  });
+});
+
+describe('a title not yet rewritten after a tag change (M4-4)', () => {
+  const tagsOn = async () =>
+    (await e.db.tags.bulkGet((await page('https://doc.test/'))?.tagIds ?? [])).map((t) => t?.name);
+  // A rename or delete whose title rewrite never ran (the worker died).
+  const interrupted = async (change: TagChange) => {
+    await updateSection(e.api, 'tags', { titleTags: true });
+    const tagged = await ensureTaggedFolder(e.api, e.db);
+    const n = await mk(tagged, 'Doc', 'https://doc.test/');
+    await sync.idle();
+    await tagPage(e.db, { url: 'https://doc.test/' }, ['old', 'keep'], { now: e.now });
+    await syncTitlesForPages({ api: e.api, db: e.db, locks: e.locks }, [
+      normalisedKey('https://doc.test/'),
+    ]);
+    await sync.idle();
+    await applyChange(e.db, change, 5, { rules: [] });
+    return n;
+  };
+  const rename: TagChange = { op: 'rename', name: 'old', to: 'new' };
+  const title = async (id: string) => (await e.api.bookmarks.get(id)).title;
+
+  it.each([
+    ['a rename', rename, ['keep', 'new']],
+    ['a delete', { op: 'delete', name: 'old', scope: 'only' } as TagChange, ['keep']],
+  ])('a move never brings the old tag back after %s', async (_name, change, left) => {
+    const n = await interrupted(change);
+    const shelf = await ensureShelfFolder(e.api, e.db);
+    await e.api.bookmarks.move(n.id, { parentId: shelf });
+    await sync.idle();
+    expect((await tagsOn()).sort()).toEqual(left);
+    expect(await getTag(e.db, 'old')).toBeUndefined();
+    expect(await title(n.id)).not.toContain('#old');
+  });
+
+  it('nor does a reconcile', async () => {
+    const n = await interrupted(rename);
+    await sync.reconcile();
+    await sync.idle();
+    expect((await tagsOn()).sort()).toEqual(['keep', 'new']);
+    expect(await title(n.id)).toContain('#new');
+  });
+
+  it('nor does an edit of the stale title, which still adds what was typed', async () => {
+    const n = await interrupted(rename);
+    await e.api.bookmarks.update(n.id, { title: 'Doc #old #keep #typed' });
+    await sync.idle();
+    expect((await tagsOn()).sort()).toEqual(['keep', 'new', 'typed']);
+    expect(await getTag(e.db, 'old')).toBeUndefined();
   });
 });

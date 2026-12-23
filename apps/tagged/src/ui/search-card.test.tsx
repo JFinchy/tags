@@ -17,6 +17,7 @@ const status = (over: Partial<MeaningStatus> = {}): MeaningStatus => ({
   pages: 3,
   excerpts: 0,
   paused: false,
+  lightening: false,
   ...over,
 });
 
@@ -25,7 +26,6 @@ function setup(current: MeaningStatus, granted = true) {
   const listeners: Array<() => void> = [];
   const permission = {
     request: vi.fn(async () => granted),
-    remove: vi.fn(async () => true),
     onChange: (listener: () => void) => {
       listeners.push(listener);
       return () => undefined;
@@ -95,7 +95,40 @@ describe('Settings > Search', () => {
   it('shows access that is still held with the feature off, and gives it back', async () => {
     const e = setup(status({ enabled: false, allSitesGranted: true }));
     fireEvent.click(await screen.findByRole('button', { name: 'Remove access' }));
-    expect(e.permission.remove).toHaveBeenCalledTimes(1);
+    expect(e.send).not.toHaveBeenCalledWith('access.removeAllSites', {});
+    fireEvent.click(screen.getByRole('button', { name: 'Remove it' }));
+    await waitFor(() => expect(e.send).toHaveBeenCalledWith('access.removeAllSites', {}));
+  });
+
+  it('names what removing access turns off before doing it', async () => {
+    const e = setup(status({ indexAll: true, allSitesGranted: true, lightening: true }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove access' }));
+    const asked = screen.getByRole('group', { name: 'Remove access to all sites?' });
+    expect(asked.textContent).toContain('Lighten open pages in low power');
+    expect(asked.textContent).toContain('Index the text of every stashed page');
+    fireEvent.click(screen.getByRole('button', { name: 'Keep it' }));
+    expect(e.send).not.toHaveBeenCalledWith('access.removeAllSites', {});
+  });
+
+  it('turns indexing off without removing access itself', async () => {
+    const e = setup(status({ indexAll: true, allSitesGranted: true, indexed: 3 }));
+    fireEvent.click(await allPages());
+    await waitFor(() => expect(e.send).toHaveBeenCalledWith('meaning.set', { indexAll: false }));
+  });
+
+  it.each([
+    [false, /Turning it off gives back access to all sites/],
+    [true, /Turning it off keeps access to all sites, which page lightening/],
+  ])('says what turning Meaning search off does (lightening %s)', async (lightening, text) => {
+    setup(status({ lightening, allSitesGranted: true }));
+    await screen.findByText(text);
+    // Before either switch here is turned off: the dead-link check loses access too.
+    const meaning = screen.getByText(text).textContent;
+    if (!lightening) expect(meaning).toMatch(/dead-link check/);
+    expect(screen.getByText(/to read a page as it is stashed/).textContent).toMatch(
+      /Turning it off.*dead-link check/
+    );
+    expect(screen.queryByText(/turning either switch off/)).toBeNull();
   });
 
   it('says removing all-sites access may take localhost with it, only while held', async () => {
@@ -107,6 +140,15 @@ describe('Settings > Search', () => {
     current = status({ indexAll: true, allSitesGranted: true, indexed: 3 });
     e.change();
     await screen.findByText(/may also remove localhost access/);
+  });
+
+  it('names the dead-link check before "Remove access" is confirmed', async () => {
+    setup(status({ allSitesGranted: true }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove access' }));
+    expect(screen.getByRole('group').textContent).toMatch(/dead-link check.*access again/);
+    expect(screen.getByText(/may also remove localhost access/).textContent).toMatch(
+      /GitHub.*Reconnect/
+    );
   });
 
   it('can remove partial model files, and offers a needed download', async () => {

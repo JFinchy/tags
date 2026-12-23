@@ -1,6 +1,9 @@
 import type { ChromeApi, StorageChange } from '../../platform/chrome-api';
 import { InvalidSettingsError, SETTINGS_KEY } from './shelf-settings';
 
+/** The two low-power switches that change other things: this device's own, never synced. */
+export const CALM_SWITCHES_KEY = 'tagged.calm.switches';
+
 /**
  * The `memory` and `lowPower` sections of the settings object (§7.9 "Performance & low power",
  * §7.12, §7.14), next to `shelf`, `groups` and the rest under the same `storage.sync` key. Same
@@ -45,6 +48,10 @@ export interface LowPowerSettings {
   battery: BatteryTrigger;
   /** Background tabs idle this long are suspended while low power is on. */
   suspendIdleMin: SuspendIdleMin;
+  /** Stop animations and background media on open pages. Needs the all-sites grant. */
+  lightenPages: boolean;
+  /** Pause the extensions the person picked. Needs `management`. */
+  pauseExtensions: boolean;
 }
 
 export interface PerformanceSettings {
@@ -63,6 +70,8 @@ export const DEFAULT_LOW_POWER_SETTINGS: LowPowerSettings = {
   cpuThreshold: 0.7,
   battery: 0.2,
   suspendIdleMin: 15,
+  lightenPages: false,
+  pauseExtensions: false,
 };
 
 export const DEFAULT_PERFORMANCE_SETTINGS: PerformanceSettings = {
@@ -95,11 +104,42 @@ export function parseLowPowerSettings(stored: unknown): LowPowerSettings {
     cpuThreshold: choose(raw.cpuThreshold, CPU_THRESHOLDS, d.cpuThreshold),
     battery: choose(raw.battery, BATTERY_TRIGGERS, d.battery),
     suspendIdleMin: choose(raw.suspendIdleMin, SUSPEND_IDLE_MINUTES, d.suspendIdleMin),
+    // Never from `storage.sync`: see `CALM_SWITCHES_KEY`.
+    lightenPages: false,
+    pauseExtensions: false,
   };
 }
 
 export function parsePerformanceSettings(stored: unknown): PerformanceSettings {
   return { memory: parseMemorySettings(stored), lowPower: parseLowPowerSettings(stored) };
+}
+
+type CalmSwitches = Pick<LowPowerSettings, 'lightenPages' | 'pauseExtensions'>;
+
+/** Off when unreadable: nothing starts that this device's person did not turn on. */
+async function readSwitches(api: ChromeApi): Promise<CalmSwitches> {
+  let raw: unknown;
+  try {
+    raw = (await api.storage.local.get(CALM_SWITCHES_KEY))[CALM_SWITCHES_KEY];
+  } catch {
+    raw = undefined;
+  }
+  const on = isRecord(raw) ? raw : {};
+  return { lightenPages: on.lightenPages === true, pauseExtensions: on.pauseExtensions === true };
+}
+
+const withoutSwitches = (raw: Record<string, unknown>): Record<string, unknown> => {
+  const { lightenPages: _l, pauseExtensions: _p, ...rest } = raw;
+  return rest;
+};
+
+/** An older synced value of a switch is taken out of `storage.sync`. */
+export async function dropSyncedSwitches(api: ChromeApi): Promise<void> {
+  const root = (await api.storage.sync.get(SETTINGS_KEY))[SETTINGS_KEY];
+  if (!isRecord(root) || !isRecord(root.lowPower)) return;
+  const lowPower = withoutSwitches(root.lowPower);
+  if (Object.keys(lowPower).length === Object.keys(root.lowPower).length) return;
+  await api.storage.sync.set({ [SETTINGS_KEY]: { ...root, lowPower } });
 }
 
 /** Never rejects. `ok: false` means the defaults are in effect because `storage.sync` failed. */
@@ -108,7 +148,9 @@ export async function readPerformanceSettings(
 ): Promise<{ settings: PerformanceSettings; ok: boolean }> {
   try {
     const stored = (await api.storage.sync.get(SETTINGS_KEY))[SETTINGS_KEY];
-    return { settings: parsePerformanceSettings(stored), ok: true };
+    const settings = parsePerformanceSettings(stored);
+    Object.assign(settings.lowPower, await readSwitches(api));
+    return { settings, ok: true };
   } catch {
     return { settings: structuredClone(DEFAULT_PERFORMANCE_SETTINGS), ok: false };
   }
@@ -129,6 +171,8 @@ const LOW_POWER_CHOICES: { [K in keyof LowPowerSettings]: readonly unknown[] } =
   cpuThreshold: CPU_THRESHOLDS,
   battery: BATTERY_TRIGGERS,
   suspendIdleMin: SUSPEND_IDLE_MINUTES,
+  lightenPages: [true, false],
+  pauseExtensions: [true, false],
 };
 
 function validateSection<T extends object>(
@@ -181,6 +225,7 @@ export async function updatePerformanceSettings(
   }
   const root = isRecord(stored) ? stored : {};
   const current = parsePerformanceSettings(stored);
+  Object.assign(current.lowPower, await readSwitches(api));
   const next: PerformanceSettings = {
     memory: { ...current.memory, ...patch.memory },
     lowPower: { ...current.lowPower, ...patch.lowPower },
@@ -191,9 +236,13 @@ export async function updatePerformanceSettings(
     [SETTINGS_KEY]: {
       ...root,
       memory: { ...memoryRaw, ...next.memory },
-      lowPower: { ...lowPowerRaw, ...next.lowPower },
+      lowPower: withoutSwitches({ ...lowPowerRaw, ...next.lowPower }),
     },
   });
+  if (patch.lowPower && ('lightenPages' in patch.lowPower || 'pauseExtensions' in patch.lowPower)) {
+    const { lightenPages, pauseExtensions } = next.lowPower;
+    await api.storage.local.set({ [CALM_SWITCHES_KEY]: { lightenPages, pauseExtensions } });
+  }
   return next;
 }
 

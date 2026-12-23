@@ -4,7 +4,9 @@
  */
 import type { ChromeApi } from '../../platform/chrome-api';
 import type { LockManager } from '../../platform/locks';
+import { releaseAllSites } from '../calm/access';
 import type { TaggedDb } from '../db';
+import { readPerformanceSettings } from '../settings';
 import { type BackfillDeps, backfill, indexable } from './backfill';
 import { ALL_SITES } from './capture';
 import { MODEL_ID, type ModelStatus } from './model';
@@ -57,6 +59,8 @@ export interface MeaningStatus extends MeaningSettings {
   excerpts: number;
   /** Indexing waits while low power is on. */
   paused: boolean;
+  /** Page lightening is on here, and it uses the all-sites grant too. */
+  lightening: boolean;
 }
 
 export interface MeaningDeps {
@@ -149,15 +153,10 @@ export function createMeaningService(deps: MeaningDeps) {
     }
   }
 
-  /**
-   * Nothing else in Tagged asks for all sites, so the grant goes when capture stops using it.
-   * Only when held: Chrome revokes every host inside the pattern (localhost profile access too),
-   * even if `<all_urls>` itself was never granted.
-   */
+  /** The grant goes when capture stops using it, unless page lightening still does. */
   async function dropAllSites(): Promise<void> {
     try {
-      if (!(await api.permissions.contains({ origins: [ALL_SITES] }))) return;
-      await api.permissions.remove({ origins: [ALL_SITES] });
+      await releaseAllSites({ api, locks: deps.locks });
     } catch (e) {
       console.error('[tagged] could not give back all-sites access', e);
     }
@@ -185,9 +184,19 @@ export function createMeaningService(deps: MeaningDeps) {
       db.excerpts.count(),
     ]);
     const paused = deps.isLowPower();
+    const lightening = (await readPerformanceSettings(api)).settings.lowPower.lightenPages;
     // While on, only what can be indexed counts (no private or ghost pages), so it can finish.
     const total = settings.enabled ? await reachable() : pages;
-    return { ...settings, model, allSitesGranted, indexed, pages: total, excerpts, paused };
+    return {
+      ...settings,
+      model,
+      allSitesGranted,
+      lightening,
+      indexed,
+      pages: total,
+      excerpts,
+      paused,
+    };
   }
 
   return {

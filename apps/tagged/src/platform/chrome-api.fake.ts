@@ -7,9 +7,12 @@ import {
   type BrowserWindow,
   type ChromeApi,
   type Device,
+  type DisplayInfo,
+  type ExtensionInfo,
   type OmniboxDisposition,
   type OmniboxSuggestResult,
   OTHER_BOOKMARKS_FALLBACK_ID,
+  type SiteDataType,
   SPLIT_VIEW_ID_NONE,
   type StorageArea,
   type StorageAreaName,
@@ -66,7 +69,14 @@ export type FakeMethod =
   | `tabGroups.${TabGroupMethod}`
   | `windows.${WindowMethod}`
   | `bookmarks.${BookmarkMethod}`
+  | 'tabs.sendMessage'
   | 'scripting.executeScript'
+  | 'scripting.insertCSS'
+  | 'scripting.removeCSS'
+  | 'management.getAll'
+  | 'management.get'
+  | 'management.setEnabled'
+  | 'browsingData.remove'
   | 'action.openPopup'
   | `storage.${StorageAreaName}.${StorageMethod}`
   | 'alarms.get'
@@ -74,6 +84,9 @@ export type FakeMethod =
   | 'alarms.clear'
   | 'system.memory.getInfo'
   | 'system.cpu.getInfo'
+  | 'system.display.getInfo'
+  | 'tabs.createSplit'
+  | 'tabs.unsplit'
   | 'offscreen.createDocument'
   | 'offscreen.closeDocument'
   | 'offscreen.hasDocument';
@@ -171,6 +184,13 @@ export interface FakeControls {
       args?: readonly unknown[];
     }) => Promise<Array<{ result?: unknown; documentId?: string }>>
   ): void;
+  /** Extensions `management` reports (the permission still has to be granted). */
+  setExtensions(list: Array<Partial<ExtensionInfo> & { id: string }>): void;
+  /** The person turns an extension on or off, or removes it, in chrome://extensions. */
+  userSetExtension(id: string, state: 'on' | 'off' | 'removed'): void;
+  extensionEnabled(id: string): boolean | undefined;
+  /** The stylesheets each tab currently has from `insertCSS`. */
+  insertedCss(tabId: number): string[];
   /** Fixed injection calls. Arguments are available to assertions but deliberately absent from logs. */
   readonly scriptingCalls: readonly {
     tabId: number;
@@ -216,6 +236,8 @@ export interface FakeControls {
   setCpu(processors: Array<{ user: number; kernel: number; idle: number }>): void;
   /** Mute a tab as the person would (fires `tabs.onUpdated` with `muted`). */
   setMuted(tabId: number, muted: boolean): void;
+  /** The screens `system.display.getInfo` reports. Default: one 1440x900 screen with a menu bar. */
+  setDisplays(displays: DisplayInfo[]): void;
   /** Put tabs in one split view (Chrome 140+): sets `splitViewId`, which is otherwise ABSENT. */
   setSplitView(tabIds: number[]): number;
   /** Whether the fake browser has split view at all (adds `splitViewId: -1` to every tab). Default off. */
@@ -345,6 +367,7 @@ export function createFakeChromeApi(
     emitter<[number, { windowId: number; isWindowClosing: boolean }]>('tabs.onRemoved');
   const tabActivated = emitter<[{ tabId: number; windowId: number }]>('tabs.onActivated');
   const tabReplaced = emitter<[number, number]>('tabs.onReplaced');
+  const tabMoved = emitter<[number]>('tabs.onMoved');
   const focusChanged = emitter<[number]>('windows.onFocusChanged');
   const groupUpdated = emitter<[TabGroup]>('tabGroups.onUpdated');
 
@@ -359,6 +382,20 @@ export function createFakeChromeApi(
   let splitViewEnabled = false;
   let nextSplitViewId = 1;
   const splitViewIds = new Map<number, number>();
+  let displays: DisplayInfo[] = [
+    {
+      id: '1',
+      isPrimary: true,
+      bounds: { left: 0, top: 0, width: 1440, height: 900 },
+      workArea: { left: 0, top: 25, width: 1440, height: 875 },
+    },
+  ];
+  /** As in Chrome: closing a pane, or taking it to another window, ends the split. */
+  const dissolveSplit = (tabId: number) => {
+    const id = splitViewIds.get(tabId);
+    if (id === undefined) return;
+    for (const [t, s] of [...splitViewIds]) if (s === id) splitViewIds.delete(t);
+  };
   const snapshot = (t: Tab): Tab => ({
     ...t,
     ...(splitViewEnabled ? { splitViewId: splitViewIds.get(t.id) ?? SPLIT_VIEW_ID_NONE } : {}),
@@ -421,6 +458,7 @@ export function createFakeChromeApi(
     if (tab.windowId === targetWindowId) return;
     const from = tab.windowId;
     const wasActive = tab.active;
+    dissolveSplit(tab.id);
     tab.windowId = targetWindowId;
     tab.active = false;
     const remaining = windowTabs(from);
@@ -660,6 +698,7 @@ export function createFakeChromeApi(
   }
 
   function deleteTab(tab: Tab, isWindowClosing: boolean) {
+    dissolveSplit(tab.id);
     grantedScriptingTabs.delete(tab.id);
     tabs.delete(tab.id);
     pruneEmptyGroups();
@@ -714,7 +753,38 @@ export function createFakeChromeApi(
     ),
     create: op(
       'tabs.create',
-      (props: TabCreateProps) => snapshot(insertTab(props)),
+      (props: TabCreateProps) => {
+        const { splitWithTabId, ...rest } = props;
+        if (splitWithTabId === undefined) return snapshot(insertTab(rest));
+        if (createSplitMode === 'absent') throw new Error("Unexpected property: 'splitWithTabId'.");
+        const partner = mustTab(splitWithTabId);
+        if (createSplitMode === 'throws' || splitViewIds.has(partner.id)) {
+          throw new Error('tabs.create could not split');
+        }
+        // The documented conditions. The wording is ours: the docs give no error messages.
+        if ((rest.windowId ?? focusedWindowId) !== partner.windowId) {
+          throw new Error('The tab to split with must be in the same window as the new tab.');
+        }
+        const adjacent = [partner.index, partner.index + 1];
+        if (rest.index !== undefined && !adjacent.includes(rest.index)) {
+          throw new Error('The index must be adjacent to the tab to split with.');
+        }
+        if (rest.pinned !== undefined && rest.pinned !== partner.pinned) {
+          throw new Error('Tabs must share their pinned state.');
+        }
+        const tab = insertTab({
+          ...rest,
+          windowId: partner.windowId,
+          index: rest.index ?? partner.index + 1,
+          pinned: partner.pinned,
+        });
+        tab.groupId = partner.groupId;
+        const id = nextSplitViewId++;
+        splitViewEnabled = true;
+        splitViewIds.set(partner.id, id);
+        splitViewIds.set(tab.id, id);
+        return snapshot(tab);
+      },
       (p) => p
     ),
     update: op(
@@ -803,6 +873,19 @@ export function createFakeChromeApi(
     onRemoved: tabRemoved.subscribe,
     onActivated: tabActivated.subscribe,
     onReplaced: tabReplaced.subscribe,
+    onMoved: tabMoved.subscribe,
+    // Only a tab a script was run in has anything listening.
+    sendMessage: op(
+      'tabs.sendMessage',
+      (id: number, _message: unknown) => {
+        mustTab(id);
+        if (!scriptingCalls.some((c) => c.tabId === id)) {
+          throw new Error('Could not establish connection. Receiving end does not exist.');
+        }
+        return true as unknown;
+      },
+      (tabId, message) => ({ tabId, message })
+    ),
     move: op(
       'tabs.move',
       (id: number, props: { windowId?: number; index: number }) => {
@@ -811,12 +894,16 @@ export function createFakeChromeApi(
         mustWindow(target);
         const from = tab.windowId;
         const wasActive = tab.active;
+        const fromIndex = tab.index;
         tab.windowId = target;
         if (target !== from) {
+          dissolveSplit(tab.id);
           tab.active = false;
           tab.groupId = TAB_GROUP_ID_NONE;
           pruneEmptyGroups();
           reindex(from);
+          // Chrome closes a window that has no tabs left.
+          if (windowTabs(from).length === 0) dropWindow(from);
           if (wasActive) {
             const next = windowTabs(from).at(0);
             if (next && !next.active) activate(next);
@@ -833,6 +920,8 @@ export function createFakeChromeApi(
         });
         settleGroupAfterMove(tab, others);
         if (target !== from && others.length === 1) activate(tab);
+        // As in Chrome: only a move within a window is `onMoved`.
+        if (target === from && tab.index !== fromIndex) tabMoved.emit(tab.id);
         return snapshot(tab);
       },
       (id, props) => ({ id, ...props })
@@ -859,7 +948,7 @@ export function createFakeChromeApi(
     // api.tabs.createSplit === 'function'` is the §7.16 rule 10 feature detection.
     get createSplit(): ChromeApi['tabs']['createSplit'] {
       if (createSplitMode === 'absent') return undefined;
-      return async (tabIds: [number, number]) => {
+      return op('tabs.createSplit', (tabIds: [number, number]) => {
         if (createSplitMode === 'throws') throw new Error('tabs.createSplit refused');
         const a = mustTab(tabIds[0]);
         const b = mustTab(tabIds[1]);
@@ -882,7 +971,15 @@ export function createFakeChromeApi(
         splitViewEnabled = true;
         splitViewIds.set(a.id, id);
         splitViewIds.set(b.id, id);
-      };
+      });
+    },
+    get unsplit(): ChromeApi['tabs']['unsplit'] {
+      if (createSplitMode === 'absent') return undefined;
+      return op('tabs.unsplit', (splitViewId: number) => {
+        const panes = [...splitViewIds].filter(([, id]) => id === splitViewId);
+        if (panes.length === 0) throw new Error(`No split view with id: ${splitViewId}.`);
+        for (const [tabId] of panes) splitViewIds.delete(tabId);
+      });
     },
   };
 
@@ -958,9 +1055,19 @@ export function createFakeChromeApi(
     ),
     create: op(
       'windows.create',
-      (props?: { url?: string; focused?: boolean }) => {
+      (props?: { url?: string; tabId?: number; focused?: boolean }) => {
+        const moved = props?.tabId === undefined ? undefined : mustTab(props.tabId);
         const w = newWindow(props?.focused ?? true);
-        insertTab({ windowId: w.id, url: props?.url });
+        if (moved) {
+          emitGroupChanges(() => {
+            moved.groupId = TAB_GROUP_ID_NONE;
+            moveTabToWindow(moved, w.id);
+          });
+          unpinTab(moved);
+          moved.index = 0;
+          activate(moved);
+          pruneEmptyGroups();
+        } else insertTab({ windowId: w.id, url: props?.url });
         return { ...mustWindow(w.id) };
       },
       (p) => p
@@ -975,7 +1082,7 @@ export function createFakeChromeApi(
           top?: number;
           width?: number;
           height?: number;
-          state?: 'normal' | 'minimized' | 'maximized';
+          state?: 'normal' | 'minimized' | 'maximized' | 'fullscreen';
         }
       ) => {
         const w = mustWindow(id);
@@ -1371,6 +1478,7 @@ export function createFakeChromeApi(
     },
   };
   let permissionAnswer = true;
+  const permissionRemoved = emitter<[]>('permissions.onRemoved');
   const shown = new Map<string, { title: string; message: string }>();
   const notificationClicked = emitter<[string]>('notifications.onClicked');
 
@@ -1423,8 +1531,10 @@ export function createFakeChromeApi(
           if (g === o || originCovers(o, g)) removed = grantedOrigins.delete(g) || removed;
         }
       }
+      if (removed) permissionRemoved.emit();
       return removed;
     },
+    onRemoved: permissionRemoved.subscribe,
   };
   const notificationsApi: ChromeApi['notifications'] = {
     create: async (id, options) => {
@@ -1488,6 +1598,7 @@ export function createFakeChromeApi(
   };
 
   const systemApi: ChromeApi['system'] = {
+    display: { getInfo: op('system.display.getInfo', () => structuredClone(displays)) },
     memory: {
       getInfo: op('system.memory.getInfo', () => ({ ...memory })),
     },
@@ -1526,6 +1637,27 @@ export function createFakeChromeApi(
     },
     log,
     scriptingCalls,
+    setExtensions(list) {
+      extensions.clear();
+      for (const e of list) {
+        extensions.set(e.id, {
+          name: e.id,
+          enabled: true,
+          type: 'extension',
+          mayDisable: true,
+          installType: 'normal',
+          ...e,
+        });
+      }
+    },
+    userSetExtension(id, state) {
+      const e = extensions.get(id);
+      if (!e) return;
+      if (state === 'removed') extensions.delete(id);
+      else toggle(e, state === 'on');
+    },
+    extensionEnabled: (id) => extensions.get(id)?.enabled,
+    insertedCss: (tabId) => [...(css.get(tabId) ?? [])],
     ops: () => log.filter((e) => e.outcome === 'ok').map((e) => e.op),
     clearLog: () => {
       log.length = 0;
@@ -1614,11 +1746,11 @@ export function createFakeChromeApi(
     setPermission(name, isGranted) {
       if (isOriginPattern(name)) {
         if (isGranted) grantedOrigins.add(name);
-        else grantedOrigins.delete(name);
+        else if (grantedOrigins.delete(name)) permissionRemoved.emit();
         return;
       }
       if (isGranted) granted.add(name);
-      else granted.delete(name);
+      else if (granted.delete(name)) permissionRemoved.emit();
     },
     cookies: {
       all: () => [...cookieStore.values()].map((c) => ({ ...c })),
@@ -1668,6 +1800,9 @@ export function createFakeChromeApi(
       tab.muted = muted;
       tabUpdated.emit(tab.id, { muted }, snapshot(tab));
     },
+    setDisplays(next) {
+      displays = next;
+    },
     setSplitView(tabIds) {
       splitViewEnabled = true;
       const id = nextSplitViewId++;
@@ -1693,8 +1828,89 @@ export function createFakeChromeApi(
     listenerErrors,
   };
 
+  // ---- other extensions, injected CSS, browsing data -------------------------------------
+
+  const extensions = new Map<string, ExtensionInfo>();
+  const extensionEnabled = emitter<[ExtensionInfo]>('management.onEnabled');
+  const css = new Map<number, string[]>();
+  const needs = (name: string) => {
+    if (!granted.has(name)) throw new Error(`The ${name} permission is not granted`);
+  };
+  const extension = (id: string) => {
+    needs('management');
+    const e = extensions.get(id);
+    if (!e) throw new Error(`Failed to find extension with id ${id}.`);
+    return e;
+  };
+  const toggle = (e: ExtensionInfo, enabled: boolean) => {
+    if (e.enabled === enabled) return;
+    e.enabled = enabled;
+    if (enabled) extensionEnabled.emit({ ...e });
+  };
+  const hostFor = (tabId: number) => {
+    const tab = mustTab(tabId);
+    const url = tab.url || tab.pendingUrl || '';
+    if (![...grantedOrigins].some((g) => originCoversUrl(g, url))) {
+      throw new Error('Missing host permission for the tab');
+    }
+  };
+  const managementApi: ChromeApi['management'] = {
+    getSelf: async () => ({
+      id: 'tagged.test',
+      name: 'Tagged',
+      enabled: true,
+      type: 'extension',
+      mayDisable: true,
+      installType: 'normal',
+    }),
+    getAll: op('management.getAll', () => {
+      needs('management');
+      return [...extensions.values()].map((e) => ({ ...e }));
+    }),
+    get: op(
+      'management.get',
+      (id: string) => ({ ...extension(id) }),
+      (id) => ({ id })
+    ),
+    setEnabled: op(
+      'management.setEnabled',
+      (id: string, enabled: boolean) => toggle(extension(id), enabled),
+      (id, enabled) => ({ id, enabled })
+    ),
+    onEnabled: extensionEnabled.subscribe,
+  };
+  const browsingDataApi: ChromeApi['browsingData'] = {
+    remove: op(
+      'browsingData.remove',
+      (_options: { origins: [string] }, _data: Partial<Record<SiteDataType, boolean>>) => {
+        needs('browsingData');
+      },
+      (options, data) => ({ options, data })
+    ),
+  };
+
   return {
     scripting: {
+      insertCSS: op(
+        'scripting.insertCSS',
+        (injection: { target: { tabId: number }; css: string }) => {
+          hostFor(injection.target.tabId);
+          const sheets = css.get(injection.target.tabId) ?? [];
+          css.set(injection.target.tabId, [...sheets, injection.css]);
+        },
+        (i) => ({ tabId: i.target.tabId })
+      ),
+      removeCSS: op(
+        'scripting.removeCSS',
+        (injection: { target: { tabId: number }; css: string }) => {
+          hostFor(injection.target.tabId);
+          const sheets = [...(css.get(injection.target.tabId) ?? [])];
+          const at = sheets.indexOf(injection.css);
+          if (at >= 0) sheets.splice(at, 1);
+          css.set(injection.target.tabId, sheets);
+        },
+        (i) => ({ tabId: i.target.tabId })
+      ),
       executeScript: op(
         'scripting.executeScript',
         (injection: {
@@ -1753,6 +1969,8 @@ export function createFakeChromeApi(
     permissions: permissionsApi,
     sessions: sessionsApi,
     cookies: cookiesApi,
+    management: managementApi,
+    browsingData: browsingDataApi,
     notifications: notificationsApi,
     system: systemApi,
     offscreen: offscreenApi,

@@ -1,24 +1,24 @@
 'use client';
 
-import { useState } from 'react';
-import Link from 'next/link';
-import { Switch } from '@tag-manager/ui';
-import { 
+import {
   ArrowLeftIcon,
-  PlusIcon,
-  Cog6ToothIcon,
-  TrashIcon,
-  PencilIcon,
-  DocumentDuplicateIcon,
+  CircleStackIcon,
+  ClipboardDocumentIcon,
   CodeBracketIcon,
+  Cog6ToothIcon,
+  DocumentDuplicateIcon,
+  EyeIcon,
   FolderIcon,
   GlobeAltIcon,
   KeyIcon,
-  CircleStackIcon,
-  ClipboardDocumentIcon,
+  PencilIcon,
+  PlusIcon,
+  TrashIcon,
   XMarkIcon,
-  EyeIcon
 } from '@heroicons/react/24/outline';
+import { Switch } from '@tag-manager/ui';
+import Link from 'next/link';
+import { useState } from 'react';
 
 interface DeveloperPath {
   id: string;
@@ -62,16 +62,16 @@ const mockStorageProfiles: StorageProfile[] = [
         type: 'localStorage',
         key: 'auth_token',
         value: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
-        domain: 'localhost:3000'
+        domain: 'localhost:3000',
       },
       {
         id: 'auth-2',
         type: 'localStorage',
         key: 'user_id',
         value: 'user_123',
-        domain: 'localhost:3000'
-      }
-    ]
+        domain: 'localhost:3000',
+      },
+    ],
   },
   {
     id: 'admin-profile',
@@ -85,17 +85,17 @@ const mockStorageProfiles: StorageProfile[] = [
         type: 'localStorage',
         key: 'user_role',
         value: 'admin',
-        domain: 'localhost:3000'
+        domain: 'localhost:3000',
       },
       {
         id: 'admin-2',
         type: 'localStorage',
         key: 'debug_mode',
         value: 'true',
-        domain: 'localhost:3000'
-      }
-    ]
-  }
+        domain: 'localhost:3000',
+      },
+    ],
+  },
 ];
 
 const mockPaths: DeveloperPath[] = [
@@ -107,7 +107,7 @@ const mockPaths: DeveloperPath[] = [
     status: 'active',
     type: 'local',
     queryParams: { id: '123', view: 'list' },
-    storageProfile: 'auth-profile'
+    storageProfile: 'auth-profile',
   },
   {
     id: '2',
@@ -117,7 +117,7 @@ const mockPaths: DeveloperPath[] = [
     status: 'inactive',
     type: 'local',
     queryParams: { sort: 'name' },
-    storageProfile: 'admin-profile'
+    storageProfile: 'admin-profile',
   },
   {
     id: '3',
@@ -127,8 +127,8 @@ const mockPaths: DeveloperPath[] = [
     status: 'active',
     type: 'local',
     queryParams: {},
-    storageProfile: 'auth-profile'
-  }
+    storageProfile: 'auth-profile',
+  },
 ];
 
 const mockStorage: StorageItem[] = [
@@ -137,43 +137,43 @@ const mockStorage: StorageItem[] = [
     type: 'localStorage',
     key: 'debug_mode',
     value: 'true',
-    domain: 'localhost:3000'
+    domain: 'localhost:3000',
   },
   {
     id: '2',
     type: 'localStorage',
     key: 'feature_flags',
     value: '{"newUI":true,"betaFeatures":false,"mockAPI":true}',
-    domain: 'localhost:3000'
+    domain: 'localhost:3000',
   },
   {
     id: '3',
     type: 'localStorage',
     key: 'theme_preference',
     value: 'dark',
-    domain: 'localhost:3000'
+    domain: 'localhost:3000',
   },
   {
     id: '4',
     type: 'sessionStorage',
     key: 'build_timestamp',
     value: '1703123456789',
-    domain: 'localhost:3000'
+    domain: 'localhost:3000',
   },
   {
     id: '5',
     type: 'localStorage',
     key: 'api_endpoint',
     value: 'http://localhost:3001/api',
-    domain: 'localhost:3000'
+    domain: 'localhost:3000',
   },
   {
     id: '6',
     type: 'localStorage',
     key: 'sidebar_collapsed',
     value: 'false',
-    domain: 'localhost:3000'
-  }
+    domain: 'localhost:3000',
+  },
 ];
 
 export default function DeveloperModePage() {
@@ -183,27 +183,27 @@ export default function DeveloperModePage() {
   const [showAddProfile, setShowAddProfile] = useState(false);
   const [baseUrl, setBaseUrl] = useState('http://localhost:3000');
   const [selectedProfile, setSelectedProfile] = useState<string | null>(null);
-  
+
   const [newPath, setNewPath] = useState({
     name: '',
     path: '',
     tags: [] as string[],
     queryParams: {} as Record<string, string>,
-    storageProfile: ''
+    storageProfile: '',
   });
 
   const [newStorage, setNewStorage] = useState({
     type: 'localStorage' as const,
     key: '',
     value: '',
-    pathId: ''
+    pathId: '',
   });
 
   const [newProfile, setNewProfile] = useState({
     name: '',
     description: '',
     urlPattern: '',
-    autoApply: false
+    autoApply: false,
   });
 
   const [tempQueryKey, setTempQueryKey] = useState('');
@@ -211,12 +211,12 @@ export default function DeveloperModePage() {
 
   const addQueryParam = () => {
     if (tempQueryKey && tempQueryValue) {
-      setNewPath(prev => ({
+      setNewPath((prev) => ({
         ...prev,
         queryParams: {
           ...prev.queryParams,
-          [tempQueryKey]: tempQueryValue
-        }
+          [tempQueryKey]: tempQueryValue,
+        },
       }));
       setTempQueryKey('');
       setTempQueryValue('');
@@ -224,11 +224,9 @@ export default function DeveloperModePage() {
   };
 
   const removeQueryParam = (key: string) => {
-    setNewPath(prev => ({
+    setNewPath((prev) => ({
       ...prev,
-      queryParams: Object.fromEntries(
-        Object.entries(prev.queryParams).filter(([k]) => k !== key)
-      )
+      queryParams: Object.fromEntries(Object.entries(prev.queryParams).filter(([k]) => k !== key)),
     }));
   };
 
@@ -240,7 +238,7 @@ export default function DeveloperModePage() {
       path: '',
       tags: [],
       queryParams: {},
-      storageProfile: ''
+      storageProfile: '',
     });
   };
 
@@ -251,7 +249,7 @@ export default function DeveloperModePage() {
       type: 'localStorage',
       key: '',
       value: '',
-      pathId: ''
+      pathId: '',
     });
   };
 
@@ -262,7 +260,7 @@ export default function DeveloperModePage() {
       name: '',
       description: '',
       urlPattern: '',
-      autoApply: false
+      autoApply: false,
     });
   };
 
@@ -284,16 +282,18 @@ export default function DeveloperModePage() {
                 <CodeBracketIcon className="h-6 w-6" />
                 Developer Mode
               </h1>
-              <p className="text-sm text-base-content/70">Development paths and browser storage management</p>
+              <p className="text-sm text-base-content/70">
+                Development paths and browser storage management
+              </p>
             </div>
           </div>
-          
+
           <div className="flex items-center gap-2">
             <div className="flex items-center">
               <Switch color="success" defaultChecked />
               <span className="text-sm ml-2">Developer Mode</span>
             </div>
-            
+
             <button className="btn btn-ghost btn-square btn-sm" title="Settings">
               <Cog6ToothIcon className="h-4 w-4" />
             </button>
@@ -305,8 +305,8 @@ export default function DeveloperModePage() {
           <button
             onClick={() => setActiveTab('paths')}
             className={`px-6 py-3 rounded-lg text-sm font-medium transition-colors ${
-              activeTab === 'paths' 
-                ? 'bg-primary text-primary-content' 
+              activeTab === 'paths'
+                ? 'bg-primary text-primary-content'
                 : 'bg-base-200 text-base-content hover:bg-base-300'
             }`}
           >
@@ -316,8 +316,8 @@ export default function DeveloperModePage() {
           <button
             onClick={() => setActiveTab('storage')}
             className={`px-6 py-3 rounded-lg text-sm font-medium transition-colors ${
-              activeTab === 'storage' 
-                ? 'bg-primary text-primary-content' 
+              activeTab === 'storage'
+                ? 'bg-primary text-primary-content'
                 : 'bg-base-200 text-base-content hover:bg-base-300'
             }`}
           >
@@ -327,8 +327,8 @@ export default function DeveloperModePage() {
           <button
             onClick={() => setActiveTab('profiles')}
             className={`px-6 py-3 rounded-lg text-sm font-medium transition-colors ${
-              activeTab === 'profiles' 
-                ? 'bg-primary text-primary-content' 
+              activeTab === 'profiles'
+                ? 'bg-primary text-primary-content'
                 : 'bg-base-200 text-base-content hover:bg-base-300'
             }`}
           >
@@ -348,9 +348,9 @@ export default function DeveloperModePage() {
                 <span className="label-text font-medium">Localhost Base URL</span>
               </label>
               <div className="flex gap-2">
-                <input 
-                  type="text" 
-                  className="input input-bordered flex-1 max-w-md" 
+                <input
+                  type="text"
+                  className="input input-bordered flex-1 max-w-md"
                   value={baseUrl}
                   onChange={(e) => setBaseUrl(e.target.value)}
                   placeholder="http://localhost:3000"
@@ -363,7 +363,7 @@ export default function DeveloperModePage() {
             <div className="mb-6">
               <div className="flex items-center justify-between mb-4">
                 <h2 className="text-xl font-semibold">Developer Paths</h2>
-                <button 
+                <button
                   onClick={() => setShowAddPath(true)}
                   className="btn btn-primary btn-sm gap-2"
                 >
@@ -378,8 +378,8 @@ export default function DeveloperModePage() {
                     <div className="card-body p-4">
                       <div className="flex items-start justify-between">
                         <div className="flex items-start gap-3">
-                          <input 
-                            type="checkbox" 
+                          <input
+                            type="checkbox"
                             className="checkbox checkbox-sm mt-1"
                             checked={path.status === 'active'}
                             readOnly
@@ -387,16 +387,21 @@ export default function DeveloperModePage() {
                           <div className="flex-1">
                             <div className="flex items-center gap-2 mb-2">
                               <h3 className="font-semibold">{path.name}</h3>
-                              <span className={`badge badge-sm ${path.status === 'active' ? 'badge-success' : 'badge-outline'}`}>
+                              <span
+                                className={`badge badge-sm ${path.status === 'active' ? 'badge-success' : 'badge-outline'}`}
+                              >
                                 {path.type}
                               </span>
                               {path.storageProfile && (
                                 <span className="badge badge-secondary badge-xs">
-                                  {mockStorageProfiles.find(p => p.id === path.storageProfile)?.name}
+                                  {
+                                    mockStorageProfiles.find((p) => p.id === path.storageProfile)
+                                      ?.name
+                                  }
                                 </span>
                               )}
                             </div>
-                            
+
                             <div className="text-sm text-base-content/70 mb-2 font-mono bg-base-300 p-2 rounded">
                               {path.path}
                               {Object.keys(path.queryParams).length > 0 && (
@@ -405,13 +410,14 @@ export default function DeveloperModePage() {
                                   {Object.entries(path.queryParams).map(([key, value], idx) => (
                                     <span key={key}>
                                       {idx > 0 && '&'}
-                                      <span className="text-primary">{key}</span>=<span className="text-secondary">{value}</span>
+                                      <span className="text-primary">{key}</span>=
+                                      <span className="text-secondary">{value}</span>
                                     </span>
                                   ))}
                                 </>
                               )}
                             </div>
-                            
+
                             <div className="flex gap-1">
                               {path.tags.map((tag) => (
                                 <span key={tag} className="badge badge-outline badge-xs">
@@ -421,16 +427,16 @@ export default function DeveloperModePage() {
                             </div>
                           </div>
                         </div>
-                        
+
                         <div className="flex items-center gap-2">
-                          <button 
+                          <button
                             onClick={() => copyToClipboard(path.path)}
                             className="btn btn-ghost btn-square btn-xs"
                             title="Copy URL"
                           >
                             <ClipboardDocumentIcon className="h-3 w-3" />
                           </button>
-                          <button 
+                          <button
                             onClick={() => window.open(path.path, '_blank')}
                             className="btn btn-ghost btn-square btn-xs"
                             title="Open in new tab"
@@ -441,19 +447,28 @@ export default function DeveloperModePage() {
                             <button tabIndex={0} className="btn btn-ghost btn-square btn-xs">
                               <Cog6ToothIcon className="h-3 w-3" />
                             </button>
-                            <ul tabIndex={0} className="dropdown-content z-[1] menu p-2 shadow bg-base-100 rounded-box w-40">
-                              <li><a>
-                                <PencilIcon className="h-3 w-3" />
-                                Edit
-                              </a></li>
-                              <li><a>
-                                <DocumentDuplicateIcon className="h-3 w-3" />
-                                Duplicate
-                              </a></li>
-                              <li><a className="text-error">
-                                <TrashIcon className="h-3 w-3" />
-                                Delete
-                              </a></li>
+                            <ul
+                              tabIndex={0}
+                              className="dropdown-content z-[1] menu p-2 shadow bg-base-100 rounded-box w-40"
+                            >
+                              <li>
+                                <a>
+                                  <PencilIcon className="h-3 w-3" />
+                                  Edit
+                                </a>
+                              </li>
+                              <li>
+                                <a>
+                                  <DocumentDuplicateIcon className="h-3 w-3" />
+                                  Duplicate
+                                </a>
+                              </li>
+                              <li>
+                                <a className="text-error">
+                                  <TrashIcon className="h-3 w-3" />
+                                  Delete
+                                </a>
+                              </li>
                             </ul>
                           </div>
                         </div>
@@ -470,7 +485,7 @@ export default function DeveloperModePage() {
             <div className="mb-6">
               <div className="flex items-center justify-between mb-4">
                 <h2 className="text-xl font-semibold">Storage Management</h2>
-                <button 
+                <button
                   onClick={() => setShowAddStorage(true)}
                   className="btn btn-primary btn-sm gap-2"
                 >
@@ -487,22 +502,23 @@ export default function DeveloperModePage() {
                     <div>
                       <div className="font-medium text-info mb-1">Development Settings</div>
                       <div className="text-info/80 text-xs space-y-1">
-                        • Feature flags & debug modes<br/>
-                        • API endpoints & mock data<br/>
-                        • Build timestamps & versions
+                        • Feature flags & debug modes
+                        <br />• API endpoints & mock data
+                        <br />• Build timestamps & versions
                       </div>
                     </div>
                     <div>
                       <div className="font-medium text-info mb-1">UI Preferences</div>
                       <div className="text-info/80 text-xs space-y-1">
-                        • Theme & layout settings<br/>
-                        • Sidebar & panel states<br/>
-                        • User interface toggles
+                        • Theme & layout settings
+                        <br />• Sidebar & panel states
+                        <br />• User interface toggles
                       </div>
                     </div>
                   </div>
                   <div className="text-xs text-info/70 mt-2">
-                    <strong>Note:</strong> For user authentication tokens, use Storage Profiles with URL-specific patterns.
+                    <strong>Note:</strong> For user authentication tokens, use Storage Profiles with
+                    URL-specific patterns.
                   </div>
                 </div>
               </div>
@@ -521,21 +537,23 @@ export default function DeveloperModePage() {
                     {mockStorage.map((item) => (
                       <tr key={item.id}>
                         <td>
-                          <span className={`badge badge-sm ${
-                            item.type === 'localStorage' ? 'badge-primary' :
-                            item.type === 'sessionStorage' ? 'badge-secondary' :
-                            'badge-accent'
-                          }`}>
+                          <span
+                            className={`badge badge-sm ${
+                              item.type === 'localStorage'
+                                ? 'badge-primary'
+                                : item.type === 'sessionStorage'
+                                  ? 'badge-secondary'
+                                  : 'badge-accent'
+                            }`}
+                          >
                             {item.type}
                           </span>
                         </td>
                         <td className="font-mono text-sm">{item.key}</td>
-                        <td className="font-mono text-xs max-w-xs truncate">
-                          {item.value}
-                        </td>
+                        <td className="font-mono text-xs max-w-xs truncate">{item.value}</td>
                         <td>
                           <div className="flex gap-1">
-                            <button 
+                            <button
                               onClick={() => copyToClipboard(item.value)}
                               className="btn btn-ghost btn-square btn-xs"
                               title="Copy value"
@@ -545,7 +563,10 @@ export default function DeveloperModePage() {
                             <button className="btn btn-ghost btn-square btn-xs" title="Edit">
                               <PencilIcon className="h-3 w-3" />
                             </button>
-                            <button className="btn btn-ghost btn-square btn-xs text-error" title="Delete">
+                            <button
+                              className="btn btn-ghost btn-square btn-xs text-error"
+                              title="Delete"
+                            >
                               <TrashIcon className="h-3 w-3" />
                             </button>
                           </div>
@@ -563,7 +584,7 @@ export default function DeveloperModePage() {
             <div className="mb-6">
               <div className="flex items-center justify-between mb-4">
                 <h2 className="text-xl font-semibold">Storage Profiles</h2>
-                <button 
+                <button
                   onClick={() => setShowAddProfile(true)}
                   className="btn btn-primary btn-sm gap-2"
                 >
@@ -580,22 +601,25 @@ export default function DeveloperModePage() {
                         <div className="flex-1">
                           <div className="flex items-center gap-2 mb-2">
                             <h3 className="font-semibold">{profile.name}</h3>
-                            <span className={`badge badge-sm ${profile.autoApply ? 'badge-success' : 'badge-outline'}`}>
+                            <span
+                              className={`badge badge-sm ${profile.autoApply ? 'badge-success' : 'badge-outline'}`}
+                            >
                               {profile.autoApply ? 'Auto-apply' : 'Manual'}
                             </span>
                           </div>
-                          
+
                           <p className="text-sm text-base-content/70 mb-2">{profile.description}</p>
-                          
+
                           <div className="text-sm text-base-content/60 mb-3">
                             <span className="font-mono bg-base-300 px-2 py-1 rounded text-xs">
                               {profile.urlPattern}
                             </span>
                           </div>
-                          
+
                           <div className="flex items-center gap-2">
                             <span className="text-xs text-base-content/50">
-                              {profile.storageItems.length} storage item{profile.storageItems.length !== 1 ? 's' : ''}
+                              {profile.storageItems.length} storage item
+                              {profile.storageItems.length !== 1 ? 's' : ''}
                             </span>
                             {profile.storageItems.map((item, idx) => (
                               <span key={idx} className="badge badge-xs badge-outline">
@@ -604,9 +628,9 @@ export default function DeveloperModePage() {
                             ))}
                           </div>
                         </div>
-                        
+
                         <div className="flex items-center gap-2">
-                          <button 
+                          <button
                             onClick={() => setSelectedProfile(profile.id)}
                             className="btn btn-ghost btn-square btn-xs"
                             title="View details"
@@ -617,19 +641,28 @@ export default function DeveloperModePage() {
                             <button tabIndex={0} className="btn btn-ghost btn-square btn-xs">
                               <Cog6ToothIcon className="h-3 w-3" />
                             </button>
-                            <ul tabIndex={0} className="dropdown-content z-[1] menu p-2 shadow bg-base-100 rounded-box w-40">
-                              <li><a>
-                                <PencilIcon className="h-3 w-3" />
-                                Edit
-                              </a></li>
-                              <li><a>
-                                <DocumentDuplicateIcon className="h-3 w-3" />
-                                Duplicate
-                              </a></li>
-                              <li><a className="text-error">
-                                <TrashIcon className="h-3 w-3" />
-                                Delete
-                              </a></li>
+                            <ul
+                              tabIndex={0}
+                              className="dropdown-content z-[1] menu p-2 shadow bg-base-100 rounded-box w-40"
+                            >
+                              <li>
+                                <a>
+                                  <PencilIcon className="h-3 w-3" />
+                                  Edit
+                                </a>
+                              </li>
+                              <li>
+                                <a>
+                                  <DocumentDuplicateIcon className="h-3 w-3" />
+                                  Duplicate
+                                </a>
+                              </li>
+                              <li>
+                                <a className="text-error">
+                                  <TrashIcon className="h-3 w-3" />
+                                  Delete
+                                </a>
+                              </li>
                             </ul>
                           </div>
                         </div>
@@ -649,74 +682,79 @@ export default function DeveloperModePage() {
           <div className="modal-box max-w-2xl">
             <div className="flex justify-between items-center mb-6">
               <h3 className="font-bold text-lg">Add Development Path</h3>
-              <button className="btn btn-sm btn-circle btn-ghost" onClick={() => setShowAddPath(false)}>✕</button>
+              <button
+                className="btn btn-sm btn-circle btn-ghost"
+                onClick={() => setShowAddPath(false)}
+              >
+                ✕
+              </button>
             </div>
-            
+
             <div className="space-y-4">
               <div>
                 <label className="label">
                   <span className="label-text font-medium">Name</span>
                 </label>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   className="input input-bordered w-full"
                   placeholder="Dashboard"
                   value={newPath.name}
-                  onChange={(e) => setNewPath(prev => ({ ...prev, name: e.target.value }))}
+                  onChange={(e) => setNewPath((prev) => ({ ...prev, name: e.target.value }))}
                 />
               </div>
-              
+
               <div>
                 <label className="label">
                   <span className="label-text font-medium">Path</span>
                 </label>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   className="input input-bordered w-full"
                   placeholder="http://localhost:3000/"
                   value={newPath.path}
-                  onChange={(e) => setNewPath(prev => ({ ...prev, path: e.target.value }))}
+                  onChange={(e) => setNewPath((prev) => ({ ...prev, path: e.target.value }))}
                 />
               </div>
-              
+
               <div>
                 <label className="label">
                   <span className="label-text font-medium">Tags</span>
                 </label>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   className="input input-bordered w-full"
                   placeholder="Add tags..."
                 />
               </div>
-              
+
               <div>
                 <label className="label">
                   <span className="label-text font-medium">Query Parameters</span>
-                  <button 
-                    onClick={() => setNewPath(prev => ({ ...prev, queryParams: {} }))}
+                  <button
+                    onClick={() => setNewPath((prev) => ({ ...prev, queryParams: {} }))}
                     className="label-text-alt text-error cursor-pointer"
                   >
                     Clear All
                   </button>
                 </label>
-                
+
                 {Object.entries(newPath.queryParams).map(([key, value]) => (
                   <div key={key} className="flex items-center gap-2 mb-2">
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       className="input input-bordered input-sm flex-1"
                       value={key}
                       readOnly
                     />
                     <span>=</span>
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       className="input input-bordered input-sm flex-1"
                       value={value}
                       readOnly
                     />
-                    <button 
+                    <button
                       onClick={() => removeQueryParam(key)}
                       className="btn btn-ghost btn-square btn-sm text-error"
                     >
@@ -724,24 +762,24 @@ export default function DeveloperModePage() {
                     </button>
                   </div>
                 ))}
-                
+
                 <div className="flex items-center gap-2">
-                  <input 
-                    type="text" 
+                  <input
+                    type="text"
                     className="input input-bordered input-sm flex-1"
                     placeholder="New key"
                     value={tempQueryKey}
                     onChange={(e) => setTempQueryKey(e.target.value)}
                   />
                   <span>=</span>
-                  <input 
-                    type="text" 
+                  <input
+                    type="text"
                     className="input input-bordered input-sm flex-1"
                     placeholder="New value"
                     value={tempQueryValue}
                     onChange={(e) => setTempQueryValue(e.target.value)}
                   />
-                  <button 
+                  <button
                     onClick={addQueryParam}
                     className="btn btn-primary btn-sm"
                     disabled={!tempQueryKey || !tempQueryValue}
@@ -750,15 +788,17 @@ export default function DeveloperModePage() {
                   </button>
                 </div>
               </div>
-              
+
               <div>
                 <label className="label">
                   <span className="label-text font-medium">Storage Profile</span>
                 </label>
-                <select 
+                <select
                   className="select select-bordered w-full"
                   value={newPath.storageProfile}
-                  onChange={(e) => setNewPath(prev => ({ ...prev, storageProfile: e.target.value }))}
+                  onChange={(e) =>
+                    setNewPath((prev) => ({ ...prev, storageProfile: e.target.value }))
+                  }
                 >
                   <option value="">No storage profile</option>
                   {mockStorageProfiles.map((profile) => (
@@ -769,16 +809,18 @@ export default function DeveloperModePage() {
                 </select>
               </div>
             </div>
-            
+
             <div className="modal-action">
-              <button 
-                className="btn btn-primary" 
+              <button
+                className="btn btn-primary"
                 onClick={handleCreatePath}
                 disabled={!newPath.name || !newPath.path}
               >
                 Add Path
               </button>
-              <button className="btn" onClick={() => setShowAddPath(false)}>Cancel</button>
+              <button className="btn" onClick={() => setShowAddPath(false)}>
+                Cancel
+              </button>
             </div>
           </div>
         </div>
@@ -790,60 +832,69 @@ export default function DeveloperModePage() {
           <div className="modal-box">
             <div className="flex justify-between items-center mb-6">
               <h3 className="font-bold text-lg">Add Storage Item</h3>
-              <button className="btn btn-sm btn-circle btn-ghost" onClick={() => setShowAddStorage(false)}>✕</button>
+              <button
+                className="btn btn-sm btn-circle btn-ghost"
+                onClick={() => setShowAddStorage(false)}
+              >
+                ✕
+              </button>
             </div>
-            
+
             <div className="space-y-4">
               <div>
                 <label className="label">
                   <span className="label-text font-medium">Type</span>
                 </label>
-                <select 
+                <select
                   className="select select-bordered w-full"
                   value={newStorage.type}
-                  onChange={(e) => setNewStorage(prev => ({ ...prev, type: e.target.value as any }))}
+                  onChange={(e) =>
+                    setNewStorage((prev) => ({ ...prev, type: e.target.value as any }))
+                  }
                 >
                   <option value="localStorage">localStorage</option>
                   <option value="sessionStorage">sessionStorage</option>
                 </select>
               </div>
-              
+
               <div>
                 <label className="label">
                   <span className="label-text font-medium">Key</span>
                 </label>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   className="input input-bordered w-full"
                   placeholder="auth_token"
                   value={newStorage.key}
-                  onChange={(e) => setNewStorage(prev => ({ ...prev, key: e.target.value }))}
+                  onChange={(e) => setNewStorage((prev) => ({ ...prev, key: e.target.value }))}
                 />
               </div>
-              
+
               <div>
                 <label className="label">
                   <span className="label-text font-medium">Value</span>
                 </label>
-                <textarea 
-                  className="textarea textarea-bordered w-full" 
+                <textarea
+                  className="textarea textarea-bordered w-full"
                   placeholder="Enter value..."
                   rows={4}
                   value={newStorage.value}
-                  onChange={(e) => setNewStorage(prev => ({ ...prev, value: e.target.value }))}
+                  onChange={(e) => setNewStorage((prev) => ({ ...prev, value: e.target.value }))}
                 />
               </div>
             </div>
-            
+
             <div className="modal-action">
-              <button 
-                className="btn btn-primary" 
+              <button
+                className="btn btn-primary"
                 onClick={handleCreateStorage}
                 disabled={!newStorage.key || !newStorage.value}
               >
                 Add Storage Item
               </button>
-              <button className="btn" onClick={() => setShowAddStorage(false)}>Cancel</button>
+              <button className="btn" onClick={() => setShowAddStorage(false)}>
+                Cancel
+              </button>
             </div>
           </div>
         </div>
@@ -855,60 +906,71 @@ export default function DeveloperModePage() {
           <div className="modal-box">
             <div className="flex justify-between items-center mb-6">
               <h3 className="font-bold text-lg">Create Storage Profile</h3>
-              <button className="btn btn-sm btn-circle btn-ghost" onClick={() => setShowAddProfile(false)}>✕</button>
+              <button
+                className="btn btn-sm btn-circle btn-ghost"
+                onClick={() => setShowAddProfile(false)}
+              >
+                ✕
+              </button>
             </div>
-            
+
             <div className="space-y-4">
               <div>
                 <label className="label">
                   <span className="label-text font-medium">Profile Name</span>
                 </label>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   className="input input-bordered w-full"
                   placeholder="Authenticated User"
                   value={newProfile.name}
-                  onChange={(e) => setNewProfile(prev => ({ ...prev, name: e.target.value }))}
+                  onChange={(e) => setNewProfile((prev) => ({ ...prev, name: e.target.value }))}
                 />
               </div>
-              
+
               <div>
                 <label className="label">
                   <span className="label-text font-medium">Description</span>
                 </label>
-                <textarea 
-                  className="textarea textarea-bordered w-full" 
+                <textarea
+                  className="textarea textarea-bordered w-full"
                   placeholder="Profile description..."
                   rows={3}
                   value={newProfile.description}
-                  onChange={(e) => setNewProfile(prev => ({ ...prev, description: e.target.value }))}
+                  onChange={(e) =>
+                    setNewProfile((prev) => ({ ...prev, description: e.target.value }))
+                  }
                 />
               </div>
-              
+
               <div>
                 <label className="label">
                   <span className="label-text font-medium">URL Pattern</span>
                 </label>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   className="input input-bordered w-full"
                   placeholder="localhost:3000 or example.com"
                   value={newProfile.urlPattern}
-                  onChange={(e) => setNewProfile(prev => ({ ...prev, urlPattern: e.target.value }))}
+                  onChange={(e) =>
+                    setNewProfile((prev) => ({ ...prev, urlPattern: e.target.value }))
+                  }
                 />
                 <div className="text-xs text-base-content/60 mt-1">
                   Specify the URL pattern this profile should apply to
                 </div>
               </div>
-              
+
               <div className="form-control">
                 <label className="label cursor-pointer">
                   <span className="label-text font-medium">Auto-apply</span>
-                  <input 
-                    type="checkbox" 
+                  <input
+                    type="checkbox"
                     className="checkbox"
                     checked={newProfile.autoApply}
-                    onChange={(e) => setNewProfile(prev => ({ ...prev, autoApply: e.target.checked }))}
+                    onChange={(e) =>
+                      setNewProfile((prev) => ({ ...prev, autoApply: e.target.checked }))
+                    }
                   />
                 </label>
                 <div className="text-xs text-base-content/60">
@@ -916,16 +978,18 @@ export default function DeveloperModePage() {
                 </div>
               </div>
             </div>
-            
+
             <div className="modal-action">
-              <button 
-                className="btn btn-primary" 
+              <button
+                className="btn btn-primary"
                 onClick={handleCreateProfile}
                 disabled={!newProfile.name || !newProfile.urlPattern}
               >
                 Create Profile
               </button>
-              <button className="btn" onClick={() => setShowAddProfile(false)}>Cancel</button>
+              <button className="btn" onClick={() => setShowAddProfile(false)}>
+                Cancel
+              </button>
             </div>
           </div>
         </div>

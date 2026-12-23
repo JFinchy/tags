@@ -11,6 +11,13 @@
 
 ## Important
 
+- [ ] Tagged M4 final fixes, tabs and low power: splits when shelving and de-duplicating, merge Undo after suspend, mutes across a reload, lost access - see `tagged-m4-final-fixes-b.md`
+- [ ] Tagged M4-4 Nested tags: rename, merge, delete and Undo of a subtree, search, workspaces, titles - see `tagged-m4-4-nested-tags.md`
+- [ ] Tagged M4b-1 Connected GitHub (read-only): live PR state, shelve merged, review queue - see `tagged-m4b-connected-github.md`
+- [ ] Tagged M4-5 Type what you want done: preview, confirm, refusals - see `tagged-m4-5-type-what-you-want.md`
+- [ ] Tagged M4b-2 Split view (needs Chrome 155+), window tiling and merge - see `tagged-m4b-layouts.md`
+- [ ] Tagged M4 final fixes: merge keeps saved text, private purge of Undo records, crash relink, private-window shortcuts, Tidy name sources, command-box ignored words, tag changes across a merge Undo - see `tagged-m4-final-fixes.md`
+- [ ] Tagged M4 last fixes: "only close X" in the command box, "Suspend these" with a new site rule, video after switching back - see `tagged-m4-last-fixes.md`
 - [ ] Tagged M3-3 Work-item chips, threads, >open, !pr, >copy, >review PR, and profiles on https hosts - see `tagged-m3-surface.md` and steps 13-16 of `tagged-m3-dev.md`
 - [ ] Tagged M4-3a Local AI, Tidy my tabs, tag suggestions and summaries - see `tagged-m4-local-ai.md`
 - [ ] Tagged M4-3b Lineage, other devices, archive health, learned rules, crash banner - see `tagged-m4-context-safety.md`
@@ -26,6 +33,7 @@
 - [ ] Tagged M2-2a Find: omnibox, suspend, tag suggestions, retrieval counter - see `tagged-m2-find.md`
 - [ ] No Twins port-aware matching and canonical rule hosts - see `no-twins-port-aware-matching.md`
 - [ ] Tagged M4 merged behaviour: private windows, learned rules in Tidy, shared localhost access - see `tagged-m4-merge.md`
+- [ ] Tagged Open in, Home URL, lighter pages, paused extensions, clear site data - see `tagged-m4b-calm.md`
 
 ## Minor
 

@@ -126,3 +126,11 @@ describe('format then parse', () => {
     );
   });
 });
+
+describe('nested tags in titles (M4-4)', () => {
+  it('writes #work/client-a and reads it back', () => {
+    const written = formatTitleTags('Page', ['work/client-a', 'ci/cd']);
+    expect(written).toBe('Page #ci/cd #work/client-a');
+    expect(parseTitleTags(written)).toEqual({ title: 'Page', tags: ['ci/cd', 'work/client-a'] });
+  });
+});

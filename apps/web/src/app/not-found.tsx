@@ -1,15 +1,15 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import Link from 'next/link';
-import { 
-  HomeIcon, 
-  MagnifyingGlassIcon, 
+import {
   ArrowPathIcon,
   ExclamationTriangleIcon,
+  FolderIcon,
+  HomeIcon,
+  MagnifyingGlassIcon,
   TagIcon,
-  FolderIcon
 } from '@heroicons/react/24/outline';
+import Link from 'next/link';
+import { useEffect, useState } from 'react';
 
 export default function NotFound() {
   const [tabCount, setTabCount] = useState(47);
@@ -19,7 +19,7 @@ export default function NotFound() {
   useEffect(() => {
     // Simulate browser tab counter
     const interval = setInterval(() => {
-      setTabCount(prev => Math.max(1, prev + Math.floor(Math.random() * 3) - 1));
+      setTabCount((prev) => Math.max(1, prev + Math.floor(Math.random() * 3) - 1));
     }, 2000);
     return () => clearInterval(interval);
   }, []);
@@ -33,24 +33,44 @@ export default function NotFound() {
   };
 
   const quickLinks = [
-    { name: 'Tab Search', href: '/prototype/website-search', icon: '🔍', description: 'Find your lost tabs' },
-    { name: 'Workspace Manager', href: '/prototype/workspace-manager', icon: '🗂️', description: 'Organize your chaos' },
-    { name: 'Tag Manager', href: '/prototype/tag-manager', icon: '🏷️', description: 'Label everything' },
-    { name: 'Modal Demo', href: '/internal/modal-demo', icon: '🎭', description: 'Extension testing' }
+    {
+      name: 'Tab Search',
+      href: '/prototype/website-search',
+      icon: '🔍',
+      description: 'Find your lost tabs',
+    },
+    {
+      name: 'Workspace Manager',
+      href: '/prototype/workspace-manager',
+      icon: '🗂️',
+      description: 'Organize your chaos',
+    },
+    {
+      name: 'Tag Manager',
+      href: '/prototype/tag-manager',
+      icon: '🏷️',
+      description: 'Label everything',
+    },
+    {
+      name: 'Modal Demo',
+      href: '/internal/modal-demo',
+      icon: '🎭',
+      description: 'Extension testing',
+    },
   ];
 
   const funFacts = [
-    "The average user has 23 tabs open right now",
+    'The average user has 23 tabs open right now',
     "You've probably forgotten about 12 tabs today",
-    "That YouTube video from 3 weeks ago is still open somewhere",
-    "Your browser is probably using 4GB of RAM for those tabs"
+    'That YouTube video from 3 weeks ago is still open somewhere',
+    'Your browser is probably using 4GB of RAM for those tabs',
   ];
 
   const [currentFact, setCurrentFact] = useState(0);
 
   useEffect(() => {
     const factInterval = setInterval(() => {
-      setCurrentFact(prev => (prev + 1) % funFacts.length);
+      setCurrentFact((prev) => (prev + 1) % funFacts.length);
     }, 3000);
     return () => clearInterval(factInterval);
   }, []);
@@ -99,8 +119,8 @@ export default function NotFound() {
               Oops! This tab got lost in the void
             </h1>
             <p className="text-xl text-gray-600 mb-6 max-w-2xl mx-auto">
-              Looks like this page wandered off into one of those forgotten browser tabs. 
-              Don't worry, we've all been there with 47 tabs open and no idea where anything is.
+              Looks like this page wandered off into one of those forgotten browser tabs. Don't
+              worry, we've all been there with 47 tabs open and no idea where anything is.
             </p>
           </div>
 
@@ -135,7 +155,9 @@ export default function NotFound() {
           <div className="bg-gradient-to-r from-purple-100 to-blue-100 rounded-lg p-4 mb-8 max-w-lg mx-auto">
             <div className="flex items-center gap-2 mb-2">
               <div className="w-2 h-2 bg-purple-500 rounded-full animate-pulse"></div>
-              <span className="text-sm font-medium text-purple-800">Tab Fact #{currentFact + 1}</span>
+              <span className="text-sm font-medium text-purple-800">
+                Tab Fact #{currentFact + 1}
+              </span>
             </div>
             <p className="text-sm text-purple-700 transition-all duration-500">
               {funFacts[currentFact]}
@@ -160,9 +182,7 @@ export default function NotFound() {
                   <div className="font-medium text-gray-900 group-hover:text-primary-600">
                     {link.name}
                   </div>
-                  <div className="text-sm text-gray-500 mt-1">
-                    {link.description}
-                  </div>
+                  <div className="text-sm text-gray-500 mt-1">{link.description}</div>
                 </Link>
               ))}
             </div>
@@ -170,14 +190,11 @@ export default function NotFound() {
 
           {/* Action Buttons */}
           <div className="flex flex-col sm:flex-row gap-4 justify-center items-center">
-            <Link
-              href="/"
-              className="btn btn-primary btn-lg gap-2 group"
-            >
+            <Link href="/" className="btn btn-primary btn-lg gap-2 group">
               <HomeIcon className="h-5 w-5 group-hover:scale-110 transition-transform" />
               Go Home
             </Link>
-            
+
             <button
               onClick={() => window.history.back()}
               className="btn btn-outline btn-lg gap-2 group"
@@ -186,10 +203,7 @@ export default function NotFound() {
               Go Back
             </button>
 
-            <Link
-              href="/prototype/website-search"
-              className="btn btn-ghost btn-lg gap-2 group"
-            >
+            <Link href="/prototype/website-search" className="btn btn-ghost btn-lg gap-2 group">
               <TagIcon className="h-5 w-5 group-hover:rotate-12 transition-transform" />
               Search Tabs
             </Link>
@@ -219,7 +233,7 @@ export default function NotFound() {
               left: `${Math.random() * 100}%`,
               top: `${Math.random() * 100}%`,
               animationDelay: `${i * 0.5}s`,
-              animationDuration: `${3 + Math.random() * 2}s`
+              animationDuration: `${3 + Math.random() * 2}s`,
             }}
           >
             {['📊 Analytics', '🎵 Music', '📧 Email', '📚 Docs', '🛒 Shopping', '📰 News'][i]}

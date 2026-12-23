@@ -1,4 +1,5 @@
 import type { TaggedDb } from '../domain/db';
+import { resplit } from '../domain/layouts/pairs';
 import { focusTab } from '../domain/mru';
 import { recordRetrieval } from '../domain/retrieval';
 import { readSection, workCollapseOptions } from '../domain/settings';
@@ -33,6 +34,8 @@ export interface OpenArchiveOptions {
    * another tab. It never navigates any other page away (omnibox `currentTab`).
    */
   reuseNewTabPage?: boolean;
+  /** How to open the page when it is not open yet (split view's "open beside"). */
+  create?: (url: string) => Promise<Tab>;
 }
 
 export type OpenArchiveResult =
@@ -105,7 +108,9 @@ export async function openArchivePage(
       tab = await api.tabs.update(current.id, { url: page.url });
     }
   }
-  tab ??= await api.tabs.create({ url: page.url, active });
+  tab ??= await (options.create?.(page.url) ?? api.tabs.create({ url: page.url, active }));
+  // Its split partner may be open already: put the two back together (§7.15).
+  await resplit(api, db, [tab.id]);
 
   const { retrievalCounter } = await readSection(api, 'search');
   const { counted } = await recordRetrieval(db, page.key, deps.now(), {

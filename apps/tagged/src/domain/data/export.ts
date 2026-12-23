@@ -144,6 +144,8 @@ export async function buildExport(
       name: t.name,
       key: t.key,
       color: t.color,
+      ...(t.colorSet ? { colorSet: true } : {}),
+      ...(t.inherits ? { inherits: true } : {}),
       createdAt: t.createdAt,
     })),
     pages: exportedPages,

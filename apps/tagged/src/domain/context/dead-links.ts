@@ -249,3 +249,14 @@ async function run(deps: LinkDeps, offset: number, cancel?: AbortSignal): Promis
   if (at < pages.length) report.next = at;
   return report;
 }
+
+/** The "wait before asking again" times are kept by host: private hosts go. */
+export async function purgePrivateLinkHolds(api: ChromeApi, isPrivate: (url: string) => boolean) {
+  const raw = (await api.storage.session.get(HELD_KEY))[HELD_KEY];
+  if (!raw || typeof raw !== 'object') return;
+  const kept = Object.entries(raw).filter(
+    ([host]) => !(isPrivate(`https://${host}/`) || isPrivate(`http://${host}/`))
+  );
+  if (kept.length === Object.keys(raw).length) return;
+  await api.storage.session.set({ [HELD_KEY]: Object.fromEntries(kept) });
+}

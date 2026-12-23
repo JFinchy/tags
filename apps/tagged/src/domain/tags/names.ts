@@ -3,11 +3,15 @@ import { TAG_COLORS, type TagColor } from '../db';
 /** Longest tag name the domain accepts (after normalisation). */
 export const MAX_TAG_NAME_LENGTH = 200;
 
+/** The most levels a new tag the person types may have. Older and imported deeper tags keep working. */
+export const MAX_NEW_LEVELS = 3;
+
 /**
  * Tag names: trimmed, leading `#` removed, runs of whitespace become one `-`, NFC-normalised.
  * Case is kept for display; `tagKey` folds it for identity. Returns '' for a name with nothing
  * left (callers treat that as invalid). Any other character is allowed, including `:`, unicode
- * and emoji, so `#a:b` is the tag "a:b".
+ * and emoji, so `#a:b` is the tag "a:b". `/` makes a nested tag (see match.ts); spaces around it
+ * are trimmed, and nothing else about slashes is changed here, so a stored name keeps its identity.
  */
 export function normaliseTagName(raw: string): string {
   return (
@@ -20,6 +24,7 @@ export function normaliseTagName(raw: string): string {
       .trim()
       .replace(/^#+/, '')
       .trim()
+      .replace(/\s*\/\s*/gu, '/')
       .replace(/\s+/gu, '-')
   );
 }

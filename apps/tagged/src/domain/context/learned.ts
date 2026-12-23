@@ -1,4 +1,5 @@
 import type { TaggedDb } from '../db';
+import { sameTag } from '../tags/match';
 import { fold } from '../tags/names';
 import { hostOf } from '../tags/site';
 
@@ -145,12 +146,15 @@ export async function learnedRuleFor(
   return out;
 }
 
-/** `names` with the page's accepted tag rules applied (removed ones out, replacements in). */
+/**
+ * `names` with the page's accepted tag rules applied: removed ones out, replacements in. "Drop X"
+ * means exactly X, never what is under it, and applies to the incoming names only, so a rule that
+ * replaces a tag (even with its own child) always leaves the replacement.
+ */
 export function applyTagRules(names: readonly string[], rules: LearnedForPage): string[] {
-  const dropped = new Set(rules.dropTags.map(fold));
-  const kept = names.filter((n) => !dropped.has(fold(n)));
-  const have = new Set(kept.map(fold));
-  return [...kept, ...rules.addTags.filter((n) => !have.has(fold(n)) && !dropped.has(fold(n)))];
+  const kept = names.filter((n) => !rules.dropTags.some((d) => sameTag(d, n)));
+  const added = rules.addTags.filter((n) => !kept.some((k) => sameTag(k, n)));
+  return [...kept, ...added];
 }
 
 export async function purgePrivateLearned(db: TaggedDb, isPrivate: (url: string) => boolean) {

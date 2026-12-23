@@ -10,6 +10,7 @@ import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
 import type { TaggedDb } from '../db';
 import { inSharedGroup, sharedGroupIdsOrUnknown } from '../groups/shared';
+import { activeSplitPanes, splitIdOf } from '../layouts/panes';
 import { focusTab } from '../mru';
 import { readDuplicateSettings, workCollapseOptions } from '../settings';
 import type { SiteLookup } from '../sites/registry';
@@ -173,11 +174,16 @@ export function createDuplicateEngine(deps: DuplicateEngineDeps): DuplicateEngin
     tab.incognito !== true &&
     !deps.sites.isPrivateUrl(tab.url);
 
+  /** A pane of the split on screen in its window (§7.15). */
+  const onScreen = async (tab: Tab) => (await activeSplitPanes(api, tab.windowId)).includes(tab.id);
+
   async function closeNewForJump(tab: Tab & { url: string }, existing: Tab): Promise<void> {
     const shared = await sharedGroupIdsOrUnknown(api, tab.windowId);
     if (
       shared === undefined ||
       inSharedGroup(tab, shared) ||
+      // An active pane of a split is on screen with its partner, and stays (§7.15).
+      splitIdOf(tab) !== undefined ||
       !(tab.active && isNew(tab.id) && tab.audible !== true)
     ) {
       await flagDuplicate(api, tab.id, existing.id); // background or old tab: never closed
@@ -196,6 +202,10 @@ export function createDuplicateEngine(deps: DuplicateEngineDeps): DuplicateEngin
       await flagDuplicate(api, tab.id, existing.id);
       return;
     }
+    if (splitIdOf(again) !== undefined) {
+      await flagDuplicate(api, tab.id, existing.id);
+      return;
+    }
     await api.tabs.remove(tab.id);
   }
 
@@ -207,6 +217,7 @@ export function createDuplicateEngine(deps: DuplicateEngineDeps): DuplicateEngin
       old.pinned ||
       old.audible === true ||
       old.active ||
+      (await onScreen(old)) ||
       journal ||
       startupBorn.has(old.id) ||
       shared === undefined ||
@@ -247,6 +258,7 @@ export function createDuplicateEngine(deps: DuplicateEngineDeps): DuplicateEngin
         again.pinned ||
         again.audible === true ||
         again.active ||
+        (await onScreen(again)) ||
         sharedAgain === undefined ||
         inSharedGroup(again, sharedAgain)
       ) {
@@ -369,4 +381,15 @@ export function registerDuplicates(deps: DuplicateEngineDeps): {
       for (const off of offs) off();
     },
   };
+}
+
+/** The Undo record of an automatically closed duplicate. */
+export async function purgePrivateClosedDuplicate(
+  api: ChromeApi,
+  isPrivate: (url: string) => boolean
+) {
+  const record = (await api.storage.session.get(DUPLICATE_CLOSED_KEY))[DUPLICATE_CLOSED_KEY] as
+    | DuplicateClosedRecord
+    | undefined;
+  if (record && isPrivate(record.url)) await api.storage.session.remove(DUPLICATE_CLOSED_KEY);
 }

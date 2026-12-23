@@ -241,3 +241,17 @@ export function registerMemory(deps: {
     ready: keeper.reconcile(),
   };
 }
+
+/** Drops keep-loaded claims (tab id and host) for a host that is private now. */
+export async function purgePrivateClaims(api: ChromeApi, isPrivate: (url: string) => boolean) {
+  const raw = (await api.storage.local.get(MEMORY_CLAIMS_KEY))[MEMORY_CLAIMS_KEY];
+  if (!Array.isArray(raw)) return;
+  const kept = raw.filter(
+    (c) =>
+      !(Array.isArray(c) && typeof c[1] === 'string') ||
+      !(isPrivate(`https://${c[1]}/`) || isPrivate(`http://${c[1]}/`))
+  );
+  if (kept.length === raw.length) return;
+  if (kept.length === 0) await api.storage.local.remove(MEMORY_CLAIMS_KEY);
+  else await api.storage.local.set({ [MEMORY_CLAIMS_KEY]: kept });
+}

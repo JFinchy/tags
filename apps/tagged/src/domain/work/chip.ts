@@ -5,6 +5,7 @@ import {
   type WorkObject,
   type WorkProvider,
 } from '@tag-manager/url';
+import type { LiveChip } from '../github/view';
 
 /** What a palette row shows instead of a long title (§7.17 "Work-object chips"). */
 export interface WorkChip {
@@ -16,6 +17,8 @@ export interface WorkChip {
   title?: string;
   /** `files`, `commits`: the sub-page of the same object. */
   sub?: string;
+  /** From the connected GitHub account (Tier 1). */
+  live?: LiveChip;
 }
 
 const SUFFIXES: Partial<Record<WorkProvider, RegExp[]>> = {

@@ -2,11 +2,18 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MessageMap } from '../background/messages';
 import { AUTO_TAGS_RULE_NAME, isBuiltinSiteRule } from '../domain/sites/builtins';
 import type { PaletteTransport } from './runtime-client';
+import {
+  EMPTY_ROUTE,
+  type RouteDraft,
+  routeDraftOf,
+  routeFieldsOf,
+  SiteRouteFields,
+} from './SiteRouteFields';
 
 type Listed = MessageMap['sites.list']['result'];
 type Rule = Listed['rules'][number];
 
-interface Draft {
+interface Draft extends RouteDraft {
   id?: string;
   pattern: string;
   name: string;
@@ -19,6 +26,7 @@ interface Draft {
   private: boolean;
   /** Not edited here, only carried through: an opt-out must survive an edit. */
   autoTags?: boolean;
+  openBeside?: boolean;
 }
 
 const EMPTY: Draft = {
@@ -31,6 +39,7 @@ const EMPTY: Draft = {
   shelf: '',
   memory: '',
   private: false,
+  ...EMPTY_ROUTE,
 };
 
 export function draftOf(rule: Rule): Draft {
@@ -45,7 +54,9 @@ export function draftOf(rule: Rule): Draft {
     shelf: rule.shelf ?? '',
     memory: rule.memory ?? '',
     private: rule.private === true,
+    ...routeDraftOf(rule),
     ...(rule.autoTags === undefined ? {} : { autoTags: rule.autoTags }),
+    ...(rule.openBeside === undefined ? {} : { openBeside: rule.openBeside }),
   };
 }
 
@@ -67,7 +78,9 @@ export function ruleOf(d: Draft): Record<string, unknown> {
     ...(d.shelf ? { shelf: d.shelf } : {}),
     ...(d.memory ? { memory: d.memory } : {}),
     ...(d.private ? { private: true } : {}),
+    ...routeFieldsOf(d),
     ...(d.autoTags === undefined ? {} : { autoTags: d.autoTags }),
+    ...(d.openBeside ? { openBeside: true } : {}),
   };
 }
 
@@ -83,6 +96,20 @@ export function SitesView({
   initialPattern?: string;
 }) {
   const [data, setData] = useState<Listed>();
+  // "Open beside" is offered only where the browser can split (§7.15).
+  const [canSplit, setCanSplit] = useState(false);
+  useEffect(() => {
+    let live = true;
+    transport
+      .send('layouts.state', {})
+      .then((r) => {
+        if (live) setCanSplit(r?.canSplit === true);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [transport]);
   const [draft, setDraft] = useState<Draft | undefined>(
     initialPattern ? { ...EMPTY, pattern: initialPattern } : undefined
   );
@@ -371,6 +398,7 @@ export function SitesView({
                 ]}
               />
             </div>
+            <SiteRouteFields draft={draft} set={(k, v) => set(k, v as never)} />
             <label className="flex items-center gap-3 cursor-pointer text-sm">
               <input
                 type="checkbox"
@@ -386,6 +414,22 @@ export function SitesView({
                 </span>
               </span>
             </label>
+            {canSplit ? (
+              <label className="flex items-center gap-3 cursor-pointer text-sm">
+                <input
+                  type="checkbox"
+                  className="toggle toggle-sm"
+                  checked={draft.openBeside === true}
+                  onChange={(e) => set('openBeside', e.target.checked)}
+                />
+                <span>
+                  Open beside this tab
+                  <span className="block text-xs opacity-70">
+                    A link to this site that opens a new tab opens in split view.
+                  </span>
+                </span>
+              </label>
+            ) : null}
             <div className="card-actions justify-end">
               <button
                 type="button"
@@ -484,6 +528,8 @@ function summaryOf(r: Rule): string {
   if (r.duplicates?.match) parts.push(`match: ${r.duplicates.match}`);
   if (r.shelf) parts.push(`shelf: ${r.shelf}`);
   if (r.memory) parts.push(`memory: ${r.memory}`);
+  if (r.openIn) parts.push(`open in: ${r.openIn.replace('group:', '@')}`);
+  if (r.homeUrl) parts.push(`home: ${r.homeUrl}`);
   if (r.autoTags !== undefined) parts.push(`auto-tags: ${r.autoTags ? 'on' : 'off'}`);
   return parts.length > 0 ? parts.join(' · ') : 'No settings changed';
 }

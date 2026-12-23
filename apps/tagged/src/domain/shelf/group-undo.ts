@@ -2,6 +2,7 @@ import { type ChromeApi, WINDOW_ID_NONE } from '../../platform/chrome-api';
 import { getOrCreateSessionId } from '../../platform/session';
 import type { ShelfLogEntry, StashedGroup, TaggedDb } from '../db';
 import { reopenAt } from '../groups/reopen';
+import { resplit } from '../layouts/pairs';
 import { openKeys } from '../snapshots/restore';
 import { normalisedKey } from '../url-key';
 
@@ -106,6 +107,8 @@ export async function undoGroupEntry(
       console.error('[tagged] shelf undo: could not regroup the tabs', message(e));
     }
   }
+
+  await resplit(api, db, opened);
 
   // 3. Bookmarks, then the subfolder.
   let removedAll = true;

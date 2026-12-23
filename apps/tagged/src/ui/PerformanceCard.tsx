@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MessageMap } from '../background/messages';
+import { CalmSettings } from './CalmSettings';
 import type { PaletteTransport } from './runtime-client';
 
 type Settings = MessageMap['performance.set']['result']['settings'];
@@ -168,6 +169,11 @@ export function PerformanceCard({ transport }: { transport: PaletteTransport }) 
               value={settings.lowPower.suspendIdleMin}
               options={IDLE}
               onChange={(v) => void save({ lowPower: { suspendIdleMin: v as never } })}
+            />
+            <CalmSettings
+              transport={transport}
+              settings={settings.lowPower}
+              save={(patch) => save({ lowPower: patch })}
             />
             <p className="text-xs opacity-70" data-testid="performance-exemptions">
               Never touched by any of this: pinned tabs, the tab you are on, tabs playing sound,

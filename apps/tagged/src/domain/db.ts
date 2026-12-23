@@ -3,6 +3,7 @@ import type { LearnedRow } from './context/learned';
 import type { Environment } from './dev/environments';
 import type { QueryPreset } from './dev/presets';
 import type { AuthProfile } from './dev/profiles';
+import type { GithubItem } from './github/types';
 import {
   type EmbeddingRow,
   type ExcerptRow,
@@ -40,6 +41,13 @@ export interface Tag {
   name: string;
   key: string;
   color: TagColor;
+  /** The person chose this colour, so it is not inherited from a parent tag (M4-4). No index. */
+  colorSet?: boolean;
+  /**
+   * Takes a parent tag's colour unless one is chosen. Set on tags made since M4-4; an older tag,
+   * whose colour may have been picked in Chrome, keeps the colour it shows. No index.
+   */
+  inherits?: boolean;
   createdAt: number;
 }
 
@@ -168,7 +176,28 @@ export interface ShelfLogEntry {
 export type SnapshotReason = 'alarm' | 'startup' | 'before-bulk-close' | 'before-shelf' | 'manual';
 
 /** One tab of a snapshot. No favicon (it can be a huge `data:` URL). */
+/**
+ * Two pages that were the two panes of one split (§7.15). `keys` are normalised page keys, left
+ * first. While only one pane has been closed there is one key, and `partnerTabId` names the other.
+ */
+export interface SplitPairRow {
+  id: string;
+  sessionId: string;
+  keys: string[];
+  /** The closed pane, and a fingerprint of the address the open one was on. */
+  tabId?: number;
+  partnerHash?: string;
+  /** The private rules when `partnerHash` was taken (`privateMarkOf`). */
+  privateMark?: string;
+  partnerTabId?: number;
+  /** The pane still open when the row was written sits left of the closed one. */
+  partnerFirst?: boolean;
+  at: number;
+}
+
 export interface SnapshotTab {
+  /** Set on both panes of a split: the same number for the two of one window. */
+  split?: number;
   url: string;
   title: string;
   pinned: boolean;
@@ -299,6 +328,8 @@ export class TaggedDb extends Dexie {
   excerpts!: Table<ExcerptRow, string>;
   summaries!: Table<SummaryRow, string>;
   learned!: Table<LearnedRow, string>;
+  splitPairs!: Table<SplitPairRow, string>;
+  githubItems!: Table<GithubItem, string>;
 
   constructor(name = 'tagged', options?: DexieOptions) {
     super(name, options);
@@ -367,6 +398,12 @@ export class TaggedDb extends Dexie {
     this.version(12).stores({ summaries: 'key' });
     // v13 (M4-3b; v12 is M4-3a): learned rules. Cleared by reset, not exported (per device).
     this.version(13).stores({ learned: 'id' });
+    // v16 (M4b-1): the connected-GitHub cache. Never exported. 14 and 15 were never used, and
+    // nothing lower than 16 may be added now: a profile already at 16 would not run its upgrade.
+    this.version(16).stores({ githubItems: 'key' });
+    // v17 (M4b-2; v14 to v16 belong to other milestones): pairs of pages that were in one split
+    // view when Tagged closed them, so a restore can split them again. Cleared by reset, not exported.
+    this.version(17).stores({ splitPairs: 'id, *keys, partnerTabId, at' });
     purgeWithPages(this);
   }
 }

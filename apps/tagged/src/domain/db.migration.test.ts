@@ -6,6 +6,7 @@ import { createInMemoryLockManager } from '../platform/locks';
 import { TaggedDb } from './db';
 import { replayJournal } from './stash';
 import { pagesForTags, tagPage } from './tags';
+import { tagCovers } from './tags/match';
 
 /**
  * v1 (M0b) databases hold live journal rows (§7.16 rule 1). The v2 upgrade (tags, pages) must
@@ -848,7 +849,7 @@ describe('Dexie upgrade to v13 (M4-3b learned rules)', () => {
   });
 });
 
-describe('upgrade from v9 and v11 to the latest, with every older table filled', () => {
+describe('upgrade from v9, v11, v13 and v16 to the latest, with every older table filled', () => {
   /** The full schema as it stood at v9; v10 and v11 add to it. */
   const V9 = {
     pendingClose: 'key, status, normalisedUrl',
@@ -865,6 +866,8 @@ describe('upgrade from v9 and v11 to the latest, with every older table filled',
     authProfiles: 'id, &name, createdAt',
   };
   const V11 = { ...V9, workspaces: 'id, &key', embeddings: 'key', excerpts: 'key' };
+  const V13 = { ...V11, summaries: 'key', learned: 'id' };
+  const V16 = { ...V13, githubItems: 'key' };
   const row = (table: string) => ({
     id: `${table}-id`,
     key: `${table}-key`,
@@ -877,6 +880,8 @@ describe('upgrade from v9 and v11 to the latest, with every older table filled',
   it.each([
     [9, V9],
     [11, V11],
+    [13, V13],
+    [16, V16],
   ])('keeps every row from v%i', async (version, stores) => {
     const idb = new IDBFactory();
     const old = new Dexie('tagged', { indexedDB: idb, IDBKeyRange });
@@ -886,12 +891,45 @@ describe('upgrade from v9 and v11 to the latest, with every older table filled',
 
     const db = new TaggedDb('tagged', { indexedDB: idb, IDBKeyRange });
     await db.open();
-    expect(db.verno).toBe(13);
+    expect(db.verno).toBe(17);
     for (const table of db.tables.map((t) => t.name)) {
       const rows = await db.table(table).toArray();
       if (table in stores) expect(rows, table).toEqual([row(table)]);
       else expect(rows, table).toEqual([]);
     }
+    db.close();
+  });
+
+  it('keeps nested tags and what they cover from v13', async () => {
+    const idb = new IDBFactory();
+    const old = new Dexie('tagged', { indexedDB: idb, IDBKeyRange });
+    old.version(13).stores(V13);
+    const tags = ['work', 'work/client-a', 'home/garden', 'workshop'].map((name) => ({
+      id: name,
+      key: name,
+      name,
+      color: 'blue',
+    }));
+    const pages = tags.map((t) => ({ key: `https://${t.id.length}.example/`, tagIds: [t.id] }));
+    await old.table('tags').bulkPut(tags);
+    await old.table('pages').bulkPut(pages);
+    old.close();
+
+    const db = new TaggedDb('tagged', { indexedDB: idb, IDBKeyRange });
+    await db.open();
+    expect(db.verno).toBe(17);
+    expect(await db.tags.orderBy('key').toArray()).toEqual(
+      [...tags].sort((a, b) => (a.key < b.key ? -1 : 1))
+    );
+    const covered = async (term: string) =>
+      db.pages
+        .where('tagIds')
+        .anyOf((await db.tags.toArray()).filter((t) => tagCovers(term, t.name)).map((t) => t.id))
+        .count();
+    expect(await covered('work')).toBe(2);
+    expect(await covered('=#work')).toBe(1);
+    expect(await covered('home')).toBe(1);
+    expect(await db.githubItems.count()).toBe(0);
     db.close();
   });
 });

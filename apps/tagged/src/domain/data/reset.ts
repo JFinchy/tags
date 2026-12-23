@@ -5,23 +5,32 @@ import { TIDY_UNDO_KEY } from '../ai/tidy-undo';
 import { NOTICE_KEY } from '../bookmarks/notice';
 import { ADOPTED_KEY, taggedTreeBookmarks } from '../bookmarks/scope';
 import { applyTitleTags, titleTagsEnabled } from '../bookmarks/title-sync';
+import { UNDO_META_KEY } from '../bulk/close';
+import { restoreCalm } from '../calm';
+import { PICKED_KEY, readPaused } from '../calm/extensions';
 import { CRASH_KEY } from '../context/crash';
 import { MERGE_UNDO_KEY } from '../context/duplicates';
 import { TAG_OFFERS_KEY } from '../context/group-watch';
 import type { TaggedDb } from '../db';
 import { PRESET_MEMORY_PREFIX } from '../dev/presets';
 import { profileOrigin } from '../dev/profiles';
+import { forgetGithub } from '../github/store';
+import { GROUP_UNDO_META_KEY } from '../groups/arrange';
+import { LAYOUT_UNDO_KEY } from '../layouts/tile';
 import { RETRIEVAL_META_KEY } from '../retrieval/counter';
 import { MEANING_KEY, MODEL_STATUS_KEY } from '../search/settings';
 import { clearDerived } from '../search/store';
-import { SETTINGS_KEY } from '../settings';
+import { CALM_SWITCHES_KEY, SETTINGS_KEY, updatePerformanceSettings } from '../settings';
+import { ROUTE_STATE_KEY } from '../sites/routing';
+import { NOTE_KEY } from '../tags/finish';
+import { PENDING_KEY, UNDO_KEY } from '../tags/subtree';
 import { isHttpUrl, normalisedKey, stripCredentials } from '../url-key';
 import { LINKS_KEY, RECORDS_KEY, RENAMES_KEY, UNGROUPED_KEY } from '../workspaces/links';
 import { DATA_LOCK } from './import';
 
 /**
  * Reset (Settings > Data, type `reset`). Clears tags, pages, stashed groups, the Shelf log, login
- * profiles, dev environments, query presets, workspaces, the search index and summaries, the local AI
+ * profiles, the GitHub token and cache, dev environments, query presets, workspaces, the search index and summaries, the local AI
  * connection, retrieval counts and the adopted-folder choice, turns Meaning search off, and returns the settings to
  * their defaults (so Shelf ends up off).
  *
@@ -54,11 +63,13 @@ export const RESET_CLEARED = [
   'embeddings',
   'excerpts',
   'summaries',
+  'splitPairs',
+  'githubItems',
 ] as const;
 export const RESET_KEPT = ['meta', 'pendingClose', 'snapshots', 'siteNotes', 'snoozes'] as const;
 
 export type ResetResult =
-  | { status: 'reset'; pages: number; tags: number }
+  | { status: 'reset'; pages: number; tags: number; extensionsStillOff?: number }
   | { status: 'blocked'; reason: 'close-in-progress'; rows: number; message: string };
 
 export interface ResetDeps {
@@ -118,7 +129,14 @@ export function resetData(deps: ResetDeps): Promise<ResetResult> {
           message: 'A close is in progress, so nothing was reset. Try again in a moment.',
         };
       }
+      // First: lighter pages and paused extensions, while the access to undo them is still held.
+      await updatePerformanceSettings(api, {
+        lowPower: { lightenPages: false, pauseExtensions: false },
+      }).catch(() => undefined);
+      await restoreCalm(deps);
       await deps.meaning?.reset();
+      // The token goes first: a refresh still out finds it gone and stores nothing.
+      await forgetGithub(deps);
       if (await titleTagsEnabled(api)) await applyTitleTags(deps, false);
       // Hosts added for profiles go back with the profiles that asked for them.
       for (const { pattern } of await db.authProfiles.toArray()) {
@@ -130,10 +148,27 @@ export function resetData(deps: ResetDeps): Promise<ResetResult> {
         const out = { pages: await db.pages.count(), tags: await db.tags.count() };
         await Promise.all(RESET_CLEARED.map((name) => db.table(name).clear()));
         // The folder-id rows stay: the Tagged folder and its bookmarks are kept.
-        await db.meta.bulkDelete([RETRIEVAL_META_KEY, NOTICE_KEY, TIDY_UNDO_KEY, MERGE_UNDO_KEY]);
+        await db.meta.bulkDelete([
+          RETRIEVAL_META_KEY,
+          NOTICE_KEY,
+          TIDY_UNDO_KEY,
+          MERGE_UNDO_KEY,
+          UNDO_META_KEY,
+          GROUP_UNDO_META_KEY,
+          UNDO_KEY,
+          PENDING_KEY,
+          NOTE_KEY,
+        ]);
         return out;
       });
-      await api.storage.session.remove([LINKS_KEY, RENAMES_KEY, UNGROUPED_KEY, TAG_OFFERS_KEY]);
+      await api.storage.session.remove([
+        LINKS_KEY,
+        RENAMES_KEY,
+        UNGROUPED_KEY,
+        TAG_OFFERS_KEY,
+        LAYOUT_UNDO_KEY,
+        ROUTE_STATE_KEY,
+      ]);
       await api.storage.local.remove(CRASH_KEY);
       await api.storage.local.remove([
         RECORDS_KEY,
@@ -141,14 +176,24 @@ export function resetData(deps: ResetDeps): Promise<ResetResult> {
         MEANING_KEY,
         MODEL_STATUS_KEY,
         AI_KEY,
+        CALM_SWITCHES_KEY,
       ]);
       // Also bumps the index generation, so a late embed cannot write into the emptied tables.
       await clearDerived(db);
       await api.storage.sync.remove(SETTINGS_KEY);
+      // Again, now the toggles are surely gone. A paused extension that cannot be turned back on
+      // stays on the list.
+      await restoreCalm(deps);
+      await api.storage.local.remove(PICKED_KEY);
       const session = Object.keys(await api.storage.session.get());
       await api.storage.session.remove(session.filter((k) => k.startsWith(PRESET_MEMORY_PREFIX)));
       await reindexTaggedTree(deps, deps.now ?? Date.now);
-      return { status: 'reset', ...counts };
+      const extensionsStillOff = (await readPaused(api)).length;
+      return {
+        status: 'reset',
+        ...counts,
+        ...(extensionsStillOff > 0 ? { extensionsStillOff } : {}),
+      };
     })
   );
 }

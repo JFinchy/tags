@@ -28,6 +28,7 @@ beforeEach(async () => {
   api = {
     ...e.api,
     scripting: {
+      ...e.api.scripting,
       executeScript: async (i) => {
         await e.api.scripting.executeScript(i);
         if (hang) await new Promise(() => {});

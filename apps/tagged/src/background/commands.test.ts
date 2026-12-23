@@ -93,6 +93,24 @@ describe('handleCommand', () => {
     });
   });
 
+  it.each([
+    'open-palette',
+    'tag-tab',
+  ])('%s in a private window refuses, writes no grant and injects nothing', async (command) => {
+    const tab = env.api.fake.addTab({ url: 'https://example.com/x', active: true });
+    env.api.fake.grantActiveTab(tab.id);
+    env.api.fake.setIncognito(tab.id, true);
+    const reports: string[] = [];
+    expect(await handleCommand(command, { ...env, report: (m) => reports.push(m) })).toEqual({
+      status: 'failed',
+      error: "Tagged doesn't save anything from private windows.",
+    });
+    expect(reports).toEqual(["Tagged doesn't save anything from private windows."]);
+    expect(await env.api.storage.session.get(popoverCapabilityKey(tab.id))).toEqual({});
+    expect(env.api.fake.scriptingCalls).toHaveLength(0);
+    expect(env.api.fake.ops()).not.toContain('action.openPopup');
+  });
+
   it('ignores unknown commands without touching tabs or bookmarks', async () => {
     const tab = env.api.fake.addTab({ url: 'https://example.com/x' });
     expect(await handleCommand('nope', env)).toEqual({

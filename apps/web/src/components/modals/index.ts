@@ -1,8 +1,8 @@
-export { 
-  WorkspaceManagerModal, 
-  TabSearchModal, 
-  TagManagerModal, 
+export {
   DeveloperModeModal,
+  TabSearchModal,
+  TabSettingsModal,
+  TagManagerModal,
   TagModal,
-  TabSettingsModal
+  WorkspaceManagerModal,
 } from '@tag-manager/ui';

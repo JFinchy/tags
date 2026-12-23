@@ -131,7 +131,7 @@ async function regroup(api: ChromeApi, created: Created[]): Promise<void> {
 }
 
 /** Why an Undo record is no longer usable, or undefined when it is. */
-async function staleness(
+export async function staleness(
   api: ChromeApi,
   record: UndoRecord,
   now: number

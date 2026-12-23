@@ -14,6 +14,7 @@ The automated tests use a fake browser; only real Chrome has private windows.
 3. From a normal window, search for it in the palette, the popup and the `t` omnibox keyword.
 4. In the private window, open the popup and run "Stash tab"; press the stash and tag shortcuts.
 5. In the private window, try "Snooze" and "Mark this site private" from the popup.
+   In the private window the palette and tag shortcuts must open no popover over the page.
 6. In a normal window, check the Shelf, Snoozed, Snapshots and Performance pages.
 
 ## Pass criteria

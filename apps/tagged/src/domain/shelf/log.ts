@@ -3,6 +3,7 @@ import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
 import type { ShelfLogEntry, TaggedDb } from '../db';
 import { reopenAt } from '../groups/reopen';
+import { resplit } from '../layouts/pairs';
 import { DAY_MS } from '../settings';
 import { getStoredShelfFolderId } from '../stash/folder';
 import { normalisedKey } from '../url-key';
@@ -161,6 +162,7 @@ export function undoShelf(
       return { status: 'failed', error: `could not reopen the tab: ${message(e)}` };
     }
 
+    await resplit(api, db, [tabId]);
     const bookmark = await removeShelfBookmark(api, db, entry);
     try {
       await db.shelfLog.update(entry.id, { undoneAt: options.now() });

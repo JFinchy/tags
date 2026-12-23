@@ -1,25 +1,25 @@
 'use client';
 
-import { useState } from 'react';
-import Link from 'next/link';
-import { 
-  ArrowLeftIcon, 
-  PlusIcon, 
-  TagIcon, 
-  MagnifyingGlassIcon,
-  EllipsisVerticalIcon,
-  PencilIcon,
-  TrashIcon,
-  HashtagIcon,
-  XMarkIcon,
-  PlayIcon,
-  PauseIcon,
-  SparklesIcon,
-  EyeIcon,
+import {
+  ArrowLeftIcon,
   ArrowsRightLeftIcon,
   ChevronDownIcon,
-  ChevronRightIcon
+  ChevronRightIcon,
+  EllipsisVerticalIcon,
+  EyeIcon,
+  HashtagIcon,
+  MagnifyingGlassIcon,
+  PauseIcon,
+  PencilIcon,
+  PlayIcon,
+  PlusIcon,
+  SparklesIcon,
+  TagIcon,
+  TrashIcon,
+  XMarkIcon,
 } from '@heroicons/react/24/outline';
+import Link from 'next/link';
+import { useState } from 'react';
 
 interface Tag {
   id: string;
@@ -49,7 +49,7 @@ const mockTags: Tag[] = [
     description: 'Development and coding related tabs',
     tabCount: 12,
     isActive: true,
-    lastUsed: '2 hours ago'
+    lastUsed: '2 hours ago',
   },
   {
     id: '2',
@@ -58,7 +58,7 @@ const mockTags: Tag[] = [
     description: 'UI/UX design and creative tools',
     tabCount: 8,
     isActive: true,
-    lastUsed: '1 hour ago'
+    lastUsed: '1 hour ago',
   },
   {
     id: '3',
@@ -67,7 +67,7 @@ const mockTags: Tag[] = [
     description: 'Research articles and documentation',
     tabCount: 15,
     isActive: false,
-    lastUsed: '1 day ago'
+    lastUsed: '1 day ago',
   },
   {
     id: '4',
@@ -76,7 +76,7 @@ const mockTags: Tag[] = [
     description: 'Social platforms and communication',
     tabCount: 6,
     isActive: true,
-    lastUsed: '30 min ago'
+    lastUsed: '30 min ago',
   },
   {
     id: '5',
@@ -85,8 +85,8 @@ const mockTags: Tag[] = [
     description: 'Online courses and tutorials',
     tabCount: 4,
     isActive: true,
-    lastUsed: '3 hours ago'
-  }
+    lastUsed: '3 hours ago',
+  },
 ];
 
 const mockTaggedTabs: TaggedTab[] = [
@@ -97,7 +97,7 @@ const mockTaggedTabs: TaggedTab[] = [
     icon: '🐙',
     tags: ['Development', 'Work'],
     workspace: 'Work',
-    status: 'active'
+    status: 'active',
   },
   {
     id: '2',
@@ -106,7 +106,7 @@ const mockTaggedTabs: TaggedTab[] = [
     icon: '🎨',
     tags: ['Design', 'Work'],
     workspace: 'Work',
-    status: 'active'
+    status: 'active',
   },
   {
     id: '3',
@@ -115,7 +115,7 @@ const mockTaggedTabs: TaggedTab[] = [
     icon: '⚛️',
     tags: ['Development', 'Research'],
     workspace: 'Learning',
-    status: 'suspended'
+    status: 'suspended',
   },
   {
     id: '4',
@@ -124,7 +124,7 @@ const mockTaggedTabs: TaggedTab[] = [
     icon: '🐦',
     tags: ['Social Media'],
     workspace: 'Personal',
-    status: 'active'
+    status: 'active',
   },
   {
     id: '5',
@@ -133,7 +133,7 @@ const mockTaggedTabs: TaggedTab[] = [
     icon: '📺',
     tags: ['Learning', 'Development'],
     workspace: 'Learning',
-    status: 'active'
+    status: 'active',
   },
   {
     id: '6',
@@ -142,7 +142,7 @@ const mockTaggedTabs: TaggedTab[] = [
     icon: '📚',
     tags: ['Development', 'Research'],
     workspace: 'Work',
-    status: 'active'
+    status: 'active',
   },
   {
     id: '7',
@@ -151,7 +151,7 @@ const mockTaggedTabs: TaggedTab[] = [
     icon: '📝',
     tags: ['Personal'],
     workspace: 'Personal',
-    status: 'active'
+    status: 'active',
   },
   {
     id: '8',
@@ -160,8 +160,8 @@ const mockTaggedTabs: TaggedTab[] = [
     icon: '🎯',
     tags: ['Design', 'Research'],
     workspace: 'Work',
-    status: 'suspended'
-  }
+    status: 'suspended',
+  },
 ];
 
 type ViewMode = 'unified' | 'tags' | 'tabs' | 'relationships';
@@ -180,44 +180,44 @@ export default function TagManagerPage() {
   const [newTag, setNewTag] = useState({
     name: '',
     color: 'bg-blue-500',
-    description: ''
+    description: '',
   });
 
-  const filteredTags = mockTags.filter(tag => {
-    return tag.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-           tag.description?.toLowerCase().includes(searchQuery.toLowerCase());
+  const filteredTags = mockTags.filter((tag) => {
+    return (
+      tag.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      tag.description?.toLowerCase().includes(searchQuery.toLowerCase())
+    );
   });
 
-  const filteredTabs = mockTaggedTabs.filter(tab => {
+  const filteredTabs = mockTaggedTabs.filter((tab) => {
     if (selectedTag) {
       return tab.tags.includes(selectedTag);
     }
-    return tab.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-           tab.url.toLowerCase().includes(searchQuery.toLowerCase());
+    return (
+      tab.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      tab.url.toLowerCase().includes(searchQuery.toLowerCase())
+    );
   });
 
   const toggleTabSelection = (tabId: string) => {
-    setSelectedTabs(prev => 
-      prev.includes(tabId) 
-        ? prev.filter(id => id !== tabId)
-        : [...prev, tabId]
+    setSelectedTabs((prev) =>
+      prev.includes(tabId) ? prev.filter((id) => id !== tabId) : [...prev, tabId]
     );
   };
 
   const toggleTagExpansion = (tagName: string) => {
-    setExpandedTags(prev => 
-      prev.includes(tagName)
-        ? prev.filter(name => name !== tagName)
-        : [...prev, tagName]
+    setExpandedTags((prev) =>
+      prev.includes(tagName) ? prev.filter((name) => name !== tagName) : [...prev, tagName]
     );
   };
 
   const getTabsForTag = (tagName: string) => {
-    return mockTaggedTabs.filter(tab => tab.tags.includes(tagName));
+    return mockTaggedTabs.filter((tab) => tab.tags.includes(tagName));
   };
 
   const getUntaggedTabs = () => {
-    return mockTaggedTabs.filter(tab => tab.tags.length === 0);
+    return mockTaggedTabs.filter((tab) => tab.tags.length === 0);
   };
 
   const getSmartTagSuggestions = (tabUrl: string) => {
@@ -229,7 +229,7 @@ export default function TagManagerPage() {
     if (tabUrl.includes('youtube.com')) suggestions.push('Learning', 'Video', 'Tutorial');
     if (tabUrl.includes('twitter.com')) suggestions.push('Social Media', 'News', 'Updates');
     if (tabUrl.includes('notion.so')) suggestions.push('Productivity', 'Notes', 'Planning');
-    return suggestions.filter(s => !mockTags.some(tag => tag.name === s));
+    return suggestions.filter((s) => !mockTags.some((tag) => tag.name === s));
   };
 
   const handleCreateTag = () => {
@@ -238,7 +238,7 @@ export default function TagManagerPage() {
     setNewTag({
       name: '',
       color: 'bg-blue-500',
-      description: ''
+      description: '',
     });
   };
 
@@ -276,17 +276,17 @@ export default function TagManagerPage() {
               {mockTags.length} tags • {mockTaggedTabs.length} tabs
             </div>
           </div>
-          
+
           <div className="flex items-center gap-2">
             <div className="flex gap-1">
-              <button 
+              <button
                 onClick={() => setViewMode('unified')}
                 className={`btn btn-sm ${viewMode === 'unified' ? 'btn-primary' : 'btn-outline'}`}
                 title="Unified View"
               >
                 <EyeIcon className="h-4 w-4" />
               </button>
-              <button 
+              <button
                 onClick={() => setViewMode('relationships')}
                 className={`btn btn-sm ${viewMode === 'relationships' ? 'btn-primary' : 'btn-outline'}`}
                 title="Relationship View"
@@ -294,19 +294,16 @@ export default function TagManagerPage() {
                 <ArrowsRightLeftIcon className="h-4 w-4" />
               </button>
             </div>
-            
-            <button 
+
+            <button
               onClick={() => setShowSmartSuggestions(!showSmartSuggestions)}
               className={`btn btn-sm ${showSmartSuggestions ? 'btn-secondary' : 'btn-outline'} gap-2`}
             >
               <SparklesIcon className="h-4 w-4" />
               Smart Tags
             </button>
-            
-            <button 
-              onClick={() => setShowCreateTag(true)}
-              className="btn btn-primary btn-sm gap-2"
-            >
+
+            <button onClick={() => setShowCreateTag(true)} className="btn btn-primary btn-sm gap-2">
               <PlusIcon className="h-4 w-4" />
               New Tag
             </button>
@@ -325,20 +322,23 @@ export default function TagManagerPage() {
               onChange={(e) => setSearchQuery(e.target.value)}
             />
           </div>
-          
+
           {selectedTabs.length > 0 && (
             <div className="flex items-center gap-2">
               <span className="text-sm text-base-content/70">
                 {selectedTabs.length} tab{selectedTabs.length !== 1 ? 's' : ''} selected
               </span>
-              
+
               <div className="dropdown dropdown-end">
                 <button tabIndex={0} className="btn btn-primary btn-sm gap-2">
                   <TagIcon className="h-4 w-4" />
                   Bulk Tag
                 </button>
-                <ul tabIndex={0} className="dropdown-content z-[1] menu p-2 shadow bg-base-100 rounded-box w-52">
-                  {filteredTags.map(tag => (
+                <ul
+                  tabIndex={0}
+                  className="dropdown-content z-[1] menu p-2 shadow bg-base-100 rounded-box w-52"
+                >
+                  {filteredTags.map((tag) => (
                     <li key={tag.id}>
                       <a onClick={() => bulkAddTag(tag.name)}>
                         <div className={`w-3 h-3 rounded-full ${tag.color}`}></div>
@@ -348,11 +348,8 @@ export default function TagManagerPage() {
                   ))}
                 </ul>
               </div>
-              
-              <button 
-                onClick={() => setSelectedTabs([])}
-                className="btn btn-ghost btn-sm"
-              >
+
+              <button onClick={() => setSelectedTabs([])} className="btn btn-ghost btn-sm">
                 Clear
               </button>
             </div>
@@ -372,25 +369,33 @@ export default function TagManagerPage() {
                   <div className="card-body p-4">
                     <div className="flex items-center gap-2 mb-3">
                       <SparklesIcon className="h-5 w-5 text-purple-600" />
-                      <h3 className="font-semibold text-purple-800 dark:text-purple-200">Smart Tag Suggestions</h3>
+                      <h3 className="font-semibold text-purple-800 dark:text-purple-200">
+                        Smart Tag Suggestions
+                      </h3>
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div>
-                        <div className="text-sm text-purple-700 dark:text-purple-300 mb-2">Suggested tags for untagged tabs:</div>
+                        <div className="text-sm text-purple-700 dark:text-purple-300 mb-2">
+                          Suggested tags for untagged tabs:
+                        </div>
                         <div className="flex flex-wrap gap-2">
-                          {['Code', 'Q&A', 'Tutorial', 'UI/UX'].map(suggestion => (
-                            <button key={suggestion} className="badge badge-purple hover:badge-purple-focus cursor-pointer">
+                          {['Code', 'Q&A', 'Tutorial', 'UI/UX'].map((suggestion) => (
+                            <button
+                              key={suggestion}
+                              className="badge badge-purple hover:badge-purple-focus cursor-pointer"
+                            >
                               + {suggestion}
                             </button>
                           ))}
                         </div>
                       </div>
                       <div>
-                        <div className="text-sm text-purple-700 dark:text-purple-300 mb-2">Auto-tag patterns detected:</div>
+                        <div className="text-sm text-purple-700 dark:text-purple-300 mb-2">
+                          Auto-tag patterns detected:
+                        </div>
                         <div className="text-xs text-purple-600 dark:text-purple-400">
-                          • github.com → Development <br/>
-                          • stackoverflow.com → Q&A <br/>
-                          • figma.com → Design
+                          • github.com → Development <br />• stackoverflow.com → Q&A <br />•
+                          figma.com → Design
                         </div>
                       </div>
                     </div>
@@ -402,10 +407,10 @@ export default function TagManagerPage() {
               {filteredTags.map((tag) => {
                 const tagTabs = getTabsForTag(tag.name);
                 const isExpanded = expandedTags.includes(tag.name);
-                
+
                 return (
-                  <div 
-                    key={tag.id} 
+                  <div
+                    key={tag.id}
                     className={`card bg-base-200 shadow-sm transition-all ${draggedTab ? 'hover:ring-2 hover:ring-primary' : ''}`}
                     onDragOver={handleDragOver}
                     onDrop={() => handleDropOnTag(tag.name)}
@@ -413,56 +418,70 @@ export default function TagManagerPage() {
                     <div className="card-body p-4">
                       {/* Tag Header */}
                       <div className="flex items-center justify-between mb-2">
-                        <button 
+                        <button
                           onClick={() => toggleTagExpansion(tag.name)}
                           className="flex items-center gap-3 flex-1 text-left hover:bg-base-300 p-2 rounded-lg transition-colors"
                         >
-                          {isExpanded ? 
-                            <ChevronDownIcon className="h-4 w-4 text-base-content/70" /> : 
+                          {isExpanded ? (
+                            <ChevronDownIcon className="h-4 w-4 text-base-content/70" />
+                          ) : (
                             <ChevronRightIcon className="h-4 w-4 text-base-content/70" />
-                          }
+                          )}
                           <div className={`w-4 h-4 rounded-full ${tag.color}`}></div>
                           <div>
                             <h3 className="font-semibold text-lg">{tag.name}</h3>
                             <div className="flex items-center gap-2 text-sm text-base-content/70">
-                              <span>{tagTabs.length} tab{tagTabs.length !== 1 ? 's' : ''}</span>
+                              <span>
+                                {tagTabs.length} tab{tagTabs.length !== 1 ? 's' : ''}
+                              </span>
                               <span>•</span>
                               <span>{tag.lastUsed}</span>
                             </div>
                           </div>
                         </button>
-                        
+
                         <div className="flex items-center gap-2">
                           <div className="badge badge-primary badge-sm">
-                            {tagTabs.filter(t => t.status === 'active').length} active
+                            {tagTabs.filter((t) => t.status === 'active').length} active
                           </div>
-                          {tagTabs.filter(t => t.status === 'suspended').length > 0 && (
+                          {tagTabs.filter((t) => t.status === 'suspended').length > 0 && (
                             <div className="badge badge-outline badge-sm">
-                              {tagTabs.filter(t => t.status === 'suspended').length} suspended
+                              {tagTabs.filter((t) => t.status === 'suspended').length} suspended
                             </div>
                           )}
-                          
+
                           <div className="dropdown dropdown-end">
                             <button tabIndex={0} className="btn btn-ghost btn-square btn-xs">
                               <EllipsisVerticalIcon className="h-4 w-4" />
                             </button>
-                            <ul tabIndex={0} className="dropdown-content z-[1] menu p-2 shadow bg-base-100 rounded-box w-48">
-                              <li><a>
-                                <PlayIcon className="h-3 w-3" />
-                                Activate All Tabs
-                              </a></li>
-                              <li><a>
-                                <PauseIcon className="h-3 w-3" />
-                                Suspend All Tabs
-                              </a></li>
-                              <li><a>
-                                <PencilIcon className="h-3 w-3" />
-                                Edit Tag
-                              </a></li>
-                              <li><a className="text-error">
-                                <TrashIcon className="h-3 w-3" />
-                                Delete Tag
-                              </a></li>
+                            <ul
+                              tabIndex={0}
+                              className="dropdown-content z-[1] menu p-2 shadow bg-base-100 rounded-box w-48"
+                            >
+                              <li>
+                                <a>
+                                  <PlayIcon className="h-3 w-3" />
+                                  Activate All Tabs
+                                </a>
+                              </li>
+                              <li>
+                                <a>
+                                  <PauseIcon className="h-3 w-3" />
+                                  Suspend All Tabs
+                                </a>
+                              </li>
+                              <li>
+                                <a>
+                                  <PencilIcon className="h-3 w-3" />
+                                  Edit Tag
+                                </a>
+                              </li>
+                              <li>
+                                <a className="text-error">
+                                  <TrashIcon className="h-3 w-3" />
+                                  Delete Tag
+                                </a>
+                              </li>
                             </ul>
                           </div>
                         </div>
@@ -481,7 +500,7 @@ export default function TagManagerPage() {
                             </div>
                           ) : (
                             tagTabs.map((tab) => (
-                              <div 
+                              <div
                                 key={tab.id}
                                 className={`flex items-center gap-3 p-3 rounded-lg bg-base-100 hover:bg-base-300 transition-colors cursor-pointer ${
                                   selectedTabs.includes(tab.id) ? 'ring-2 ring-primary' : ''
@@ -491,40 +510,56 @@ export default function TagManagerPage() {
                                 onMouseEnter={() => setHoveredTab(tab.id)}
                                 onMouseLeave={() => setHoveredTab(null)}
                               >
-                                <input 
-                                  type="checkbox" 
+                                <input
+                                  type="checkbox"
                                   className="checkbox checkbox-sm"
                                   checked={selectedTabs.includes(tab.id)}
                                   onChange={() => toggleTabSelection(tab.id)}
                                 />
-                                
+
                                 <div className="text-lg">{tab.icon}</div>
-                                
+
                                 <div className="flex-1 min-w-0">
                                   <div className="flex items-center gap-2">
                                     <h4 className="font-medium text-sm truncate">{tab.name}</h4>
-                                    {tab.status === 'active' ? 
-                                      <PlayIcon className="w-3 h-3 text-success" /> : 
+                                    {tab.status === 'active' ? (
+                                      <PlayIcon className="w-3 h-3 text-success" />
+                                    ) : (
                                       <PauseIcon className="w-3 h-3 text-base-content/50" />
-                                    }
+                                    )}
                                   </div>
-                                  <div className="text-xs text-base-content/70 truncate">{tab.url}</div>
+                                  <div className="text-xs text-base-content/70 truncate">
+                                    {tab.url}
+                                  </div>
                                   <div className="flex items-center gap-2 mt-1">
-                                    <span className="text-xs text-base-content/50">{tab.workspace}</span>
-                                    {tab.tags.filter(t => t !== tag.name).map((otherTag) => (
-                                      <span key={otherTag} className="badge badge-xs badge-outline">
-                                        {otherTag}
-                                      </span>
-                                    ))}
+                                    <span className="text-xs text-base-content/50">
+                                      {tab.workspace}
+                                    </span>
+                                    {tab.tags
+                                      .filter((t) => t !== tag.name)
+                                      .map((otherTag) => (
+                                        <span
+                                          key={otherTag}
+                                          className="badge badge-xs badge-outline"
+                                        >
+                                          {otherTag}
+                                        </span>
+                                      ))}
                                   </div>
                                 </div>
-                                
+
                                 {hoveredTab === tab.id && (
                                   <div className="flex gap-1">
-                                    <button className="btn btn-ghost btn-square btn-xs" title="Open tab">
+                                    <button
+                                      className="btn btn-ghost btn-square btn-xs"
+                                      title="Open tab"
+                                    >
                                       <EyeIcon className="h-3 w-3" />
                                     </button>
-                                    <button className="btn btn-ghost btn-square btn-xs" title="Remove from tag">
+                                    <button
+                                      className="btn btn-ghost btn-square btn-xs"
+                                      title="Remove from tag"
+                                    >
                                       <XMarkIcon className="h-3 w-3" />
                                     </button>
                                   </div>
@@ -546,14 +581,20 @@ export default function TagManagerPage() {
                     <div className="flex items-center gap-3 mb-4">
                       <HashtagIcon className="h-5 w-5 text-warning" />
                       <h3 className="font-semibold text-warning">Untagged Tabs</h3>
-                      <span className="badge badge-warning badge-sm">{getUntaggedTabs().length} tabs</span>
+                      <span className="badge badge-warning badge-sm">
+                        {getUntaggedTabs().length} tabs
+                      </span>
                     </div>
                     <div className="text-sm text-warning/80 mb-3">
-                      These tabs don't have any tags yet. Consider adding tags to organize them better.
+                      These tabs don't have any tags yet. Consider adding tags to organize them
+                      better.
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       {getUntaggedTabs().map((tab) => (
-                        <div key={tab.id} className="flex items-center gap-3 p-2 rounded bg-base-100">
+                        <div
+                          key={tab.id}
+                          className="flex items-center gap-3 p-2 rounded bg-base-100"
+                        >
                           <div className="text-lg">{tab.icon}</div>
                           <div className="flex-1 min-w-0">
                             <div className="font-medium text-sm truncate">{tab.name}</div>
@@ -573,7 +614,9 @@ export default function TagManagerPage() {
         ) : viewMode === 'relationships' ? (
           <div className="card bg-base-200 p-8 text-center">
             <h3 className="text-lg font-semibold mb-2">Relationship View</h3>
-            <p className="text-base-content/70">Visual relationship mapping between tags and tabs coming soon...</p>
+            <p className="text-base-content/70">
+              Visual relationship mapping between tags and tabs coming soon...
+            </p>
           </div>
         ) : null}
       </main>
@@ -584,61 +627,75 @@ export default function TagManagerPage() {
           <div className="modal-box">
             <div className="flex justify-between items-center mb-6">
               <h3 className="font-bold text-lg">Create New Tag</h3>
-              <button className="btn btn-sm btn-circle btn-ghost" onClick={() => setShowCreateTag(false)}>✕</button>
+              <button
+                className="btn btn-sm btn-circle btn-ghost"
+                onClick={() => setShowCreateTag(false)}
+              >
+                ✕
+              </button>
             </div>
-            
+
             <div className="space-y-4">
               <div>
                 <label className="label">
                   <span className="label-text font-medium">Tag Name</span>
                 </label>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   className="input input-bordered w-full"
                   placeholder="Enter tag name..."
                   value={newTag.name}
-                  onChange={(e) => setNewTag(prev => ({ ...prev, name: e.target.value }))}
+                  onChange={(e) => setNewTag((prev) => ({ ...prev, name: e.target.value }))}
                 />
               </div>
-              
+
               <div>
                 <label className="label">
                   <span className="label-text font-medium">Description</span>
                 </label>
-                <textarea 
-                  className="textarea textarea-bordered w-full" 
+                <textarea
+                  className="textarea textarea-bordered w-full"
                   placeholder="Optional description..."
                   rows={3}
                   value={newTag.description}
-                  onChange={(e) => setNewTag(prev => ({ ...prev, description: e.target.value }))}
+                  onChange={(e) => setNewTag((prev) => ({ ...prev, description: e.target.value }))}
                 />
               </div>
-              
+
               <div>
                 <label className="label">
                   <span className="label-text font-medium">Color</span>
                 </label>
                 <div className="flex gap-2">
-                  {['bg-blue-500', 'bg-purple-500', 'bg-green-500', 'bg-pink-500', 'bg-orange-500', 'bg-red-500'].map((color) => (
+                  {[
+                    'bg-blue-500',
+                    'bg-purple-500',
+                    'bg-green-500',
+                    'bg-pink-500',
+                    'bg-orange-500',
+                    'bg-red-500',
+                  ].map((color) => (
                     <button
                       key={color}
                       className={`w-8 h-8 rounded-full ${color} ${newTag.color === color ? 'ring-2 ring-offset-2 ring-base-content' : ''}`}
-                      onClick={() => setNewTag(prev => ({ ...prev, color }))}
+                      onClick={() => setNewTag((prev) => ({ ...prev, color }))}
                     />
                   ))}
                 </div>
               </div>
             </div>
-            
+
             <div className="modal-action">
-              <button 
-                className="btn btn-primary" 
+              <button
+                className="btn btn-primary"
                 onClick={handleCreateTag}
                 disabled={!newTag.name.trim()}
               >
                 Create Tag
               </button>
-              <button className="btn" onClick={() => setShowCreateTag(false)}>Cancel</button>
+              <button className="btn" onClick={() => setShowCreateTag(false)}>
+                Cancel
+              </button>
             </div>
           </div>
         </div>

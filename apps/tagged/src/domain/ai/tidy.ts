@@ -18,6 +18,7 @@ import { dot } from '../search/text';
 import type { SiteLookup } from '../sites/registry';
 import { loadFolderState, STASH_MODE, stashOne } from '../stash/stash';
 import { MAX_TAG_NAME_LENGTH, normaliseTagName, tagPage } from '../tags';
+import { ancestorNames } from '../tags/match';
 import { colorForName, fold } from '../tags/names';
 import { siteOf } from '../tags/site';
 import { isHttpUrl, normalisedKey } from '../url-key';
@@ -49,6 +50,8 @@ export interface TidyTab {
 
 export interface TidyGroup {
   name: string;
+  /** Where this name came from: a learned rule, the model, or neither. */
+  source: 'rule' | 'model' | 'none';
   color: TagColor;
   tabs: TidyTab[];
 }
@@ -128,7 +131,10 @@ function plainName(tabs: readonly TidyTab[], tags: readonly (readonly string[])[
     }
     return [...count]
       .filter(([, n]) => n >= Math.max(2, half))
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0];
+      .sort(
+        (a, b) =>
+          b[1] - a[1] || b[0].split('/').length - a[0].split('/').length || a[0].localeCompare(b[0])
+      )[0]?.[0];
   };
   const word = most(
     tabs.map((t) =>
@@ -137,7 +143,9 @@ function plainName(tabs: readonly TidyTab[], tags: readonly (readonly string[])[
         .filter((w) => w.length > 2 && !STOP.has(w))
     )
   );
-  const name = most(tags) ?? word ?? siteOf(tabs[0]?.url) ?? 'Tabs';
+  // A tag most of them sit under counts (`#work` covers `work/a` and `work/b`); deepest wins a tie.
+  const covering = tags.map((list) => list.flatMap((n) => [...ancestorNames(n), n]));
+  const name = most(covering) ?? word ?? siteOf(tabs[0]?.url) ?? 'Tabs';
   return name.slice(0, MAX_GROUP_NAME);
 }
 
@@ -145,6 +153,20 @@ async function tagsOf(db: TaggedDb, url: string): Promise<string[]> {
   const page = await db.pages.get(normalisedKey(url));
   const tags = await db.tags.bulkGet(page?.tagIds ?? []);
   return tags.flatMap((t) => (t ? [t.name] : []));
+}
+
+/**
+ * One group per name, so a rule and a cluster called the same do not become two. The first wins the
+ * spelling and the source (rules come first). Then only groups of two or more are offered.
+ */
+function byName(found: Omit<TidyGroup, 'color'>[]): TidyGroup[] {
+  const out = new Map<string, TidyGroup>();
+  for (const g of found) {
+    const same = out.get(fold(g.name));
+    if (same) same.tabs = [...same.tabs, ...g.tabs];
+    else out.set(fold(g.name), { ...g, color: colorForName(g.name) });
+  }
+  return [...out.values()].filter((g) => g.tabs.length > 1);
 }
 
 export async function planTidy(
@@ -196,6 +218,7 @@ export async function planTidy(
     );
   });
 
+  const modelNamed = new Set<number>();
   let namedBy: AiSource | undefined;
   let namedModel: string | undefined;
   let problem: AiProblem | undefined;
@@ -210,16 +233,21 @@ export async function planTidy(
     );
     answer.value?.forEach((name, i) => {
       names[i] = name;
+      modelNamed.add(i);
     });
     namedBy = answer.source;
     namedModel = answer.model;
     problem = answer.problem;
   }
 
-  const groups: TidyGroup[] = [
-    ...[...ruled].filter(([, tabs]) => tabs.length > 1),
-    ...clusters.map((tabs, i) => [names[i] as string, tabs] as const),
-  ].map(([name, tabs]) => ({ name, color: colorForName(name), tabs }));
+  const groups = byName([
+    ...[...ruled].map(([name, tabs]) => ({ name, source: 'rule' as const, tabs })),
+    ...clusters.map((tabs, i) => ({
+      name: names[i] as string,
+      source: modelNamed.has(i) ? ('model' as const) : ('none' as const),
+      tabs,
+    })),
+  ]);
   if (groups.length === 0) return { status: 'nothing', reason: 'no-groups' };
   return {
     status: 'ok',
@@ -385,10 +413,9 @@ async function asStashes(
         : await api.bookmarks.get(outcome.page.bookmarkId).catch(() => undefined);
       // The page is bookmarked: a tagging failure must not stop the rest.
       if (names.length > 0) {
-        await tagPage(db, outcome.page, names, {
-          now,
-          initialColor: colorForName(group.name),
-        }).catch((e) => console.error('[tagged] tidy: could not tag', e));
+        await tagPage(db, outcome.page, names, { now }).catch((e) =>
+          console.error('[tagged] tidy: could not tag', e)
+        );
       }
       const after = await db.pages.get(outcome.page.key);
       // A second tab on the same page adds to the first one's entry.

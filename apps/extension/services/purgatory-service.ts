@@ -28,20 +28,20 @@ export class PurgatoryService {
   static async init(): Promise<void> {
     const tabs = await browser.tabs.query({});
     const { tabTags } = await browser.storage.local.get(['tabTags']);
-    
+
     for (const tab of tabs) {
       if (tab.id) {
         const tags = tabTags?.[tab.id] || [];
         if (tags.length === 0) {
-          await this.addToPurgatory(tab);
+          await PurgatoryService.addToPurgatory(tab);
         } else {
-          await this.removeFromPurgatory(tab.id);
+          await PurgatoryService.removeFromPurgatory(tab.id);
         }
       }
     }
-    
+
     // Run cleanup on init
-    await this.cleanupExpiredTabs();
+    await PurgatoryService.cleanupExpiredTabs();
   }
 
   /**
@@ -49,17 +49,17 @@ export class PurgatoryService {
    */
   static async addToPurgatory(tab: browser.Tabs.Tab): Promise<void> {
     if (!tab.id) return;
-    
-    const state = await this.getPurgatoryState();
+
+    const state = await PurgatoryService.getPurgatoryState();
     if (!state[tab.id]) {
       state[tab.id] = {
         tabId: tab.id,
         untaggedSince: new Date().toISOString(),
         url: tab.url || '',
         title: tab.title || '',
-        favIconUrl: tab.favIconUrl
+        favIconUrl: tab.favIconUrl,
       };
-      await this.savePurgatoryState(state);
+      await PurgatoryService.savePurgatoryState(state);
       console.log(`Tab ${tab.id} added to Purgatory`);
     }
   }
@@ -68,10 +68,10 @@ export class PurgatoryService {
    * Removes a tab from purgatory tracking
    */
   static async removeFromPurgatory(tabId: number): Promise<void> {
-    const state = await this.getPurgatoryState();
+    const state = await PurgatoryService.getPurgatoryState();
     if (state[tabId]) {
       delete state[tabId];
-      await this.savePurgatoryState(state);
+      await PurgatoryService.savePurgatoryState(state);
       console.log(`Tab ${tabId} removed from Purgatory`);
     }
   }
@@ -80,7 +80,7 @@ export class PurgatoryService {
    * Checks for expired tabs and archives them
    */
   static async cleanupExpiredTabs(): Promise<void> {
-    const state = await this.getPurgatoryState();
+    const state = await PurgatoryService.getPurgatoryState();
     const now = new Date();
     const expiredIds: number[] = [];
 
@@ -89,7 +89,7 @@ export class PurgatoryService {
       const since = new Date(entry.untaggedSince);
       const diffDays = (now.getTime() - since.getTime()) / (1000 * 60 * 60 * 24);
 
-      if (diffDays >= this.RETENTION_DAYS) {
+      if (diffDays >= PurgatoryService.RETENTION_DAYS) {
         expiredIds.push(entry.tabId);
       }
     }
@@ -97,7 +97,7 @@ export class PurgatoryService {
     if (expiredIds.length > 0) {
       console.log(`Archiving ${expiredIds.length} expired tabs from Purgatory`);
       for (const tabId of expiredIds) {
-        await this.archiveTab(tabId);
+        await PurgatoryService.archiveTab(tabId);
       }
     }
   }
@@ -119,24 +119,25 @@ export class PurgatoryService {
         title: tab.title || '',
         favIconUrl: tab.favIconUrl,
         archivedAt: new Date().toISOString(),
-        tags
+        tags,
       };
 
       // Save to archive
-      const { [this.ARCHIVE_KEY]: archives = [] } = await browser.storage.local.get([this.ARCHIVE_KEY]);
+      const { [PurgatoryService.ARCHIVE_KEY]: archives = [] } = await browser.storage.local.get([
+        PurgatoryService.ARCHIVE_KEY,
+      ]);
       archives.push(archivedTab);
-      await browser.storage.local.set({ [this.ARCHIVE_KEY]: archives });
+      await browser.storage.local.set({ [PurgatoryService.ARCHIVE_KEY]: archives });
 
       // Close tab
       await browser.tabs.remove(tabId);
-      
+
       // Clean up metadata
-      await this.removeFromPurgatory(tabId);
+      await PurgatoryService.removeFromPurgatory(tabId);
       if (tabTags && tabTags[tabId]) {
         delete tabTags[tabId];
         await browser.storage.local.set({ tabTags });
       }
-
     } catch (error) {
       console.error(`Error archiving tab ${tabId}:`, error);
     }
@@ -146,13 +147,15 @@ export class PurgatoryService {
    * Restores an archived tab
    */
   static async restoreTab(archiveId: string): Promise<void> {
-    const { [this.ARCHIVE_KEY]: archives = [] } = await browser.storage.local.get([this.ARCHIVE_KEY]);
+    const { [PurgatoryService.ARCHIVE_KEY]: archives = [] } = await browser.storage.local.get([
+      PurgatoryService.ARCHIVE_KEY,
+    ]);
     const index = archives.findIndex((a: ArchivedTab) => a.id === archiveId);
-    
+
     if (index !== -1) {
       const tabData = archives.splice(index, 1)[0];
       const newTab = await browser.tabs.create({ url: tabData.url, active: true });
-      
+
       // Re-assign tags if any
       if (tabData.tags.length > 0 && newTab.id) {
         const { tabTags = {} } = await browser.storage.local.get(['tabTags']);
@@ -160,16 +163,16 @@ export class PurgatoryService {
         await browser.storage.local.set({ tabTags });
       }
 
-      await browser.storage.local.set({ [this.ARCHIVE_KEY]: archives });
+      await browser.storage.local.set({ [PurgatoryService.ARCHIVE_KEY]: archives });
     }
   }
 
   private static async getPurgatoryState(): Promise<Record<number, PurgatoryEntry>> {
-    const result = await browser.storage.local.get([this.STORAGE_KEY]);
-    return result[this.STORAGE_KEY] || {};
+    const result = await browser.storage.local.get([PurgatoryService.STORAGE_KEY]);
+    return result[PurgatoryService.STORAGE_KEY] || {};
   }
 
   private static async savePurgatoryState(state: Record<number, PurgatoryEntry>): Promise<void> {
-    await browser.storage.local.set({ [this.STORAGE_KEY]: state });
+    await browser.storage.local.set({ [PurgatoryService.STORAGE_KEY]: state });
   }
 }
