@@ -16,6 +16,7 @@ import { PRESET_MEMORY_PREFIX } from '../dev/presets';
 import { profileOrigin } from '../dev/profiles';
 import { forgetGithub } from '../github/store';
 import { GROUP_UNDO_META_KEY } from '../groups/arrange';
+import { clearImportState } from '../import/job';
 import { LAYOUT_UNDO_KEY } from '../layouts/tile';
 import { READING_PREFS_KEY } from '../reading/prefs';
 import { READING_UNDO_KEY } from '../reading/store';
@@ -165,6 +166,7 @@ export function resetData(deps: ResetDeps): Promise<ResetResult> {
           NOTE_KEY,
           READING_UNDO_KEY,
         ]);
+        await clearImportState(db);
         return out;
       });
       await api.storage.session.remove([

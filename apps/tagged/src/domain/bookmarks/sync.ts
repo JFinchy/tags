@@ -2,6 +2,7 @@ import { type BookmarkNode, bookmarkNodeExists, type ChromeApi } from '../../pla
 import type { LockManager } from '../../platform/locks';
 import { mergePage } from '../data/merge';
 import type { PageMeta, TaggedDb } from '../db';
+import { isUnfinishedImportBookmark } from '../import/job';
 import { carryReading } from '../reading/store';
 import type { SiteLookup } from '../sites/registry';
 import { getStoredShelfFolderId, getStoredTaggedFolderId } from '../stash/folder';
@@ -293,6 +294,8 @@ export function createBookmarkSync(deps: SyncDeps): BookmarkSync {
         return; // gone; its removed event follows
       }
       if (!isHttpUrl(node.url)) return;
+      // An interrupted import writes the records for its own bookmarks when it goes on.
+      if (await isUnfinishedImportBookmark(db, node)) return;
       // A 'changed' event whose title is no longer the bookmark's is stale: a later event follows.
       if (event === 'changed' && eventTitle !== undefined && node.title !== eventTitle) return;
       const enabled = await titleTagsEnabled(api);

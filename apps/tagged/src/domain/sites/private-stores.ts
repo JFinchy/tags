@@ -11,6 +11,7 @@ import { purgePrivatePresetMemory } from '../dev/presets';
 import { purgePrivateClosedDuplicate } from '../duplicates/engine';
 import { purgePrivateOpenings } from '../duplicates/opened';
 import { purgePrivateGithub } from '../github/store';
+import { purgePrivateImport } from '../import/job';
 import { purgePrivatePairs } from '../layouts/pairs';
 import type { MruTracker } from '../mru';
 import { purgePrivateReading } from '../reading/store';
@@ -39,6 +40,7 @@ const mru = (c: PurgeContext) => c.mru.flush();
 const reading = (c: PurgeContext) => purgePrivateReading(c.db, c.isPrivate);
 const derived = (c: PurgeContext) => purgePrivateDerived(c.db, c.isPrivate, Date.now());
 const shelfUndo = (c: PurgeContext) => purgePrivateShelfUndo(c, c.isPrivate);
+const imported = (c: PurgeContext) => purgePrivateImport(c, c.isPrivate);
 
 const NO_PAGE_DATA = 'Numbers, ids, times or switches only: no URL, title or note.';
 const OWN_WORDS = 'What the person typed as a rule or setting; removing it would remove the rule.';
@@ -81,6 +83,12 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
 
   'db:splitPairs': { purge: (c) => purgePrivatePairs(c.db, c.isPrivate) },
 
+  'meta:importers.job': { exempt: NO_PAGE_DATA },
+  'meta:importers.items': { purge: imported },
+  'meta:importers.batch.': { purge: imported },
+  'meta:importers.made': { exempt: NO_PAGE_DATA },
+  'meta:importers.next': { exempt: NO_PAGE_DATA },
+  'meta:importers.undone': { exempt: NO_PAGE_DATA },
   'meta:bulkUndo': { purge: (c) => purgePrivateUndo(c, c.isPrivate) },
   'meta:tagged.tidy.undo': { purge: (c) => purgePrivateTidyUndo(c, c.isPrivate) },
   'meta:archive.mergeUndo': { purge: (c) => purgePrivateMergeUndo(c.db, c.isPrivate) },
@@ -183,6 +191,10 @@ export const SOURCE_ALIASES: Record<string, string> = {
   // Each of these puts back a row the same file read a moment before.
   'domain/ai/tidy.ts#previous': 'meta:bulkUndo',
   'domain/bulk/close.ts#previous': 'meta:bulkUndo',
+  'domain/import/job.ts#key': 'meta:importers.batch.',
+  'domain/import/job.ts#IMPORT_MADE_KEY': 'meta:importers.made',
+  'domain/import/job.ts#IMPORT_NEXT_KEY': 'meta:importers.next',
+  'domain/import/job.ts#IMPORT_UNDONE_KEY': 'meta:importers.undone',
   'domain/groups/arrange.ts#previous': 'meta:groupUndo',
   'domain/dev/presets.ts#key': 'session:devPreset:',
   'domain/sites/store.ts#key': 'sync:site:',

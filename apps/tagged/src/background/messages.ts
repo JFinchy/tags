@@ -229,6 +229,7 @@ import {
   runOpenPreview,
   runOpenReview,
 } from './messages.github';
+import { createImporterHandlers, type ImporterMessages } from './messages.importers';
 import { createLayoutHandlers, type LayoutMessages } from './messages.layouts';
 import {
   addTabsAndKeys,
@@ -289,7 +290,8 @@ export interface PopoverContext {
 }
 
 export interface MessageMap
-  extends CalmMessages,
+  extends ImporterMessages,
+    CalmMessages,
     TagMessages,
     WorkspaceMessages,
     AiMessages,
@@ -2129,6 +2131,11 @@ const requestHandlers = createRequestHandlers<HandlerContext, FullDeps>({
   summariseSnooze,
 });
 
+const importerHandlers = createImporterHandlers<HandlerContext>({
+  bad: () => new BadRequest(),
+  requireFullTab: requireShelfPage,
+});
+
 /** Marks a palette Undo id as Reading's. */
 const READING_UNDO_PREFIX = 'reading:';
 
@@ -2143,6 +2150,7 @@ const readingHandlers = createReadingHandlers<HandlerContext, FullDeps>({
 });
 
 const handlers: Handlers = {
+  ...(importerHandlers as unknown as Pick<Handlers, keyof ImporterMessages>),
   ...(readingHandlers as unknown as Pick<Handlers, keyof ReadingMessages>),
   ...(tagHandlers as unknown as Pick<Handlers, keyof TagMessages>),
   ...(calmHandlers as unknown as Pick<Handlers, keyof CalmMessages>),
