@@ -1,0 +1,1094 @@
+{
+  "about": "Every screen of the prototype, the ticket that builds it, and the shared test that compares both. Checked by 2026-12-ui-screens.check.mjs.",
+  "prototype": "2026-12-ui-v2.html",
+  "sha256": "2055c21bf9968b96e08a638198ca4560c805467b30da00cc535fd818513a8dd0",
+  "allowedDifferences": [],
+  "screens": [
+    {
+      "screen": "Ways in: Dialog over a page (⌥T)",
+      "ticket": [
+        "tags-wj8e"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Ways in: Toolbar button, for pages that allow no dialog",
+      "ticket": [
+        "tags-wj8e"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Ways in: Full page (⌥E)",
+      "ticket": [
+        "tags-wj8e",
+        "tags-257v"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Ways in: Address bar: t, space, search",
+      "ticket": [
+        "tags-qqed"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Ways in: First-time setup",
+      "ticket": [
+        "tags-6wob"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: Why is this open? (⌥Y)",
+      "ticket": [
+        "tags-te99"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: Pages with quotes",
+      "ticket": [
+        "tags-6hbg"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: Search by when",
+      "ticket": [
+        "tags-smwq"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: Everything about this page (⌥J)",
+      "ticket": [
+        "tags-7e00"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: Save a quote",
+      "ticket": [
+        "tags-6hbg"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: Paste a pile of links",
+      "ticket": [
+        "tags-teus"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: What I did today",
+      "ticket": [
+        "tags-73st"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: Snooze until something happens",
+      "ticket": [
+        "tags-bqyu"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: Peek without opening (space)",
+      "ticket": [
+        "tags-zhvf"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: History, undo any step (⌥H)",
+      "ticket": [
+        "tags-v9tj"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: Suggest tab groups",
+      "ticket": [
+        "tags-5vwx"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: Search, with -word to leave out",
+      "ticket": [
+        "tags-zrwy"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: Filters",
+      "ticket": [
+        "tags-s46q"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: Saved pages",
+      "ticket": [
+        "tags-rvhh"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: To read",
+      "ticket": [
+        "tags-hnf9"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: Add links to To read",
+      "ticket": [
+        "tags-hnf9"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: Snoozed",
+      "ticket": [
+        "tags-ydi2"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: Earlier sessions",
+      "ticket": [
+        "tags-ydi2"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: Three layouts and sorting",
+      "ticket": [
+        "tags-s46q"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: Select, then act on all",
+      "ticket": [
+        "tags-mhr6"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: Drag to reorder, move windows",
+      "ticket": [
+        "tags-fhry"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: Pin, rename, notes",
+      "ticket": [
+        "tags-yxb3"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: Side by side",
+      "ticket": [
+        "tags-pedc"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: > commands",
+      "ticket": [
+        "tags-yr4x",
+        "tags-zrwy"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: Say what you want done",
+      "ticket": [
+        "tags-c06m"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tabs: What’s worth keeping?",
+      "ticket": [
+        "tags-5vwx"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tags: Tags and their pages",
+      "ticket": [
+        "tags-p7xl"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tags: Tags inside tags",
+      "ticket": [
+        "tags-p7xl"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tags: Number keys",
+      "ticket": [
+        "tags-ozo1"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tags: Emoji",
+      "ticket": [
+        "tags-54nb"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Tags: Suggested tags",
+      "ticket": [
+        "tags-8jfy"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Workspaces: Tags in, tags left out",
+      "ticket": [
+        "tags-4f94"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Workspaces: Switch to one, put the rest away",
+      "ticket": [
+        "tags-yft3"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Workspaces: A project, sorted by kind",
+      "ticket": [
+        "tags-ymcc"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Workspaces: Steps, for a push to production",
+      "ticket": [
+        "tags-bazv"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Workspaces: Welcome back, with your note",
+      "ticket": [
+        "tags-qza8"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Workspaces: Leave yourself a note",
+      "ticket": [
+        "tags-qza8"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Workspaces: @ to jump to one",
+      "ticket": [
+        "tags-yft3",
+        "tags-zrwy"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Site: Rules",
+      "ticket": [
+        "tags-sq37"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Site: Pages",
+      "ticket": [
+        "tags-sq37"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Site: Paths and link options",
+      "ticket": [
+        "tags-6v8o"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Site: Stored data",
+      "ticket": [
+        "tags-4mpm",
+        "tags-92i9"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Site: Test users",
+      "ticket": [
+        "tags-sr2t"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Site: ! developer commands",
+      "ticket": [
+        "tags-zrwy"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Site: Compare two addresses",
+      "ticket": [
+        "tags-6v8o"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Settings: All settings",
+      "ticket": [
+        "tags-lw33"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Settings: Color themes",
+      "ticket": [
+        "tags-nofs"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Settings: Closing idle tabs",
+      "ticket": [
+        "tags-lw33"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Settings: Duplicates, groups and snooze",
+      "ticket": [
+        "tags-lw33"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Settings: Memory and low power",
+      "ticket": [
+        "tags-lw33"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Settings: Search",
+      "ticket": [
+        "tags-5vwx"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Settings: AI",
+      "ticket": [
+        "tags-5vwx"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Settings: What Tagged has learned",
+      "ticket": [
+        "tags-5vwx"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Settings: GitHub",
+      "ticket": [
+        "tags-gnre"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Settings: Back up, import and reset",
+      "ticket": [
+        "tags-6q0l"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Settings: Check saved pages",
+      "ticket": [
+        "tags-6q0l"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Your day: End of day",
+      "ticket": [
+        "tags-lf75"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Your day: The next morning",
+      "ticket": [
+        "tags-lf75"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Your day: Presenting: choose what to show",
+      "ticket": [
+        "tags-70ck"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Your day: While you present",
+      "ticket": [
+        "tags-70ck"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "When something happens: After a crash",
+      "ticket": [
+        "tags-c1qp"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "When something happens: A pull request was merged",
+      "ticket": [
+        "tags-c1qp"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "When something happens: A habit it noticed",
+      "ticket": [
+        "tags-c1qp"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "When something happens: You renamed a tab group",
+      "ticket": [
+        "tags-c1qp"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "When something happens: Tabs that belong to a workspace",
+      "ticket": [
+        "tags-c1qp"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "When something happens: A page you saved before",
+      "ticket": [
+        "tags-cxzb"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "When something happens: Something you waited for",
+      "ticket": [
+        "tags-bqyu"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "When something happens: A push is under way",
+      "ticket": [
+        "tags-bazv"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "When something happens: Your week, on Mondays",
+      "ticket": [
+        "tags-olsw"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "When something happens: Clicked it three times: learn the key",
+      "ticket": [
+        "tags-olsw"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "When something happens: Idle tabs were closed",
+      "ticket": [
+        "tags-lw33"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "When something happens: Low power is on",
+      "ticket": [
+        "tags-lw33"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Not designed yet: Reading list on your phone",
+      "ticket": [
+        "later"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Not designed yet: Google Drive sync",
+      "ticket": [
+        "later"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "Not designed yet: Send to NotebookLM",
+      "ticket": [
+        "later"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: New: To read",
+      "id": "reading",
+      "ticket": [
+        "tags-hnf9"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: New: tag suggestions",
+      "id": "suggest",
+      "ticket": [
+        "tags-b2y9"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: New: tags that land",
+      "id": "tagit",
+      "ticket": [
+        "tags-bknm",
+        "tags-ozo1"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: New: one line per page",
+      "id": "lines",
+      "ticket": [
+        "tags-rvhh",
+        "tags-bknm"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: New: the full page",
+      "id": "wide",
+      "ticket": [
+        "tags-257v"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: New: light",
+      "id": "light",
+      "ticket": [
+        "tags-rvhh",
+        "tags-d0t7"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Presenting",
+      "id": "present",
+      "ticket": [
+        "tags-70ck"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: End of day",
+      "id": "eod",
+      "ticket": [
+        "tags-lf75"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Why is this open?",
+      "id": "trail",
+      "ticket": [
+        "tags-te99"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Everything about this",
+      "id": "about",
+      "ticket": [
+        "tags-7e00"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: A bigger project",
+      "id": "project",
+      "ticket": [
+        "tags-ymcc"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Steps for a production push",
+      "id": "push",
+      "ticket": [
+        "tags-bazv"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Snooze until something happens",
+      "id": "until",
+      "ticket": [
+        "tags-bqyu"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Search by when",
+      "id": "when",
+      "ticket": [
+        "tags-smwq"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Save a quote",
+      "id": "quote",
+      "ticket": [
+        "tags-6hbg"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: What I did today",
+      "id": "today",
+      "ticket": [
+        "tags-73st"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Paste a pile of links",
+      "id": "pile",
+      "ticket": [
+        "tags-teus"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Pick up where you left off",
+      "id": "pickup",
+      "ticket": [
+        "tags-qza8"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: History",
+      "id": "history",
+      "ticket": [
+        "tags-v9tj"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Peek",
+      "id": "peek",
+      "ticket": [
+        "tags-zhvf"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: You have been here before",
+      "id": "been",
+      "ticket": [
+        "tags-cxzb"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Your week",
+      "id": "week",
+      "ticket": [
+        "tags-olsw"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Learn keys as you go",
+      "id": "tips",
+      "ticket": [
+        "tags-olsw"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Settings, all of them",
+      "id": "settings",
+      "ticket": [
+        "tags-lw33"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: First-time setup",
+      "id": "setup",
+      "ticket": [
+        "tags-6wob"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Closing idle tabs",
+      "id": "idle",
+      "ticket": [
+        "tags-lw33"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Memory and low power",
+      "id": "power",
+      "ticket": [
+        "tags-lw33"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Say what you want done",
+      "id": "ask",
+      "ticket": [
+        "tags-c06m"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Side by side",
+      "id": "beside",
+      "ticket": [
+        "tags-pedc"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: One quiet line for news",
+      "id": "offers",
+      "ticket": [
+        "tags-c1qp"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Tags inside tags",
+      "id": "nested",
+      "ticket": [
+        "tags-p7xl"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: @ and !",
+      "id": "prefix",
+      "ticket": [
+        "tags-zrwy"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Private values stay off websites",
+      "id": "secret",
+      "ticket": [
+        "tags-4mpm"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Search from the address bar",
+      "id": "omni",
+      "ticket": [
+        "tags-qqed"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Backup, import and checks",
+      "id": "data",
+      "ticket": [
+        "tags-6q0l"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: No mouse needed",
+      "id": "noMouse",
+      "ticket": [
+        "tags-yr4x",
+        "tags-9oao"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Commands",
+      "id": "commands",
+      "ticket": [
+        "tags-yr4x",
+        "tags-zrwy"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Color themes",
+      "id": "look",
+      "ticket": [
+        "tags-nofs"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Emoji",
+      "id": "emoji",
+      "ticket": [
+        "tags-54nb"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Workspaces with a mood",
+      "id": "mood",
+      "ticket": [
+        "tags-yft3"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Layouts and sorting in the dialog",
+      "id": "layouts",
+      "ticket": [
+        "tags-s46q"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Snooze",
+      "id": "snooze",
+      "ticket": [
+        "tags-ydi2"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Earlier sessions",
+      "id": "sessions",
+      "ticket": [
+        "tags-ydi2"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Workspaces",
+      "id": "spaces",
+      "ticket": [
+        "tags-4f94"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Dialog and full page",
+      "id": "size",
+      "ticket": [
+        "tags-wj8e",
+        "tags-257v"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Site tools on every page",
+      "id": "menu",
+      "ticket": [
+        "tags-mhr6",
+        "tags-sq37"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Site instead of Developer",
+      "id": "site",
+      "ticket": [
+        "tags-sq37"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Click selects, Enter opens",
+      "id": "select",
+      "ticket": [
+        "tags-mhr6"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Drag to reorder your window",
+      "id": "move",
+      "ticket": [
+        "tags-fhry"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Your Tab Search page",
+      "id": "tabs",
+      "ticket": [
+        "tags-rvhh"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Your Tag Manager",
+      "id": "tagman",
+      "ticket": [
+        "tags-p7xl"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Site: paths",
+      "id": "paths",
+      "ticket": [
+        "tags-6v8o"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Site: stored data",
+      "id": "store",
+      "ticket": [
+        "tags-4mpm"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Site: test users",
+      "id": "profiles",
+      "ticket": [
+        "tags-sr2t"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Colored tags on number keys",
+      "id": "keys",
+      "ticket": [
+        "tags-ozo1"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Several tags at once",
+      "id": "many",
+      "ticket": [
+        "tags-mhr6"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Select all from a search",
+      "id": "all",
+      "ticket": [
+        "tags-pukj"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Create from the search bar",
+      "id": "make",
+      "ticket": [
+        "tags-sl0g",
+        "tags-pukj"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: What’s worth keeping?",
+      "id": "keep",
+      "ticket": [
+        "tags-5vwx"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Setting up AI",
+      "id": "ai",
+      "ticket": [
+        "tags-5vwx"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Rules for this site",
+      "id": "rules",
+      "ticket": [
+        "tags-sq37"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: One key to the first screen",
+      "id": "home",
+      "ticket": [
+        "tags-yr4x",
+        "tags-rvhh"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: Settings in the palette",
+      "id": "gear",
+      "ticket": [
+        "tags-wj8e",
+        "tags-lw33"
+      ],
+      "scenario": null
+    },
+    {
+      "screen": "What to try: From your first prototypes",
+      "id": "old",
+      "ticket": [
+        "tags-wzf1"
+      ],
+      "scenario": null
+    }
+  ]
+}
