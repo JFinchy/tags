@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Choice } from '../domain/request/intent';
 import { resolveChoice } from '../domain/request/resolve';
 import { makeAiEnv } from '../test-support/ai-env';
@@ -170,6 +170,131 @@ describe('preview, then a click', () => {
     const done = await approve(p);
     expect(await e.api.tabGroups.query({})).toHaveLength(1);
     expect(done.status === 'done' && done.undo?.id).toBeTruthy();
+  });
+});
+
+describe('Keep loaded sites', () => {
+  const hold = (pattern: string) => e.sites.create({ pattern, memory: 'keep-loaded' });
+
+  it('lists them as kept, says why, and suspends the rest', async () => {
+    await hold('mail.github.com');
+    open('https://github.com/a', 'Repo A');
+    open('https://mail.github.com/b', 'Mail');
+    const p = await previewOf('suspend tabs from github.com');
+    expect(p.summary).toBe(
+      'Suspend 1 tab from github.com in this window. Keeps 1 loaded by a Sites rule'
+    );
+    expect(p.items.map((i) => [i.title, i.kept === true])).toEqual([
+      ['Repo A', false],
+      ['Mail', true],
+    ]);
+    expect(await approve(p)).toMatchObject({
+      status: 'done',
+      summary: 'Suspended 1 tab · skipped 1 (1 kept loaded by a Sites rule)',
+    });
+    expect(await asleep()).toEqual(['https://github.com/a']);
+  });
+
+  it('holds a single named tab, and says why nothing is suspended', async () => {
+    await hold('github.com');
+    open('https://github.com/a');
+    expect(await plan({ text: 'suspend tabs from github.com' })).toMatchObject({
+      status: 'closest',
+      message: 'No tabs to suspend from github.com in this window: 1 kept loaded by a Sites rule.',
+    });
+    expect(await asleep()).toEqual([]);
+  });
+
+  it('a rule added after the preview is respected', async () => {
+    open('https://github.com/a');
+    open('https://mail.github.com/b');
+    const p = await previewOf('suspend tabs from github.com');
+    await hold('mail.github.com');
+    const again = await approve(p);
+    expect(again).toMatchObject({ status: 'preview', changed: true });
+    expect(await asleep()).toEqual([]);
+    if (again.status !== 'preview') return;
+    await approve(again.preview);
+    expect(await asleep()).toEqual(['https://github.com/a']);
+  });
+
+  it('a rule added while the tabs are being suspended is respected', async () => {
+    open('https://github.com/a');
+    open('https://mail.github.com/b');
+    const p = await previewOf('suspend tabs from github.com');
+    const discard = e.api.tabs.discard.bind(e.api.tabs);
+    vi.spyOn(e.api.tabs, 'discard').mockImplementationOnce(async (id) => {
+      await hold('mail.github.com');
+      return discard(id);
+    });
+    await approve(p);
+    expect(await asleep()).toEqual(['https://github.com/a']);
+  });
+
+  it('never unloads a tab it listed as kept, even if the rule goes while it runs', async () => {
+    const { rule } = await hold('mail.github.com');
+    open('https://github.com/a');
+    open('https://mail.github.com/b');
+    const p = await previewOf('suspend tabs from github.com');
+    const discard = e.api.tabs.discard.bind(e.api.tabs);
+    vi.spyOn(e.api.tabs, 'discard').mockImplementationOnce(async (id) => {
+      await e.sites.remove(rule.id);
+      return discard(id);
+    });
+    expect(await approve(p)).toMatchObject({
+      summary: 'Suspended 1 tab · skipped 1 (1 kept loaded by a Sites rule)',
+    });
+    expect(await asleep()).toEqual(['https://github.com/a']);
+  });
+
+  it('previews again when a kept tab moved, and runs nothing', async () => {
+    await hold('mail.github.com');
+    open('https://github.com/a');
+    const mail = open('https://mail.github.com/b');
+    const p = await previewOf('suspend tabs from github.com');
+    await e.api.tabs.update(mail.id, { url: 'https://mail.github.com/c' });
+    expect(await approve(p)).toMatchObject({ status: 'preview', changed: true });
+    expect(await asleep()).toEqual([]);
+  });
+
+  it('mentions a site of the same name that is wholly kept', async () => {
+    await hold('docs.io');
+    open('https://docs.com/a', 'Com');
+    open('https://docs.io/b', 'Io');
+    const p = await previewOf('suspend tabs from docs');
+    expect(p.summary).toBe(
+      'Suspend 1 tab from docs.com in this window. Keeps 1 on docs.io loaded by a Sites rule'
+    );
+    expect(p.items.map((i) => [i.title, i.kept === true])).toEqual([
+      ['Com', false],
+      ['Io', true],
+    ]);
+    expect(await approve(p)).toMatchObject({ status: 'done', summary: 'Suspended 1 tab' });
+    expect(await asleep()).toEqual(['https://docs.com/a']);
+  });
+
+  it('mentions it on each choice when several other sites are asked about', async () => {
+    await hold('docs.io');
+    open('https://docs.com/a');
+    open('https://docs.org/a');
+    open('https://docs.io/b');
+    const asked = await plan({ text: 'suspend tabs from docs' });
+    expect(asked.status).toBe('ask');
+    if (asked.status !== 'ask') return;
+    expect(asked.options.map((o) => o.label)).toEqual(
+      ['docs.com', 'docs.org'].map(
+        (site) =>
+          `Suspend 1 tab from ${site} in this window. Keeps 1 on docs.io loaded by a Sites rule`
+      )
+    );
+  });
+
+  it('does not change stash, which closes and saves', async () => {
+    await hold('github.com');
+    open('https://github.com/a');
+    expect((await previewOf('stash tabs from github.com')).summary).toBe(
+      'Stash 1 tab from github.com in this window'
+    );
   });
 });
 

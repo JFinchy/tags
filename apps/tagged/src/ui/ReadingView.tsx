@@ -16,6 +16,7 @@ import {
   type Sort,
 } from './reading-format';
 import type { PaletteTransport } from './runtime-client';
+import { SiteIcon } from './SiteIcon';
 
 const PAGE_SIZE = 60;
 const STATUS_TABS = { all: 'All', unread: 'Unread', reading: 'Reading', finished: 'Finished' };
@@ -37,20 +38,6 @@ function Tick({ on }: { on: boolean }) {
   ) : null;
 }
 const SELECTED = 'font-semibold ring-2 ring-inset ring-primary';
-
-function Icon({ item }: { item: ReadingItem }) {
-  const box = 'size-8 shrink-0 rounded-lg';
-  return item.icon ? (
-    <img className={`${box} object-contain`} src={item.icon} alt="" />
-  ) : (
-    <span
-      className={`${box} grid place-items-center bg-base-300 text-sm font-bold`}
-      aria-hidden="true"
-    >
-      {(item.site[0] ?? item.title[0] ?? '?').toUpperCase()}
-    </span>
-  );
-}
 
 interface ItemProps {
   item: ReadingItem;
@@ -103,7 +90,7 @@ function Item(p: ItemProps) {
       }
     >
       <div className={`flex items-start gap-3 min-w-0 ${tiles ? '' : 'flex-1 basis-80'}`}>
-        <Icon item={item} />
+        <SiteIcon url={item.url} letter={(item.site[0] ?? item.title[0] ?? '?').toUpperCase()} />
         <div className="min-w-0">
           <button
             type="button"

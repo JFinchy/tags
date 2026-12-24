@@ -56,6 +56,9 @@ test('paste, preview, import, import again, undo', async () => {
 
 test('the file chooser is reached and opened from the keyboard', async () => {
   const page = await launched.context.newPage();
+  // Listening before the page loads: Playwright turns this on in the background, and on a slow
+  // machine an Enter pressed straight after is missed.
+  const chooser = page.waitForEvent('filechooser');
   await page.goto(`chrome-extension://${launched.extensionId}/tagged.html#settings`);
   const section = page.getByTestId('importers-section');
   await section.getByLabel('Paste an export').focus();
@@ -67,7 +70,6 @@ test('the file chooser is reached and opened from the keyboard', async () => {
     (i) => getComputedStyle(i.parentElement as Element).outlineStyle
   );
   expect(ring).toBe('solid');
-  const chooser = page.waitForEvent('filechooser');
   await page.keyboard.press('Enter');
   await (await chooser).setFiles({
     name: 'export.txt',

@@ -120,11 +120,13 @@ describe('built manifest (production, chrome-mv3)', () => {
     expect(manifest.name).toBe('Tagged');
   });
 
-  it('requests exactly the M2b-3 permissions: plus unlimitedStorage (M4) and system.display (M4b), none warns', () => {
+  it('requests exactly the M2b-3 permissions: plus unlimitedStorage (M4) and system.display (M4b) and favicon, none adds a warning', () => {
     expect([...(manifest.permissions ?? [])].sort()).toEqual([
       'activeTab',
       'alarms',
       'bookmarks',
+      // Site icons in Reading, from Chrome's cache. No new warning beside `tabs`.
+      'favicon',
       'offscreen',
       'scripting',
       'storage',
@@ -182,6 +184,15 @@ describe('built manifest (production, chrome-mv3)', () => {
     expect(exposed).not.toContain('tagged.html');
     expect(exposed).not.toContain('popup.html');
     expect(exposed).not.toContain('offscreen.html');
+  });
+
+  it('never lets a web page load `_favicon`: it would tell which sites were visited', () => {
+    const exposed = manifest.web_accessible_resources?.flatMap((e) => e.resources) ?? [];
+    for (const resource of exposed) {
+      const pattern = resource.replace(/^\//, '').replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+      const matches = new RegExp(`^${pattern.replaceAll('*', '.*')}$`);
+      expect(matches.test('_favicon/'), resource).toBe(false);
+    }
   });
 
   it('everything popover.html loads lives under popover/ (so nothing else needs exposing)', () => {

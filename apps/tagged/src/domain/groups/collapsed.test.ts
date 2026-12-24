@@ -194,6 +194,18 @@ describe('Suspend collapsed groups', () => {
     expect(await discardedUrls()).toEqual(['https://example.com/other']);
   });
 
+  it('skips a tab that is on its way to a keep-loaded site', async () => {
+    await enable('10m');
+    await sites.create({ pattern: 'keep.example', memory: 'keep-loaded' });
+    const moving = tab('moving');
+    await env.api.tabs.update(moving.id, { url: 'https://keep.example/x' });
+    const g = env.api.fake.addGroup([moving.id, tab('other').id], { title: 'G' });
+    await collapse(g.id);
+    clock += 11 * MINUTE_MS;
+    await keeper.run();
+    expect(await discardedUrls()).toEqual(['https://example.com/other']);
+  });
+
   it('does suspend private-site tabs: unloading stores and loses nothing Tagged keeps', async () => {
     await enable('10m');
     await sites.create({ pattern: 'secret.test', private: true });

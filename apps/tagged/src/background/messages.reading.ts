@@ -52,8 +52,6 @@ export interface ReadingItem {
   progress?: number;
   words?: number;
   suggested: string[];
-  /** The icon of an open tab, only when it is already inline (`data:`): nothing is fetched. */
-  icon?: string;
 }
 
 export interface PasteCounts {
@@ -527,23 +525,15 @@ export function createReadingHandlers<Ctx, D extends ReadingHandlerDeps>(guards:
       requireFullTab(ctx);
       object(raw, []);
       await deps.sites.ready();
-      const [entries, tags, prefs, undo, tabs] = await Promise.all([
+      const [entries, tags, prefs, undo] = await Promise.all([
         listReading(deps),
         deps.db.tags.toArray(),
         readReadingPrefs(deps.api),
         readReadingUndo(deps.db),
-        deps.api.tabs.query({}),
       ]);
       const names = new Map(tags.map((t) => [t.id, t.name]));
-      const icons = new Map<string, string>();
-      for (const t of tabs) {
-        if (!t.incognito && isHttpUrl(t.url) && t.favIconUrl?.startsWith('data:image/')) {
-          icons.set(normalisedKey(t.url), t.favIconUrl);
-        }
-      }
       const items: ReadingItem[] = entries.map(({ row, page }) => {
         const own = page.tagIds.flatMap((id) => names.get(id) ?? []);
-        const icon = icons.get(page.key);
         return {
           key: page.key,
           url: page.url,
@@ -558,7 +548,6 @@ export function createReadingHandlers<Ctx, D extends ReadingHandlerDeps>(guards:
           suggested: suggestedNames(row.suggested, (id) => names.get(id)).filter(
             (s) => !own.some((o) => sameTag(o, s))
           ),
-          ...(icon ? { icon } : {}),
         };
       });
       const label = undo && sealedOrNeedsNoSeal(undo) && undoLabel(undo, (id) => names.get(id));

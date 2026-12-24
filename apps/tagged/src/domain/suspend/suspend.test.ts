@@ -15,6 +15,26 @@ function setup() {
 }
 
 describe('suspendTabs', () => {
+  it('skips a held tab, asking at the moment of suspending', async () => {
+    const { api, bg } = setup();
+    const first = bg();
+    const second = bg('https://example.com/b');
+    let held = false;
+    const result = await suspendTabs(api, [first.id, second.id], {
+      // The rule appears while the first tab is being suspended.
+      onReplaced: () => {
+        held = true;
+      },
+      hold: () => held,
+    });
+    expect(result.suspended.map((s) => s.tabId)).toEqual([first.id]);
+    expect(result.skipped).toEqual([{ tabId: second.id, reason: 'keep-loaded' }]);
+    expect((await api.tabs.get(second.id)).discarded).toBeFalsy();
+    expect(summariseSuspend(result)).toBe(
+      'Suspended 1 tab · skipped 1 (1 kept loaded by a Sites rule)'
+    );
+  });
+
   it('discards a background tab and reports its new id', async () => {
     const { api, bg } = setup();
     const tab = bg();

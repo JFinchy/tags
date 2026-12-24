@@ -34,7 +34,7 @@ import {
 import { cyrb53 } from '../domain/snapshots/capture';
 import { createSnooze, type SnoozeResult } from '../domain/snooze';
 import { stashTabs } from '../domain/stash';
-import { summariseSuspend, suspendTabs } from '../domain/suspend';
+import { keptByRule, summariseSuspend, suspendTabs } from '../domain/suspend';
 import { ancestorNames } from '../domain/tags/match';
 import { fold } from '../domain/tags/names';
 import { isHttpUrl } from '../domain/url-key';
@@ -311,7 +311,10 @@ export function createRequestHandlers<C, D extends Deps>(helpers: RequestHandler
       case 'suspend':
         return done({
           summary: summariseSuspend(
-            await suspendTabs(deps.api, run.tabIds, { onReplaced: helpers.onReplaced(deps) })
+            await suspendTabs(deps.api, run.tabIds, {
+              onReplaced: helpers.onReplaced(deps),
+              hold: (t) => run.heldIds.has(t.id) || keptByRule(resolveDeps.sites, t),
+            })
           ),
         });
       case 'stash': {

@@ -7,6 +7,7 @@ import { workCollapseOptions } from '../settings';
 import { idleBaseline } from '../shelf/decide';
 import { isTaggedUrl } from '../shelf/evaluate';
 import type { SiteLookup } from '../sites/registry';
+import { keptByRule } from '../suspend';
 import {
   activeSplitIds,
   type Candidate,
@@ -125,7 +126,7 @@ export function exemptionContext(
   const url = tab.url || tab.pendingUrl || '';
   return {
     private: url !== '' && deps.sites.isPrivateUrl(url),
-    keepLoaded: url !== '' && deps.sites.resolve(url).fields.memory === 'keep-loaded',
+    keepLoaded: keptByRule(deps.sites, tab),
     pendingClose: pending.has(`${sessionId}|${tab.id}`),
     activeSplitIds: split,
   };

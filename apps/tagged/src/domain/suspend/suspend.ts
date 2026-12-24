@@ -1,5 +1,6 @@
 import type { ChromeApi, Tab } from '../../platform/chrome-api';
 import { activeSplitPanes } from '../layouts/panes';
+import type { SiteLookup } from '../sites/registry';
 import { isStashableUrl } from '../stash/stash';
 
 /**
@@ -17,6 +18,8 @@ import { isStashableUrl } from '../stash/stash';
  *  - `audible`: discarding kills the sound. Skipped unless `forceAudible` is set.
  *  - `closed`: gone before or during the call (a close mid-call is a normal race, not a failure).
  *  - `refused`: the tab exists but Chrome would not discard it.
+ *  - `keep-loaded`: the caller's `hold` said so (a Sites rule). Only bulk suspends pass it: a tab
+ *    the person picked is suspended whatever its site says.
  *
  * The replacement id is reported (`newTabId`), so callers can follow the tab. MRU re-points its own
  * order from `onReplaced`; Shelf's first-seen map is re-keyed by the Shelf listener (and here, by
@@ -30,7 +33,8 @@ export type SuspendSkipReason =
   | 'audible'
   | 'closed'
   | 'refused'
-  | 'split';
+  | 'split'
+  | 'keep-loaded';
 
 export interface SuspendedTab {
   tabId: number;
@@ -46,8 +50,17 @@ export interface SuspendResult {
 export interface SuspendOptions {
   /** Discard audible tabs too (the sound stops). Default false. */
   forceAudible?: boolean;
+  /** Leave this tab loaded. Asked just before the discard, so a new rule counts. */
+  hold?: (tab: Tab) => boolean;
   /** Called for each tab whose id changed, before `suspendTabs` resolves. */
   onReplaced?: (oldId: number, newId: number) => Promise<void> | void;
+}
+
+/** Whether a Sites rule says to keep this tab loaded, where it is or where it is going. */
+export function keptByRule(sites: Pick<SiteLookup, 'resolve'>, tab: Tab): boolean {
+  return [tab.url, tab.pendingUrl].some(
+    (url) => !!url && sites.resolve(url).fields.memory === 'keep-loaded'
+  );
 }
 
 const isDiscarded = (tab: Tab): boolean => tab.discarded === true || tab.status === 'unloaded';
@@ -82,7 +95,8 @@ export async function suspendTabs(
       // Both panes of the split on screen are in use (§7.15).
       ((await activeSplitPanes(api, tab.windowId).catch((): number[] => [])).includes(tabId)
         ? 'split'
-        : undefined);
+        : undefined) ??
+      (options.hold?.(tab) ? 'keep-loaded' : undefined);
     if (reason) {
       result.skipped.push({ tabId, reason });
       continue;
@@ -115,6 +129,7 @@ const SKIP_TEXT: Record<SuspendSkipReason, string> = {
   closed: 'already closed',
   refused: 'Chrome declined',
   split: 'in the split view on screen',
+  'keep-loaded': 'kept loaded by a Sites rule',
 };
 
 /** One line for a toast: `Suspended 3 tabs · skipped 2 (1 playing audio, 1 the active tab)`. */

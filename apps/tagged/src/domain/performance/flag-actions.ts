@@ -1,5 +1,5 @@
 import type { Tab } from '../../platform/chrome-api';
-import { suspendTabs } from '../suspend';
+import { keptByRule, suspendTabs } from '../suspend';
 import { gatherCandidates, type PerformanceDeps } from './candidates';
 import { readFlagState, writeFlagState } from './flags';
 import { canShelve, shelveUntagged } from './memory-actions';
@@ -25,10 +25,9 @@ export interface FlagActionResult {
 
 /** The site's own rules say not to unload it. */
 function siteHolds(deps: PerformanceDeps, tab: Tab): boolean {
-  return [tab.url, tab.pendingUrl].some(
-    (url) =>
-      !!url &&
-      (deps.sites.isPrivateUrl(url) || deps.sites.resolve(url).fields.memory === 'keep-loaded')
+  return (
+    keptByRule(deps.sites, tab) ||
+    [tab.url, tab.pendingUrl].some((url) => !!url && deps.sites.isPrivateUrl(url))
   );
 }
 

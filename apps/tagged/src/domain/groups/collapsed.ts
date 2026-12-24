@@ -7,7 +7,7 @@ import {
   subscribeGroupSettings,
 } from '../settings';
 import type { SiteLookup } from '../sites/registry';
-import { type SuspendResult, suspendTabs } from '../suspend';
+import { keptByRule, type SuspendResult, suspendTabs } from '../suspend';
 import { isHttpUrl } from '../url-key';
 
 /**
@@ -270,7 +270,7 @@ export function createCollapsedKeeper(deps: CollapsedDeps): CollapsedKeeper {
       .filter((t) => {
         const url = t.url || t.pendingUrl;
         // Not a web page: suspendTabs would skip it; a keep-loaded site is the person's choice.
-        return isHttpUrl(url) && deps.sites.resolve(url).fields.memory !== 'keep-loaded';
+        return isHttpUrl(url) && !keptByRule(deps.sites, t);
       })
       .map((t) => t.id);
     return suspendTabs(api, ids, deps.onReplaced ? { onReplaced: deps.onReplaced } : {});

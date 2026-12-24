@@ -140,6 +140,10 @@ export default defineConfig({
       'unlimitedStorage',
       // M4b: the screens' work areas, for window tiling (§7.15). No install warning.
       'system.display',
+      // Site icons in Reading, from Chrome's own cache (`_favicon/`): no request, and no new
+      // install warning beside `tabs`. Never make `_favicon` web accessible: a page could read
+      // browsing history from it.
+      'favicon',
     ],
     // M4: bundled WASM for the search model. `wasm-unsafe-eval` allows compiling WebAssembly only:
     // no remote script, no JavaScript `eval`. Approved by the user; nothing may be added to it.

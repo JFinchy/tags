@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { makeEnv } from '../../test-support/env';
 import { updatePerformanceSettings, updateShelfSettings } from '../settings';
+import { exemptionContext } from './candidates';
 import { muteTabs, readClaims } from './mute';
 import {
   CPU_WATCH_ALARM,
@@ -263,6 +264,25 @@ describe('isLowPower', () => {
       await updatePerformanceSettings(t.api, { lowPower: { mode: 'on' } });
       await t.runtime.check('manual');
       expect(t.runtime.isLowPower()).toBe(true);
+    } finally {
+      t.e.close();
+    }
+  });
+});
+
+describe('a tab on its way to a keep-loaded site in low power', () => {
+  it('is neither muted nor a candidate', async () => {
+    const t = setup();
+    try {
+      await t.e.sites.create({ pattern: 'keep.test', memory: 'keep-loaded' });
+      const tab = t.api.fake.addTab({ url: 'https://public.test/a', active: false });
+      const moving = { ...tab, pendingUrl: 'https://keep.test/b' };
+      const none = new Set<string>();
+      expect(exemptionContext(t.e, moving, none, 's', new Set()).keepLoaded).toBe(true);
+      await t.api.tabs.update(tab.id, { url: 'https://keep.test/b' });
+      await updatePerformanceSettings(t.api, { lowPower: { mode: 'on' } });
+      await t.runtime.check('manual');
+      expect((await t.api.tabs.get(tab.id)).muted).not.toBe(true);
     } finally {
       t.e.close();
     }

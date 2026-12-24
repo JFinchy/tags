@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { RETRIEVAL_META_KEY, readRetrievalStats, sanitiseCounter } from '../domain/retrieval';
 import { readSection, SETTINGS_KEY, updateDeveloperSettings } from '../domain/settings';
+import { createSiteRegistry } from '../domain/sites';
 import { tagPage } from '../domain/tags';
 import { normalisedKey } from '../domain/url-key';
 import { makeShelfEnv, type ShelfEnv } from '../test-support/shelf-env';
@@ -371,5 +372,41 @@ describe('suspend commands', () => {
     const urls = (await tabsNow()).filter((t) => t.discarded).map((t) => t.url);
     expect(urls.sort()).toEqual(['https://example.com/b1', 'https://example.com/b2']);
     expect((await e.api.tabs.get(pinned.id)).discarded).toBeFalsy();
+  });
+
+  it('suspend others leaves Keep loaded sites, but not a tab the person picked', async () => {
+    await e.sites.create({ pattern: 'music.example', memory: 'keep-loaded' });
+    e.api.fake.addTab({ url: 'https://example.com/active', active: true });
+    const music = e.api.fake.addTab({ url: 'https://music.example/play', active: false });
+    e.api.fake.addTab({ url: 'https://example.com/b', active: false });
+    const reply = await value('commands.run', { id: 'suspend-others' }, popup);
+    expect(reply.summary).toBe('Suspended 1 tab · skipped 1 (1 kept loaded by a Sites rule)');
+    expect((await e.api.tabs.get(music.id)).discarded).toBeFalsy();
+    const picked = await value('tabs.suspend', { tabIds: [music.id] });
+    expect(picked.summary).toBe('Suspended 1 tab');
+  });
+
+  it('suspend others still holds a tab that is on its way to a Keep loaded site', async () => {
+    await e.sites.create({ pattern: 'music.example', memory: 'keep-loaded' });
+    e.api.fake.addTab({ url: 'https://example.com/active', active: true });
+    const loading = await e.api.tabs.create({ url: 'https://example.com/b', active: false });
+    e.api.fake.completeLoad(loading.id);
+    await e.api.tabs.update(loading.id, { url: 'https://music.example/play' });
+    const reply = await value('commands.run', { id: 'suspend-others' }, popup);
+    expect(reply.summary).toContain('1 kept loaded by a Sites rule');
+  });
+
+  it('suspend others reads the site rules first, as a worker that just woke must', async () => {
+    await e.sites.create({ pattern: 'music.example', memory: 'keep-loaded' });
+    e.api.fake.addTab({ url: 'https://example.com/active', active: true });
+    const music = e.api.fake.addTab({ url: 'https://music.example/play', active: false });
+    // The rule is stored, and this registry has not read it yet.
+    const woken = createSiteRegistry({ api: e.api, db: e.db, locks: e.locks, now: e.deps.now });
+    router = createMessageRouter(
+      { api: e.api, db: e.db, mru: e.mru, sites: woken, locks: e.locks, now: e.deps.now },
+      { extensionId: ID, origin: ORIGIN }
+    );
+    await value('commands.run', { id: 'suspend-others' }, popup);
+    expect((await e.api.tabs.get(music.id)).discarded).toBeFalsy();
   });
 });

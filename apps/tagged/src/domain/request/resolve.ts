@@ -23,7 +23,7 @@ import { sharedGroupIdsOrUnknown } from '../groups/shared';
 import { workCollapseOptions } from '../settings';
 import { openKeys } from '../snapshots/restore';
 import { snoozePresets, validWakeAt } from '../snooze';
-import { suspendSkipReason } from '../suspend';
+import { keptByRule, suspendSkipReason } from '../suspend';
 import { ONLY_PREFIX, parseTerm, showTerm, tagCovers, termName } from '../tags/match';
 import { fold } from '../tags/names';
 import { getTag } from '../tags/tags';
@@ -57,7 +57,8 @@ export interface RequestItem {
 
 export type Execution =
   | { kind: 'command'; id: PaletteCommandId }
-  | { kind: 'suspend'; tabIds: number[] }
+  /** `heldIds`: listed as kept, so never unloaded by this run, whatever changes meanwhile. */
+  | { kind: 'suspend'; tabIds: number[]; heldIds: ReadonlySet<number> }
   | { kind: 'stash'; tabs: Tab[]; skipPinned: boolean }
   | { kind: 'snooze'; tabIds?: number[]; groupId?: number; wakeAt: number }
   | { kind: 'close'; action: CloseAction; host: Tab; only: ReadonlySet<number> }
@@ -290,9 +291,15 @@ async function resolveTabAction(
     where: string,
     extra?: { groupId?: number; kept?: Tab[] }
   ): Resolution => {
-    if (tabs.length === 0) return none(`No tabs to ${verb.toLowerCase()}${where}.`);
-    let summary = `${verb} ${tabsText(tabs.length)}${where}`;
-    let items = tabs.map((t) => itemOf(t, windowId));
+    const held = command === 'suspend' ? tabs.filter((t) => keptByRule(deps.sites, t)) : [];
+    const acted = tabs.filter((t) => !held.includes(t));
+    const why = `${held.length} ${held.length === 1 ? 'kept' : 'are kept'} loaded by a Sites rule`;
+    if (acted.length === 0) {
+      const reason = held.length > 0 ? `: ${why}` : '';
+      return none(`No tabs to ${verb.toLowerCase()}${where}${reason}.`);
+    }
+    let summary = `${verb} ${tabsText(acted.length)}${where}`;
+    let items = acted.map((t) => itemOf(t, windowId));
     if (extra?.kept) {
       const more = withKept(
         summary,
@@ -302,10 +309,21 @@ async function resolveTabAction(
       summary = more.summary;
       items = [...items, ...more.kept];
     }
-    const state = [stateOf(tabs), extra?.groupId ?? null, stateOf(extra?.kept ?? [])];
+    if (held.length > 0) {
+      summary = `${summary}. Keeps ${held.length} loaded by a Sites rule`;
+      items = [...items, ...held.map((t) => ({ ...itemOf(t, windowId), kept: true }))];
+    }
+    const state = [
+      stateOf(acted),
+      extra?.groupId ?? null,
+      stateOf(extra?.kept ?? []),
+      stateOf(held),
+    ];
     const ids = tabs.map((t) => t.id);
     if (command === 'suspend') {
-      return one(specific, summary, items, { kind: 'suspend', tabIds: ids }, state);
+      // The held ones go along, to be skipped and counted in what is reported.
+      const heldIds = new Set(held.map((t) => t.id));
+      return one(specific, summary, items, { kind: 'suspend', tabIds: ids, heldIds }, state);
     }
     if (command === 'stash') {
       const skipPinned = specific.target !== 'this-tab';
@@ -402,14 +420,30 @@ async function resolveTabAction(
     scope.filter((t) => !t.pinned)
   );
   const found: Resolved[] = [];
+  const wholly: Array<{ site: string; tabs: Tab[] }> = [];
+  let why = '';
   for (const n of named) {
     const label = target === 'tag' ? ` tagged ${showTerm(n.value)}` : ` from ${n.value}`;
-    found.push(...build({ ...choice, value: n.value }, n.tabs, `${label}${inWindows}`).found);
+    const built = build({ ...choice, value: n.value }, n.tabs, `${label}${inWindows}`);
+    found.push(...built.found);
+    why ||= built.note;
+    // Nothing built from tabs that were there: a Sites rule keeps every one of them.
+    if (command === 'suspend' && built.found.length === 0) {
+      wholly.push({ site: n.value, tabs: n.tabs });
+    }
+  }
+  // Said on the others' previews, and left out of their state: each re-reads only its own site.
+  for (const other of wholly) {
+    for (const f of found) {
+      f.summary += `. Keeps ${other.tabs.length} on ${other.site} loaded by a Sites rule`;
+      f.items = [...f.items, ...other.tabs.map((t) => ({ ...itemOf(t, windowId), kept: true }))];
+    }
   }
   return found.length > 0
     ? { found, note: '' }
     : none(
-        `No tabs to ${verb.toLowerCase()} ${target === 'tag' ? 'tagged' : 'from'} "${choice.value}"${inWindows}.`
+        why ||
+          `No tabs to ${verb.toLowerCase()} ${target === 'tag' ? 'tagged' : 'from'} "${choice.value}"${inWindows}.`
       );
 }
 

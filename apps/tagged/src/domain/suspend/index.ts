@@ -1,4 +1,5 @@
 export {
+  keptByRule,
   type SuspendedTab,
   type SuspendOptions,
   type SuspendResult,

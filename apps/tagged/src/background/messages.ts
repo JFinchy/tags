@@ -181,7 +181,12 @@ import {
   wakeDueSnoozes,
 } from '../domain/snooze';
 import { restoreStashedGroup, stashGroup, stashTabs, stashWindow } from '../domain/stash';
-import { type SuspendSkipReason, summariseSuspend, suspendTabs } from '../domain/suspend';
+import {
+  keptByRule,
+  type SuspendSkipReason,
+  summariseSuspend,
+  suspendTabs,
+} from '../domain/suspend';
 import { siteOf, suggestTags, suggestTagsForUrl, tagPage } from '../domain/tags';
 import { ancestorNames, effectiveColors, sameTag } from '../domain/tags/match';
 import { colorForName, fold } from '../domain/tags/names';
@@ -1338,7 +1343,8 @@ async function runSuspendThisTab(
 
 /**
  * "Suspend other tabs in window": every tab in the window except the one the user is on, pinned
- * tabs and pages Chrome cannot discard. Audible and already-suspended tabs are skipped and counted.
+ * tabs and pages Chrome cannot discard. Audible, already-suspended and Keep loaded tabs are skipped
+ * and counted.
  */
 async function runSuspendOthers(
   deps: FullDeps,
@@ -1354,7 +1360,11 @@ async function runSuspendOthers(
     .filter((t) => !keep.has(t.id) && !t.pinned && isHttpUrl(t.url || t.pendingUrl))
     .map((t) => t.id);
   if (ids.length === 0) return { summary: 'No other tabs to suspend.' };
-  const result = await suspendTabs(deps.api, ids, { onReplaced: rekeyShelf(deps) });
+  await deps.sites.ready();
+  const result = await suspendTabs(deps.api, ids, {
+    onReplaced: rekeyShelf(deps),
+    hold: (t) => keptByRule(deps.sites, t),
+  });
   return { summary: summariseSuspend(result) };
 }
 

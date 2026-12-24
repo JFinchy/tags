@@ -1,6 +1,6 @@
 import type { PerformanceSettings } from '../settings';
 import { isStashableUrl } from '../stash/stash';
-import { suspendTabs } from '../suspend';
+import { keptByRule, suspendTabs } from '../suspend';
 import { gatherCandidates, type PerformanceDeps } from './candidates';
 import { isDiscarded, splitViewIdOf } from './memory-policy';
 import { muteTabs, pruneClaims, unmuteClaimed } from './mute';
@@ -44,7 +44,7 @@ export async function lightenBackground(
     if (!isStashableUrl(t.url)) return false;
     const split = splitViewIdOf(t);
     if (split !== undefined && gathered.split.has(split)) return false;
-    return deps.sites.resolve(t.url ?? '').fields.memory !== 'keep-loaded';
+    return !keptByRule(deps.sites, t);
   });
   const muted = await muteTabs(api, toMute);
   return { suspended: suspended.suspended.length, muted };
