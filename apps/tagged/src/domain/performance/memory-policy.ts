@@ -1,6 +1,7 @@
 import { type BrowserWindow, SPLIT_VIEW_ID_NONE, type Tab } from '../../platform/chrome-api';
 import type { FreeThreshold, TabBudget } from '../settings';
 import { isStashableUrl } from '../stash/stash';
+import type { Protection } from '../suspend/protect';
 
 /**
  * The pure half of the memory and tab-load policy (§7.12): when is there pressure, which tabs may
@@ -24,10 +25,13 @@ export interface MemoryInfo {
   availableCapacity: number;
 }
 
-/** Available / capacity, or undefined when the reading is nonsense. */
+/**
+ * Available / capacity, or undefined when there is no reading. Exactly 0 free is one of those: a
+ * running browser never has none, and acting on it would take tabs on a failed reading.
+ */
 export function freeFraction(info: MemoryInfo | undefined): number | undefined {
-  if (!info || !(info.capacity > 0) || !Number.isFinite(info.availableCapacity)) return undefined;
-  return Math.min(1, Math.max(0, info.availableCapacity / info.capacity));
+  if (!info || !(info.capacity > 0) || !(info.availableCapacity > 0)) return undefined;
+  return Math.min(1, info.availableCapacity / info.capacity);
 }
 
 /** Free memory strictly below the threshold. `off` and an unreadable reading are never pressure. */
@@ -48,7 +52,8 @@ export type Exemption =
   | 'pending-close'
   | 'incognito'
   | 'loading'
-  | 'split';
+  | 'split'
+  | Protection;
 
 export interface ExemptionContext {
   /** A site rule makes this page private (§7.16 rule 5). */
@@ -59,6 +64,8 @@ export interface ExemptionContext {
   pendingClose: boolean;
   /** `splitViewId`s that have an active pane: both panes of those are left alone. */
   activeSplitIds: ReadonlySet<number>;
+  /** A sign of a call or other activity (`suspend/protect.ts`). */
+  protection?: Protection | undefined;
 }
 
 export const isDiscarded = (tab: Tab): boolean =>
@@ -99,7 +106,7 @@ export function candidateExemption(tab: Tab, ctx: ExemptionContext): Exemption |
   if (tab.status === 'loading') return 'loading';
   const split = splitViewIdOf(tab);
   if (split !== undefined && ctx.activeSplitIds.has(split)) return 'split';
-  return undefined;
+  return ctx.protection;
 }
 
 export interface Candidate {

@@ -1339,14 +1339,17 @@ async function runSuspendThisTab(
     await focusTab(deps.api, previous.id);
     switched = true;
   }
-  const result = await suspendTabs(deps.api, [target.id], { onReplaced: rekeyShelf(deps) });
+  const result = await suspendTabs(deps.api, [target.id], {
+    now: deps.now,
+    onReplaced: rekeyShelf(deps),
+  });
   return { summary: summariseSuspend(result), ...(switched ? { closeSurface: true } : {}) };
 }
 
 /**
  * "Suspend other tabs in window": every tab in the window except the one the user is on, pinned
- * tabs and pages Chrome cannot discard. Audible, already-suspended and Keep loaded tabs are skipped
- * and counted.
+ * tabs and pages Chrome cannot discard. Audible, already-suspended, Keep loaded and likely-call
+ * tabs are skipped and counted.
  */
 async function runSuspendOthers(
   deps: FullDeps,
@@ -1364,6 +1367,9 @@ async function runSuspendOthers(
   if (ids.length === 0) return { summary: 'No other tabs to suspend.' };
   await deps.sites.ready();
   const result = await suspendTabs(deps.api, ids, {
+    // Every tab at once, and suspending has no Undo: a likely call is left, not warned about after.
+    keepCalls: true,
+    now: deps.now,
     onReplaced: rekeyShelf(deps),
     hold: (t) => keptByRule(deps.sites, t),
   });
@@ -2569,6 +2575,7 @@ const handlers: Handlers = {
     }
     const result = await suspendTabs(deps.api, raw.tabIds as number[], {
       forceAudible: raw.forceAudible === true,
+      now: deps.now,
       // Carry Shelf's first-seen time to the replacement tab before answering (the Shelf listener
       // does the same when Chrome's onReplaced arrives; the move is idempotent).
       onReplaced: (oldId, newId) =>

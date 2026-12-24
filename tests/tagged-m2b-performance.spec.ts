@@ -33,7 +33,10 @@ let harnessWindowId: number;
 test.beforeAll(async () => {
   site = await startLocalSite();
   // No viewport emulation: Chrome 143 crashes when `tabs.discard` swaps an emulated page.
-  launched = await launchExtension(TAGGED_EXTENSION, '', { noViewportEmulation: true });
+  launched = await launchExtension(TAGGED_EXTENSION, '', {
+    noViewportEmulation: true,
+    audio: true,
+  });
   try {
     harness = await openHarness(launched.context, launched.extensionId);
     harnessWindowId = await harness.page.evaluate(
@@ -382,6 +385,88 @@ test('low power: >low power turns the manual switch on until it is turned off', 
   expect(off.summary).toMatch(/Low power off|unmuted/i);
   expect((await harness.perfState()).lowPower.on).toBe(false);
   expect((await harness.perfState()).lowPower.manual).toBe(false);
+});
+
+test('low power leaves a tab that just played sound, and one that changed in the background', async () => {
+  await setPerf({
+    memory: { freeThreshold: 'off', action: 'flag', tabBudget: 'off' },
+    lowPower: { mode: 'auto', cpuThreshold: 'off', battery: 'off', suspendIdleMin: 15 },
+  });
+  await harness.perfCheck('manual');
+  const sound = await openTab(a('/audible-mem'));
+  const chatty = await openTab(a('/chatty-mem'));
+  await openTab(a('/quiet-mem'));
+  const pageFor = (path: string) => {
+    const page = launched.context.pages().find((p) => p.url() === a(path));
+    if (!page) throw new Error(`no page for ${path}`);
+    return page;
+  };
+  await pageFor('/audible-mem').locator('#play').click();
+  const audible = () =>
+    harness.page.evaluate(
+      async (i) => (await chrome.tabs.get(i as number)).audible === true,
+      sound
+    );
+  const heard = await expect
+    .poll(audible, { timeout: 15_000 })
+    .toBe(true)
+    .then(
+      () => true,
+      () => false
+    );
+  // The title-change half still runs on a host with no audio device.
+  expect(
+    heard || process.env.E2E_NO_AUDIO === '1',
+    'Chromium never reported audible; set E2E_NO_AUDIO=1 on hosts without an audio device'
+  ).toBe(true);
+  await harness.page.bringToFront();
+
+  // Twenty minutes on, every one of them is idle past the 15-minute limit...
+  const later = (await harness.status()).now + 20 * 60_000;
+  await harness.setNow(later);
+  // ...and then the call falls silent and the chat tab says something.
+  if (heard) {
+    await pageFor('/audible-mem').evaluate(() =>
+      (window as unknown as { __stop(): Promise<void> }).__stop()
+    );
+    await expect.poll(audible, { timeout: 15_000 }).toBe(false);
+  }
+  await pageFor('/chatty-mem').evaluate(() => {
+    document.title = '(1) New message';
+  });
+  await expect
+    .poll(() =>
+      harness.page.evaluate(
+        async ([s, c, t]) => {
+          const got = await chrome.storage.session.get('tagged.tabs.activity');
+          const log = (got['tagged.tabs.activity'] ?? {}) as Record<
+            string,
+            { sound?: number; changed?: number }
+          >;
+          return {
+            sound: (log[String(s)]?.sound ?? 0) >= (t as number),
+            changed: (log[String(c)]?.changed ?? 0) >= (t as number),
+          };
+        },
+        [sound, chatty, later] as const
+      )
+    )
+    .toEqual({ sound: heard, changed: true });
+
+  await harness.request('performance.lowPower', { on: true });
+  const discarded = async (path: string) =>
+    (await allTabs()).find((t) => t.url === a(path))?.discarded;
+  await expect.poll(() => discarded('/quiet-mem')).toBe(true);
+  expect(await discarded('/chatty-mem')).toBe(false);
+  if (heard) expect(await discarded('/audible-mem')).toBe(false);
+
+  // Half an hour later the signs have worn off: the same tabs are suspended after all.
+  await harness.setNow(later + 31 * 60_000);
+  await harness.perfCheck('manual');
+  await expect.poll(() => discarded('/chatty-mem')).toBe(true);
+  await expect.poll(() => discarded('/audible-mem')).toBe(true);
+  // The later tests share this worker: give it the real time back.
+  await harness.setNow(Date.now());
 });
 
 // ---- the offscreen battery document -----------------------------------------------------------

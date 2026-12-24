@@ -44,7 +44,7 @@ describe('memoryPressure', () => {
     [0.149, 0.15, true],
     [0.15, 0.15, false], // the boundary is not pressure
     [0.151, 0.15, false],
-    [0.0, 0.1, true],
+    [0.001, 0.1, true],
     [0.249, 0.25, true],
     [0.25, 0.25, false],
     [0.099, 0.1, true],
@@ -58,7 +58,16 @@ describe('memoryPressure', () => {
     expect(memoryPressure({ capacity: 0, availableCapacity: 0 }, 0.15)).toBe(false);
     expect(memoryPressure({ capacity: 100, availableCapacity: Number.NaN }, 0.15)).toBe(false);
     expect(freeFraction({ capacity: 100, availableCapacity: 500 })).toBe(1);
-    expect(freeFraction({ capacity: 100, availableCapacity: -5 })).toBe(0);
+    expect(freeFraction({ capacity: 100, availableCapacity: -5 })).toBeUndefined();
+  });
+
+  it.each([
+    ['free memory of exactly 0', { capacity: 100, availableCapacity: 0 }],
+    ['capacity missing', { availableCapacity: 1 } as never],
+    ['free memory missing', { capacity: 100 } as never],
+  ])('%s is no reading', (_name, info) => {
+    expect(freeFraction(info)).toBeUndefined();
+    expect(memoryPressure(info, 0.1)).toBe(false);
   });
 });
 

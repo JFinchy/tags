@@ -16,6 +16,7 @@ import { readDuplicateSettings, workCollapseOptions } from '../settings';
 import type { SiteLookup } from '../sites/registry';
 import { ensureSafetySnapshot } from '../snapshots/store';
 import { removeTab } from '../stash/remove';
+import { isLikelyCall, readProtection } from '../suspend';
 import { normalisedKey } from '../url-key';
 import { clearDuplicateFlags, flagDuplicate } from './flags';
 import { NO_TWINS_FRESH_MS, pausedByNoTwins, readNoTwinsState } from './no-twins';
@@ -263,6 +264,8 @@ export function createDuplicateEngine(deps: DuplicateEngineDeps): DuplicateEngin
         again.pinned ||
         again.audible === true ||
         again.active ||
+        // A silent call looks idle: the older copy is flagged, not closed.
+        isLikelyCall((await readProtection(api, now))(again)) ||
         (await onScreen(again)) ||
         sharedAgain === undefined ||
         inSharedGroup(again, sharedAgain)

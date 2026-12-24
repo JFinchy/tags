@@ -12,6 +12,7 @@ import { ensureSafetySnapshot } from '../snapshots/store';
 import { ensureShelfFolder } from '../stash/folder';
 import { ASKING_REASON } from '../stash/remove';
 import { type FolderState, loadFolderState, type StashMode, stashOne } from '../stash/stash';
+import { readProtection } from '../suspend';
 import {
   type GraceReason,
   readLastSweep,
@@ -168,6 +169,8 @@ async function decideAgain(
     {
       tagged: await isTaggedUrl(db, fresh.url, collapse),
       hasPendingClose: false,
+      // Read again: a call may have started since the sweep began.
+      busy: (await readProtection(api, now))(fresh) !== undefined,
       lastActivated: (await deps.mru.activations()).get(fresh.id),
       firstSeen: evaluation.activity.firstSeen.get(fresh.id),
       ...siteContext(deps.sites, fresh.url),

@@ -250,6 +250,14 @@ describe('close-old', () => {
     expect(rec).toMatchObject({ url: URL_A, snapshotId: snap?.id });
   });
 
+  it('keeps an older copy that may be in a call: it is flagged instead', async () => {
+    const meet = 'https://meet.google.com/abc-defg-hij';
+    const old = await userOpens(meet, { active: false });
+    const fresh = await userOpens(meet);
+    expect(await exists(old.id)).toBe(true);
+    expect(await flagged()).toEqual(new Set([old.id, fresh.id]));
+  });
+
   it('does not close when the safety snapshot cannot be written', async () => {
     const old = await userOpens(URL_A, { active: false });
     vi.spyOn(db.snapshots, 'put').mockRejectedValue(new Error('QuotaExceededError'));

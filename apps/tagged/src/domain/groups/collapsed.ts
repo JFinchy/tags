@@ -7,7 +7,7 @@ import {
   subscribeGroupSettings,
 } from '../settings';
 import type { SiteLookup } from '../sites/registry';
-import { keptByRule, type SuspendResult, suspendTabs } from '../suspend';
+import { keptByRule, type SuspendResult, type SuspendSkipReason, suspendTabs } from '../suspend';
 import { isHttpUrl } from '../url-key';
 
 /**
@@ -24,6 +24,9 @@ import { isHttpUrl } from '../url-key';
  * audible tabs and non-web pages alone). It also skips:
  *  - shared groups ("searched only", §7.11), and
  *  - tabs on a `keep-loaded` site (§7.12), the person's explicit "never unload this".
+ * Nobody picked these tabs one by one, so the guards in `suspend/protect.ts` apply: a meeting tab
+ * or a PDF stays loaded; a tab that is only busy for now is tried again after another delay.
+ *
  * Private-site tabs ARE suspended: unloading a tab stores nothing and loses nothing Tagged keeps,
  * so the private-site rule (never save, search or snapshot) has nothing to protect here.
  *
@@ -74,6 +77,16 @@ export interface CollapsedRun {
   /** When the next group falls due, if any. */
   nextAt?: number;
 }
+
+/** Skips that end by themselves (a meeting tab frees up once long unused). A PDF does not. */
+const PASSING: ReadonlySet<SuspendSkipReason> = new Set([
+  'audible',
+  'recent-sound',
+  'call-site',
+  'chat',
+  'changed',
+  'loading',
+]);
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -231,7 +244,9 @@ export function createCollapsedKeeper(deps: CollapsedDeps): CollapsedKeeper {
         out.groups += 1;
         out.suspended += r.suspended.length;
         out.skipped += r.skipped.length;
-        entry.done = true;
+        // A tab that is busy for now is tried again a full delay later.
+        if (r.skipped.some((s) => PASSING.has(s.reason))) entry.at = t;
+        else entry.done = true;
       }
     }
 
@@ -273,7 +288,13 @@ export function createCollapsedKeeper(deps: CollapsedDeps): CollapsedKeeper {
         return isHttpUrl(url) && !keptByRule(deps.sites, t);
       })
       .map((t) => t.id);
-    return suspendTabs(api, ids, deps.onReplaced ? { onReplaced: deps.onReplaced } : {});
+    return suspendTabs(api, ids, {
+      automatic: true,
+      now,
+      sites: deps.sites,
+      hold: (t) => keptByRule(deps.sites, t),
+      ...(deps.onReplaced ? { onReplaced: deps.onReplaced } : {}),
+    });
   }
 
   const guard = async (suspendDue: boolean): Promise<CollapsedRun> => {
@@ -316,7 +337,7 @@ export function registerCollapsedGroups(
   const offAlarm = deps.api.alarms.onAlarm((alarm) => {
     if (alarm.name !== COLLAPSED_ALARM) return;
     void keeper.run().then((r) => {
-      if (r.groups > 0) report(`Suspended ${r.suspended} tabs in ${r.groups} collapsed groups`);
+      if (r.suspended > 0) report(`Suspended ${r.suspended} tabs in ${r.groups} collapsed groups`);
     });
   });
   const offSettings = subscribeGroupSettings(deps.api, () => void keeper.run());

@@ -1,7 +1,7 @@
 import type { PerformanceSettings } from '../settings';
 import { isStashableUrl } from '../stash/stash';
-import { keptByRule, suspendTabs } from '../suspend';
-import { gatherCandidates, type PerformanceDeps } from './candidates';
+import { keptByRule, suspendTabs, takesCalls } from '../suspend';
+import { gatherCandidates, type PerformanceDeps, siteHolds } from './candidates';
 import { isDiscarded, splitViewIdOf } from './memory-policy';
 import { muteTabs, pruneClaims, unmuteClaimed } from './mute';
 
@@ -9,10 +9,12 @@ import { muteTabs, pruneClaims, unmuteClaimed } from './mute';
  * What low power does to the tabs while it is on (§7.14, the part that needs no extra access):
  *  - SUSPEND background tabs idle longer than `suspendIdleMin`, with the same exemptions as the
  *    memory candidates (pinned, audible, the active tab, both panes of an active split, private
- *    and keep-loaded sites, already suspended, not http(s), a pending close);
+ *    and keep-loaded sites, already suspended, not http(s), a pending close), and the signs of a
+ *    call or other activity in `suspend/protect.ts`;
  *  - MUTE the other background tabs, so a page that starts making noise later is silent. The
  *    active tab and keep-loaded sites are skipped, so the music you are listening to keeps
- *    playing. Tagged remembers which tabs IT muted (`mute.ts`) and unmutes only those at the end.
+ *    playing. Sites that take calls are not muted either. Tagged remembers which tabs IT muted
+ *    (`mute.ts`) and unmutes only those at the end.
  *
  * Both are idempotent: every check re-applies them to whatever is new. Neither closes a tab.
  * Shelf's 4x scaling and Tagged's own deferrable work are gated elsewhere (`shelf-scale.ts`,
@@ -33,6 +35,10 @@ export async function lightenBackground(
   const gathered = await gatherCandidates(deps);
   const due = gathered.candidates.filter((c) => c.idleMs >= minIdleMs).map((c) => c.tab.id);
   const suspended = await suspendTabs(api, due, {
+    automatic: true,
+    now: deps.now,
+    sites: deps.sites,
+    hold: (t) => siteHolds(deps, t),
     ...(deps.onReplaced ? { onReplaced: deps.onReplaced } : {}),
   });
 
@@ -44,6 +50,8 @@ export async function lightenBackground(
     if (!isStashableUrl(t.url)) return false;
     const split = splitViewIdOf(t);
     if (split !== undefined && gathered.split.has(split)) return false;
+    // A muted call is a lost call: you would not hear the others.
+    if (takesCalls(t.url)) return false;
     return !keptByRule(deps.sites, t);
   });
   const muted = await muteTabs(api, toMute);

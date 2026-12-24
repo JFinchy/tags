@@ -2,6 +2,7 @@ import type { ChromeApi, Tab } from '../../platform/chrome-api';
 import { activeSplitPanes } from '../layouts/panes';
 import type { SiteLookup } from '../sites/registry';
 import { isStashableUrl } from '../stash/stash';
+import { isLikelyCall, type Protection, type ProtectionCheck, readProtection } from './protect';
 
 /**
  * Manual suspend (reset proposal §3.8 "Manual suspend button"): `tabs.discard`, which unloads a
@@ -20,6 +21,9 @@ import { isStashableUrl } from '../stash/stash';
  *  - `refused`: the tab exists but Chrome would not discard it.
  *  - `keep-loaded`: the caller's `hold` said so (a Sites rule). Only bulk suspends pass it: a tab
  *    the person picked is suspended whatever its site says.
+ *  - with `automatic` (nobody picked the tab): `pinned`, `loading`, and the signs of a call or
+ *    other activity in `protect.ts`. With `keepCalls` (asked for in bulk, so no warning can come
+ *    first): only the signs of a call. By hand the rest are suspended, and counted in `atRisk`.
  *
  * The replacement id is reported (`newTabId`), so callers can follow the tab. MRU re-points its own
  * order from `onReplaced`; Shelf's first-seen map is re-keyed by the Shelf listener (and here, by
@@ -34,7 +38,10 @@ export type SuspendSkipReason =
   | 'closed'
   | 'refused'
   | 'split'
-  | 'keep-loaded';
+  | 'keep-loaded'
+  | 'pinned'
+  | 'loading'
+  | Protection;
 
 export interface SuspendedTab {
   tabId: number;
@@ -45,11 +52,22 @@ export interface SuspendedTab {
 export interface SuspendResult {
   suspended: SuspendedTab[];
   skipped: Array<{ tabId: number; reason: SuspendSkipReason }>;
+  /** Suspended by hand although it showed signs of a call or unsent text. */
+  atRisk?: number;
 }
 
-export interface SuspendOptions {
+/** `automatic`: nobody picked these tabs, so leave anything that may be busy (needs the clock). */
+export type SuspendOptions = BaseSuspendOptions &
+  (
+    | { automatic?: false; keepCalls?: false; now?: () => number }
+    | { automatic?: boolean; keepCalls?: boolean; now: () => number }
+  );
+
+interface BaseSuspendOptions {
   /** Discard audible tabs too (the sound stops). Default false. */
   forceAudible?: boolean;
+  /** Site rules, so "Suspend first" can win over the guesses in `protect.ts`. */
+  sites?: Pick<SiteLookup, 'resolve'>;
   /** Leave this tab loaded. Asked just before the discard, so a new rule counts. */
   hold?: (tab: Tab) => boolean;
   /** Called for each tab whose id changed, before `suspendTabs` resolves. */
@@ -74,6 +92,24 @@ export function suspendSkipReason(tab: Tab, forceAudible: boolean): SuspendSkipR
   return undefined;
 }
 
+/** The signs that a discard may cost a call or unsent text (a PDF or another's flag do not). */
+const MAY_HOLD_WORK: ReadonlySet<Protection> = new Set([
+  'call-site',
+  'chat',
+  'recent-sound',
+  'changed',
+]);
+
+/** Why a tab nobody picked is left loaded, beyond what a tab picked by hand is. */
+function automaticSkipReason(
+  tab: Tab,
+  sign: Protection | undefined
+): SuspendSkipReason | undefined {
+  if (tab.pinned) return 'pinned';
+  if (tab.status === 'loading') return 'loading';
+  return sign;
+}
+
 /** Suspends each distinct id in `tabIds` (duplicates are ignored). Never rejects for a single tab. */
 export async function suspendTabs(
   api: ChromeApi,
@@ -84,23 +120,32 @@ export async function suspendTabs(
   const forceAudible = options.forceAudible === true;
   for (const tabId of new Set(tabIds)) {
     let tab: Tab;
+    let check: ProtectionCheck | undefined;
+    let split: boolean;
     try {
+      const { windowId } = await api.tabs.get(tabId);
+      // Both panes of the split on screen are in use (§7.15).
+      split = (await activeSplitPanes(api, windowId).catch((): number[] => [])).includes(tabId);
+      // Read per tab, not once: a run of discards takes long enough for a call to start.
+      check = options.now ? await readProtection(api, options.now, options.sites) : undefined;
+      // The tab itself last: it may have been switched to while the rest was read.
       tab = await api.tabs.get(tabId);
     } catch {
       result.skipped.push({ tabId, reason: 'closed' });
       continue;
     }
+    const sign = check?.(tab);
     const reason =
       suspendSkipReason(tab, forceAudible) ??
-      // Both panes of the split on screen are in use (§7.15).
-      ((await activeSplitPanes(api, tab.windowId).catch((): number[] => [])).includes(tabId)
-        ? 'split'
-        : undefined) ??
-      (options.hold?.(tab) ? 'keep-loaded' : undefined);
+      (split ? 'split' : undefined) ??
+      (options.hold?.(tab) ? 'keep-loaded' : undefined) ??
+      (options.automatic ? automaticSkipReason(tab, sign) : undefined) ??
+      (options.keepCalls && isLikelyCall(sign) ? sign : undefined);
     if (reason) {
       result.skipped.push({ tabId, reason });
       continue;
     }
+    const risky = tab.audible === true || (sign !== undefined && MAY_HOLD_WORK.has(sign));
     try {
       const discarded = await api.tabs.discard(tabId);
       if (!discarded) {
@@ -108,6 +153,7 @@ export async function suspendTabs(
         continue;
       }
       result.suspended.push({ tabId, newTabId: discarded.id });
+      if (risky) result.atRisk = (result.atRisk ?? 0) + 1;
       if (discarded.id !== tabId) await options.onReplaced?.(tabId, discarded.id);
     } catch {
       // Closed between the check and the call, or Chrome refused. Tell them apart by asking.
@@ -130,12 +176,23 @@ const SKIP_TEXT: Record<SuspendSkipReason, string> = {
   refused: 'Chrome declined',
   split: 'in the split view on screen',
   'keep-loaded': 'kept loaded by a Sites rule',
+  pinned: 'pinned',
+  loading: 'still loading',
+  'call-site': 'on a meeting site',
+  chat: 'on a chat or mail site, used lately',
+  pdf: 'a PDF',
+  'recent-sound': 'played sound lately',
+  changed: 'changed lately',
+  'other-extension': 'kept loaded by another extension',
 };
 
 /** One line for a toast: `Suspended 3 tabs · skipped 2 (1 playing audio, 1 the active tab)`. */
 export function summariseSuspend(r: SuspendResult): string {
   const n = r.suspended.length;
-  const head = n === 0 ? 'Suspended nothing' : `Suspended ${n} tab${n === 1 ? '' : 's'}`;
+  const done = n === 0 ? 'Suspended nothing' : `Suspended ${n} tab${n === 1 ? '' : 's'}`;
+  const head = r.atRisk
+    ? `${done} · ${r.atRisk} may have been in a call or held unsent text`
+    : done;
   if (r.skipped.length === 0) return head;
   const counts = new Map<SuspendSkipReason, number>();
   for (const s of r.skipped) counts.set(s.reason, (counts.get(s.reason) ?? 0) + 1);

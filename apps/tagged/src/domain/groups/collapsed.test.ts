@@ -3,6 +3,7 @@ import type { TabGroup } from '../../platform/chrome-api';
 import { makeEnv } from '../../test-support/env';
 import { MINUTE_MS, updateGroupSettings } from '../settings';
 import { createSiteRegistry, type SiteRegistry } from '../sites';
+import { ACTIVITY_KEY } from '../suspend';
 import {
   COLLAPSED_ALARM,
   COLLAPSED_KEY,
@@ -399,5 +400,48 @@ describe('registerCollapsedGroups wires the browser events', () => {
     expect(await discardedUrls()).toEqual(['https://example.com/a']);
     reg.stop();
     void isDiscarded;
+  });
+});
+
+describe('collapsed groups and busy tabs', () => {
+  const lately = (id: number) =>
+    env.api.storage.session.set({ [ACTIVITY_KEY]: { [String(id)]: { sound: clock - 1000 } } });
+
+  it('leaves a tab that played sound lately, and suspends it once it is quiet', async () => {
+    await enable('10m');
+    const { tabs, group: g } = await group('a', 'b');
+    await collapse(g.id);
+    clock += 11 * MINUTE_MS;
+    await lately(tabs[0]?.id as number);
+    expect(await keeper.run()).toMatchObject({ suspended: 1, skipped: 1 });
+    expect(await discardedUrls()).toEqual(['https://example.com/b']);
+    // It is tried again a full delay later, not straight away.
+    expect((await env.api.alarms.get(COLLAPSED_ALARM))?.scheduledTime).toBe(clock + 10 * MINUTE_MS);
+    clock += 11 * MINUTE_MS;
+    expect(await keeper.run()).toMatchObject({ suspended: 1 });
+    expect(await discardedUrls()).toEqual(['https://example.com/a', 'https://example.com/b']);
+  });
+
+  it('a meeting tab is tried again, and suspended once long unused', async () => {
+    await enable('10m');
+    const call = env.api.fake.addTab({ url: 'https://meet.google.com/abc', active: false });
+    env.api.fake.setLastAccessed(call.id, clock);
+    const g = env.api.fake.addGroup([call.id], { title: 'G' });
+    await collapse(g.id);
+    clock += 11 * MINUTE_MS;
+    expect(await keeper.run()).toMatchObject({ suspended: 0, skipped: 1 });
+    expect((await env.api.alarms.get(COLLAPSED_ALARM))?.scheduledTime).toBe(clock + 10 * MINUTE_MS);
+    clock += 13 * 60 * MINUTE_MS;
+    expect(await keeper.run()).toMatchObject({ suspended: 1 });
+  });
+
+  it('a PDF is left for good: no alarm keeps coming back for it', async () => {
+    await enable('10m');
+    const pdf = env.api.fake.addTab({ url: 'https://example.com/a.pdf', active: false });
+    const g = env.api.fake.addGroup([pdf.id], { title: 'G' });
+    await collapse(g.id);
+    clock += 11 * MINUTE_MS;
+    expect(await keeper.run()).toMatchObject({ suspended: 0, skipped: 1 });
+    expect(await env.api.alarms.get(COLLAPSED_ALARM)).toBeUndefined();
   });
 });

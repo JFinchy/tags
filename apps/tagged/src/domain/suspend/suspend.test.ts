@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createFakeChromeApi } from '../../platform/chrome-api.fake';
 import { noSites } from '../../test-support/no-sites';
 import { createMruTracker } from '../mru';
+import { ACTIVITY_KEY } from './activity';
 import { summariseSuspend, suspendSkipReason, suspendTabs } from './index';
 
 const URL_A = 'https://example.com/a';
@@ -219,5 +220,65 @@ describe('summariseSuspend', () => {
     ],
   ])('%j', (result, text) => {
     expect(summariseSuspend(result)).toBe(text);
+  });
+});
+
+describe('automatic suspending', () => {
+  const clock = { t: 100_000_000 };
+  const automatic = { automatic: true, now: () => clock.t };
+  const activity = (id: number, kind: 'sound' | 'changed', ago = 1000) => ({
+    [ACTIVITY_KEY]: { [String(id)]: { [kind]: clock.t - ago } },
+  });
+
+  it.each([
+    ['recent-sound', 'played sound lately'],
+    ['changed', 'changed lately'],
+  ] as const)('leaves a tab loaded for %s', async (reason, text) => {
+    const { api, bg } = setup();
+    const tab = bg();
+    const other = bg('https://example.com/quiet');
+    await api.storage.session.set(activity(tab.id, reason === 'changed' ? 'changed' : 'sound'));
+    const result = await suspendTabs(api, [tab.id, other.id], automatic);
+    expect(result.skipped).toEqual([{ tabId: tab.id, reason }]);
+    expect(result.suspended.map((s) => s.tabId)).toEqual([other.id]);
+    expect(summariseSuspend(result)).toContain(text);
+  });
+
+  it('leaves a tab pinned since the list was made, and one still loading', async () => {
+    const { api, bg } = setup();
+    const pinned = bg(URL_A, { pinned: true });
+    const loading = api.fake.addTab({ url: URL_A, active: false, loading: true });
+    const result = await suspendTabs(api, [pinned.id, loading.id], automatic);
+    expect(result.skipped.map((s) => s.reason)).toEqual(['pinned', 'loading']);
+  });
+
+  it('asks again right before each tab: a call that starts mid-run survives', async () => {
+    const { api, bg } = setup();
+    const first = bg();
+    const second = bg('https://example.com/b');
+    const result = await suspendTabs(api, [first.id, second.id], {
+      ...automatic,
+      onReplaced: () => api.storage.session.set(activity(second.id, 'sound')),
+    });
+    expect(result.skipped).toEqual([{ tabId: second.id, reason: 'recent-sound' }]);
+  });
+
+  it('a suspend by hand still works, and says the tab may have held a call or typed text', async () => {
+    const { api, bg } = setup();
+    const call = bg('https://meet.google.com/abc');
+    const quiet = bg();
+    const result = await suspendTabs(api, [call.id, quiet.id], { now: () => clock.t });
+    expect(result.suspended).toHaveLength(2);
+    expect(result.atRisk).toBe(1);
+    expect(summariseSuspend(result)).toBe(
+      'Suspended 2 tabs · 1 may have been in a call or held unsent text'
+    );
+  });
+
+  it('by hand says nothing extra for quiet tabs', async () => {
+    const { api, bg } = setup();
+    const tab = bg();
+    const result = await suspendTabs(api, [tab.id], { now: () => clock.t });
+    expect(summariseSuspend(result)).toBe('Suspended 1 tab');
   });
 });

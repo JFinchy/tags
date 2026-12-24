@@ -181,6 +181,15 @@ export function PerformanceCard({ transport }: { transport: PaletteTransport }) 
               tabs are never closed. Nothing is closed unless you choose "Shelve the untagged ones".
               Low power also mutes background tabs and makes Shelf run 4 times sooner.
             </p>
+            <p className="text-xs opacity-70" data-testid="performance-unseen">
+              Chrome does not tell Tagged when a tab is in a call or sharing the screen, and Tagged
+              cannot see half-typed text. So by itself it also leaves PDFs, tabs that made sound in
+              the last 10 minutes, tabs another extension keeps loaded, known meeting sites until
+              unused for 12 hours, and known chat and mail sites until unused for 2. A tab whose
+              title or icon changed in the last 30 minutes stays too, until unused for 2 hours. A
+              site set to "Suspend first" skips the PDF, chat, mail and title checks. Shelf does not
+              close these tabs either. All of this can miss one.
+            </p>
             <output aria-live="polite" className="text-sm min-h-5 block">
               {message}
             </output>

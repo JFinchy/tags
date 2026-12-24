@@ -47,6 +47,7 @@ import { registerRouting } from '@/src/domain/sites/routing';
 import { registerSnapshots, scheduleStartupSnapshot } from '@/src/domain/snapshots';
 import { recoverPendingSnoozes, registerSnooze } from '@/src/domain/snooze';
 import { registerHeldCloses, replayJournal } from '@/src/domain/stash';
+import { registerActivity } from '@/src/domain/suspend';
 import { startTagChanges } from '@/src/domain/tags/finish';
 import { registerTicketLearning } from '@/src/domain/work/learn';
 import { registerWorkspaceGroups, scheduleRelink } from '@/src/domain/workspaces';
@@ -84,6 +85,8 @@ export default defineBackground(() => {
   const mru = createMruTracker(api, { now, sites });
   observeMruReady(mru);
   registerMemory({ api, sites });
+  // What each tab did lately, so automatic suspending leaves busy tabs loaded.
+  registerActivity({ api, now });
   void clearShortcutResult(api);
   // Closes held behind "Leave site?" are finished when the tab does go.
   const heldRules = {

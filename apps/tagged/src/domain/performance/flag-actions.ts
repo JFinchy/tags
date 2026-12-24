@@ -1,6 +1,5 @@
-import type { Tab } from '../../platform/chrome-api';
-import { keptByRule, suspendTabs } from '../suspend';
-import { gatherCandidates, type PerformanceDeps } from './candidates';
+import { suspendTabs } from '../suspend';
+import { gatherCandidates, type PerformanceDeps, siteHolds } from './candidates';
 import { readFlagState, writeFlagState } from './flags';
 import { canShelve, shelveUntagged } from './memory-actions';
 
@@ -21,14 +20,6 @@ export interface FlagActionResult {
   suspended: number;
   shelved: number;
   dismissed: number;
-}
-
-/** The site's own rules say not to unload it. */
-function siteHolds(deps: PerformanceDeps, tab: Tab): boolean {
-  return (
-    keptByRule(deps.sites, tab) ||
-    [tab.url, tab.pendingUrl].some((url) => !!url && deps.sites.isPrivateUrl(url))
-  );
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -68,6 +59,10 @@ export async function applyFlagAction(
       api,
       [...flaggedIds].filter((id) => !held.has(id)),
       {
+        // The person pressed the button, but Tagged picked the tabs: the same guards apply.
+        automatic: true,
+        now: deps.now,
+        sites: deps.sites,
         ...(deps.onReplaced ? { onReplaced: deps.onReplaced } : {}),
       }
     );

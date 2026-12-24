@@ -9,6 +9,7 @@ import {
 } from '../settings';
 import { SHELF_ALARM } from '../shelf/sweep';
 import { isStashableUrl } from '../stash/stash';
+import { takesCalls } from '../suspend';
 import { exemptionContext, type PerformanceDeps } from './candidates';
 import { latestAbove, readCpuSamples, sampleCpu } from './cpu';
 import { applyFlagAction, type FlagAction, type FlagActionResult } from './flag-actions';
@@ -334,6 +335,7 @@ export function createPerformanceRuntime(
     if (tab.incognito === true) return; // muting records the tab's id: never for a private one
     if (tab.active || isDiscarded(tab) || tab.muted === true || !isStashableUrl(tab.url)) return;
     if (deps.sites.resolve(tab.url ?? '').fields.memory === 'keep-loaded') return;
+    if (takesCalls(tab.url)) return; // muted, you would not hear the others
     const split = splitViewIdOf(tab);
     if (split !== undefined && activeSplitIds(await api.tabs.query({})).has(split)) return;
     await muteTabs(api, [tab], () => cached.on);

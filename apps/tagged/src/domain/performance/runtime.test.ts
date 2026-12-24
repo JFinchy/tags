@@ -278,12 +278,34 @@ describe('a tab on its way to a keep-loaded site in low power', () => {
       const tab = t.api.fake.addTab({ url: 'https://public.test/a', active: false });
       const moving = { ...tab, pendingUrl: 'https://keep.test/b' };
       const none = new Set<string>();
-      expect(exemptionContext(t.e, moving, none, 's', new Set()).keepLoaded).toBe(true);
+      expect(exemptionContext(t.e, moving, none, 's', new Set(), () => undefined).keepLoaded).toBe(
+        true
+      );
       await t.api.tabs.update(tab.id, { url: 'https://keep.test/b' });
       await updatePerformanceSettings(t.api, { lowPower: { mode: 'on' } });
       await t.runtime.check('manual');
       expect((await t.api.tabs.get(tab.id)).muted).not.toBe(true);
     } finally {
+      t.e.close();
+    }
+  });
+});
+
+describe('a meeting tab that starts playing in low power', () => {
+  it('is not muted', async () => {
+    const t = setup();
+    const off = t.runtime.register();
+    try {
+      await updatePerformanceSettings(t.api, { lowPower: { mode: 'on' } });
+      await t.runtime.check('manual');
+      const call = t.api.fake.addTab({ url: 'https://meet.google.com/abc', active: false });
+      const noise = t.api.fake.addTab({ url: 'https://public.test/a', active: false });
+      t.api.fake.setAudible(call.id, true);
+      t.api.fake.setAudible(noise.id, true);
+      await vi.waitFor(async () => expect((await t.api.tabs.get(noise.id)).muted).toBe(true));
+      expect((await t.api.tabs.get(call.id)).muted).not.toBe(true);
+    } finally {
+      off();
       t.e.close();
     }
   });

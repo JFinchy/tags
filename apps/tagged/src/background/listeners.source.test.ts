@@ -21,6 +21,7 @@ const LISTENERS = [
   'browser.runtime.onInstalled.addListener(',
   'sites.subscribe(',
   'registerMemory(',
+  'registerActivity(',
   'registerPrivatePurge(',
   'registerDuplicates(',
   'registerBesideRule(',

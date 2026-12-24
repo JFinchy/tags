@@ -7,6 +7,7 @@ import {
 } from '../settings';
 import { isTaggedUrl } from '../shelf/evaluate';
 import { isStashableUrl } from '../stash/stash';
+import { PROTECTIONS, type Protection } from '../suspend';
 import { gatherCandidates, type PerformanceDeps } from './candidates';
 import { lastReading, readCpuSamples } from './cpu';
 import { readFlagState } from './flags';
@@ -27,6 +28,7 @@ import {
   type WindowLoad,
   windowsOverBudget,
 } from './memory-policy';
+import { memoryStepsStalled } from './memory-steps';
 import { readEffectiveShelfSettings } from './shelf-scale';
 
 /**
@@ -75,10 +77,16 @@ export interface PerformanceView {
   duplicates: number;
   idleOverDay: PerformanceTabRow[];
   audio: PerformanceTabRow[];
+  /** How many tabs automatic suspending leaves loaded for each sign of activity. */
+  kept: Partial<Record<Protection, number>>;
+  /** Suspending for memory stopped: the last steps freed nothing. */
+  memoryStalled: boolean;
 }
 
 export const IDLE_DAY_MS = 24 * 60 * 60_000;
 const MAX_ROWS = 25;
+
+const isProtection = (v: string): v is Protection => (PROTECTIONS as readonly string[]).includes(v);
 
 export async function buildPerformanceView(
   deps: PerformanceDeps,
@@ -120,7 +128,19 @@ export async function buildPerformanceView(
   const over = windowsOverBudget(gathered.tabs, gathered.windows, settings.memory.tabBudget);
   const free = freeFraction(memory);
   const last = lastReading(samples);
+  const kept: PerformanceView['kept'] = {};
+  for (const [id, reason] of gathered.exemptions) {
+    const tab = gathered.tabs.find((t) => t.id === id);
+    if (!tab || !visible(tab) || !isProtection(reason)) continue;
+    kept[reason] = (kept[reason] ?? 0) + 1;
+  }
   return {
+    kept,
+    // Only an action that unloads tabs can have stopped.
+    memoryStalled:
+      settings.memory.action !== 'flag' &&
+      settings.memory.freeThreshold !== 'off' &&
+      (await memoryStepsStalled(api)),
     now: deps.now(),
     settings,
     settingsOk: ok,

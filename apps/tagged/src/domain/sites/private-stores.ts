@@ -173,6 +173,9 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   'session:tagged.noTwins': none,
   'session:tagged.memory.kept': none,
   'session:tagged.perf.primed': none,
+  'session:tagged.perf.steps': none,
+  // Tab ids and the times they made sound or changed; nothing for a private window.
+  'session:tagged.tabs.activity': none,
   'session:tagged.perf.cpu': none,
   'session:tagged.flagged': none,
   'session:tagged.lowpower.state': none,

@@ -83,6 +83,15 @@ async function readKept(api: ChromeApi): Promise<Claims | null> {
   }
 }
 
+/**
+ * The tabs whose `autoDiscardable: false` is Tagged's own doing. Anyone else who reads that flag
+ * needs this to tell our "keep loaded" from another extension's request.
+ */
+export async function keptTabIds(api: ChromeApi): Promise<ReadonlySet<number>> {
+  // No session copy (the extension was just reloaded): the local copy still names them.
+  return new Set(((await readKept(api)) ?? (await readClaims(api))).keys());
+}
+
 async function writeKept(api: ChromeApi, kept: Claims): Promise<void> {
   try {
     if (kept.size === 0) {

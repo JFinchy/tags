@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MessageMap } from '../background/messages';
+import type { Protection } from '../domain/suspend/protect';
 import type { PaletteTransport } from './runtime-client';
 
 type View = MessageMap['performance.get']['result']['view'];
@@ -24,6 +25,19 @@ const THRESHOLD: Record<string, string> = {
   '0.15': '15%',
   '0.1': '10%',
 };
+
+const KEPT: Record<Protection, string> = {
+  'call-site': 'on meeting sites',
+  chat: 'on chat or mail sites used lately',
+  pdf: 'PDFs',
+  'recent-sound': 'played sound lately',
+  changed: 'changed lately',
+  'other-extension': 'kept by another extension',
+};
+const keptText = (kept: View['kept']) =>
+  Object.entries(kept)
+    .map(([reason, n]) => `${n} ${KEPT[reason as Protection]}`)
+    .join(', ');
 
 /** Chrome's own tools, as copyable text: extensions cannot open either of them (§7.14). */
 const CHROME_ADVICE = `Chrome Task Manager: Shift+Esc (Windows and Linux) or Window > Task Manager (Mac).
@@ -119,6 +133,17 @@ export function PerformanceView({ transport }: { transport: PaletteTransport }) 
           <p className="text-sm" data-testid="perf-duplicates">
             Duplicate tabs: {view.duplicates}
           </p>
+          {keptText(view.kept) ? (
+            <p className="text-sm" data-testid="perf-kept">
+              Not suspended or closed for memory: {keptText(view.kept)}.
+            </p>
+          ) : null}
+          {view.memoryStalled ? (
+            <p className="text-sm" data-testid="perf-stalled">
+              Suspending for memory has stopped: the last tabs freed nothing Tagged can measure. It
+              starts again once free memory recovers.
+            </p>
+          ) : null}
           {view.overBudget.length > 0 ? (
             <ul className="text-sm list-disc pl-5" data-testid="perf-over-budget">
               {view.overBudget.map((w) => (

@@ -41,6 +41,8 @@ const view = {
     },
   ],
   duplicates: 2,
+  kept: { 'call-site': 2, changed: 1 },
+  memoryStalled: true,
   idleOverDay: [
     { tabId: 3, windowId: 1, title: 'Forgotten doc', url: 'https://b.com/', idleMs: 50 * HOUR },
   ],
@@ -91,6 +93,15 @@ describe('PerformanceView', () => {
       /chrome:\/\/settings\/performance/
     );
     expect(screen.getByTestId('perf-advice').textContent).toMatch(/uBlock Origin Lite/);
+  });
+
+  it('says why tabs are left loaded, and that memory suspending has stopped', async () => {
+    const { t } = transport();
+    render(<PerformanceView transport={t} />);
+    expect((await screen.findByTestId('perf-kept')).textContent).toBe(
+      'Not suspended or closed for memory: 2 on meeting sites, 1 changed lately.'
+    );
+    expect(screen.getByTestId('perf-stalled').textContent).toMatch(/starts again/);
   });
 
   it('lists the idle and audio tabs under their counts, not just the counts', async () => {

@@ -44,7 +44,7 @@ export async function startLocalSite(): Promise<LocalSite> {
             `document.getElementById('play').addEventListener('click', async () => {` +
             `const ctx = new AudioContext(); await ctx.resume();` +
             `const osc = ctx.createOscillator(); const gain = ctx.createGain(); gain.gain.value = 0.2;` +
-            `osc.connect(gain).connect(ctx.destination); osc.start(); window.__playing = true; });` +
+            `osc.connect(gain).connect(ctx.destination); osc.start(); window.__playing = true; window.__stop = () => ctx.close(); });` +
             `</script></body></html>`
         );
         return;

@@ -332,6 +332,13 @@ describe('tabs.suspend', () => {
 describe('suspend commands', () => {
   const tabsNow = () => e.api.tabs.query({});
 
+  it('by hand a meeting tab is still suspended, and the reply says it may have held a call', async () => {
+    const call = e.api.fake.addTab({ url: 'https://meet.google.com/abc', active: false });
+    const reply = await value('tabs.suspend', { tabIds: [call.id] });
+    expect(reply).toMatchObject({ suspended: 1 });
+    expect(reply.summary).toBe('Suspended 1 tab · 1 may have been in a call or held unsent text');
+  });
+
   it('"Suspend this tab" from a full tab suspends the tab the user came from', async () => {
     const work = e.api.fake.addTab({ url: URL_A, title: 'Work', active: true });
     const tagged = e.api.fake.addTab({ url: `${ORIGIN}/tagged.html`, active: true });

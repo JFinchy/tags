@@ -312,6 +312,8 @@ export function createRequestHandlers<C, D extends Deps>(helpers: RequestHandler
         return done({
           summary: summariseSuspend(
             await suspendTabs(deps.api, run.tabIds, {
+              keepCalls: true,
+              now: deps.now,
               onReplaced: helpers.onReplaced(deps),
               hold: (t) => run.heldIds.has(t.id) || keptByRule(resolveDeps.sites, t),
             })

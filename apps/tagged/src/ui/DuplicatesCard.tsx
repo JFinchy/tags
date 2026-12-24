@@ -128,7 +128,8 @@ export function DuplicatesCard({ transport }: { transport: PaletteTransport }) {
               Pages Tagged opens for you (restoring, Undo, opening a saved page) reuse a tab that is
               already open; they are never treated as duplicates. Pinned tabs, private sites and
               incognito windows are never touched. A site rule on the Sites page can override this
-              for one site.
+              for one site. When Tagged would close the older copy but it is playing, on screen or
+              may be in a call, it is marked "dup" instead.
             </p>
             <output aria-live="polite" className="text-sm min-h-5 block">
               {message}

@@ -14,6 +14,7 @@ import {
   prepareStash,
   type StashMode,
 } from '../stash/stash';
+import { readProtection } from '../suspend';
 import { normalisedKey } from '../url-key';
 import { type GroupMember, groupDecision } from './decide';
 import { isTaggedUrl, siteContext } from './evaluate';
@@ -140,11 +141,13 @@ export async function shelveGroup(
     const collapse = await workCollapseOptions(api);
     // The real pending-close check, as the sweep does it: a member the journal is closing keeps the group.
     const pending = new Set((await db.pendingClose.toArray()).map((r) => r.key));
+    const protect = await readProtection(api, now);
     const members: GroupMember[] = [];
     for (const tab of tabs) {
       members.push({
         tab,
         ctx: {
+          busy: protect(tab) !== undefined,
           tagged: await isTaggedUrl(db, tab.url, collapse),
           hasPendingClose: pending.has(`${deps.sessionId}|${tab.id}`),
           lastActivated: activations.get(tab.id),
@@ -195,6 +198,8 @@ export async function shelveGroup(
     };
     const groupNow = await api.tabGroups.get(groupId).catch(() => undefined);
     if (!groupNow || groupNow.shared === true) return abandonAll('the group changed');
+    // A call may have started while the bookmarks were written.
+    const busy = await readProtection(api, now);
     for (const p of prepared) {
       let fresh: Tab;
       try {
@@ -203,6 +208,7 @@ export async function shelveGroup(
         return abandonAll('a tab closed');
       }
       if (
+        busy(fresh) !== undefined ||
         !stillMember(fresh, groupId) ||
         !isSamePage(fresh, p.normalisedUrl, p.mode.guards(fresh))
       ) {

@@ -577,7 +577,10 @@ export function ShelfSettingsCard({
             onChange={(v) => onChange({ groups: v })}
           />
         </Row>
-        <Row title="Never shelved" help="Pinned and audible tabs. Fixed, not configurable.">
+        <Row
+          title="Never shelved"
+          help="Pinned tabs, tabs playing sound, PDFs, tabs another extension keeps loaded, and tabs that may be in a call. Fixed."
+        >
           <span className="text-xs text-base-content/50">always on</span>
         </Row>
         <Row title="Sweep interval" help="How often the background checks">

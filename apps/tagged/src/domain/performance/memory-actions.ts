@@ -8,18 +8,20 @@ import { shelfMode } from '../shelf/sweep';
 import { ensureSafetySnapshot } from '../snapshots/store';
 import { ensureShelfFolder } from '../stash/folder';
 import { type FolderState, loadFolderState, stashOne } from '../stash/stash';
-import { suspendTabs } from '../suspend';
+import { type ProtectionCheck, readProtection, suspendTabs } from '../suspend';
 import {
   exemptionContext,
   gatherCandidates,
   neverShelve,
   type PerformanceDeps,
+  siteHolds,
 } from './candidates';
 import { EMPTY_FLAGS, type FlagState, readFlagState, writeFlagState } from './flags';
 import {
   activeSplitIds,
   type Candidate,
   candidateExemption,
+  freeFraction,
   MEMORY_STEP,
   type MemoryInfo,
   memoryPressure,
@@ -29,6 +31,12 @@ import {
   type WindowLoad,
   windowsOverBudget,
 } from './memory-policy';
+import {
+  clearMemorySteps,
+  MEMORY_RECOVERY_MARGIN,
+  nextMemoryStep,
+  recordMemoryStep,
+} from './memory-steps';
 
 /**
  * The memory and tab-load policy, effectful half (§7.12): decide with the pure functions in
@@ -37,7 +45,9 @@ import {
  *  - `flag` (the default): the picked tabs are flagged in `storage.session`; the tab strip does
  *    not change. Flags clear when their trigger clears; memory flags accumulate one step per check
  *    while the pressure lasts, budget flags are recomputed every check.
- *  - `suspend`: `suspendTabs` (`tabs.discard`).
+ *  - `suspend`: `suspendTabs` (`tabs.discard`), with the guards for calls and other activity.
+ *
+ * Suspending and shelving stop after steps that free nothing (`memory-steps.ts`).
  *  - `shelve-untagged`: UNTAGGED, ungrouped picks go through the existing Shelf close path
  *    (`stashOne` with `shelfMode`: close journal, bookmark first, verify, re-read, close, Shelf log
  *    entry so Undo works), after the same safety snapshot a sweep takes. Tagged and grouped picks
@@ -54,6 +64,8 @@ export interface MemoryOutcome {
   flagged: number;
   suspended: number;
   shelved: number;
+  /** Memory steps are stopped: the last ones freed nothing that can be measured. */
+  stalled: boolean;
   /** Shelf close attempts that failed or were left open (the tab changed). */
   notShelved: number;
 }
@@ -73,8 +85,21 @@ export async function applyMemoryPolicy(
   options: { step?: number; allowClose?: boolean } = {}
 ): Promise<MemoryOutcome> {
   const { api } = deps;
-  const step = options.step ?? MEMORY_STEP;
   const pressure = memoryPressure(memory, settings.freeThreshold);
+  const fraction = freeFraction(memory);
+  const acts = settings.action !== 'flag';
+  // Clear of the line, not just over it, is recovery: the next shortage starts afresh.
+  const { freeThreshold } = settings;
+  const recovered =
+    freeThreshold === 'off' ||
+    (fraction !== undefined && fraction >= freeThreshold + MEMORY_RECOVERY_MARGIN);
+  if (recovered) await clearMemorySteps(api);
+  let step = options.step ?? MEMORY_STEP;
+  let stalled = false;
+  if (pressure && acts && step > 0 && fraction !== undefined) {
+    stalled = await nextMemoryStep(api, fraction);
+    if (stalled) step = 0;
+  }
   const gathered = await gatherCandidates(deps, {
     withTagged: settings.action === 'shelve-untagged',
   });
@@ -88,6 +113,7 @@ export async function applyMemoryPolicy(
     suspended: 0,
     shelved: 0,
     notShelved: 0,
+    stalled,
   };
 
   // Nothing to relieve: every flag clears, and so does the "leave these alone" list.
@@ -131,7 +157,13 @@ export async function applyMemoryPolicy(
     const result = await suspendTabs(
       api,
       picks.map((p) => p.tab.id),
-      { ...(deps.onReplaced ? { onReplaced: deps.onReplaced } : {}) }
+      {
+        automatic: true,
+        now: deps.now,
+        sites: deps.sites,
+        hold: (t) => siteHolds(deps, t),
+        ...(deps.onReplaced ? { onReplaced: deps.onReplaced } : {}),
+      }
     );
     outcome.suspended = result.suspended.length;
   } else {
@@ -145,6 +177,10 @@ export async function applyMemoryPolicy(
     outcome.shelved = r.shelved;
     outcome.notShelved = r.notShelved;
   }
+
+  // Only a step that did something for memory can be judged by the next reading.
+  const stepped = pressure && acts && step > 0 && outcome.suspended + outcome.shelved > 0;
+  if (stepped && fraction !== undefined) await recordMemoryStep(api, fraction);
 
   outcome.flagged = Object.keys(flags).length;
   await writeFlagState(api, { flags, dismissed: [...dismissed] });
@@ -225,16 +261,17 @@ export async function shelveUntagged(
       } catch {
         continue; // closed meanwhile
       }
+      const protect = await readProtection(api, now);
       const exempt = candidateExemption(
         fresh,
-        exemptionContext(deps, fresh, pending, sessionId, split)
+        exemptionContext(deps, fresh, pending, sessionId, split, protect)
       );
       const grouped = fresh.groupId !== undefined && fresh.groupId !== TAB_GROUP_ID_NONE;
       if (
         exempt ||
         grouped ||
         neverShelve(deps, fresh) ||
-        (await splitHeld(deps, fresh, pending, sessionId, split)) ||
+        (await splitHeld(deps, fresh, pending, sessionId, split, protect)) ||
         fresh.url === undefined ||
         (await isTaggedUrl(db, fresh.url, collapse))
       ) {
@@ -268,13 +305,14 @@ async function splitHeld(
   tab: Tab,
   pending: ReadonlySet<string>,
   sessionId: string,
-  split: ReadonlySet<number>
+  split: ReadonlySet<number>,
+  protect: ProtectionCheck
 ): Promise<boolean> {
   const partner = partnerOf(await deps.api.tabs.query({ windowId: tab.windowId }), tab);
   if (!partner) return false;
   const exempt = candidateExemption(
     partner,
-    exemptionContext(deps, partner, pending, sessionId, split)
+    exemptionContext(deps, partner, pending, sessionId, split, protect)
   );
   // An unloaded partner is not a protected one.
   return neverShelve(deps, partner) || (exempt !== undefined && exempt !== 'discarded');

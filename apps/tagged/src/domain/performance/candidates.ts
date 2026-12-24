@@ -7,7 +7,7 @@ import { workCollapseOptions } from '../settings';
 import { idleBaseline } from '../shelf/decide';
 import { isTaggedUrl } from '../shelf/evaluate';
 import type { SiteLookup } from '../sites/registry';
-import { keptByRule } from '../suspend';
+import { keptByRule, type ProtectionCheck, readActivity, readProtection } from '../suspend';
 import {
   activeSplitIds,
   type Candidate,
@@ -73,6 +73,9 @@ export async function gatherCandidates(
   ]);
   const pending = new Set(journal.map((r) => r.key));
   const split = activeSplitIds(tabs);
+  // "Suspend first" may win over a guess where the tab would be unloaded, never where closed.
+  const protect = await readProtection(api, now, options.withTagged ? undefined : deps.sites);
+  const activity = await readActivity(api);
   // One settings read for the whole sweep of tabs, not one per tab (review R2).
   const collapse = options.withTagged ? await workCollapseOptions(api) : undefined;
   const candidates: Candidate[] = [];
@@ -84,9 +87,13 @@ export async function gatherCandidates(
       { tagged: false, hasPendingClose: false, lastActivated: activations.get(tab.id) },
       at
     );
-    const idleMs = Math.max(0, at - baseline);
+    // Just switched away is not idle, however long ago it was switched to.
+    const idleMs = Math.max(0, at - Math.max(baseline, activity[String(tab.id)]?.left ?? 0));
     idle.set(tab.id, idleMs);
-    const exempt = candidateExemption(tab, exemptionContext(deps, tab, pending, sessionId, split));
+    const exempt = candidateExemption(
+      tab,
+      exemptionContext(deps, tab, pending, sessionId, split, protect)
+    );
     if (exempt) {
       exemptions.set(tab.id, exempt);
       continue;
@@ -121,7 +128,8 @@ export function exemptionContext(
   tab: Tab,
   pending: ReadonlySet<string>,
   sessionId: string,
-  split: ReadonlySet<number>
+  split: ReadonlySet<number>,
+  protect: ProtectionCheck
 ): ExemptionContext {
   const url = tab.url || tab.pendingUrl || '';
   return {
@@ -129,5 +137,14 @@ export function exemptionContext(
     keepLoaded: keptByRule(deps.sites, tab),
     pendingClose: pending.has(`${sessionId}|${tab.id}`),
     activeSplitIds: split,
+    protection: protect(tab),
   };
+}
+
+/** The site's own rules say not to unload it: asked again right before each automatic suspend. */
+export function siteHolds(deps: Pick<PerformanceDeps, 'sites'>, tab: Tab): boolean {
+  return (
+    keptByRule(deps.sites, tab) ||
+    [tab.url, tab.pendingUrl].some((url) => !!url && deps.sites.isPrivateUrl(url))
+  );
 }

@@ -11,6 +11,7 @@ import type { MruTracker } from '../mru';
 import type { ShelfSettings } from '../settings';
 import type { SiteLookup } from '../sites/registry';
 import { isStashableUrl } from '../stash/stash';
+import { readProtection } from '../suspend';
 import { pageIdentityKeys } from '../url-key';
 import { type ActivitySnapshot, loadActivity } from './activity';
 import {
@@ -151,7 +152,9 @@ export async function evaluateTabs(
     for (const g of await api.tabGroups.query({}).catch(() => [] as TabGroup[]))
       groups.set(g.id, g);
   }
+  const protect = await readProtection(api, () => now);
   const contextOf = (tab: Tab): ShelfContext => ({
+    busy: protect(tab) !== undefined,
     tagged:
       isStashableUrl(tab.url) && pageIdentityKeys(tab.url, collapse).some((key) => tagged.has(key)),
     hasPendingClose: pending.has(`${sessionId}|${tab.id}`),

@@ -2,6 +2,7 @@
 
 ## Critical
 
+- [ ] Suspending never costs a call or typed text (low power on) - see `tagged-mem-safe-suspend.md`
 - [ ] Tagged foundations fixes: pages asking before they close, in-page palette clicks and focus, shortcut feedback - see `tagged-foundations-fixes.md`
 - [ ] Tagged: nothing listed or saved from private windows - see `tagged-private-windows.md`
 - [ ] Tagged M2b-1 Per-site rules, private sites, duplicate tabs and keep-loaded memory - see `tagged-m2b-sites.md`

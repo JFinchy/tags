@@ -23,7 +23,13 @@ import { sharedGroupIdsOrUnknown } from '../groups/shared';
 import { workCollapseOptions } from '../settings';
 import { openKeys } from '../snapshots/restore';
 import { snoozePresets, validWakeAt } from '../snooze';
-import { keptByRule, suspendSkipReason } from '../suspend';
+import {
+  isLikelyCall,
+  keptByRule,
+  type ProtectionCheck,
+  readProtection,
+  suspendSkipReason,
+} from '../suspend';
 import { ONLY_PREFIX, parseTerm, showTerm, tagCovers, termName } from '../tags/match';
 import { fold } from '../tags/names';
 import { getTag } from '../tags/tags';
@@ -275,6 +281,9 @@ async function resolveTabAction(
   const { host, windowId } = place;
   const verb = command === 'suspend' ? 'Suspend' : command === 'stash' ? 'Stash' : 'Snooze';
   if (windowId === undefined) return none('No window to act on.');
+  // Read before the preview is made: a likely call is listed as kept, so it is seen beforehand.
+  const protect: ProtectionCheck | undefined =
+    command === 'suspend' ? await readProtection(deps.api, deps.now) : undefined;
   const shared = await sharedGroupIdsOrUnknown(deps.api);
   const inShared = (t: Tab) => {
     const g = groupOf(t);
@@ -292,10 +301,15 @@ async function resolveTabAction(
     extra?: { groupId?: number; kept?: Tab[] }
   ): Resolution => {
     const held = command === 'suspend' ? tabs.filter((t) => keptByRule(deps.sites, t)) : [];
-    const acted = tabs.filter((t) => !held.includes(t));
+    const inCall = tabs.filter((t) => !held.includes(t) && isLikelyCall(protect?.(t)));
+    const acted = tabs.filter((t) => !held.includes(t) && !inCall.includes(t));
     const why = `${held.length} ${held.length === 1 ? 'kept' : 'are kept'} loaded by a Sites rule`;
     if (acted.length === 0) {
-      const reason = held.length > 0 ? `: ${why}` : '';
+      const reasons = [
+        ...(held.length > 0 ? [why] : []),
+        ...(inCall.length > 0 ? [`${inCall.length} may be in a call`] : []),
+      ];
+      const reason = reasons.length > 0 ? `: ${reasons.join(', ')}` : '';
       return none(`No tabs to ${verb.toLowerCase()}${where}${reason}.`);
     }
     let summary = `${verb} ${tabsText(acted.length)}${where}`;
@@ -313,11 +327,16 @@ async function resolveTabAction(
       summary = `${summary}. Keeps ${held.length} loaded by a Sites rule`;
       items = [...items, ...held.map((t) => ({ ...itemOf(t, windowId), kept: true }))];
     }
+    if (inCall.length > 0) {
+      summary = `${summary}. Keeps ${inCall.length} that may be in a call`;
+      items = [...items, ...inCall.map((t) => ({ ...itemOf(t, windowId), kept: true }))];
+    }
     const state = [
       stateOf(acted),
       extra?.groupId ?? null,
       stateOf(extra?.kept ?? []),
       stateOf(held),
+      stateOf(inCall),
     ];
     const ids = tabs.map((t) => t.id);
     if (command === 'suspend') {

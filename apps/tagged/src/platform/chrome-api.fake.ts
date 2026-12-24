@@ -141,6 +141,8 @@ export interface FakeControls {
     height?: number;
   }): BrowserWindow;
   setTabTitle(tabId: number, title: string): void;
+  /** The page swaps its icon (fires `tabs.onUpdated` with `favIconUrl`). */
+  setTabFavicon(tabId: number, favIconUrl: string): void;
   /** Emits a same-document SPA history update (`changeInfo.url` without `status: 'loading'`). */
   pushStateUrl(tabId: number, url: string): void;
   /** Grant or revoke simulated `activeTab` scripting access for a tab (ungranted by default, matching Chrome). */
@@ -1752,6 +1754,11 @@ export function createFakeChromeApi(
       const tab = mustTab(tabId);
       tab.title = title;
       tabUpdated.emit(tab.id, { title }, snapshot(tab));
+    },
+    setTabFavicon(tabId, favIconUrl) {
+      const tab = mustTab(tabId);
+      tab.favIconUrl = favIconUrl;
+      tabUpdated.emit(tab.id, { favIconUrl }, snapshot(tab));
     },
     pushStateUrl(tabId, url) {
       const tab = mustTab(tabId);

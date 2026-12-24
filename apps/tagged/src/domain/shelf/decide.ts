@@ -9,7 +9,8 @@ import { isStashableUrl } from '../stash/stash';
  * table-tested.
  *
  * Rules:
- *  - Exempt (always `keep`): pinned, audible, the active tab of any window, a tab in a tab group
+ *  - Exempt (always `keep`): pinned, audible, busy (the signs of a call or of activity that
+ *    automatic suspending also respects: closing is worse than unloading), the active tab of any window, a tab in a tab group
  *    (unless `groupPolicy` says grouped tabs are fair game: the `tab` mode and `groupDecision`), a
  *    tab in a SHARED group (never, in any mode), a non-http(s) URL, a tab still loading, a tab with
  *    a pending close-journal row, a tab in an incognito window.
@@ -27,6 +28,7 @@ export type ShelfAction = 'keep' | 'warn' | 'shelve';
 export type ShelfReason =
   | 'pinned'
   | 'audible'
+  | 'busy'
   | 'active'
   | 'grouped'
   | 'shared'
@@ -53,6 +55,8 @@ export interface ShelfContext {
   private?: boolean;
   /** A site rule's Shelf setting: `fast` (2 h), `slow` (3 d) or `never` replace the idle thresholds. */
   shelfOverride?: ShelfOverride;
+  /** It may be in a call, or is doing something (`suspend/protect.ts`). */
+  busy?: boolean;
   /** The tab sits in a shared Chrome tab group: never shelved (§7.11). */
   sharedGroup?: boolean;
   /**
@@ -85,6 +89,7 @@ function exemption(tab: Tab, ctx: ShelfContext): ShelfReason | undefined {
   if (ctx.private === true) return 'private';
   if (tab.pinned) return 'pinned';
   if (tab.audible === true) return 'audible';
+  if (ctx.busy === true) return 'busy';
   if (tab.active) return 'active';
   if (ctx.sharedGroup === true) return 'shared';
   if (ctx.groupPolicy !== 'tab' && tab.groupId !== undefined && tab.groupId !== TAB_GROUP_ID_NONE) {

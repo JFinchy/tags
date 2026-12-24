@@ -127,6 +127,8 @@ export interface TabUpdateProps {
 export interface TabChangeInfo {
   url?: string;
   title?: string;
+  /** The page's icon changed. */
+  favIconUrl?: string;
   pinned?: boolean;
   status?: string;
   autoDiscardable?: boolean;

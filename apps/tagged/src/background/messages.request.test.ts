@@ -79,6 +79,35 @@ const reply = (...choices: Array<Partial<Choice>>) => {
   };
 };
 
+describe('suspending a tab that may be in a call', () => {
+  const MEET = 'https://meet.google.com/abc-defg-hij';
+
+  it('lists it as kept before anything is pressed, and never unloads it', async () => {
+    open(MEET, 'Stand-up');
+    open('https://meet.google.com/xyz', 'Other room');
+    const none = await plan({ text: 'suspend tabs from meet.google.com' });
+    expect(none).toMatchObject({
+      message: 'No tabs to suspend from meet.google.com in this window: 2 may be in a call.',
+    });
+    expect(await asleep()).toEqual([]);
+  });
+
+  it('a call that starts while the others are being suspended is still left', async () => {
+    open('https://github.com/a', 'Repo A');
+    const talk = open('https://github.com/b', 'Repo B');
+    const p = await previewOf('suspend tabs from github.com');
+    const discard = e.api.tabs.discard.bind(e.api.tabs);
+    e.api.tabs.discard = async (id) => {
+      await e.api.storage.session.set({
+        'tagged.tabs.activity': { [String(talk.id)]: { sound: e.now() } },
+      });
+      return discard(id);
+    };
+    await approve(p);
+    expect(await asleep()).toEqual(['https://github.com/a']);
+  });
+});
+
 describe('preview, then a click', () => {
   it('lists what would change and does nothing until run', async () => {
     open('https://github.com/a', 'Repo A');
