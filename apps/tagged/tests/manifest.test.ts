@@ -38,6 +38,7 @@ interface Manifest {
   content_security_policy?: unknown;
   action?: { default_popup?: string };
   omnibox?: { keyword?: string };
+  minimum_chrome_version?: string;
 }
 const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Manifest;
 
@@ -98,7 +99,8 @@ describe('build output guard (a WXT upgrade must not silently undo the chunk lay
 
   it('compiles Tailwind/DaisyUI once without leaking popup 400px overflow rules across surfaces', () => {
     const dir = join(OUTPUT, 'popover');
-    const cssFiles = readdirSync(dir).filter((f) => f.endsWith('.css'));
+    // The new interface's own stylesheet (next-*.css) is separate; tests/dialog.test.ts covers it.
+    const cssFiles = readdirSync(dir).filter((f) => f.startsWith('shared-') && f.endsWith('.css'));
     expect(cssFiles).toHaveLength(1);
     const css = readFileSync(join(dir, cssFiles[0] as string), 'utf8');
     expect(Buffer.byteLength(css, 'utf8')).toBeLessThan(100_000);
@@ -118,6 +120,10 @@ describe('build output guard (a WXT upgrade must not silently undo the chunk lay
 describe('built manifest (production, chrome-mv3)', () => {
   it('is named Tagged', () => {
     expect(manifest.name).toBe('Tagged');
+  });
+
+  it('needs Chrome 135: `clip-path: shape()` and the styleable select of the new interface', () => {
+    expect(manifest.minimum_chrome_version).toBe('135');
   });
 
   it('requests exactly the M2b-3 permissions: plus unlimitedStorage (M4) and system.display (M4b) and favicon, none adds a warning', () => {

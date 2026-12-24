@@ -64,3 +64,79 @@ jobs:
             playwright-report/
             test-results/
           retention-days: 14
+
+  # The prototype is the reference for the new interface (docs/reset/2026-12-ui-plan.md,
+  # "The prototype is the test"). File pages only: no build, no network. About 3 minutes.
+  prototype:
+    name: Prototype checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Every screen has a ticket, and the prototype has its fingerprint
+        run: node docs/reset/mockups/2026-12-ui-screens.check.mjs
+      - name: Prototype behavior
+        run: node docs/reset/mockups/2026-12-ui-v2.check.mjs "$RUNNER_TEMP/prototype-pictures/check"
+      - name: Scan every screen
+        run: node docs/reset/mockups/2026-12-ui-v2.scan.mjs "$RUNNER_TEMP/prototype-pictures/scan"
+      - name: Upload prototype screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: prototype-pictures
+          path: ${{ runner.temp }}/prototype-pictures/
+          retention-days: 14
+
+  # The same scenarios on the prototype and the new interface. Split over runners so the
+  # wall time stays near 5 minutes as scenarios are added: when a part takes more than 4,
+  # add a number to `shard` and to the total after `--shard`.
+  parity:
+    name: Shared tests (${{ matrix.shard }} of 2)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:parity --shard=${{ matrix.shard }}/2
+      # Attached to every run, for reviewers; they never pass or fail by themselves.
+      - name: Upload the shared tests' pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: parity-pictures-${{ matrix.shard }}
+          path: playwright-report/
+          retention-days: 14
+
+  # 45 seconds of random clicks and keys. Its own job: what it reaches depends on the
+  # runner's speed, so a failure here should be told apart from the fixed checks.
+  prototype-random:
+    name: Prototype random clicks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: node docs/reset/mockups/2026-12-ui-v2.random.mjs

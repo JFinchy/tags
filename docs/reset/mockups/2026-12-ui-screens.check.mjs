@@ -45,6 +45,11 @@ for (const s of list.screens) {
   if (!open && !s.scenario) bad.push(`${s.screen}: every ticket is finished and there is no shared test`);
   if (s.scenario && !existsSync(new URL(s.scenario, root))) bad.push(`${s.screen}: missing ${s.scenario}`);
 }
-for (const d of list.allowedDifferences) if (!d.reason || !d.approved) bad.push(`Difference without a reason or the user's OK: ${d.screen}`);
+for (const d of list.allowedDifferences) {
+  const missing = ['scenario', 'kind', 'reason', 'ticket', 'approved'].filter((k) => !d[k]);
+  missing.push(...['expected', 'actual'].filter((k) => typeof d[k] !== 'string'));
+  if (d.ticket && !files.some((f) => f.startsWith(`${d.ticket}--`))) missing.push(`bean ${d.ticket}`);
+  if (missing.length) bad.push(`Allowed difference ${d.scenario} ${d.part ?? d.kind}: no ${missing.join(', ')}`);
+}
 console.log(bad.length ? bad.join('\n') : `ok: ${list.screens.length} entries, each with a ticket; ${sent.length} old actions, each with a new home`);
 process.exit(bad.length ? 1 : 0);

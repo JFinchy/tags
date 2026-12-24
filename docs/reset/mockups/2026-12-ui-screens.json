@@ -1,7 +1,7 @@
 {
   "about": "Every screen of the prototype, the ticket that builds it, and the shared test that compares both. Checked by 2026-12-ui-screens.check.mjs.",
   "prototype": "2026-12-ui-v2.html",
-  "sha256": "2055c21bf9968b96e08a638198ca4560c805467b30da00cc535fd818513a8dd0",
+  "sha256": "a97c38f86ff9b976ce89f26ff6867e2653938965846f2aa6cd3c297285d2eaea",
   "allowedDifferences": [],
   "screens": [
     {
@@ -101,7 +101,7 @@
       "ticket": [
         "tags-zhvf"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/peek.ts"
     },
     {
       "screen": "Tabs: History, undo any step (⌥H)",

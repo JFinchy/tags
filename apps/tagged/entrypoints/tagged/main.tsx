@@ -1,14 +1,10 @@
-import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { FullTabShell } from '@/src/ui/FullTabShell';
 import { followSystemTheme } from '@/src/ui/theme';
+import { startUi } from '@/src/ui/ui-switch';
 
 followSystemTheme();
 
 const container = document.getElementById('root');
 if (!container) throw new Error('#root not found');
-ReactDOM.createRoot(container).render(
-  <React.StrictMode>
-    <FullTabShell />
-  </React.StrictMode>
-);
+void startUi({ surface: 'full-tab', root: ReactDOM.createRoot(container), old: <FullTabShell /> });

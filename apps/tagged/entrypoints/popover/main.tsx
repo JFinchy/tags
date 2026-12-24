@@ -1,6 +1,6 @@
-import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { browser } from 'wxt/browser';
+import { startUi } from '../../src/ui/ui-switch';
 import App from './App';
 import './style.css';
 
@@ -36,8 +36,4 @@ connectPopoverPort();
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Tagged popover root is missing');
-createRoot(root).render(
-  <StrictMode>
-    <App />
-  </StrictMode>
-);
+void startUi({ surface: 'popover', root: createRoot(root), old: <App /> });

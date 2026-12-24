@@ -1,15 +1,11 @@
-import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { startUi } from '../../src/ui/ui-switch';
 import App from './App';
 import './style.css';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Tagged popup root is missing');
-createRoot(root).render(
-  <StrictMode>
-    <App />
-  </StrictMode>
-);
+void startUi({ surface: 'popup', root: createRoot(root), old: <App /> });
 
 if (import.meta.env.MODE === 'e2e') {
   // Playwright cannot obtain a Page for Chrome's toolbar popup. Let the real surface call the

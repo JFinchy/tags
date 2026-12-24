@@ -32,7 +32,7 @@ export default defineConfig({
   projects: [
     {
       name: 'extension',
-      testIgnore: '**/tagged-*.spec.ts',
+      testIgnore: ['**/tagged-*.spec.ts', '**/parity/**'],
       use: { browserName: 'chromium' },
     },
     {
@@ -42,6 +42,14 @@ export default defineConfig({
       testMatch: '**/tagged-*.spec.ts',
       retries: 0,
       use: { browserName: 'chromium' },
+    },
+    {
+      // The prototype against the new interface: file pages only, no build, never retried.
+      name: 'parity',
+      testMatch: '**/parity/**/*.spec.ts',
+      retries: 0,
+      // Every test makes its own pages, so they run beside each other (test:parity: 2 workers).
+      fullyParallel: true,
     },
   ],
 });

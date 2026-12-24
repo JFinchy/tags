@@ -13,6 +13,8 @@
 @import "tailwindcss";
 @source "../entrypoints";
 @source "../src";
+/* The new interface brings its own CSS: its class names must not grow this stylesheet. */
+@source not "../src/ui/next";
 
 @plugin "daisyui" {
   themes: false;

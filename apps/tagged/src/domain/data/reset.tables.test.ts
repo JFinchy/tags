@@ -93,6 +93,12 @@ describe('reset and the database tables', () => {
     expect((await e.api.storage.local.get(CRASH_KEY))[CRASH_KEY]).toBeUndefined();
   });
 
+  it('turns the new-interface switch back off', async () => {
+    await e.api.storage.local.set({ 'ui.next': true });
+    await reset();
+    expect(await e.api.storage.local.get('ui.next')).toEqual({});
+  });
+
   it('forgets tag offers', async () => {
     const offer = { tabId: 1, url: 'https://a.example/', title: 'A', workspace: 'W', tags: ['x'] };
     await writeTagOffers(e.api, [offer]);

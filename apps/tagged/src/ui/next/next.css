@@ -1,0 +1,33 @@
+/*
+ * The new interface's own stylesheet, a separate file from the old one's. It stays loaded after
+ * "Use the old interface", so every rule is under `.tagged-next` (tests/dialog.test.ts).
+ */
+.tagged-next {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 32px;
+  background: var(--color-base-100);
+  color: var(--color-base-content);
+}
+
+/* The dialog's frame is the whole window and see-through: draw a box in it. */
+.tagged-next-popover {
+  width: min(360px, calc(100% - 32px));
+  margin: 15vh auto 0;
+  border: 1px solid var(--color-neutral);
+  border-radius: 12px;
+}
+
+.tagged-next h1 {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.tagged-next button {
+  padding: 6px 14px;
+  border: 1px solid var(--color-neutral);
+  border-radius: 8px;
+  cursor: pointer;
+}

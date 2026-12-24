@@ -63,6 +63,16 @@ describe('production build has no test hooks', () => {
   });
 });
 
+describe('production build has none of the shared tests (tests/parity)', () => {
+  it('mentions neither the runner nor the prototype', () => {
+    for (const file of filesIn(PROD)) {
+      const text = readFileSync(join(PROD, file), 'utf8');
+      expect(file).not.toMatch(/parity|prototype|2026-12-ui/i);
+      expect(text, file).not.toMatch(/tests\/parity|2026-12-ui-v2|PART_NAMES|prototypeDriver/);
+    }
+  });
+});
+
 describe('e2e build', () => {
   it('has the harness page and the hooks (so the guard above is looking for something real)', () => {
     expect(existsSync(join(E2E, 'harness.html'))).toBe(true);

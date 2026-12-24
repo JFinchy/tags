@@ -16,9 +16,11 @@
 		"type-check": "turbo type-check",
 		"test": "DEBUG= turbo test",
 		"check:local-ai": "pnpm --filter @tag-manager/tagged check:local-ai",
-		"test:e2e": "turbo run build build:e2e --filter=@tag-manager/no-twins... --filter=@tag-manager/tagged && DEBUG= playwright test",
+		"test:e2e": "turbo run build build:e2e --filter=@tag-manager/no-twins... --filter=@tag-manager/tagged && DEBUG= playwright test --project=extension --project=tagged",
 		"test:e2e:no-twins": "turbo run build --filter=@tag-manager/no-twins... && DEBUG= playwright test tests/no-twins.spec.ts tests/no-twins-dedupe.spec.ts tests/no-twins-ports.spec.ts",
 		"test:e2e:tagged": "turbo run build:e2e --filter=@tag-manager/tagged && DEBUG= playwright test --project=tagged",
+		"test:parity": "DEBUG= playwright test --project=parity --workers=2",
+		"check:prototype": "node docs/reset/mockups/2026-12-ui-v2.check.mjs && node docs/reset/mockups/2026-12-ui-v2.scan.mjs && node docs/reset/mockups/2026-12-ui-screens.check.mjs",
     "test:e2e:ui": "DEBUG= playwright test --ui",
 		"e2e:install": "playwright install chromium",
 		"clean": "turbo clean && rm -rf node_modules/.cache"

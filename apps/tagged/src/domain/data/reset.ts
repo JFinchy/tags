@@ -26,6 +26,7 @@ import { RETRIEVAL_META_KEY } from '../retrieval/counter';
 import { MEANING_KEY, MODEL_STATUS_KEY } from '../search/settings';
 import { clearDerived } from '../search/store';
 import { CALM_SWITCHES_KEY, SETTINGS_KEY, updatePerformanceSettings } from '../settings';
+import { UI_NEXT_KEY } from '../settings/ui-next';
 import { ROUTE_STATE_KEY } from '../sites/routing';
 import { NOTE_KEY } from '../tags/finish';
 import { PENDING_KEY, UNDO_KEY } from '../tags/subtree';
@@ -190,6 +191,7 @@ export function resetData(deps: ResetDeps): Promise<ResetResult> {
         AI_KEY,
         CALM_SWITCHES_KEY,
         READING_PREFS_KEY,
+        UI_NEXT_KEY,
       ]);
       // Also bumps the index generation, so a late embed cannot write into the emptied tables.
       await clearDerived(db);

@@ -12,6 +12,7 @@
 
 ## Important
 
+- [ ] Tagged UI-0 `ui.next` switch: placeholder in the dialog, popup and full page, Esc, the way back - see `tagged-ui0-new-interface-switch.md`
 - [ ] Tagged setup over your own tabs and bookmarks: counts, folder names to tags and Undo, tab groups, shortcut, resume - see `tagged-onboarding.md`
 - [ ] Tagged palette first findings: menu not cut off, website behind the dialog, clickable boxes, split actions, Add tags higher - see `tagged-palette-first-findings.md`
 - [ ] Tagged Keep loaded sites skipped by group suspends, and real site icons in Reading - see `tagged-keep-loaded-icons.md`
@@ -43,5 +44,7 @@
 - [ ] Tagged Open in, Home URL, lighter pages, paused extensions, clear site data - see `tagged-m4b-calm.md`
 
 ## Minor
+
+- [ ] Tagged UI-0 prototype as the test reference: what `?release=1` hides - see `tagged-ui0-prototype-reference.md`
 
 ## Backlog (passed)

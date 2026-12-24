@@ -4,6 +4,7 @@ import { defineConfig } from 'wxt';
 // Side-effect import so the module's `declare module 'wxt'` augmentation
 // (which adds the `react` config key below) is picked up by tsc.
 import '@wxt-dev/module-react';
+import { chunkFor } from './src/bundling/chunks';
 
 // WXT's manifest types predate `use_dynamic_url`; a variable (not a literal) skips the excess
 // property check while the shape stays Chrome's.
@@ -77,36 +78,21 @@ export default defineConfig({
       config.build ??= {};
       config.build.rollupOptions ??= {};
       config.build.rollupOptions.output = {
-        // Everything the popover page loads (its entry, the shared React/app chunk and the shared
-        // CSS) is emitted under popover/, so web_accessible_resources can expose just
-        // `popover.html` and `popover/*`. The full tab and popup keep their entry chunks in chunks/
-        // but load the shared code from popover/ too.
-        manualChunks(id: string) {
-          // The model runtime is loaded only by the offscreen page's dynamic import: it must not
-          // ride along in the shared chunk every page (and web-accessible popover/) loads.
-          if (/@huggingface|onnxruntime/.test(id)) return undefined;
-          if (
-            id.includes('node_modules') ||
-            id.includes('/src/ui/') ||
-            id.includes('/src/domain/') ||
-            id.includes('.css')
-          ) {
-            return 'popover/shared';
-          }
-          return undefined;
-        },
+        // Everything the popover page can load is emitted under popover/, so
+        // web_accessible_resources can expose just `popover.html` and `popover/*`. The full tab and
+        // popup keep their entry chunks in chunks/ but load the rest from popover/ too.
+        manualChunks: (id, { getModuleInfo }) =>
+          chunkFor(id, (module) => getModuleInfo(module) ?? undefined),
         entryFileNames: (chunk) =>
           chunk.name === 'popover' ? 'popover/[name]-[hash].js' : 'chunks/[name]-[hash].js',
-        // Shared chunks, including WXT's own virtual helper chunk that every page imports.
+        // Everything else the pages load on the way: the old interface's chunk, the new one's
+        // chunks and WXT's virtual helper. Only the model runtime stays out of reach.
         chunkFileNames: (chunk) =>
-          chunk.name.startsWith('popover/') || chunk.name.startsWith('_virtual')
-            ? `${chunk.name.startsWith('popover/') ? '' : 'popover/'}[name]-[hash].js`
-            : 'chunks/[name]-[hash].js',
-        // CSS is shared by all three pages, so it lives under popover/ as well.
-        assetFileNames: (asset) =>
-          asset.names.some((n) => n.endsWith('.css'))
-            ? 'popover/styles-[hash][extname]'
-            : 'assets/[name]-[hash][extname]',
+          chunk.moduleIds.some((id) => /@huggingface|onnxruntime/.test(id))
+            ? 'chunks/[name]-[hash].js'
+            : 'popover/[name]-[hash].js',
+        // Stylesheets, fonts and images: the dialog must reach them.
+        assetFileNames: 'popover/[name]-[hash][extname]',
       };
     },
   },
@@ -114,6 +100,9 @@ export default defineConfig({
     name: 'Tagged',
     description: 'Tabs you can find again: stash to bookmarks, tag, and jump.',
     version: '0.0.1',
+    // The new interface (docs/reset/mockups/2026-12-ui-v2.html) draws tags with `clip-path: shape()`
+    // and uses the styleable select (`appearance: base-select`): both arrived in Chrome 135.
+    minimum_chrome_version: '135',
     // Only what the shipped code uses (reset proposal §7.2). M1b's command-driven popover uses
     // activeTab + scripting to inject into the active page after an explicit user invocation.
     // M1c adds tabGroups for stashing/restoring tab groups. M2 adds alarms for the Shelf sweep
