@@ -30,7 +30,9 @@ import { completionAtCursor, usePaletteQuery } from './usePaletteQuery';
 import '../../assets/tailwind.css';
 import './palette.css';
 import { useClickGuard } from './useClickGuard';
+import { useFitInWindow } from './useFitInWindow';
 import { useFocusGuard } from './useFocusGuard';
+import { useWindowNames } from './useWindowNames';
 
 export type PaletteSurface = 'full-tab' | 'popup' | 'popover';
 export interface TextClipboard {
@@ -127,6 +129,12 @@ const modeOf = (input: string): PaletteMode => {
 const isCopyableLink = (result: RankedResult): boolean =>
   result.kind !== 'workspace' && Boolean(resultUrl(result)?.trim());
 
+/** The addresses among `results`, in their order, each once. Workspaces have none. */
+const copyUrls = (results: readonly RankedResult[]): string[] => [
+  ...new Set(results.filter(isCopyableLink).map((r) => resultUrl(r)?.trim() as string)),
+];
+const copyUrlLabel = (count: number) => (count > 1 ? `Copy ${count} URLs` : 'Copy URL');
+
 function computeEmptyMessage(opts: {
   loading: boolean;
   error?: string;
@@ -189,17 +197,36 @@ function readingActions(targets: readonly RankedResult[]): ActionItem[] {
   return list;
 }
 
+/** What the worker says about the current tab: whether it is in a split that can be changed. */
+export interface LayoutState {
+  canReplace: boolean;
+  currentTabId?: number;
+  currentWindowId?: number;
+}
+const NO_LAYOUT: LayoutState = { canReplace: false };
+
+/**
+ * Which split action makes sense for `result` (§7.15). Nothing goes beside itself, a pane is not
+ * put where it already is, and a split has no room for a third pane: there it is replaced.
+ */
+function besideRules(result: RankedResult, layout: LayoutState) {
+  const here =
+    result.kind === 'tab' && (result.tab.id === layout.currentTabId || result.tab.split === true);
+  return { beside: !here && !layout.canReplace, replace: !here && layout.canReplace };
+}
+
 export function buildActions(
   activeResult: RankedResult | undefined,
   results: readonly RankedResult[],
   selected: ReadonlySet<string>,
-  canReplace = false
+  layout: LayoutState = NO_LAYOUT
 ): ActionItem[] {
   if (!activeResult || activeResult.kind === 'workspace') return [];
   const picked = results.filter((result) => selected.has(result.key));
   const targets = picked.length > 0 ? picked : [activeResult];
   const count = Math.max(1, selected.size);
   const copyableCount = targets.filter(isCopyableLink).length;
+  const split = besideRules(activeResult, layout);
   const list: ActionItem[] = [
     {
       id: 'open',
@@ -207,10 +234,18 @@ export function buildActions(
       hint: '↵',
     },
     { id: 'new-tab', label: 'Open in new tab', hint: '⌘/Ctrl ↵' },
-    { id: 'beside', label: 'Open beside this tab', hint: '⌥ ↵' },
-    // Only when this tab is in a split the browser lets us change.
-    ...(canReplace ? [{ id: 'replace' as const, label: 'Replace the other pane', hint: '' }] : []),
-    { id: 'copy', label: 'Copy URL', hint: '' },
+    {
+      id: 'tags',
+      label: count > 1 ? `Add tags to ${count} selected` : 'Add tags',
+      hint: '⌘/Ctrl E',
+    },
+    ...(split.beside
+      ? [{ id: 'beside' as const, label: 'Open beside this tab', hint: '⌥ ↵' }]
+      : []),
+    ...(split.replace
+      ? [{ id: 'replace' as const, label: 'Replace the other pane', hint: '⌥ ↵' }]
+      : []),
+    { id: 'copy', label: copyUrlLabel(copyUrls(targets).length), hint: '' },
     // A selection with nothing copyable (workspaces only) has no Markdown to copy.
     ...(copyableCount > 0
       ? [
@@ -222,11 +257,6 @@ export function buildActions(
         ]
       : []),
     ...readingActions(targets),
-    {
-      id: 'tags',
-      label: count > 1 ? `Add tags to ${count} selected` : 'Add tags',
-      hint: '⌘/Ctrl E',
-    },
   ];
   const pickedTabs = picked.filter((result) => result.kind === 'tab');
   const halves = (pickedTabs.length > 0 ? pickedTabs : [activeResult]).some(
@@ -237,8 +267,9 @@ export function buildActions(
       ? `Stash ${pickedTabs.length} selected open tabs${halves ? ' and their split partners' : ''}`
       : `Stash tab${halves ? ' and its split partner' : ''}`;
   if (activeResult.kind === 'tab' || pickedTabs.length > 0) {
+    const reading = list.findIndex((a) => a.id === 'reading');
     list.splice(
-      list.findIndex((a) => a.id === 'reading' || a.id === 'tags'),
+      reading < 0 ? list.length : reading,
       0,
       {
         id: 'stash',
@@ -544,6 +575,7 @@ function ResultsPaletteList({
   selected,
   tagColors,
   now,
+  windowName,
   loading,
   error,
   emptyMessage,
@@ -553,6 +585,7 @@ function ResultsPaletteList({
   onToggle,
   onActions,
 }: {
+  windowName: (id: number) => string;
   results: readonly RankedResult[];
   groups: readonly ResultGroup[];
   activeResult: RankedResult | undefined;
@@ -620,6 +653,7 @@ function ResultsPaletteList({
                 picked={selected.has(result.key)}
                 tagColors={tagColors}
                 now={now}
+                windowName={result.kind === 'tab' ? windowName(result.tab.windowId) : undefined}
                 onActivate={() =>
                   onSelectIndex(results.findIndex((item) => item.key === result.key))
                 }
@@ -760,6 +794,11 @@ async function sendTagBatch(
 
 const MAX_PENDING_NAV = 50;
 
+/** A press on a menu's heading or padding must not take the keyboard from the search box. */
+const keepFocus = (event: MouseEvent<HTMLElement>) => {
+  if (!(event.target as HTMLElement).closest('button, input, label')) event.preventDefault();
+};
+
 const INTERACTIVE =
   'a, button, input, select, textarea, label, summary, [tabindex], [role="dialog"]';
 
@@ -791,9 +830,12 @@ export function TaggedApp({
   const [panelTargets, setPanelTargets] = useState<PopoverTagTarget[]>([]);
   const [panelSkipped, setPanelSkipped] = useState(0);
   const [tagEditorError, setTagEditorError] = useState('');
-  const [actionIndex, setActionIndex] = useState(0);
+  // The menu row the keys or the pointer chose, by id: rows can come and go while it is open.
+  const [pinnedAction, setPinnedAction] = useState<string>();
   const [status, setStatus] = useState('');
-  const [canReplace, setCanReplace] = useState(false);
+  const [layout, setLayout] = useState<LayoutState>(NO_LAYOUT);
+  // The open actions or snooze menu: it reaches past the palette, so it is placed and guarded.
+  const [menu, setMenu] = useState<HTMLDivElement | null>(null);
   // A command waiting for Enter again (above 10 tabs, a restore), and the Undo of the last bulk close.
   const [confirm, setConfirm] = useState<{ commandId: PaletteCommandId; token: string } | null>(
     null
@@ -880,6 +922,7 @@ export function TaggedApp({
     [mode, palette.devItems]
   );
 
+  const windowName = useWindowNames(results, layout.currentWindowId);
   const actionableRef = useRef<RankedResult[]>([]);
   actionableRef.current = palette.current ? results : [];
   // "Do this…" sits after the results and never moves them.
@@ -1010,11 +1053,16 @@ export function TaggedApp({
   });
 
   const paletteRef = useRef<HTMLElement>(null);
-  useClickGuard(surface === 'popover', paletteRef, () =>
-    setStatus(
-      'Click ignored: something may be covering Tagged. Use the keyboard or the toolbar button.'
-    )
+  useClickGuard(
+    surface === 'popover',
+    paletteRef,
+    () =>
+      setStatus(
+        'Click ignored: something may be covering Tagged. Use the keyboard or the toolbar button.'
+      ),
+    menu
   );
+  useFitInWindow(menu, paletteRef);
 
   useEffect(() => {
     if (surface === 'full-tab') return;
@@ -1108,18 +1156,27 @@ export function TaggedApp({
     });
   };
 
-  const openBesideResult = async (result: RankedResult | undefined, replace = false) => {
+  const askLayout = async (): Promise<LayoutState> =>
+    (await transport.send('layouts.state', {}).catch(() => undefined)) ?? NO_LAYOUT;
+
+  /** `replace` left out: whichever the current tab's split calls for (Alt+Enter). */
+  const openBesideResult = async (result: RankedResult | undefined, replace?: boolean) => {
     if (!result || result.kind === 'workspace') return;
     if (!actionableRef.current.some((item) => item.key === result.key)) return;
     await perform(async () => {
+      const swap = replace ?? besideRules(result, await askLayout()).replace;
       const reply = await transport.send('layouts.openBeside', {
         ...(result.kind === 'tab' ? { tabId: result.tab.id } : { key: result.page.key }),
-        ...(replace ? { replace } : {}),
+        ...(swap ? { replace: true } : {}),
       });
       if (!mounted.current) return;
       setStatus(reply.summary);
-      // A refusal keeps the palette open, with the reason.
-      if (reply.done && surface !== 'full-tab') await closeSurface();
+      // A refusal keeps the palette open, with the reason. A replaced pane does too: which tab
+      // went where is worth reading.
+      if (reply.done && swap) {
+        palette.refresh();
+        void askLayout().then(setLayout);
+      } else if (reply.done && surface !== 'full-tab') await closeSurface();
     });
   };
 
@@ -1248,15 +1305,17 @@ export function TaggedApp({
     setPanel('tags');
   };
 
-  const copyResult = async (result: RankedResult | undefined) => {
-    const url = result && resultUrl(result);
-    if (!url) {
+  const copyUrlResults = async (candidates: RankedResult[]) => {
+    const urls = copyUrls(candidates);
+    if (urls.length === 0) {
       setStatus('This result has no URL to copy.');
       return;
     }
     await perform(async () => {
-      await clipboard.writeText(url);
-      if (mounted.current) setStatus('URL copied');
+      await clipboard.writeText(urls.join('\n'));
+      if (mounted.current) {
+        setStatus(urls.length === 1 ? 'URL copied' : `Copied ${urls.length} URLs`);
+      }
     });
   };
 
@@ -1412,18 +1471,30 @@ export function TaggedApp({
   };
 
   const actions = useMemo(
-    () => buildActions(activeResult, results, selected, canReplace),
-    [activeResult, results, selected, canReplace]
+    () => buildActions(activeResult, results, selected, layout),
+    [activeResult, results, selected, layout]
   );
 
-  // Asked when the action list opens: the split may have changed since the palette did.
+  const menuIds: string[] =
+    panel === 'snooze' ? snoozePresets.map((p) => p.id) : actions.map((a) => a.id);
+  const actionIndex = Math.max(0, menuIds.indexOf(pinnedAction ?? ''));
+  const setActionIndex = (index: number) => setPinnedAction(menuIds[index]);
+
+  // Asked at the start, and again as the action list opens: the split may have changed since.
   useEffect(() => {
-    if (panel !== 'actions') return;
+    if (panel !== 'actions' && panel !== 'results') return;
     let live = true;
     transport
       .send('layouts.state', {})
       .then((r) => {
-        if (live) setCanReplace(r?.canReplace === true);
+        if (!live || !r) return;
+        setLayout((old) =>
+          old.canReplace === r.canReplace &&
+          old.currentTabId === r.currentTabId &&
+          old.currentWindowId === r.currentWindowId
+            ? old
+            : r
+        );
       })
       .catch(() => undefined);
     return () => {
@@ -1457,7 +1528,7 @@ export function TaggedApp({
       setSnoozePresets(r.presets);
       setSnoozeTarget(target);
       setSnoozeCustom(null);
-      setActionIndex(0);
+      setPinnedAction(undefined);
       setPanel('snooze');
     });
   };
@@ -1503,10 +1574,13 @@ export function TaggedApp({
     setPanel('results');
     if (id === 'open') await openResult(activeResult);
     else if (id === 'new-tab') await openResult(activeResult, true);
-    else if (id === 'beside') await openBesideResult(activeResult);
+    else if (id === 'beside') await openBesideResult(activeResult, false);
     else if (id === 'replace') await openBesideResult(activeResult, true);
-    else if (id === 'copy') await copyResult(activeResult);
-    else if (id === 'copy-markdown') await copyMarkdownResults(targetResults());
+    else if (id === 'copy') {
+      // A selection with no address in it (workspaces only) copies the highlighted row's.
+      const picked = targetResults();
+      await copyUrlResults(picked.some(isCopyableLink) ? picked : [activeResult]);
+    } else if (id === 'copy-markdown') await copyMarkdownResults(targetResults());
     else if (id === 'stash') await stashResults(targetResults());
     else if (id === 'suspend') await suspendResults(targetResults());
     else if (id === 'tags') openTagEditor();
@@ -1555,6 +1629,13 @@ export function TaggedApp({
             ? count - 1
             : (actionIndex + delta + count) % count;
       setActionIndex(next);
+      // The menu scrolls when it is taller than the window; the row the keys are on stays in view.
+      const id = inSnooze
+        ? `tagged-snooze-${snoozePresets[next]?.id}`
+        : `tagged-action-${actions[next]?.id}`;
+      document.getElementById(id)?.scrollIntoView?.({ block: 'nearest' });
+      // The first row brings the menu's heading back with it.
+      if (next === 0 && menu) menu.scrollTop = 0;
       return;
     }
     if (event.key === 'Enter') {
@@ -1697,7 +1778,7 @@ export function TaggedApp({
     if (mod && keyLower === 'k') {
       event.preventDefault();
       if (activeResult && palette.current && actions.length > 0) {
-        setActionIndex(0);
+        setPinnedAction(undefined);
         setPanel('actions');
       }
       return;
@@ -1783,7 +1864,7 @@ export function TaggedApp({
       if (surface !== 'full-tab') wrapFocus(event);
       return;
     }
-    if (target.matches('input, textarea, select')) return;
+    if (target.matches('input:not([type="checkbox"]), textarea, select')) return;
     if (!['Escape', 'ArrowDown', 'ArrowUp'].includes(event.key)) return;
     inputRef.current?.focus();
     void onKeyDown(event as unknown as KeyboardEvent<HTMLInputElement>);
@@ -1822,6 +1903,7 @@ export function TaggedApp({
         : palette.current
           ? activeDomId
           : undefined;
+  const picking = mode !== 'commands' && selected.size > 0;
   const showTagSuggestions =
     mode === 'all' &&
     completionAtCursor(input, cursorForSuggest, chips)?.kind === 'tag' &&
@@ -1913,51 +1995,6 @@ export function TaggedApp({
               <span className="tagged-suggestion-hint">Tab complete · Space add chip</span>
             </section>
           ) : null}
-          {mode !== 'commands' && selected.size > 0 ? (
-            <div className="tagged-bulk" role="toolbar" aria-label={`${selected.size} selected`}>
-              <strong>{selected.size} selected</strong>
-              <button
-                type="button"
-                className="btn btn-xs btn-primary"
-                disabled={busy || !selectedResults().some((result) => result.kind === 'tab')}
-                title="Only selected open tabs are stashed; saved pages are never treated as open tabs"
-                onClick={() => void stashResults(selectedResults())}
-              >
-                Stash {selectedResults().filter((result) => result.kind === 'tab').length || ''}{' '}
-                open
-                {selectedResults().some((result) => result.kind === 'tab' && result.tab.split)
-                  ? ' + split partners'
-                  : ''}
-              </button>
-              <button
-                type="button"
-                className="btn btn-xs"
-                disabled={busy || !selectedResults().some((result) => result.kind === 'tab')}
-                title="Unload the selected open tabs from memory; they reload when opened"
-                onClick={() => void suspendResults(selectedResults())}
-              >
-                Suspend
-              </button>
-              <button type="button" className="btn btn-xs" disabled={busy} onClick={openTagEditor}>
-                Add tags
-              </button>
-              <button
-                type="button"
-                className="btn btn-xs"
-                disabled={busy || !selectedResults().some(isCopyableLink)}
-                onClick={() => void copyMarkdownResults(selectedResults())}
-              >
-                Copy as Markdown
-              </button>
-              <button
-                type="button"
-                className="btn btn-xs btn-ghost"
-                onClick={() => setSelected(new Set())}
-              >
-                Clear
-              </button>
-            </div>
-          ) : null}
           {mode === 'dev' ? (
             <DevPaletteList
               items={devItems}
@@ -1988,16 +2025,21 @@ export function TaggedApp({
               selected={selected}
               tagColors={palette.tagColors ?? {}}
               now={palette.now}
+              windowName={windowName}
               loading={palette.loading}
               error={palette.error}
               emptyMessage={emptyMessage}
               onRefresh={palette.refresh}
               onSelectIndex={highlight}
               onOpen={(result, newTab) => void openResult(result, newTab)}
-              onToggle={toggleSelected}
+              onToggle={(key) => {
+                toggleSelected(key);
+                // A click on the box takes the focus in Chrome; typing carries on in the search.
+                inputRef.current?.focus();
+              }}
               onActions={(idx) => {
                 highlight(idx);
-                setActionIndex(0);
+                setPinnedAction(undefined);
                 setPanel('actions');
               }}
             />
@@ -2030,7 +2072,9 @@ export function TaggedApp({
           ) : null}
           {panel === 'actions' && actions.length > 0 ? (
             <div
+              ref={setMenu}
               className="tagged-action-panel"
+              onMouseDown={keepFocus}
               role="menu"
               aria-label={`Actions for ${activeResult ? resultTitle(activeResult) : 'result'}`}
             >
@@ -2057,7 +2101,9 @@ export function TaggedApp({
           ) : null}
           {panel === 'snooze' && snoozeTarget ? (
             <div
+              ref={setMenu}
               className="tagged-action-panel"
+              onMouseDown={keepFocus}
               role="menu"
               aria-label={`Snooze ${snoozeTarget.label}`}
             >
@@ -2116,38 +2162,107 @@ export function TaggedApp({
               )}
             </div>
           ) : null}
-          <footer className="tagged-footer">
-            <span>
-              <kbd>↑↓</kbd> move
-            </span>
-            <span>
-              <kbd>↵</kbd>{' '}
-              {mode === 'commands' ? 'run' : mode === 'dev' ? 'apply' : 'jump / reopen'}
-            </span>
-            {mode === 'dev' ? (
+          {/*
+           * The selection bar and the key hints share one cell, as tall as the taller of the two:
+           * picking a row then moves nothing, so a second click cannot land on another row.
+           */}
+          <div className="tagged-foot">
+            <footer
+              className="tagged-footer"
+              style={{ visibility: picking ? 'hidden' : undefined }}
+            >
               <span>
-                <kbd>⌘/Ctrl ↵</kbd> compare
+                <kbd>↑↓</kbd> move
               </span>
-            ) : mode !== 'commands' ? (
-              <>
+              <span>
+                <kbd>↵</kbd>{' '}
+                {mode === 'commands' ? 'run' : mode === 'dev' ? 'apply' : 'jump / reopen'}
+              </span>
+              {mode === 'dev' ? (
                 <span>
-                  <kbd>⌘/Ctrl ↵</kbd> new tab
+                  <kbd>⌘/Ctrl ↵</kbd> compare
                 </span>
-                <span>
-                  <kbd>⇧ ↑↓</kbd> select
-                </span>
-                <span>
-                  <kbd>⌘/Ctrl K</kbd> actions
-                </span>
-              </>
-            ) : null}
-            <span>
-              <kbd>esc</kbd> {escHint}
-            </span>
-            <span className="tagged-mode-hints">
-              # tag &nbsp; &gt; command &nbsp; @ workspace &nbsp; ! dev
-            </span>
-          </footer>
+              ) : mode !== 'commands' ? (
+                <>
+                  <span>
+                    <kbd>⌘/Ctrl ↵</kbd> new tab
+                  </span>
+                  <span>
+                    <kbd>⇧ ↑↓</kbd> select
+                  </span>
+                  <span>
+                    <kbd>⌘/Ctrl K</kbd> actions
+                  </span>
+                </>
+              ) : null}
+              <span>
+                <kbd>esc</kbd> {escHint}
+              </span>
+              <span className="tagged-mode-hints">
+                # tag &nbsp; &gt; command &nbsp; @ workspace &nbsp; ! dev
+              </span>
+            </footer>
+            <div
+              className="tagged-bulk"
+              role="toolbar"
+              aria-label={`${selected.size} selected`}
+              style={{ visibility: picking ? undefined : 'hidden' }}
+              inert={!picking}
+            >
+              <strong>{selected.size} selected</strong>
+              <button
+                type="button"
+                className="btn btn-xs btn-primary"
+                disabled={busy || !selectedResults().some((result) => result.kind === 'tab')}
+                title="Only selected open tabs are stashed; saved pages are never treated as open tabs"
+                onClick={() => void stashResults(selectedResults())}
+              >
+                Stash {selectedResults().filter((result) => result.kind === 'tab').length || ''}{' '}
+                open
+                {selectedResults().some((result) => result.kind === 'tab' && result.tab.split)
+                  ? ' + split partners'
+                  : ''}
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs"
+                disabled={busy || !selectedResults().some((result) => result.kind === 'tab')}
+                title="Unload the selected open tabs from memory; they reload when opened"
+                onClick={() => void suspendResults(selectedResults())}
+              >
+                Suspend
+              </button>
+              <button type="button" className="btn btn-xs" disabled={busy} onClick={openTagEditor}>
+                Add tags
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs"
+                disabled={busy || !selectedResults().some(isCopyableLink)}
+                onClick={() => void copyUrlResults(selectedResults())}
+              >
+                {copyUrlLabel(copyUrls(selectedResults()).length)}
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs"
+                disabled={busy || !selectedResults().some(isCopyableLink)}
+                onClick={() => void copyMarkdownResults(selectedResults())}
+              >
+                Copy as Markdown
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs btn-ghost"
+                onClick={() => {
+                  setSelected(new Set());
+                  inputRef.current?.focus();
+                }}
+              >
+                Clear
+              </button>
+            </div>
+          </div>
           <output className="tagged-status" aria-live="polite">
             {backBadge > 0 ? (
               <span className="tagged-snooze-badge">

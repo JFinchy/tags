@@ -230,7 +230,7 @@ export function mountPopoverFrame(src: string): true {
   const shadow = host.attachShadow({ mode: 'closed' });
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(
-    ':host{all:initial!important;position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;z-index:2147483647!important;display:block!important;pointer-events:auto!important;margin:0!important;padding:0!important;border:0!important;max-width:none!important;max-height:none!important}iframe{display:block;width:100%;height:100%;border:0;background:transparent}'
+    ':host{all:initial!important;position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;z-index:2147483647!important;display:block!important;pointer-events:auto!important;margin:0!important;padding:0!important;border:0!important;max-width:none!important;max-height:none!important}iframe{display:block;width:100%;height:100%;border:0;background:transparent;color-scheme:light}'
   );
   shadow.adoptedStyleSheets = [sheet];
   const frame = document.createElement('iframe');

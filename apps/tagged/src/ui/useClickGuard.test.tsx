@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useClickGuard } from './useClickGuard';
 
 let report: (visible: boolean) => void = () => {};
+const reports = new Map<Element, (visible: boolean) => void>();
 function stubObserver() {
   vi.stubGlobal(
     'IntersectionObserverEntry',
@@ -17,9 +18,13 @@ function stubObserver() {
     'IntersectionObserver',
     class {
       constructor(callback: (entries: unknown[]) => void) {
+        this.callback = callback;
         report = (isVisible) => callback([{ isVisible }]);
       }
-      observe() {}
+      callback: (entries: unknown[]) => void;
+      observe(element: Element) {
+        reports.set(element, (isVisible) => this.callback([{ isVisible }]));
+      }
       disconnect() {}
     }
   );
@@ -73,5 +78,33 @@ describe('pointer clicks in the in-page palette', () => {
     const old = setUp();
     old.click(1);
     expect(old.acted).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a menu that reaches past the palette', () => {
+  it('must be visible itself, and leaves clicks elsewhere to the palette', () => {
+    stubObserver();
+    const palette = document.createElement('div');
+    const menu = document.createElement('div');
+    const item = document.createElement('button');
+    menu.append(item);
+    palette.append(menu);
+    document.body.append(palette);
+    const acted = vi.fn();
+    palette.addEventListener('click', acted);
+    renderHook(() => useClickGuard(true, { current: palette }, vi.fn(), menu));
+    const click = (on: Element) =>
+      on.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    reports.get(palette)?.(true);
+    click(item);
+    expect(acted).not.toHaveBeenCalled();
+    click(palette);
+    expect(acted).toHaveBeenCalledTimes(1);
+    reports.get(menu)?.(true);
+    click(item);
+    expect(acted).toHaveBeenCalledTimes(2);
+    reports.get(palette)?.(false);
+    click(item);
+    expect(acted).toHaveBeenCalledTimes(2);
   });
 });

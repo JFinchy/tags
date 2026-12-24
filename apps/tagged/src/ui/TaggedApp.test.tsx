@@ -350,10 +350,12 @@ describe('TaggedApp palette', () => {
     expect(input.getAttribute('aria-busy')).toBe('false');
     expect(fake.callsFor('palette.query')).toHaveLength(1);
     // One palette.query, plus the single snooze.presets ask for the back-from-snooze badge, plus
-    // the Performance chip's single performance.status ask. Three, once: not a render loop.
+    // the Performance chip's single performance.status ask, and layouts.state for the split
+    // actions. Four, once: not a render loop.
     expect(fake.callsFor('performance.status')).toHaveLength(1);
     expect(fake.callsFor('snooze.presets')).toHaveLength(1);
-    expect(mockBrowserSendMessage).toHaveBeenCalledTimes(3);
+    expect(fake.callsFor('layouts.state')).toHaveLength(1);
+    expect(mockBrowserSendMessage).toHaveBeenCalledTimes(4);
   });
 
   it.each([
@@ -777,7 +779,7 @@ describe('TaggedApp palette', () => {
     await waitFor(() => expect(input.getAttribute('aria-busy')).toBe('true'));
     fireEvent.keyDown(input, { key: 'ArrowDown', shiftKey: true });
     fireEvent.keyDown(input, { key: 'ArrowDown', shiftKey: true });
-    expect(screen.queryByText(/selected/)).toBeNull();
+    expect(screen.queryByRole('toolbar')).toBeNull();
     release();
     await screen.findByText(/3 selected|2 selected/);
   });
@@ -800,7 +802,7 @@ describe('TaggedApp palette', () => {
     fireEvent.change(input, { target: { value: 'al' } });
     release();
     await waitFor(() => expect(input.getAttribute('aria-busy')).toBe('false'));
-    expect(screen.queryByText(/selected/)).toBeNull();
+    expect(screen.queryByRole('toolbar')).toBeNull();
   });
 
   it('bulk-stashes only selected open tabs, never archive ids', async () => {
@@ -1047,12 +1049,12 @@ describe('TaggedApp palette', () => {
     renderPalette(transport, 'full-tab');
     const input = await ready();
     for (const [ups, close] of [
-      [2, false],
-      [1, true],
+      [1, false],
+      [0, true],
     ] as const) {
       fireEvent.keyDown(input, { key: 'k', metaKey: true });
       await screen.findByRole('menu');
-      // From the top, up wraps to the end: tags, "and close", "Add to Reading".
+      // From the top, up wraps to the end: "and close", then "Add to Reading".
       for (let i = 0; i <= ups; i += 1) fireEvent.keyDown(input, { key: 'ArrowUp' });
       fireEvent.keyDown(input, { key: 'Enter' });
       await waitFor(() =>
@@ -1077,8 +1079,6 @@ describe('TaggedApp palette', () => {
     expect(input.value).toBe('');
 
     fireEvent.keyDown(input, { key: 'ArrowUp' });
-    expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-tags');
-    fireEvent.keyDown(input, { key: 'ArrowUp' });
     expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-reading-close');
     fireEvent.keyDown(input, { key: 'ArrowUp' });
     expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-reading');
@@ -1097,7 +1097,7 @@ describe('TaggedApp palette', () => {
     // Copy URL from actions panel still works.
     fireEvent.keyDown(input, { key: 'k', metaKey: true });
     await screen.findByRole('menu');
-    for (let i = 0; i < 8; i += 1) fireEvent.keyDown(input, { key: 'ArrowUp' });
+    for (let i = 0; i < 7; i += 1) fireEvent.keyDown(input, { key: 'ArrowUp' });
     expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-copy');
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('https://example.com/1'));
@@ -1990,7 +1990,9 @@ describe('the keyboard after a click on blank space, and Tab', () => {
   it('Tab wraps inside the in-page palette', async () => {
     await popover();
     const root = screen.getByTestId('tagged-root');
-    const buttons = [...root.querySelectorAll<HTMLElement>('button:not([tabindex="-1"]), input')];
+    const buttons = [
+      ...root.querySelectorAll<HTMLElement>('button:not([tabindex="-1"]), input'),
+    ].filter((el) => !el.closest('[inert]'));
     const first = screen.getByRole('button', { name: 'Close Tagged palette' });
     const last = buttons.at(-1) as HTMLElement;
     last.focus();
@@ -1998,5 +2000,309 @@ describe('the keyboard after a click on blank space, and Tab', () => {
     expect(document.activeElement).toBe(first);
     fireEvent.keyDown(first, { key: 'Tab', shiftKey: true });
     expect(document.activeElement).toBe(last);
+  });
+});
+
+describe('split view actions that make sense', () => {
+  const tab = (id: number, split = false) =>
+    ({
+      kind: 'tab',
+      key: `t${id}`,
+      tab: { id, windowId: 1, url: `https://e.com/${id}`, ...(split ? { split } : {}) },
+    }) as unknown as Parameters<typeof buildActions>[1][number];
+  const saved = {
+    kind: 'archive',
+    key: 'a1',
+    page: { key: 'a1', url: 'https://saved.example' },
+  } as unknown as Parameters<typeof buildActions>[1][number];
+  const offered = (
+    result: Parameters<typeof buildActions>[1][number],
+    layout?: Parameters<typeof buildActions>[3]
+  ) =>
+    buildActions(result, [result], new Set(), layout)
+      .filter((a) => a.id === 'beside' || a.id === 'replace')
+      .map((a) => `${a.id} ${a.hint}`.trim());
+
+  it.each([
+    ['another tab, no split', tab(2), { canReplace: false, currentTabId: 1 }, ['beside ⌥ ↵']],
+    ['a saved page, no split', saved, { canReplace: false, currentTabId: 1 }, ['beside ⌥ ↵']],
+    ['the current tab', tab(1), { canReplace: false, currentTabId: 1 }, []],
+    ['another tab, in a split', tab(3), { canReplace: true, currentTabId: 1 }, ['replace ⌥ ↵']],
+    ['a saved page, in a split', saved, { canReplace: true, currentTabId: 1 }, ['replace ⌥ ↵']],
+    ['the other pane', tab(2, true), { canReplace: true, currentTabId: 1 }, []],
+    ['the current pane', tab(1, true), { canReplace: true, currentTabId: 1 }, []],
+    // Before Chrome 155 the other pane cannot be read as a target, nor taken out of its split.
+    ['a split pane, windows only', tab(2, true), { canReplace: false, currentTabId: 1 }, []],
+  ])('%s', (_name, result, layout, want) => {
+    expect(offered(result, layout)).toEqual(want);
+  });
+
+  it('puts Add tags directly under the two open actions, and stash stays lower', () => {
+    const ids = buildActions(tab(2), [tab(2)], new Set()).map((a) => a.id);
+    expect(ids.slice(0, 3)).toEqual(['open', 'new-tab', 'tags']);
+    expect(ids.indexOf('stash')).toBeGreaterThan(ids.indexOf('copy-markdown'));
+    expect(ids.indexOf('stash')).toBeLessThan(ids.indexOf('reading'));
+  });
+
+  async function inSplit(layout: { canReplace: boolean; currentTabId: number }) {
+    const transport = new FakeTransport();
+    const send = transport.send.bind(transport);
+    const sent: unknown[] = [];
+    transport.send = (async (op: MessageOp, args: never) => {
+      if (op === 'layouts.state') return { canSplit: true, ...layout };
+      if (op === 'layouts.openBeside') {
+        sent.push(args);
+        return { done: false, summary: 'Refused.' };
+      }
+      return send(op, args);
+    }) as typeof transport.send;
+    render(<TaggedApp transport={transport} />);
+    const input = await ready();
+    await screen.findByText('Alpha');
+    return { input, sent };
+  }
+
+  it('Alt+Enter replaces the other pane when the current tab is in a split', async () => {
+    const { input, sent } = await inSplit({ canReplace: true, currentTabId: 9 });
+    fireEvent.keyDown(input, { key: 'Enter', altKey: true });
+    await waitFor(() => expect(sent).toEqual([{ tabId: 1, replace: true }]));
+  });
+
+  it('Alt+Enter on the current tab never asks for a replace; the worker says why not', async () => {
+    const { input, sent } = await inSplit({ canReplace: true, currentTabId: 1 });
+    fireEvent.keyDown(input, { key: 'Enter', altKey: true });
+    expect(await screen.findByText('Refused.')).toBeTruthy();
+    expect(sent).toEqual([{ tabId: 1 }]);
+  });
+});
+
+describe('the selection box', () => {
+  it('toggles with a click, never opens, and leaves the keyboard in the search box', async () => {
+    const transport = new FakeTransport();
+    render(<TaggedApp surface="popover" transport={transport} />);
+    const input = await ready();
+    await screen.findByText('Alpha');
+    const box = screen.getByRole('checkbox', {
+      name: 'Select Alpha',
+      hidden: true,
+    }) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    const label = box.closest('label') as HTMLElement;
+    // The listbox holds options; `aria-selected` on the option is what is announced.
+    expect(label.getAttribute('aria-hidden')).toBe('true');
+    // A press must not move the focus to the box.
+    expect(fireEvent.mouseDown(label)).toBe(false);
+    fireEvent.click(label);
+    expect(await screen.findByText('1 selected')).toBeTruthy();
+    expect(box.checked).toBe(true);
+    // Chrome focuses the box before it reports the change.
+    box.focus();
+    fireEvent.click(box);
+    await waitFor(() => expect(screen.queryByText('1 selected')).toBeNull());
+    expect(transport.callsFor('results.open')).toEqual([]);
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('is not offered for a workspace, whose selection does nothing', async () => {
+    const transport = new FakeTransport();
+    transport.workspaces = [{ id: 'w1', name: 'Alpha space', tags: [] } as never];
+    render(<TaggedApp transport={transport} />);
+    await ready();
+    await screen.findByRole('option', { name: 'Workspace Alpha space' });
+    expect(screen.queryByRole('checkbox', { name: /Alpha space/, hidden: true })).toBeNull();
+    // Shift+click still picks it, and then there is a box to undo that with.
+    fireEvent.click(screen.getByRole('option', { name: 'Workspace Alpha space' }), {
+      shiftKey: true,
+    });
+    const box = await screen.findByRole('checkbox', { name: /Alpha space/, hidden: true });
+    expect((box as HTMLInputElement).checked).toBe(true);
+  });
+});
+
+describe('the actions menu keeps the keyboard row in view', () => {
+  it('scrolls the row the arrows move to', async () => {
+    const seen: string[] = [];
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      seen.push(this.id);
+    };
+    try {
+      render(<TaggedApp transport={new FakeTransport()} />);
+      const input = await ready();
+      await screen.findByText('Alpha');
+      fireEvent.keyDown(input, { key: 'k', metaKey: true });
+      await screen.findByRole('menu');
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      fireEvent.keyDown(input, { key: 'End' });
+      expect(seen.filter((id) => id.startsWith('tagged-action-')).slice(-2)).toEqual([
+        'tagged-action-new-tab',
+        'tagged-action-reading-close',
+      ]);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+});
+
+/** A palette whose `layouts.state` answers are handed out by the test. */
+async function withLayouts() {
+  const transport = new FakeTransport();
+  const send = transport.send.bind(transport);
+  const asked: Array<(state: unknown) => Promise<void>> = [];
+  const sent: unknown[] = [];
+  transport.send = (async (op: MessageOp, args: never) => {
+    if (op === 'layouts.state') {
+      return new Promise((resolve) => {
+        asked.push(async (state) => {
+          await act(async () => resolve(state as never));
+        });
+      });
+    }
+    if (op === 'layouts.openBeside') {
+      sent.push(args);
+      return { done: true, summary: 'Put it there.' };
+    }
+    return send(op, args);
+  }) as typeof transport.send;
+  render(<TaggedApp surface="popup" transport={transport} />);
+  const input = await ready();
+  await screen.findByText('Alpha');
+  return { transport, input, asked, sent };
+}
+
+describe('the actions menu while the split state arrives', () => {
+  it('keeps the highlight on the same action when "beside" goes away', async () => {
+    const { input, asked } = await withLayouts();
+    await asked[0]?.({ canReplace: false, currentTabId: 99 });
+    fireEvent.keyDown(input, { key: 'k', metaKey: true });
+    await screen.findByRole('menu');
+    fireEvent.keyDown(input, { key: 'End' });
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-reading');
+    await asked.at(-1)?.({ canReplace: false, currentTabId: 1 });
+    expect(screen.queryByRole('menuitemradio', { name: /Open beside/ })).toBeNull();
+    expect(input.getAttribute('aria-activedescendant')).toBe('tagged-action-reading');
+  });
+
+  it('takes a new current tab into account even when nothing else changed', async () => {
+    const { input, asked } = await withLayouts();
+    await asked[0]?.({ canReplace: false, currentTabId: 99 });
+    fireEvent.keyDown(input, { key: 'k', metaKey: true });
+    await screen.findByRole('menu');
+    expect(screen.getByRole('menuitemradio', { name: /Open beside/ })).toBeTruthy();
+    await asked.at(-1)?.({ canReplace: false, currentTabId: 1 });
+    expect(screen.queryByRole('menuitemradio', { name: /Open beside/ })).toBeNull();
+  });
+
+  it('a press on the menu heading leaves the keyboard where it is', async () => {
+    const { input } = await withLayouts();
+    fireEvent.keyDown(input, { key: 'k', metaKey: true });
+    const menu = await screen.findByRole('menu');
+    expect(fireEvent.mouseDown(menu.firstElementChild as HTMLElement)).toBe(false);
+    expect(fireEvent.mouseDown(menu)).toBe(false);
+  });
+
+  it('stays open after a replace, so what happened can be read', async () => {
+    const { transport, input, asked, sent } = await withLayouts();
+    await asked[0]?.({ canReplace: true, currentTabId: 99 });
+    fireEvent.keyDown(input, { key: 'Enter', altKey: true });
+    await waitFor(() => expect(asked.length).toBeGreaterThan(1));
+    await asked.at(-1)?.({ canReplace: true, currentTabId: 99 });
+    expect(await screen.findByText('Put it there.')).toBeTruthy();
+    expect(sent).toEqual([{ tabId: 1, replace: true }]);
+    await waitFor(() => expect(transport.callsFor('palette.query').length).toBeGreaterThan(1));
+  });
+});
+
+describe('copying the selected websites', () => {
+  const tab = (id: number, url: string) =>
+    ({ kind: 'tab', key: `t${id}`, tab: { id, windowId: 1, url } }) as unknown as Parameters<
+      typeof buildActions
+    >[1][number];
+  const ws = {
+    kind: 'workspace',
+    key: 'w1',
+    workspace: { id: 'w', name: 'W', tags: [] },
+  } as unknown as Parameters<typeof buildActions>[1][number];
+  const results = [
+    tab(1, 'https://a.example'),
+    tab(2, 'https://b.example'),
+    tab(3, 'https://a.example'),
+    ws,
+  ];
+  const label = (selected: string[]) =>
+    buildActions(results[0], results, new Set(selected)).find((a) => a.id === 'copy')?.label;
+
+  it('counts the addresses it will copy: no repeats, no workspaces', () => {
+    expect(label([])).toBe('Copy URL');
+    expect(label(['t2'])).toBe('Copy URL');
+    expect(label(['t1', 't3'])).toBe('Copy URL');
+    expect(label(['t1', 't2', 't3', 'w1'])).toBe('Copy 2 URLs');
+  });
+
+  it('copies them one per line in list order, from the menu and from the selection bar', async () => {
+    const transport = new FakeTransport();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    render(<TaggedApp transport={transport} clipboard={{ writeText }} />);
+    const input = await ready();
+    await screen.findByText('Alpha');
+    // Picked bottom up: the order on screen is what counts.
+    fireEvent.click(screen.getByRole('option', { name: 'Beta' }), { metaKey: true });
+    fireEvent.click(screen.getByRole('option', { name: 'Alpha' }), { metaKey: true });
+    const both = 'https://example.com/1\nhttps://example.com/2';
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy 2 URLs' }));
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(both));
+    expect(await screen.findByText('Copied 2 URLs')).toBeTruthy();
+    writeText.mockClear();
+    fireEvent.keyDown(input, { key: 'k', metaKey: true });
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Copy 2 URLs' }));
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(both));
+  });
+});
+
+describe('which window a row is in', () => {
+  it('says "This window", and numbers the others steadily while the palette is open', async () => {
+    const transport = new FakeTransport();
+    const [a, b] = transport.openTabs as [OpenTab, OpenTab];
+    transport.openTabs = [
+      { ...a, windowId: 900 },
+      { ...b, windowId: 800 },
+      { ...b, id: 3, title: 'Gamma', url: 'https://example.com/3', windowId: 700 },
+    ];
+    const send = transport.send.bind(transport);
+    transport.send = (async (op: MessageOp, args: never) =>
+      op === 'layouts.state'
+        ? { canReplace: false, currentTabId: 1, currentWindowId: 900 }
+        : send(op, args)) as typeof transport.send;
+    render(<TaggedApp transport={transport} />);
+    const input = await ready();
+    const where = (name: string) =>
+      screen.getByRole('option', { name }).querySelector('.tagged-result-meta')?.textContent;
+    await waitFor(() => expect(where('Alpha')).toMatch(/^This window/));
+    expect(where('Gamma')).toMatch(/^Window 2/);
+    expect(where('Beta')).toMatch(/^Window 3/);
+    // A narrower list keeps the numbers it had.
+    fireEvent.change(input, { target: { value: 'Beta' } });
+    await ready();
+    await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(1));
+    expect(where('Beta')).toMatch(/^Window 3/);
+  });
+});
+
+describe('the room for the selection bar', () => {
+  it('is kept while nothing is selected, out of reach of keys and screen readers', async () => {
+    const transport = new FakeTransport();
+    render(<TaggedApp transport={transport} />);
+    const input = await ready();
+    await screen.findByText('Alpha');
+    const bar = () => document.querySelector('.tagged-bulk') as HTMLElement;
+    expect(bar().style.visibility).toBe('hidden');
+    expect(bar().hasAttribute('inert')).toBe(true);
+    fireEvent.click(screen.getByRole('option', { name: 'Alpha' }), { metaKey: true });
+    expect(bar().style.visibility).toBe('');
+    expect(bar().hasAttribute('inert')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(bar().style.visibility).toBe('hidden');
+    expect(document.activeElement).toBe(input);
   });
 });

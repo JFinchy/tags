@@ -88,6 +88,8 @@ interface ResultRowProps {
   tagColors: Record<string, TagColor>;
   /** The worker's clock for the Shelf badge; the page's own clock when absent. */
   now?: number;
+  /** "This window", "Window 2"…; a tab's row says nothing of its window without it. */
+  windowName?: string;
   onActivate(): void;
   onOpen(newTab: boolean): void;
   onToggle(): void;
@@ -100,6 +102,7 @@ export function ResultRow({
   picked,
   tagColors,
   now,
+  windowName = 'Window',
   onActivate,
   onOpen,
   onToggle,
@@ -137,9 +140,8 @@ export function ResultRow({
             }
           }}
         >
-          <span className={`tagged-pick ${picked ? 'tagged-picked' : ''}`} aria-hidden="true">
-            {picked ? '✓' : ''}
-          </span>
+          {/* Room for the selection box, which is its own control and not part of the row. */}
+          <span className="tagged-pick-space" aria-hidden="true" />
           <Favicon result={result} />
           <span className="tagged-result-copy">
             <span className="tagged-result-title">
@@ -155,7 +157,7 @@ export function ResultRow({
             </span>
             <span className="tagged-result-meta">
               {result.kind === 'tab'
-                ? `Window ${result.tab.windowId}`
+                ? windowName
                 : result.kind === 'archive'
                   ? 'Saved'
                   : 'Workspace'}
@@ -213,6 +215,27 @@ export function ResultRow({
           <span className="tagged-result-age">{resultAge(result)}</span>
         </div>
       </Command.Item>
+      {/* A selected workspace has no bulk action, so it gets a box only to be unpicked again. */}
+      {!isWorkspace || picked ? (
+        <label
+          className="tagged-check"
+          // For the pointer. A screen reader hears `aria-selected` on the option, and picks with
+          // Shift+arrows: a listbox holds options and groups, not a checkbox of its own.
+          aria-hidden="true"
+          // The keyboard stays in the search box.
+          onMouseDown={(event) => event.preventDefault()}
+          onPointerMove={onActivate}
+        >
+          <input
+            type="checkbox"
+            className="tagged-pick"
+            aria-label={`Select ${title}`}
+            tabIndex={-1}
+            checked={picked}
+            onChange={onToggle}
+          />
+        </label>
+      ) : null}
       {!isWorkspace ? (
         <button
           type="button"

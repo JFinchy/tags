@@ -50,7 +50,13 @@ describe('layouts.openBeside', () => {
     const other = e.api.fake.addTab({ url: 'https://other.example/', active: false });
     expect(await value('layouts.openBeside', { tabId: other.id })).toMatchObject({ done: true });
     expect(await splitWith('https://other.example/')).toBe(true);
-    expect(await value('layouts.state', {})).toEqual({ canSplit: true, canReplace: true });
+    expect(await value('layouts.state', {})).toEqual({
+      canSplit: true,
+      canReplace: true,
+      // The split brought the other tab forward: it is the current one now.
+      currentTabId: other.id,
+      currentWindowId: other.windowId,
+    });
   });
 
   it('opens a saved page as the other pane, and replaces it', async () => {

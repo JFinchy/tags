@@ -197,3 +197,27 @@ describe('tiling from a maximised window', () => {
     expect(await e.api.windows.getAll()).toHaveLength(1);
   });
 });
+
+describe('a tab that is already in a split view', () => {
+  it.each([
+    'left',
+    'right',
+  ])('%s pane: uses a second window and leaves the pair alone', async (side) => {
+    e.api.fake.setCreateSplit('ok');
+    e.api.fake.enableSplitView(true);
+    const other = e.api.fake.addTab({ url: 'https://other.example/' });
+    const id = e.api.fake.setSplitView([tab.id, other.id]);
+    const mine = side === 'left' ? tab : other;
+    const before = (await e.api.tabs.query({ windowId: tab.windowId })).map((t) => t.id);
+    const r = await compareEnvironments(e.api, {
+      tab: await e.api.tabs.get(mine.id),
+      targetOrigin: TARGET,
+    });
+    expect(r.mode).toBe('tiled');
+    // Nothing was made in this window, moved or removed.
+    expect((await e.api.tabs.query({ windowId: tab.windowId })).map((t) => t.id)).toEqual(before);
+    expect((await e.api.tabs.get(tab.id)).splitViewId).toBe(id);
+    expect((await e.api.tabs.get(other.id)).splitViewId).toBe(id);
+    expect(e.api.fake.ops()).not.toContain('tabs.create');
+  });
+});

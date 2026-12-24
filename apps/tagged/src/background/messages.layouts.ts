@@ -15,7 +15,13 @@ export interface LayoutMessages {
   'layouts.state': {
     args: Record<string, never>;
     /** `canReplace`: the current tab is in a split the browser lets us change. */
-    result: { canSplit: boolean; canReplace: boolean };
+    result: {
+      canSplit: boolean;
+      canReplace: boolean;
+      currentTabId?: number;
+      /** The window of the current tab: rows there say "This window". */
+      currentWindowId?: number;
+    };
   };
   'layouts.openBeside': {
     /** An open tab (`tabId`) or a saved page (`key`). `replace`: put it in the other pane. */
@@ -40,7 +46,11 @@ export function createLayoutHandlers<Ctx, D extends LayoutHandlerDeps>(options: 
     async 'layouts.state'(_raw: unknown, deps: D, ctx?: Ctx) {
       const tab = await options.current(deps, ctx);
       const can = canSplit(deps.api);
-      return { canSplit: can, canReplace: !!tab && can && splitIdOf(tab) !== undefined };
+      return {
+        canSplit: can,
+        canReplace: !!tab && can && splitIdOf(tab) !== undefined,
+        ...(tab ? { currentTabId: tab.id, currentWindowId: tab.windowId } : {}),
+      };
     },
     async 'layouts.openBeside'(raw: unknown, deps: D, ctx?: Ctx) {
       const args = (raw ?? {}) as { tabId?: unknown; key?: unknown; replace?: unknown };
@@ -62,13 +72,14 @@ export function createLayoutHandlers<Ctx, D extends LayoutHandlerDeps>(options: 
 
       // A saved page: the URL comes from our own records, as when it is opened any other way.
       const outcome: { r?: LayoutResult } = {};
+      const title = (await deps.db.pages.get(args.key as string))?.title;
       const opened = await openArchivePage(
         { api: deps.api, db: deps.db, now: deps.now, isPrivate: deps.isPrivate },
         args.key as string,
         {
           active: false,
           create: async (url) => {
-            const r = await beside({ url });
+            const r = await beside({ url, ...(title ? { title } : {}) });
             outcome.r = r;
             if (r.tabId === undefined) throw new NotOpened();
             return deps.api.tabs.get(r.tabId);

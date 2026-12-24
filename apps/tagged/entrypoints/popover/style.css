@@ -7,3 +7,19 @@ html[data-surface="popover"] #root {
   min-height: 100%;
   background: transparent;
 }
+
+/*
+ * Chrome paints an opaque canvas behind a frame whose colour scheme differs from the frame
+ * element's, which hides the website. Both are `light`, whatever the theme: the element
+ * (background/popover.ts) and this document. Not `normal`: an element that says `normal` takes
+ * the page's `<meta name="color-scheme">`. What is inside still takes the theme's scheme.
+ */
+html[data-surface="popover"] {
+  color-scheme: light;
+}
+html[data-surface="popover"] body {
+  color-scheme: dark;
+}
+html[data-surface="popover"][data-theme="tagged-light"] body {
+  color-scheme: light;
+}

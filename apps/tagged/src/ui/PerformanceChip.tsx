@@ -19,7 +19,8 @@ export function PerformanceChip({ transport }: { transport: PaletteTransport }) 
   }, [transport]);
   if (!status || (!status.lowPower.on && status.flagged === 0)) return null;
   return (
-    <div className="flex gap-2 text-xs" data-testid="performance-chip">
+    // Padded clear of the dialog's rounded corner.
+    <div className="flex gap-2 px-4 pt-3 text-xs" data-testid="performance-chip">
       {status.lowPower.on ? <span className="badge badge-sm badge-warning">Low power</span> : null}
       {status.flagged > 0 ? (
         <span className="badge badge-sm badge-soft badge-warning">

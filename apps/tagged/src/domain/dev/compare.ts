@@ -11,6 +11,7 @@
 
 import type { BrowserWindow, ChromeApi, Tab } from '../../platform/chrome-api';
 import { inSharedGroup, sharedGroupIdsOrUnknown } from '../groups/shared';
+import { splitIdOf } from '../layouts/panes';
 import { swapOrigin } from './environments';
 
 export interface CompareResult {
@@ -53,7 +54,9 @@ export async function openBeside(
 ): Promise<CompareResult> {
   // A new tab next to one in a shared group could land in it, and be shared: use a window.
   const shared = await sharedGroupIdsOrUnknown(api, tab.windowId);
-  const splittable = shared !== undefined && !inSharedGroup(tab, shared);
+  // A split has no third pane, and a tab put next to one of its panes could break the pair.
+  const splittable =
+    shared !== undefined && !inSharedGroup(tab, shared) && splitIdOf(tab) === undefined;
   if (splittable && typeof api.tabs.createSplit === 'function') {
     let secondId: number | undefined;
     try {

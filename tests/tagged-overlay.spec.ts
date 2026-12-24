@@ -1,7 +1,8 @@
 import type { BrowserContext, Frame, Page } from '@playwright/test';
-import { mountPopoverFrame, removePopoverFrame } from '../apps/tagged/src/background/popover';
+import { removePopoverFrame } from '../apps/tagged/src/background/popover';
 import { expect, type Harness } from './support/extension-fixture';
 import { type LocalSite, startLocalSite } from './support/local-site';
+import { mount, popover } from './support/popover-mount';
 import { test } from './support/tagged-fixtures';
 
 /** The in-page palette against a page that works against it, and against ordinary page styling. */
@@ -25,35 +26,6 @@ async function openPalette(context: BrowserContext, harness: Harness, path: stri
   return { page, popFrame };
 }
 
-async function mount(harness: Harness, page: Page, url: string): Promise<Frame> {
-  const src = await harness.page.evaluate(async (pageUrl) => {
-    const tab = (await chrome.tabs.query({})).find((t) => t.url === pageUrl);
-    const bytes = crypto.getRandomValues(new Uint8Array(32));
-    const token = btoa(String.fromCharCode(...bytes))
-      .replaceAll('+', '-')
-      .replaceAll('/', '_')
-      .replaceAll('=', '');
-    const digest = new Uint8Array(
-      await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
-    );
-    const hash = [...digest].map((b) => b.toString(16).padStart(2, '0')).join('');
-    await chrome.storage.session.set({
-      [`tagged.popoverCap.v1.${tab?.id}`]: {
-        hash,
-        mode: 'palette',
-        origin: new URL(pageUrl).origin,
-      },
-    });
-    return `${chrome.runtime.getURL('/popover.html')}?capability=${token}&mode=palette`;
-  }, url);
-  await page.evaluate(mountPopoverFrame, src);
-  await expect.poll(() => popover(page) !== undefined).toBe(true);
-  const frame = popover(page) as Frame;
-  await expect(frame.getByRole('combobox')).toHaveAttribute('aria-busy', 'false');
-  return frame;
-}
-
-const popover = (page: Page) => page.frames().find((f) => f.url().includes('/popover.html'));
 const row = (frame: Frame, path: string) =>
   frame.getByRole('option', { name: new RegExp(`Page ${path}-target`) });
 const activeUrl = (harness: Harness) =>

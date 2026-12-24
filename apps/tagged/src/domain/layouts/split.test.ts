@@ -319,3 +319,24 @@ describe('swap sides', () => {
     expect(await panes(p.left)).toEqual([p.left.id, p.right.id]);
   });
 });
+
+describe('what a replaced pane is reported as', () => {
+  it('names the tab that was put there and the one still open', async () => {
+    const current = add('current', { active: true });
+    const old = add('old');
+    const next = add('next');
+    await openBeside(e, current.id, { tabId: old.id });
+    const r = await replacePane(e, current.id, { tabId: next.id });
+    expect(r.summary).toBe('Put "next" in the other pane. "old" is still open as a tab.');
+  });
+
+  it('names a newly opened page by its saved title, cut to a readable length', async () => {
+    const current = add('current', { active: true });
+    const old = add('old');
+    await openBeside(e, current.id, { tabId: old.id });
+    const r = await replacePane(e, current.id, { url: url('new'), title: 'T'.repeat(80) });
+    expect(r.summary).toBe(
+      `Put "${'T'.repeat(59)}…" in the other pane. "old" is still open as a tab.`
+    );
+  });
+});

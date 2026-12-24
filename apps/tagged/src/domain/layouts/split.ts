@@ -22,7 +22,7 @@ export interface SplitDeps {
 }
 
 /** What goes beside the current tab: a tab that is open, or a page to open. */
-export type BesideTarget = { tabId: number } | { url: string };
+export type BesideTarget = { tabId: number } | { url: string; title?: string };
 
 export interface LayoutResult {
   status: 'done' | 'windows' | 'refused' | 'failed';
@@ -34,6 +34,12 @@ export interface LayoutResult {
 const refused = (summary: string): LayoutResult => ({ status: 'refused', summary });
 const failed = (summary: string): LayoutResult => ({ status: 'failed', summary });
 const groupOf = (tab: Tab) => tab.groupId ?? TAB_GROUP_ID_NONE;
+
+/** A page's name in a message, short enough to leave the rest of it readable. */
+const named = (title: string | undefined, url: string | undefined) => {
+  const name = title || url || 'Untitled tab';
+  return name.length > 60 ? `${name.slice(0, 59)}…` : name;
+};
 
 /** Why `tab` must not be put in, or taken out of, a split; undefined when it may be. */
 export async function splitRefusal(api: ChromeApi, tab: Tab): Promise<string | undefined> {
@@ -272,6 +278,9 @@ export function replacePane(
     }
     try {
       let id: number;
+      const put = open
+        ? named(open.title, open.url)
+        : named((target as { title?: string }).title, (target as { url: string }).url);
       if (open) {
         await placeBeside(api, current.id, open.id, side);
         await split(api, current.id, open.id);
@@ -291,7 +300,7 @@ export function replacePane(
       return {
         status: 'done',
         tabId: id,
-        summary: 'Replaced the other pane. The page that was there stays open as a tab.',
+        summary: `Put "${put}" in the other pane. "${named(partner.title, partner.url)}" is still open as a tab.`,
       };
     } catch {
       const restored =

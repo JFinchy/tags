@@ -12,6 +12,7 @@
 
 ## Important
 
+- [ ] Tagged palette first findings: menu not cut off, website behind the dialog, clickable boxes, split actions, Add tags higher - see `tagged-palette-first-findings.md`
 - [ ] Tagged Keep loaded sites skipped by group suspends, and real site icons in Reading - see `tagged-keep-loaded-icons.md`
 - [ ] Tagged M5-1 Importers: real OneTab, Toby, Session Buddy and Tabox exports, Stop, re-import, Undo - see `tagged-m5-1-importers.md`
 - [ ] Tagged M4.5-1 Reading page: add, read, filter, auto-tags, remove and Undo - see `tagged-m45-1-reading.md`
