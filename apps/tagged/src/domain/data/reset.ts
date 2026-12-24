@@ -18,6 +18,8 @@ import { forgetGithub } from '../github/store';
 import { GROUP_UNDO_META_KEY } from '../groups/arrange';
 import { clearImportState } from '../import/job';
 import { LAYOUT_UNDO_KEY } from '../layouts/tile';
+import { clearFolderTagState } from '../onboarding/folder-tags';
+import { SETUP_KEY } from '../onboarding/setup-state';
 import { READING_PREFS_KEY } from '../reading/prefs';
 import { READING_UNDO_KEY } from '../reading/store';
 import { RETRIEVAL_META_KEY } from '../retrieval/counter';
@@ -165,8 +167,10 @@ export function resetData(deps: ResetDeps): Promise<ResetResult> {
           PENDING_KEY,
           NOTE_KEY,
           READING_UNDO_KEY,
+          SETUP_KEY,
         ]);
         await clearImportState(db);
+        await clearFolderTagState(db);
         return out;
       });
       await api.storage.session.remove([

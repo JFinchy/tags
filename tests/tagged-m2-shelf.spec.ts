@@ -420,12 +420,12 @@ test('after a browser restart the first sweep closes nothing and the second does
   }
 });
 
-test('a fresh install opens the welcome card, which offers Shelf and leaves it off until accepted', async ({
+test('a fresh install opens the setup, whose Shelf step leaves it off until accepted', async ({
   context,
   extensionId,
   harness,
 }) => {
-  const welcomeUrl = `chrome-extension://${extensionId}/tagged.html#welcome`;
+  const setupUrl = `chrome-extension://${extensionId}/tagged.html#setup`;
   await expect
     .poll(
       () =>
@@ -433,16 +433,21 @@ test('a fresh install opens the welcome card, which offers Shelf and leaves it o
           (await chrome.tabs.query({})).map((t) => t.url || t.pendingUrl)
         ),
       {
-        message: 'the install handler never opened the welcome page',
+        message: 'the install handler never opened the setup',
       }
     )
-    .toContain(welcomeUrl);
-  const welcome = context.pages().find((p) => p.url() === welcomeUrl) as Page;
-  await expect(welcome.getByTestId('welcome')).toBeVisible();
+    .toContain(setupUrl);
+  const setup = context.pages().find((p) => p.url() === setupUrl) as Page;
+  await expect(setup.getByTestId('setup-view')).toBeVisible();
+  for (let step = 1; step < 6; step += 1) {
+    await setup.getByRole('button', { name: 'Next' }).click();
+    await expect(setup.getByTestId('setup-view')).toContainText(`step ${step + 1} of 6`);
+  }
   expect((await harness.shelfState()).settings.enabled).toBe(false);
-  await welcome.getByRole('button', { name: 'Turn on Shelf' }).click();
+  await setup.getByRole('button', { name: 'Turn on Shelf' }).click();
   await expect.poll(async () => (await harness.shelfState()).settings.enabled).toBe(true);
-  await expect(welcome.getByRole('tab', { name: 'Shelf' })).toBeVisible();
+  await expect(setup.getByTestId('setup-summary')).toContainText('On.');
+  await expect(setup.getByRole('tab', { name: 'Shelf' })).toBeVisible();
 });
 
 test('the Shelf view shows status, upcoming and recently shelved, and Undo works from it', async ({

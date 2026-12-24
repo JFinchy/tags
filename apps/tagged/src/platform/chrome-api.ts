@@ -406,6 +406,10 @@ export interface ChromeApi {
     onImportBegan: Subscribe<[]>;
     onImportEnded: Subscribe<[]>;
   };
+  /** The manifest's keyboard commands. `shortcut` is '' until the person (or Chrome) binds one. */
+  commands: {
+    getAll(): Promise<Array<{ name: string; shortcut: string }>>;
+  };
   /** Fixed worker-owned injection functions only; callers never supply source text. */
   scripting: {
     /** A fixed stylesheet only (§7.14); needs host access to the tab. */

@@ -51,6 +51,7 @@ function transport(initial: Stats = stats()) {
         } as never;
       }
       if (op === 'dev.list') return { items: [] } as never;
+      if (op === 'setup.save') return { step: 0, status: 'active' } as never;
       if (op === 'retrieval.clear') {
         current = stats({ thisWeek: 0, streak: 0 });
         return { cleared: true } as never;
@@ -60,6 +61,20 @@ function transport(initial: Stats = stats()) {
   };
   return { t, calls };
 }
+
+describe('Run setup again', () => {
+  it('starts at the first step, and only then moves to the setup', async () => {
+    window.location.hash = '#settings';
+    const { t, calls } = transport();
+    render(<SettingsView transport={t} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Run setup again' }));
+    await waitFor(() => expect(window.location.hash).toBe('#setup'));
+    expect(calls.filter((c) => c.op === 'setup.save').map((c) => c.args)).toEqual([
+      { step: 0, status: 'active' },
+    ]);
+    window.location.hash = '';
+  });
+});
 
 describe('routes', () => {
   it('routeOf knows settings; queryOf reads #search?q= and nothing else', () => {

@@ -356,9 +356,13 @@ describe('ShelfView', () => {
   });
 });
 
+const writes = (calls: ReadonlyArray<{ op: string }>) => calls.filter((c) => c.op.endsWith('.set'));
+
+const off = () => ({ ...preview(), settings: { ...DEFAULT_SHELF_SETTINGS, enabled: false } });
+
 describe('WelcomeCard (onboarding)', () => {
   it('explains Shelf in a sentence; Turn on enables it, Not now changes nothing', async () => {
-    const { t, calls } = transportFor(preview(), {
+    const { t, calls } = transportFor(off(), {
       'shelf.settings.set': { settings: DEFAULT_SHELF_SETTINGS },
     });
     const done = vi.fn();
@@ -366,14 +370,16 @@ describe('WelcomeCard (onboarding)', () => {
     expect(screen.getByText(/saved as a bookmark first, then closed/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
     await waitFor(() => expect(done).toHaveBeenCalledTimes(1));
-    expect(calls).toEqual([]); // the jump box is off by default: nothing is written
+    expect(writes(calls)).toEqual([]); // the jump box is off by default: nothing is written
     fireEvent.click(screen.getByRole('button', { name: 'Turn on Shelf' }));
     await waitFor(() => expect(done).toHaveBeenCalledTimes(2));
-    expect(calls).toEqual([{ op: 'shelf.settings.set', args: { patch: { enabled: true } } }]);
+    expect(writes(calls)).toEqual([
+      { op: 'shelf.settings.set', args: { patch: { enabled: true } } },
+    ]);
   });
 
   it('the jump opt-in is off by default and, when ticked, sets the global action to jump', async () => {
-    const { t, calls } = transportFor(preview(), {
+    const { t, calls } = transportFor(off(), {
       'shelf.settings.set': { settings: DEFAULT_SHELF_SETTINGS },
       'duplicates.set': { settings: { action: 'jump', match: 'ignore-hash' } },
     });
@@ -386,11 +392,11 @@ describe('WelcomeCard (onboarding)', () => {
     fireEvent.click(box);
     fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
     await waitFor(() => expect(done).toHaveBeenCalledTimes(1));
-    expect(calls).toEqual([{ op: 'duplicates.set', args: { patch: { action: 'jump' } } }]);
+    expect(writes(calls)).toEqual([{ op: 'duplicates.set', args: { patch: { action: 'jump' } } }]);
   });
 
   it('the suspend opt-in is off by default and, when ticked, sets only memory.action to suspend', async () => {
-    const { t, calls } = transportFor(preview(), {
+    const { t, calls } = transportFor(off(), {
       'shelf.settings.set': { settings: DEFAULT_SHELF_SETTINGS },
       'performance.set': {
         settings: {
@@ -414,13 +420,13 @@ describe('WelcomeCard (onboarding)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
     await waitFor(() => expect(done).toHaveBeenCalledTimes(1));
     // Exactly one field: never shelve-untagged, never the free-memory threshold (§7.16 rule 8).
-    expect(calls).toEqual([
+    expect(writes(calls)).toEqual([
       { op: 'performance.set', args: { patch: { memory: { action: 'suspend' } } } },
     ]);
   });
 
   it('if turning it on fails, it stays on the card and says Shelf stays off', async () => {
-    const { t } = transportFor(preview(), { 'shelf.settings.set': new Error('quota') });
+    const { t } = transportFor(off(), { 'shelf.settings.set': new Error('quota') });
     const done = vi.fn();
     render(<WelcomeCard transport={t} onDone={done} />);
     fireEvent.click(screen.getByRole('button', { name: 'Turn on Shelf' }));
@@ -432,20 +438,21 @@ describe('WelcomeCard (onboarding)', () => {
 describe('FullTabShell routing', () => {
   it('routes by hash', () => {
     expect(routeOf('#shelf')).toBe('shelf');
-    expect(routeOf('#welcome')).toBe('welcome');
+    expect(routeOf('#setup')).toBe('setup');
+    expect(routeOf('#welcome')).toBe('setup');
     expect(routeOf('')).toBe('search');
     expect(routeOf('#other')).toBe('search');
   });
 
-  it('opens the Shelf view for #shelf and the welcome card for #welcome', async () => {
-    const { t } = transportFor(preview());
+  it('opens the Shelf view for #shelf and the setup for #welcome', async () => {
+    const { t } = transportFor(off(), { 'setup.state': { step: 0, status: 'new' } });
     window.location.hash = '#shelf';
     render(<FullTabShell transport={t} />);
     expect(await screen.findByTestId('shelf-view')).toBeTruthy();
     cleanup();
     window.location.hash = '#welcome';
     render(<FullTabShell transport={t} />);
-    expect(await screen.findByTestId('welcome')).toBeTruthy();
+    expect(await screen.findByRole('progressbar', { name: 'Setup progress' })).toBeTruthy();
     // Following the hash while mounted (the "Open Shelf" command points an open tab at it).
     window.location.hash = '#shelf';
     fireEvent(window, new HashChangeEvent('hashchange'));
@@ -516,5 +523,30 @@ describe('the palette row warning', () => {
     const shelvesAt = 5_000_000_000_000; // far from Date.now()
     row(tab(shelvesAt), shelvesAt - 3 * HOUR_MS + 60_000);
     expect(screen.getByText(/shelves in 3h/)).toBeTruthy();
+  });
+
+  it('shows what is already set, and keeping it writes nothing', async () => {
+    const { t, calls } = transportFor(preview(), {
+      'shelf.state': { ...preview(), settings: { ...DEFAULT_SHELF_SETTINGS, enabled: true } },
+      'duplicates.get': { settings: { action: 'jump', match: 'ignore-hash' } },
+      'performance.get': { view: { settings: { memory: { action: 'flag' } } } },
+      'duplicates.set': {},
+    });
+    const done = vi.fn();
+    render(<WelcomeCard transport={t} onDone={done} />);
+    const box = () =>
+      screen.getByRole('checkbox', {
+        name: "When I open a page that's already open, jump to it.",
+      }) as HTMLInputElement;
+    await waitFor(() => expect(box().checked).toBe(true));
+    expect(screen.getByRole('button', { name: 'Turn Shelf off' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep Shelf on' }));
+    await waitFor(() => expect(done).toHaveBeenCalledTimes(1));
+    expect(writes(calls)).toEqual([]);
+    // Unticking is the person's change.
+    fireEvent.click(box());
+    fireEvent.click(screen.getByRole('button', { name: 'Keep Shelf on' }));
+    await waitFor(() => expect(done).toHaveBeenCalledTimes(2));
+    expect(writes(calls)).toEqual([{ op: 'duplicates.set', args: { patch: { action: 'flag' } } }]);
   });
 });

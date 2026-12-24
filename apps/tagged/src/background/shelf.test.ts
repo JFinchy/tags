@@ -128,13 +128,13 @@ describe('a discarded tab keeps its Shelf idle clock (§7.16 rule 3)', () => {
 
 describe('handleInstalled', () => {
   const url = (p: string) => `chrome-extension://x${p}`;
-  it('opens the welcome page on install only', async () => {
+  it('opens the setup on install only', async () => {
     expect(await handleInstalled(e.api, { reason: 'update' }, url)).toBe(false);
     expect(await handleInstalled(e.api, { reason: 'chrome_update' }, url)).toBe(false);
-    expect((await e.api.tabs.query({})).some((t) => t.pendingUrl?.includes('welcome'))).toBe(false);
+    expect((await e.api.tabs.query({})).some((t) => t.pendingUrl?.includes('#setup'))).toBe(false);
     expect(await handleInstalled(e.api, { reason: 'install' }, url)).toBe(true);
     const tabs = await e.api.tabs.query({});
-    expect(tabs.some((t) => (t.pendingUrl ?? t.url)?.endsWith('/tagged.html#welcome'))).toBe(true);
+    expect(tabs.some((t) => (t.pendingUrl ?? t.url)?.endsWith('/tagged.html#setup'))).toBe(true);
   });
 });
 

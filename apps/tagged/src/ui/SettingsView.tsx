@@ -107,6 +107,26 @@ export function SettingsView({ transport }: { transport: PaletteTransport }) {
     <div className="p-6 max-w-3xl mx-auto grid gap-4" data-testid="settings-view">
       <h1 className="text-xl font-semibold">Settings</h1>
 
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              await transport.send('setup.save', { step: 0, status: 'active' });
+              window.location.hash = '#setup';
+              return '';
+            })
+          }
+        >
+          Run setup again
+        </button>
+        <span className="text-xs opacity-70">
+          Nothing you have set or saved is reset by running it.
+        </span>
+      </div>
+
       <section className="card bg-base-100 border border-base-300" aria-labelledby="settings-tags">
         <div className="card-body gap-2">
           <h2 id="settings-tags" className="card-title text-base">

@@ -10,13 +10,18 @@ import type { AiService, AiStatus, SummaryState, TagSuggestions } from '../domai
 import { type AiServer, AiSettingsError, type AiSettingsPatch } from '../domain/ai/settings';
 import {
   applyTidy,
+  applyTidyWindows,
+  type GroupableWindows,
+  groupableWindows,
   MAX_TIDY_TABS,
   planTidy,
+  planTidyWindows,
   type TidyChoice,
   type TidyDeps,
   type TidyMode,
   type TidyPlan,
   type TidyResult,
+  type TidyWindowChoice,
 } from '../domain/ai/tidy';
 import { learnedRuleFor } from '../domain/context/learned';
 import { type GroupUndoResult, undoGrouping } from '../domain/groups/arrange';
@@ -43,6 +48,14 @@ export interface AiMessages {
     result: TidyResult;
   };
   'tidy.undo': { args: { id: string }; result: { summary: string } };
+  /** Every ordinary window, each grouped on its own, under one Undo. */
+  'tidy.planAll': {
+    args: { requestId?: string };
+    result: { plans: Extract<TidyPlan, { status: 'ok' }>[] };
+  };
+  /** Which ordinary windows have loose tabs to group, for the setup's choice. */
+  'tidy.windows': { args: Record<string, never>; result: GroupableWindows };
+  'tidy.applyAll': { args: { windows: TidyWindowChoice[] }; result: TidyResult };
 }
 
 export interface AiHandlerHelpers<C, D> {
@@ -98,6 +111,12 @@ export function createAiHandlers<C, D extends Deps>(helpers: AiHandlerHelpers<C,
       };
     });
   }
+
+  const withRules = (deps: D) => {
+    const ruleFor: TidyDeps['ruleFor'] = async ({ url }) =>
+      (await learnedRuleFor(deps.db, url, (u) => deps.sites.isPrivateUrl(u))).group;
+    return { ...deps, ruleFor };
+  };
 
   return {
     async 'ai.status'(raw: unknown, deps: D, ctx?: C) {
@@ -168,9 +187,7 @@ export function createAiHandlers<C, D extends Deps>(helpers: AiHandlerHelpers<C,
       const args = object(raw, ['requestId']);
       const windowId = await helpers.windowOf(deps, ctx);
       if (windowId === undefined) return { status: 'nothing' as const, reason: 'no-groups' };
-      const ruleFor: TidyDeps['ruleFor'] = async ({ url }) =>
-        (await learnedRuleFor(deps.db, url, (u) => deps.sites.isPrivateUrl(u))).group;
-      return planTidy({ ...deps, ruleFor }, windowId, requestId(args.requestId));
+      return planTidy(withRules(deps), windowId, requestId(args.requestId));
     },
 
     async 'tidy.apply'(raw: unknown, deps: D, ctx?: C) {
@@ -179,6 +196,32 @@ export function createAiHandlers<C, D extends Deps>(helpers: AiHandlerHelpers<C,
       if (!Number.isSafeInteger(args.windowId)) throw bad();
       if (args.mode !== 'group' && args.mode !== 'stash') throw bad();
       return applyTidy(deps, args.windowId as number, args.mode, choices(args.groups));
+    },
+
+    async 'tidy.planAll'(raw: unknown, deps: D, ctx?: C) {
+      helpers.requireFullTab(ctx);
+      const args = object(raw, ['requestId']);
+      return {
+        plans: await planTidyWindows(withRules(deps), requestId(args.requestId)),
+      };
+    },
+
+    async 'tidy.windows'(raw: unknown, deps: D, ctx?: C) {
+      helpers.requireFullTab(ctx);
+      object(raw, []);
+      return groupableWindows(deps, await helpers.windowOf(deps, ctx));
+    },
+
+    async 'tidy.applyAll'(raw: unknown, deps: D, ctx?: C) {
+      helpers.requireFullTab(ctx);
+      const list = object(raw, ['windows']).windows;
+      if (!Array.isArray(list) || list.length > 100) throw bad();
+      const windows = list.map((w) => {
+        const { windowId, groups } = object(w, ['windowId', 'groups']);
+        if (!Number.isSafeInteger(windowId)) throw bad();
+        return { windowId: windowId as number, groups: choices(groups) };
+      });
+      return applyTidyWindows(deps, windows);
     },
 
     async 'tidy.undo'(raw: unknown, deps: D, ctx?: C) {

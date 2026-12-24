@@ -448,6 +448,13 @@ export function createRealChromeApi(): ChromeApi {
       ),
       onInputCancelled: subscribe(() => browser.omnibox.onInputCancelled),
     },
+    commands: {
+      getAll: async () =>
+        (await browser.commands.getAll()).map((c) => ({
+          name: c.name ?? '',
+          shortcut: c.shortcut ?? '',
+        })),
+    },
     runtime: {
       sendMessageToExtension: (extensionId, message) =>
         browser.runtime.sendMessage(extensionId, message),

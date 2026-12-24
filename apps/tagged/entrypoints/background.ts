@@ -254,7 +254,7 @@ export default defineBackground(() => {
   });
 
   // Shelf: the alarm and settings listeners are registered here, synchronously; the alarm itself
-  // is re-created idempotently once settings are read. Opens the welcome page on a fresh install.
+  // is re-created idempotently once settings are read. Opens the setup on a fresh install.
   const shelf = registerShelf(
     { api, db, mru, locks, now, extensionOrigin: deps.extensionOrigin, sites },
     deps.report

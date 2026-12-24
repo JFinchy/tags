@@ -214,6 +214,8 @@ export interface FakeControls {
    * firing `tabs.onReplaced`) or discards it in place and keeps the id.
    */
   setDiscardKeepsId(keeps: boolean): void;
+  /** Binds (or with '' unbinds) a keyboard command, as the person does on Chrome's shortcuts page. */
+  setShortcut(name: string, shortcut: string): void;
   /** Fires `bookmarks.onImportBegan` / `onImportEnded`, as Chrome does around a bookmark import. */
   beginBookmarkImport(): void;
   endBookmarkImport(): void;
@@ -1154,6 +1156,12 @@ export function createFakeChromeApi(
     ),
   };
 
+  // ---- keyboard commands: unbound, as a new install is --------------------------------------
+  const shortcuts = new Map<string, string>([
+    ['open-palette', ''],
+    ['previous-tab', ''],
+  ]);
+
   // ---- bookmarks -------------------------------------------------------------------------
 
   const bookmarks = new Map<string, FakeBookmark>();
@@ -1868,6 +1876,7 @@ export function createFakeChromeApi(
     endBookmarkImport() {
       importEnded.emit();
     },
+    setShortcut: (name, shortcut) => void shortcuts.set(name, shortcut),
     omnibox: omniboxControls,
     installExtension(extensionId, handler) {
       otherExtensions.set(extensionId, handler);
@@ -2018,6 +2027,11 @@ export function createFakeChromeApi(
       onChanged: storageChanged.subscribe,
     },
     omnibox: omniboxApi,
+    commands: {
+      async getAll() {
+        return [...shortcuts].map(([name, shortcut]) => ({ name, shortcut }));
+      },
+    },
     runtime: {
       sendMessageToExtension: async (extensionId, message) => {
         const other = otherExtensions.get(extensionId);

@@ -78,7 +78,7 @@ describe('DataCard adopt', () => {
     });
     render(<DataCard transport={t} />);
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Reading' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Update search' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add to search' }));
     await waitFor(() =>
       expect(screen.getByTestId('adopt-progress').textContent).toBe('Indexed 3,210 of 12,000')
     );
@@ -97,7 +97,7 @@ describe('DataCard adopt', () => {
     await screen.findByRole('checkbox', { name: 'Reading' });
     fireEvent.click(screen.getByRole('checkbox', { name: 'All bookmarks' }));
     expect(screen.queryByRole('checkbox', { name: 'Reading' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Update search' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add to search' }));
     await waitFor(() =>
       expect(calls.find((c) => c.op === 'adopt.set')?.args).toEqual({ all: true, folderIds: [] })
     );

@@ -12,6 +12,7 @@
 
 ## Important
 
+- [ ] Tagged setup over your own tabs and bookmarks: counts, folder names to tags and Undo, tab groups, shortcut, resume - see `tagged-onboarding.md`
 - [ ] Tagged palette first findings: menu not cut off, website behind the dialog, clickable boxes, split actions, Add tags higher - see `tagged-palette-first-findings.md`
 - [ ] Tagged Keep loaded sites skipped by group suspends, and real site icons in Reading - see `tagged-keep-loaded-icons.md`
 - [ ] Tagged M5-1 Importers: real OneTab, Toby, Session Buddy and Tabox exports, Stop, re-import, Undo - see `tagged-m5-1-importers.md`

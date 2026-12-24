@@ -50,13 +50,13 @@ export function registerShelf(
   };
 }
 
-/** Opens the welcome page on a fresh install (never on an update or a browser update). */
+/** Opens the setup on a fresh install (never on an update or a browser update). */
 export async function handleInstalled(
   api: ChromeApi,
   details: { reason: string },
   runtimeUrl: (path: string) => string
 ): Promise<boolean> {
   if (details.reason !== 'install') return false;
-  await api.tabs.create({ url: runtimeUrl('/tagged.html#welcome'), active: true });
+  await api.tabs.create({ url: runtimeUrl('/tagged.html#setup'), active: true });
   return true;
 }

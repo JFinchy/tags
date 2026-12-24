@@ -6,6 +6,7 @@ export {
   getTag,
   InvalidTagNameError,
   listTags,
+  newTag,
   pagesForTags,
   type RenameResult,
   renameTag,

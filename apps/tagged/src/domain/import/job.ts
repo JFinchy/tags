@@ -22,12 +22,13 @@ import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { syncTitlesForPages, TITLES_LOCK, titleTagsEnabled } from '../bookmarks/title-sync';
 import { readMergeUndos } from '../context/duplicates';
 import { DATA_LOCK } from '../data/import';
-import type { PageMeta, Tag, TaggedDb } from '../db';
+import type { PageMeta, TaggedDb } from '../db';
 import { readReadingUndo } from '../reading/store';
 import type { SiteLookup } from '../sites/registry';
 import { getStoredTaggedFolderId } from '../stash/folder';
 import { loadFolderState } from '../stash/stash';
 import { tagPage } from '../tags';
+import { type MadeTag, madeTag, removeUnusedMadeTags } from '../tags/made';
 import { colorForName, tagKey } from '../tags/names';
 import { isHttpUrl, normalisedKey, stripCredentials } from '../url-key';
 import { findByName, saveWorkspace } from '../workspaces/store';
@@ -66,14 +67,6 @@ export interface ImportCounts {
   removed: number;
   /** Imported, then their site became private: Undo no longer knows them. */
   left: number;
-}
-
-interface MadeTag {
-  id: string;
-  key: string;
-  name: string;
-  color: string;
-  createdAt: number;
 }
 
 interface Job {
@@ -529,13 +522,7 @@ async function commitRow(
     row.added = added.map((t) => ({ id: t.id, key: t.key }));
     for (const t of added) {
       if (!known.has(t.id)) {
-        job.tags.push({
-          id: t.id,
-          key: t.key,
-          name: t.name,
-          color: t.color,
-          createdAt: t.createdAt,
-        });
+        job.tags.push(madeTag(t));
       }
     }
   }
@@ -891,28 +878,7 @@ async function removeExtras(deps: ImporterDeps, job: Job): Promise<void> {
       const w = await db.workspaces.get(made.id);
       if (w?.updatedAt === made.updatedAt) await db.workspaces.delete(made.id);
     }
-    const named = new Set(
-      (await db.workspaces.toArray()).flatMap((w) => [...w.include, ...w.exclude].map(tagKey))
-    );
-    // The Undo of a duplicate merge, or of removing from Reading, writes pages back, tags and all.
-    const heldPages = [
-      ...(await readMergeUndos(db)).flatMap((u) => u.losers),
-      ...((await readReadingUndo(db))?.removed ?? []),
-    ];
-    const held = new Set(heldPages.flatMap((p) => p.tagIds));
-    for (const made of job.tags) {
-      const tag: Tag | undefined = await db.tags.get(made.id);
-      const same =
-        tag?.key === made.key &&
-        tag.name === made.name &&
-        tag.color === made.color &&
-        tag.colorSet !== true &&
-        tag.createdAt === made.createdAt;
-      if (!same || named.has(made.key) || held.has(made.id)) continue;
-      if ((await db.pages.where('tagIds').equals(made.id).count()) === 0) {
-        await db.tags.delete(made.id);
-      }
-    }
+    await removeUnusedMadeTags(db, job.tags);
     await db.meta.delete(IMPORT_JOB_KEY);
   });
 }

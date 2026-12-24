@@ -236,6 +236,7 @@ import {
 } from './messages.github';
 import { createImporterHandlers, type ImporterMessages } from './messages.importers';
 import { createLayoutHandlers, type LayoutMessages } from './messages.layouts';
+import { createOnboardingHandlers, type OnboardingMessages } from './messages.onboarding';
 import {
   addTabsAndKeys,
   createReadingHandlers,
@@ -296,6 +297,7 @@ export interface PopoverContext {
 
 export interface MessageMap
   extends ImporterMessages,
+    OnboardingMessages,
     CalmMessages,
     TagMessages,
     WorkspaceMessages,
@@ -1596,7 +1598,7 @@ async function runStaticCommand(
       await syncLinks(deps);
       return {
         summary: summariseGrouping(r, by),
-        ...(r.status === 'grouped' ? { undo: { id: `${GROUP_UNDO_PREFIX}${r.undoId}` } } : {}),
+        ...('undoId' in r && r.undoId ? { undo: { id: `${GROUP_UNDO_PREFIX}${r.undoId}` } } : {}),
       };
     }
     case 'snooze-tab':
@@ -2141,6 +2143,12 @@ const requestHandlers = createRequestHandlers<HandlerContext, FullDeps>({
   summariseSnooze,
 });
 
+const onboardingHandlers = createOnboardingHandlers<HandlerContext, FullDeps>({
+  bad: () => new BadRequest(),
+  requireFullTab: requireShelfPage,
+  ownOrigin: (_deps, ctx) => ctx?.policyOrigin,
+});
+
 const importerHandlers = createImporterHandlers<HandlerContext>({
   bad: () => new BadRequest(),
   requireFullTab: requireShelfPage,
@@ -2161,6 +2169,7 @@ const readingHandlers = createReadingHandlers<HandlerContext, FullDeps>({
 
 const handlers: Handlers = {
   ...(importerHandlers as unknown as Pick<Handlers, keyof ImporterMessages>),
+  ...(onboardingHandlers as unknown as Pick<Handlers, keyof OnboardingMessages>),
   ...(readingHandlers as unknown as Pick<Handlers, keyof ReadingMessages>),
   ...(tagHandlers as unknown as Pick<Handlers, keyof TagMessages>),
   ...(calmHandlers as unknown as Pick<Handlers, keyof CalmMessages>),

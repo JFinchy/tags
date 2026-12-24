@@ -79,6 +79,14 @@ describe('reset and the database tables', () => {
     expect(await e.db.meta.get(key)).toBeUndefined();
   });
 
+  it('forgets the folder tag run, which holds page addresses', async () => {
+    for (const key of ['folderTags.job', 'folderTags.items', 'folderTags.batch.0']) {
+      await e.db.meta.put({ key, value: [{ url: 'https://a.example/' }] });
+    }
+    await reset();
+    expect(await e.db.meta.where('key').startsWith('folderTags.').count()).toBe(0);
+  });
+
   it('forgets the crash state', async () => {
     await e.api.storage.local.set({ [CRASH_KEY]: { session: 's', count: 3, at: 1 } });
     await reset();

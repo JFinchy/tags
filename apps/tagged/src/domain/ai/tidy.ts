@@ -11,7 +11,14 @@ import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
 import { type ClosedTab, UNDO_META_KEY, type UndoRecord } from '../bulk/close';
 import type { TagColor, TaggedDb } from '../db';
-import { type ArrangeDeps, applyGroupPlan, summariseGrouping } from '../groups/arrange';
+import {
+  type ArrangeDeps,
+  applyGroupPlan,
+  GROUP_UNDO_META_KEY,
+  type GroupResult,
+  type GroupUndoRecord,
+  summariseGrouping,
+} from '../groups/arrange';
 import { isGrouped } from '../groups/shared';
 import type { MeaningService } from '../search/service';
 import { dot } from '../search/text';
@@ -276,6 +283,29 @@ async function still(deps: TidyDeps, windowId: number, chosen: { tabId: number; 
 
 const tabCount = (n: number) => `${n} ${n === 1 ? 'tab' : 'tabs'}`;
 
+/** The choices as they stand now: what moved on since the preview is counted, not touched. */
+async function chosenNow(deps: TidyDeps, windowId: number, choices: readonly TidyChoice[]) {
+  const groups: { name: string; tabs: Tab[] }[] = [];
+  let changed = 0;
+  let unnamed = 0;
+  for (const choice of choices) {
+    const tabs: Tab[] = [];
+    for (const chosen of choice.tabs) {
+      const tab = await still(deps, windowId, chosen);
+      if (tab) tabs.push(tab);
+      else changed += 1;
+    }
+    const name = choice.name.trim().slice(0, MAX_GROUP_NAME);
+    if (!name) unnamed += tabs.length;
+    else if (tabs.length > 0) groups.push({ name, tabs });
+  }
+  return { groups, changed, unnamed };
+}
+
+const leftAlone = (changed: number, unnamed: number) =>
+  (changed > 0 ? ` · ${tabCount(changed)} changed (left alone)` : '') +
+  (unnamed > 0 ? ` · ${unnamed} in a group with no name (left alone)` : '');
+
 /** Only from the person's click on the preview. Everything is checked again here. */
 export function applyTidy(
   deps: TidyDeps,
@@ -287,48 +317,136 @@ export function applyTidy(
     await deps.sites.ready();
     const win = await deps.api.windows.get(windowId);
     if (win.incognito === true) return { summary: 'Tidy is not available in private windows.' };
-    const groups: { name: string; tabs: Tab[] }[] = [];
-    let changed = 0;
-    let unnamed = 0;
-    for (const choice of choices) {
-      const tabs: Tab[] = [];
-      for (const chosen of choice.tabs) {
-        const tab = await still(deps, windowId, chosen);
-        if (tab) tabs.push(tab);
-        else changed += 1;
-      }
-      const name = choice.name.trim().slice(0, MAX_GROUP_NAME);
-      if (!name) unnamed += tabs.length;
-      else if (tabs.length > 0) groups.push({ name, tabs });
-    }
+    const { groups, changed, unnamed } = await chosenNow(deps, windowId, choices);
     const result =
       mode === 'group'
-        ? await asGroups(deps, windowId, groups)
+        ? (await asGroups(deps, windowId, groups)).result
         : await asStashes(deps, windowId, groups);
-    if (changed > 0) result.summary += ` · ${tabCount(changed)} changed (left alone)`;
-    if (unnamed > 0) result.summary += ` · ${unnamed} in a group with no name (left alone)`;
+    result.summary += leftAlone(changed, unnamed);
     return result;
+  });
+}
+
+export interface GroupableWindows {
+  /** The window asking has tabs to group. */
+  here: boolean;
+  /** How many other windows do. */
+  others: number;
+}
+
+/** Ordinary windows with at least two loose tabs: fewer never make a group. */
+export async function groupableWindows(
+  deps: Pick<TidyDeps, 'api' | 'sites'>,
+  windowId: number | undefined
+): Promise<GroupableWindows> {
+  await deps.sites.ready();
+  const out = { here: false, others: 0 };
+  for (const win of await deps.api.windows.getAll()) {
+    if (win.incognito === true || (win.type ?? 'normal') !== 'normal') continue;
+    const loose = (await deps.api.tabs.query({ windowId: win.id })).filter(
+      (t) => isLoose(t) && !deps.sites.isPrivateUrl(t.url as string)
+    );
+    if (loose.length < 2) continue;
+    if (win.id === windowId) out.here = true;
+    else out.others += 1;
+  }
+  return out;
+}
+
+/** A preview of every ordinary window with something to group, each on its own. */
+export async function planTidyWindows(
+  deps: TidyDeps,
+  requestId?: string
+): Promise<Extract<TidyPlan, { status: 'ok' }>[]> {
+  const plans: Extract<TidyPlan, { status: 'ok' }>[] = [];
+  for (const win of await deps.api.windows.getAll()) {
+    if (win.incognito === true || (win.type ?? 'normal') !== 'normal') continue;
+    const plan = await planTidy(deps, win.id as number, requestId);
+    if (plan.status === 'ok') plans.push(plan);
+  }
+  return plans;
+}
+
+export interface TidyWindowChoice {
+  windowId: number;
+  groups: readonly TidyChoice[];
+}
+
+/**
+ * Tab groups in several windows, no tab leaving its window, under one Undo. The Undo record grows
+ * window by window, so stopping partway leaves everything grouped so far undoable.
+ */
+export function applyTidyWindows(
+  deps: TidyDeps,
+  windows: readonly TidyWindowChoice[]
+): Promise<TidyResult> {
+  return deps.locks.request(STASH_LOCK, async () => {
+    await deps.sites.ready();
+    let record: GroupUndoRecord | undefined;
+    const total = { tabs: 0, groups: 0, windows: 0, failed: 0, partly: 0, changed: 0, unnamed: 0 };
+    for (const { windowId, groups: choices } of windows) {
+      // One window's trouble must not lose the Undo of the windows before it.
+      try {
+        const win = await deps.api.windows.get(windowId);
+        if (win.incognito === true) {
+          total.failed += 1;
+          continue;
+        }
+        const { groups, changed, unnamed } = await chosenNow(deps, windowId, choices);
+        total.changed += changed;
+        total.unnamed += unnamed;
+        const { grouped } = await asGroups(deps, windowId, groups, record);
+        if ((grouped?.status === 'grouped' || grouped?.status === 'failed') && grouped.record) {
+          record = grouped.record;
+          total.tabs += grouped.tabs ?? 0;
+          total.groups += grouped.groupsCreated ?? 0;
+          total.windows += 1;
+          if (grouped.status === 'failed') total.partly += 1;
+        } else if (grouped?.status === 'failed' || grouped?.status === 'refused') {
+          total.failed += 1;
+        }
+      } catch {
+        total.failed += 1;
+      }
+    }
+    const many = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+    const failed =
+      (total.partly > 0 ? ` · ${many(total.partly, 'window')} only partly grouped` : '') +
+      (total.failed > 0 ? ` · ${many(total.failed, 'window')} could not be grouped` : '');
+    const done = record
+      ? `Grouped ${many(total.tabs, 'tab')} into ${many(total.groups, 'group')} in ${many(total.windows, 'window')}`
+      : 'Nothing was grouped';
+    return {
+      summary: `${done}${failed}${leftAlone(total.changed, total.unnamed)}`,
+      ...(record ? { undo: { kind: 'group' as const, id: record.id } } : {}),
+    };
   });
 }
 
 async function asGroups(
   deps: TidyDeps,
   windowId: number,
-  groups: { name: string; tabs: Tab[] }[]
-): Promise<TidyResult> {
+  groups: { name: string; tabs: Tab[] }[],
+  join?: GroupUndoRecord
+): Promise<{ result: TidyResult; grouped?: GroupResult }> {
   // Always new groups: an existing group is never added to.
   const plan = groups
     .filter((g) => g.tabs.length > 1)
     .map((g) => ({ title: g.name, color: colorForName(g.name), tabIds: g.tabs.map((t) => t.id) }));
   const lone = groups.filter((g) => g.tabs.length === 1).length;
   const alone = lone > 0 ? ` · ${lone} alone in its group (not grouped)` : '';
-  if (plan.length === 0) return { summary: `Nothing was grouped${alone}` };
+  if (plan.length === 0) return { result: { summary: `Nothing was grouped${alone}` } };
   const all = await deps.api.tabs.query({ windowId });
   const planned = plan.reduce((n, g) => n + g.tabIds.length, 0);
-  const result = await applyGroupPlan(deps as ArrangeDeps, windowId, all, plan, planned);
+  const result = await applyGroupPlan(deps as ArrangeDeps, windowId, all, plan, planned, join);
   return {
-    summary: `${summariseGrouping(result, 'tag')}${alone}`,
-    ...(result.status === 'grouped' ? { undo: { kind: 'group', id: result.undoId } } : {}),
+    grouped: result,
+    result: {
+      summary: `${summariseGrouping(result, 'tag')}${alone}`,
+      ...('undoId' in result && result.undoId
+        ? { undo: { kind: 'group', id: result.undoId } }
+        : {}),
+    },
   };
 }
 

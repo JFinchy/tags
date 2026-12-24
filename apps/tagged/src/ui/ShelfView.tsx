@@ -595,13 +595,18 @@ export function ShelfSettingsCard({
   );
 }
 
-/** The first-run card (`tagged.html#welcome`): one sentence about Shelf, off unless accepted. */
+/** The last step of the setup: one sentence about Shelf, off unless accepted. */
 export function WelcomeCard({
   transport,
   onDone,
+  title = 'Welcome to Tagged',
+  decline = 'Not now',
 }: {
   transport: PaletteTransport;
   onDone: () => void;
+  /** '' when the page already says it. */
+  title?: string;
+  decline?: string;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -610,10 +615,42 @@ export function WelcomeCard({
   // Also opt-in and off by default (§7.12): suspend (never close) tabs you have not used in a while
   // when memory runs low. It never offers shelve-untagged and never touches the threshold.
   const [suspend, setSuspend] = useState(false);
+  // What is set already, so that running the setup again shows it and keeps it.
+  const [now, setNow] = useState({ shelf: false, jump: false, suspend: false });
+  // A tick made before the settings arrived is the person's: it is not overwritten.
+  const touched = useRef({ jump: false, suspend: false });
+  useEffect(() => {
+    let alive = true;
+    const ask = <T,>(p: Promise<T>) => p.catch(() => undefined);
+    void Promise.all([
+      ask(transport.send('shelf.state', {})),
+      ask(transport.send('duplicates.get', {})),
+      ask(transport.send('performance.get', {})),
+    ]).then(([shelf, duplicates, performance]) => {
+      if (!alive) return;
+      const found = {
+        shelf: shelf?.settings.enabled === true,
+        jump: duplicates?.settings.action === 'jump',
+        suspend: performance?.view.settings.memory.action === 'suspend',
+      };
+      setNow(found);
+      if (!touched.current.jump) setJump(found.jump);
+      if (!touched.current.suspend) setSuspend(found.suspend);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [transport]);
+  // Only what the person changed is written.
   const saveExtras = async () => {
-    if (jump) await transport.send('duplicates.set', { patch: { action: 'jump' } });
-    if (suspend)
-      await transport.send('performance.set', { patch: { memory: { action: 'suspend' } } });
+    if (jump !== now.jump) {
+      await transport.send('duplicates.set', { patch: { action: jump ? 'jump' : 'flag' } });
+    }
+    if (suspend !== now.suspend) {
+      await transport.send('performance.set', {
+        patch: { memory: { action: suspend ? 'suspend' : 'flag' } },
+      });
+    }
   };
   // The tick is independent of Shelf: it applies on either button.
   const notNow = async () => {
@@ -627,11 +664,23 @@ export function WelcomeCard({
       setBusy(false);
     }
   };
+  const turnOff = async () => {
+    setBusy(true);
+    try {
+      await transport.send('shelf.settings.set', { patch: { enabled: false } });
+      await saveExtras();
+      onDone();
+    } catch {
+      setError('Could not turn Shelf off.');
+      setBusy(false);
+    }
+  };
   const turnOn = async () => {
     setBusy(true);
     try {
-      await transport.send('shelf.settings.set', { patch: { enabled: true } });
+      if (!now.shelf) await transport.send('shelf.settings.set', { patch: { enabled: true } });
       await saveExtras();
+      setBusy(false);
       onDone();
     } catch {
       setError('Could not turn Shelf on. It stays off.');
@@ -642,13 +691,14 @@ export function WelcomeCard({
     <div className="p-6 max-w-xl mx-auto" data-testid="welcome">
       <div className="card card-border bg-base-100">
         <div className="card-body gap-3">
-          <h2 className="card-title">Welcome to Tagged</h2>
+          {title ? <h2 className="card-title">{title}</h2> : null}
           <p className="text-sm">
             Shelf can tidy your tabs for you: a tab you have not opened for a day is saved as a
             bookmark first, then closed, and you can undo it from the Shelf page.
           </p>
           <p className="text-xs text-base-content/60">
-            It is off until you turn it on. Pinned and playing tabs are never touched.
+            {now.shelf ? 'Shelf is on.' : 'It is off until you turn it on.'} Pinned and playing tabs
+            are never touched.
           </p>
           <label className="flex items-center gap-3 cursor-pointer text-sm">
             <input
@@ -656,7 +706,10 @@ export function WelcomeCard({
               className="checkbox checkbox-sm"
               checked={jump}
               disabled={busy}
-              onChange={(e) => setJump(e.target.checked)}
+              onChange={(e) => {
+                touched.current.jump = true;
+                setJump(e.target.checked);
+              }}
             />
             When I open a page that's already open, jump to it.
           </label>
@@ -666,7 +719,10 @@ export function WelcomeCard({
               className="checkbox checkbox-sm"
               checked={suspend}
               disabled={busy}
-              onChange={(e) => setSuspend(e.target.checked)}
+              onChange={(e) => {
+                touched.current.suspend = true;
+                setSuspend(e.target.checked);
+              }}
             />
             Suspend tabs I haven't used in a while when memory runs low.
           </label>
@@ -680,9 +736,9 @@ export function WelcomeCard({
               type="button"
               className="btn btn-ghost"
               disabled={busy}
-              onClick={() => void notNow()}
+              onClick={() => void (now.shelf ? turnOff() : notNow())}
             >
-              Not now
+              {now.shelf ? 'Turn Shelf off' : decline}
             </button>
             <button
               type="button"
@@ -690,7 +746,7 @@ export function WelcomeCard({
               disabled={busy}
               onClick={() => void turnOn()}
             >
-              Turn on Shelf
+              {now.shelf ? 'Keep Shelf on' : 'Turn on Shelf'}
             </button>
           </div>
         </div>

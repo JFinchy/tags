@@ -81,6 +81,20 @@ async function tagByName(db: TaggedDb, raw: string): Promise<Tag | undefined> {
   return key ? db.tags.where('key').equals(key).first() : undefined;
 }
 
+/** The record of a tag that does not exist yet. The caller stores it. */
+export function newTag(raw: string, now: number, initialColor?: TagColor): Tag {
+  const name = validName(raw);
+  const chosen = initialColor !== undefined && TAG_COLORS.includes(initialColor);
+  return {
+    id: crypto.randomUUID(),
+    name,
+    key: tagKey(name),
+    color: chosen ? initialColor : colorForName(name),
+    ...(chosen ? { colorSet: true } : { inherits: true }),
+    createdAt: now,
+  };
+}
+
 /** Finds a tag by name (any case), or creates it with `initialColor` or the hash-derived colour. Needs a `rw` transaction on tags. */
 async function ensureTag(
   db: TaggedDb,
@@ -97,15 +111,7 @@ async function ensureTag(
     existing = await tagByName(db, name);
     if (existing) return existing;
   }
-  const chosen = initialColor !== undefined && TAG_COLORS.includes(initialColor);
-  const tag: Tag = {
-    id: crypto.randomUUID(),
-    name,
-    key: tagKey(name),
-    color: chosen ? initialColor : colorForName(name),
-    ...(chosen ? { colorSet: true } : { inherits: true }),
-    createdAt: now,
-  };
+  const tag = newTag(name, now, initialColor);
   await db.tags.add(tag);
   return tag;
 }

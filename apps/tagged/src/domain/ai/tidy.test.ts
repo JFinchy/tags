@@ -6,7 +6,16 @@ import { UNDO_META_KEY } from '../bulk/close';
 import { undoBulkClose } from '../bulk/undo';
 import { undoGrouping } from '../groups/arrange';
 import { tagPage } from '../tags';
-import { applyTidy, cluster, planTidy, type TidyDeps, type TidyPlan } from './tidy';
+import {
+  applyTidy,
+  applyTidyWindows,
+  cluster,
+  groupableWindows,
+  planTidy,
+  planTidyWindows,
+  type TidyDeps,
+  type TidyPlan,
+} from './tidy';
 
 let server: FakeModelServer;
 let e: ReturnType<typeof makeAiEnv>;
@@ -326,5 +335,174 @@ describe('Tidy guards', () => {
     expect(slot).toMatchObject({
       tabs: [{ url: 'https://s.example/1' }, { url: 'https://s.example/2' }],
     });
+  });
+});
+
+describe('Tidy over every window', () => {
+  async function twoWindows() {
+    open('https://github.example/one', 'One');
+    open('https://github.example/two', 'Two');
+    const other = (await e.api.windows.create({})).id as number;
+    for (const n of ['a', 'b']) {
+      e.api.fake.addTab({ url: `https://news.example/${n}`, windowId: other, active: false });
+    }
+    return other;
+  }
+  const grouped = async () =>
+    (await e.api.tabs.query({}))
+      .filter((t) => (t.groupId ?? -1) !== -1)
+      .map((t) => [t.url, t.windowId]);
+  const everything = async () => {
+    const plans = await planTidyWindows(deps);
+    return plans.map((plan) => ({ windowId: plan.windowId, groups: choicesOf(plan) }));
+  };
+
+  it('keeps each window its own tabs, and one Undo takes it all back', async () => {
+    const other = await twoWindows();
+    const windows = await everything();
+    expect(windows.map((w) => w.windowId)).toEqual([windowId, other]);
+    const result = await applyTidyWindows(deps, windows);
+    expect(result.summary).toContain('4 tabs into 2 groups in 2 windows');
+    expect((await grouped()).map(([, w]) => w)).toEqual([windowId, windowId, other, other]);
+    const undone = await undoGrouping(deps as never, result.undo?.id as string);
+    expect(undone).toMatchObject({ status: 'undone', ungrouped: 4 });
+    expect(await grouped()).toEqual([]);
+  });
+
+  it('a failure in the second window leaves the first one undoable', async () => {
+    await twoWindows();
+    const windows = await everything();
+    const group = e.api.tabs.group.bind(e.api.tabs);
+    let calls = 0;
+    e.api.tabs.group = async (options) => {
+      calls += 1;
+      if (calls > 1) throw new Error('boom');
+      return group(options);
+    };
+    const result = await applyTidyWindows(deps, windows);
+    expect(result.summary).toContain('1 window could not be grouped');
+    await undoGrouping(deps as never, result.undo?.id as string);
+    expect(await grouped()).toEqual([]);
+  });
+
+  it('leaves private windows out', async () => {
+    const other = await twoWindows();
+    for (const t of await e.api.tabs.query({ windowId: other }))
+      e.api.fake.setIncognito(t.id, true);
+    expect((await planTidyWindows(deps)).map((p) => p.windowId)).toEqual([windowId]);
+  });
+});
+
+describe('a grouping that fails partway still has its one Undo', () => {
+  /** `n` windows, each with two groups' worth of loose tabs. */
+  async function windows(n: number) {
+    const ids = [windowId];
+    for (let i = 1; i < n; i += 1) ids.push((await e.api.windows.create({})).id as number);
+    for (const [i, id] of ids.entries()) {
+      for (const url of ['a.test/1', 'a.test/2', 'b.test/1', 'b.test/2']) {
+        e.api.fake.addTab({ url: `https://w${i}${url}`, windowId: id, active: false });
+      }
+    }
+    return (await planTidyWindows(deps)).map((plan) => ({
+      windowId: plan.windowId,
+      groups: choicesOf(plan),
+    }));
+  }
+  const grouped = async () =>
+    (await e.api.tabs.query({})).filter((t) => (t.groupId ?? -1) !== -1).length;
+  const failOn = (method: 'group' | 'update', nth: number) => {
+    const target = (method === 'group' ? e.api.tabs : e.api.tabGroups) as unknown as Record<
+      string,
+      (...args: never[]) => Promise<unknown>
+    >;
+    const real = (target[method] as (...args: never[]) => Promise<unknown>).bind(target);
+    let calls = 0;
+    target[method] = async (...args) => {
+      calls += 1;
+      if (calls === nth) throw new Error('Tabs cannot be edited right now');
+      return real(...args);
+    };
+  };
+  const undone = async (result: { undo?: { id: string } }) => {
+    expect(result.undo).toBeDefined();
+    await undoGrouping(deps as never, result.undo?.id as string);
+    expect(await grouped()).toBe(0);
+  };
+
+  it.each([
+    ['the first of three', 3, 2, '10 tabs into 5 groups in 3 windows'],
+    ['the middle one', 3, 4, '10 tabs into 5 groups in 3 windows'],
+    ['the last', 3, 6, '10 tabs into 5 groups in 3 windows'],
+    ['the only one', 1, 2, '2 tabs into 1 group in 1 window'],
+  ])('failing in %s window', async (_name, n, call, said) => {
+    const chosen = await windows(n);
+    failOn('group', call);
+    const result = await applyTidyWindows(deps, chosen);
+    expect(result.summary).toContain(said);
+    expect(result.summary).toContain('1 window only partly grouped');
+    expect(await grouped()).toBe(Number(said.split(' ')[0]));
+    await undone(result);
+  });
+
+  it('a group that could not be named is still undone', async () => {
+    const chosen = await windows(2);
+    failOn('update', 1);
+    const result = await applyTidyWindows(deps, chosen);
+    expect(result.summary).toContain('6 tabs into 3 groups in 2 windows');
+    await undone(result);
+  });
+
+  it('a throw between windows keeps the Undo of those before', async () => {
+    const chosen = await windows(3);
+    const query = e.api.tabs.query.bind(e.api.tabs);
+    e.api.tabs.query = async (info) => {
+      if (info.windowId === chosen[1]?.windowId) throw new Error('boom');
+      return query(info);
+    };
+    const result = await applyTidyWindows(deps, chosen);
+    expect(result.summary).toContain('8 tabs into 4 groups in 2 windows');
+    expect(result.summary).toContain('1 window could not be grouped');
+    e.api.tabs.query = query;
+    await undone(result);
+  });
+
+  it.each([1, 2, 3, 4, 5, 6])('nothing stays grouped unrecorded when write %i fails', async (n) => {
+    const chosen = await windows(2);
+    const put = e.db.meta.put.bind(e.db.meta);
+    let calls = 0;
+    e.db.meta.put = ((item: never) => {
+      calls += 1;
+      return calls === n ? Promise.reject(new Error('quota')) : put(item);
+    }) as typeof e.db.meta.put;
+    const result = await applyTidyWindows(deps, chosen);
+    e.db.meta.put = put;
+    if (result.undo) await undone(result);
+    else expect(await grouped()).toBe(0);
+  });
+
+  it('one window: a partial failure says what was grouped and offers Undo', async () => {
+    const [only] = await windows(1);
+    failOn('group', 2);
+    const result = await applyTidy(deps, windowId, 'group', only?.groups ?? []);
+    expect(result.summary).toContain('Grouped 2 tabs into 1 new group');
+    expect(result.summary).toContain('Tabs cannot be edited right now');
+    await undone(result);
+  });
+});
+
+describe('groupableWindows', () => {
+  it('counts only windows with at least two tabs Tidy could group', async () => {
+    const add = async (urls: string[]) => {
+      const id = (await e.api.windows.create({})).id as number;
+      for (const url of urls) e.api.fake.addTab({ url, windowId: id, active: false });
+      return id;
+    };
+    await add(['https://a.test/1', 'https://a.test/2']);
+    await add(['https://a.test/3']);
+    await add(['chrome://newtab/', 'chrome://version/']);
+    expect(await groupableWindows(deps, windowId)).toEqual({ here: false, others: 1 });
+    open('https://b.test/1');
+    open('https://b.test/2');
+    expect(await groupableWindows(deps, windowId)).toEqual({ here: true, others: 1 });
   });
 });

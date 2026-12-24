@@ -573,6 +573,15 @@ export const chromeApiContractCases: ContractCase[] = [
     },
   },
   {
+    name: 'commands.getAll lists the keyboard commands, each with its shortcut or an empty string',
+    async run(api, assert) {
+      const commands = await api.commands.getAll();
+      const palette = commands.find((c) => c.name === 'open-palette');
+      assert.ok(palette);
+      assert.ok(commands.every((c) => typeof c.shortcut === 'string'));
+    },
+  },
+  {
     name: 'system.display.getInfo lists the screens with a work area',
     async run(api, assert) {
       const displays = await api.system.display.getInfo();

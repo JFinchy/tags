@@ -146,8 +146,15 @@ export async function jumpToPreviousTab(
   return { status: 'no-previous-tab' };
 }
 
+/** When the palette shortcut was last pressed (session storage). */
+export const PALETTE_PRESSED_KEY = 'tagged.setup.pressed';
+
 /** Handles a `chrome.commands` command. */
 export async function handleCommand(command: string, deps: BackgroundDeps): Promise<CommandResult> {
+  if (command === 'open-palette') {
+    // The setup's "try your shortcut" step watches this. Not awaited: the popup needs the key press.
+    void deps.api.storage.session.set({ [PALETTE_PRESSED_KEY]: deps.now() }).catch(() => undefined);
+  }
   if (command === 'open-palette' || command === 'tag-tab') {
     return openPalette(deps, command === 'tag-tab' ? 'tag' : 'palette');
   }

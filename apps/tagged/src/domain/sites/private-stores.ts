@@ -14,6 +14,7 @@ import { purgePrivateGithub } from '../github/store';
 import { purgePrivateImport } from '../import/job';
 import { purgePrivatePairs } from '../layouts/pairs';
 import type { MruTracker } from '../mru';
+import { purgePrivateFolderTags } from '../onboarding/folder-tags';
 import { purgePrivateReading } from '../reading/store';
 import { purgePrivateRecent } from '../retrieval/counter';
 import { purgePrivateDerived } from '../search/store';
@@ -41,6 +42,7 @@ const reading = (c: PurgeContext) => purgePrivateReading(c.db, c.isPrivate);
 const derived = (c: PurgeContext) => purgePrivateDerived(c.db, c.isPrivate, Date.now());
 const shelfUndo = (c: PurgeContext) => purgePrivateShelfUndo(c, c.isPrivate);
 const imported = (c: PurgeContext) => purgePrivateImport(c, c.isPrivate);
+const folderTags = (c: PurgeContext) => purgePrivateFolderTags(c, c.isPrivate);
 
 const NO_PAGE_DATA = 'Numbers, ids, times or switches only: no URL, title or note.';
 const OWN_WORDS = 'What the person typed as a rule or setting; removing it would remove the rule.';
@@ -89,6 +91,10 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   'meta:importers.made': { exempt: NO_PAGE_DATA },
   'meta:importers.next': { exempt: NO_PAGE_DATA },
   'meta:importers.undone': { exempt: NO_PAGE_DATA },
+  'meta:folderTags.job': { exempt: 'Counts, and the names of the tags it made.' },
+  'meta:folderTags.items': { purge: folderTags },
+  'meta:folderTags.batch.': { purge: folderTags },
+  'meta:setup.state': none,
   'meta:bulkUndo': { purge: (c) => purgePrivateUndo(c, c.isPrivate) },
   'meta:tagged.tidy.undo': { purge: (c) => purgePrivateTidyUndo(c, c.isPrivate) },
   'meta:archive.mergeUndo': { purge: (c) => purgePrivateMergeUndo(c.db, c.isPrivate) },
@@ -143,6 +149,7 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   'session:tagged.route.seen': { purge: purgePrivateRouting },
   'session:tagged.route.started': none,
   'session:tagged.mru.session': none,
+  'session:tagged.setup.pressed': none,
   'session:tagged.popoverCap.v1.': {
     exempt:
       'A token hash and origin for an open popover, gone with the tab; none for a private window.',
@@ -196,6 +203,11 @@ export const SOURCE_ALIASES: Record<string, string> = {
   'domain/import/job.ts#IMPORT_NEXT_KEY': 'meta:importers.next',
   'domain/import/job.ts#IMPORT_UNDONE_KEY': 'meta:importers.undone',
   'domain/groups/arrange.ts#previous': 'meta:groupUndo',
+  'domain/onboarding/folder-tags.ts#JOB_KEY': 'meta:folderTags.job',
+  'domain/onboarding/folder-tags.ts#ITEMS_KEY': 'meta:folderTags.items',
+  'domain/onboarding/folder-tags.ts#batchKey(job.batches)': 'meta:folderTags.batch.',
+  'domain/onboarding/folder-tags.ts#batchKey(i)': 'meta:folderTags.batch.',
+  'domain/onboarding/folder-tags.ts#found.key': 'meta:folderTags.batch.',
   'domain/dev/presets.ts#key': 'session:devPreset:',
   'domain/sites/store.ts#key': 'sync:site:',
   'domain/sites/store.ts#`${SITE_KEY_PREFIX}${id}`': 'sync:site:',

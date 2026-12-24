@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { FolderTagsProgress } from './FolderTagsPanel';
 import { MergedView } from './MergedView';
 import { NoticeBanner } from './NoticeBanner';
 import { OffersBanner } from './OffersBanner';
@@ -7,7 +8,9 @@ import { PerformanceView } from './PerformanceView';
 import { ReadingView } from './ReadingView';
 import { getDefaultExtensionTransport, type PaletteTransport } from './runtime-client';
 import { SettingsView } from './SettingsView';
-import { ShelfView, WelcomeCard } from './ShelfView';
+import { SetupBanner } from './SetupBanner';
+import { SetupView } from './SetupView';
+import { ShelfView } from './ShelfView';
 import { SitesView } from './SitesView';
 import { SnapshotsView } from './SnapshotsView';
 import { SnoozedView } from './SnoozedView';
@@ -29,7 +32,7 @@ type Route =
   | 'tidy'
   | 'merged'
   | 'settings'
-  | 'welcome';
+  | 'setup';
 
 const TAB_LABEL = {
   search: 'Find',
@@ -57,7 +60,8 @@ export function routeOf(hash: string): Route {
   if (hash === '#tidy') return 'tidy';
   if (hash === '#merged') return 'merged';
   if (hash === '#settings') return 'settings';
-  if (hash === '#welcome') return 'welcome';
+  // `#welcome` was the first-run card; the setup replaced it.
+  if (hash === '#setup' || hash === '#welcome') return 'setup';
   return 'search';
 }
 
@@ -79,13 +83,15 @@ export function queryOf(hash: string): string {
 
 /**
  * The full tab (`tagged.html`): the Find view (the palette; `#search?q=...` pre-fills it), the
- * Shelf view (`#shelf`), Settings (`#settings`) and the first-run card (`#welcome`). The hash is the route, so the palette's "Open Shelf" command and
+ * Shelf view (`#shelf`), Settings (`#settings`) and the setup (`#setup`). The hash is the route, so the palette's "Open Shelf" command and
  * the install handler can both point at a view with a plain URL.
  */
 export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
   const [route, setRoute] = useState<Route>(() => routeOf(window.location.hash));
   const [find, setFind] = useState(() => ({ q: queryOf(window.location.hash), n: 0 }));
   const [shared] = useState(() => transport ?? getDefaultExtensionTransport());
+
+  const tabs = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const onHash = () => {
@@ -107,7 +113,12 @@ export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
 
   return (
     <>
-      <div className="tabs tabs-border px-6 pt-3" role="tablist" aria-label="Tagged views">
+      <div
+        ref={tabs}
+        className="tabs tabs-border px-6 pt-3"
+        role="tablist"
+        aria-label="Tagged views"
+      >
         {(
           [
             'search',
@@ -138,12 +149,17 @@ export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
       <NoticeBanner transport={shared} />
       <OffersBanner transport={shared} />
       <PausedBanner transport={shared} />
+      {route === 'setup' ? null : <SetupBanner transport={shared} onResume={() => go('setup')} />}
+      {route === 'setup' ? null : (
+        <div className="max-w-3xl mx-auto px-6">
+          <FolderTagsProgress transport={shared} />
+        </div>
+      )}
       {route === 'reading' ? <ReadingView transport={shared} /> : null}
       {route === 'shelf' ? <ShelfView transport={shared} /> : null}
       {route === 'performance' ? <PerformanceView transport={shared} /> : null}
       {route === 'snoozed' ? <SnoozedView transport={shared} /> : null}
       {route === 'snapshots' ? <SnapshotsView transport={shared} /> : null}
-      {route === 'welcome' ? <WelcomeCard transport={shared} onDone={() => go('search')} /> : null}
       {route === 'sites' ? (
         <SitesView transport={shared} initialPattern={sitePatternOf(window.location.hash)} />
       ) : null}
@@ -152,6 +168,16 @@ export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
       {route === 'tidy' ? <TidyView transport={shared} /> : null}
       {route === 'merged' ? <MergedView transport={shared} /> : null}
       {route === 'settings' ? <SettingsView transport={shared} /> : null}
+      {route === 'setup' ? (
+        <SetupView
+          transport={shared}
+          onLeave={() => {
+            go('search');
+            // The setup's button is gone: leave focus on the view it went to, not on nothing.
+            tabs.current?.querySelector('button')?.focus();
+          }}
+        />
+      ) : null}
       {route === 'search' ? (
         <TaggedApp key={find.n} transport={shared} initialQuery={find.q} />
       ) : null}

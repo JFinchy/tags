@@ -179,6 +179,18 @@ describe('group commands and Undo through the router', () => {
     expect((await value('tabs.bulkUndo', { id: r.undo.id }, popup)).restored).toBe(0);
   });
 
+  it('group-by-site that stops partway counts its groups and still offers the Undo', async () => {
+    const a = e.api.fake.addTab({ url: 'https://one.test/1', active: false });
+    const b = e.api.fake.addTab({ url: 'https://one.test/2', active: false });
+    e.api.tabGroups.update = async () => {
+      throw new Error('no such group');
+    };
+    const r = await value('commands.run', { id: 'group-by-site' }, popup);
+    expect(r.summary).toBe('Grouped 2 tabs into 1 new group, then stopped: no such group');
+    await value('tabs.bulkUndo', { id: r.undo.id }, popup);
+    for (const t of [a, b]) expect((await e.api.tabs.get(t.id)).groupId).toBe(-1);
+  });
+
   it('snooze-tab through commands.run only asks for a time and closes nothing', async () => {
     const a = e.api.fake.addTab({ url: 'https://one.test/1', active: true });
     const r = await value('commands.run', { id: 'snooze-tab' }, popup);

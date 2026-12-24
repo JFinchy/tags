@@ -114,7 +114,14 @@ const FAILED = {
   undo: 'Undo did not finish. Part of the import may already be taken back; run Undo again to finish it.',
 };
 
-export function ImportersCard({ transport }: { transport: PaletteTransport }) {
+export function ImportersCard({
+  transport,
+  hideTitle = false,
+}: {
+  transport: PaletteTransport;
+  /** The setup step has its own heading. */
+  hideTitle?: boolean;
+}) {
   const [pasted, setPasted] = useState('');
   const [file, setFile] = useState<{ name: string; text: string }>();
   const [format, setFormat] = useState<ImportFormat | 'auto'>('auto');
@@ -263,7 +270,7 @@ export function ImportersCard({ transport }: { transport: PaletteTransport }) {
 
   return (
     <div className="grid gap-2" data-testid="importers-section">
-      <h3 className="font-medium text-sm">Import from another extension</h3>
+      {hideTitle ? null : <h3 className="font-medium text-sm">Import from another extension</h3>}
       <p className="text-xs opacity-70">
         OneTab, Toby, Session Buddy or Tabox. Paste its export or choose the file. Nothing is
         opened, fetched or closed, and saved pages keep their title, notes and tags.

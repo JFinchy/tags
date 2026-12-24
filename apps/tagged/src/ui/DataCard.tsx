@@ -1,59 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { MessageMap } from '../background/messages';
+import { AdoptSection } from './AdoptSection';
+import { FolderTagsPanel } from './FolderTagsPanel';
+import { folderDriver } from './folder-tags-driver';
 import { ImportersCard } from './ImportersCard';
 import type { PaletteTransport } from './runtime-client';
 
-type Tree = MessageMap['adopt.tree']['result']['folders'];
-type Selection = MessageMap['adopt.get']['result']['selection'];
-type AdoptResult = MessageMap['adopt.set']['result']['result'];
+export { describeAdopt } from './AdoptSection';
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const fmt = (n: number) => n.toLocaleString('en-US');
 
-export function describeAdopt(r: AdoptResult): string {
-  const parts = [
-    `Indexed ${fmt(r.added + r.existing)} bookmark${r.added + r.existing === 1 ? '' : 's'}`,
-  ];
-  if (r.added) parts.push(`${fmt(r.added)} new`);
-  if (r.skipped) parts.push(`${fmt(r.skipped)} skipped (not web pages)`);
-  if (r.duplicates) parts.push(`${fmt(r.duplicates)} duplicate${r.duplicates === 1 ? '' : 's'}`);
-  if (r.removed) parts.push(`${fmt(r.removed)} no longer included`);
-  return `${parts.join(' · ')}.`;
-}
-
-function FolderList({
-  folders,
-  chosen,
-  disabled,
-  toggle,
-}: {
-  folders: Tree;
-  chosen: ReadonlySet<string>;
-  disabled: boolean;
-  toggle: (id: string) => void;
-}) {
-  return (
-    <ul className="ml-4 grid gap-1">
-      {folders.map((f) => (
-        <li key={f.id}>
-          <label className="flex items-center gap-2 cursor-pointer text-sm">
-            <input
-              type="checkbox"
-              className="checkbox checkbox-xs"
-              checked={chosen.has(f.id)}
-              disabled={disabled}
-              onChange={() => toggle(f.id)}
-            />
-            {f.title || '(untitled folder)'}
-          </label>
-          {f.children.length > 0 ? (
-            <FolderList folders={f.children} chosen={chosen} disabled={disabled} toggle={toggle} />
-          ) : null}
-        </li>
-      ))}
-    </ul>
-  );
-}
 function readingNote(r: { readingAdded?: number; rejected: { reading?: number } }): string {
   const parts = [
     r.readingAdded ? `${r.readingAdded} added` : '',
@@ -81,7 +38,7 @@ function workspaceNote(r: {
 /** Settings > Data: adopt bookmarks, export, import, reset. Everything goes through worker messages. */
 /** Checked against `RESET_CLEARED` / `RESET_KEPT` in `reset-wording.test.ts`. */
 export const RESET_WARNING =
-  'Reset deletes your tags, saved page records and their notes, your reading list, stashed groups, the Shelf log, noted split pairs, retrieval counts, workspaces, learned rules, the merge Undo history, the import Undo history, the search index (captured page text and vectors), summaries, the local AI connection and its key, login profiles, environments, query presets, the GitHub token and what was read with it, and general settings. It turns Meaning search off and removes its downloaded model. It keeps snapshots, snoozed tabs (they still reopen), site rules and their notes. It never deletes a bookmark; bookmarks in the Tagged folder are listed again, without tags. Login profiles are not in exports, so they cannot be recovered.';
+  'Reset deletes your tags, saved page records and their notes, your reading list, stashed groups, the Shelf log, noted split pairs, retrieval counts, workspaces, learned rules, the merge Undo history, the import Undo history, the Undo for folder names turned into tags, the search index (captured page text and vectors), summaries, the local AI connection and its key, login profiles, environments, query presets, the GitHub token and what was read with it, and general settings. It turns Meaning search off and removes its downloaded model. It keeps snapshots, snoozed tabs (they still reopen), site rules and their notes. It never deletes a bookmark; bookmarks in the Tagged folder are listed again, without tags. Login profiles are not in exports, so they cannot be recovered.';
 
 export function DataCard({
   transport,
@@ -90,80 +47,20 @@ export function DataCard({
   transport: PaletteTransport;
   onReset?: () => void;
 }) {
-  const [folders, setFolders] = useState<Tree>([]);
-  const [all, setAll] = useState(false);
-  const [chosen, setChosen] = useState<Set<string>>(new Set());
-  const [progress, setProgress] = useState('');
-  const [adoptNote, setAdoptNote] = useState('');
   const [busy, setBusy] = useState<'' | 'adopt' | 'export' | 'import' | 'reset'>('');
+  // Reset drops the folder choice: the section is remounted and reads it again.
+  const [resets, setResets] = useState(0);
   const [includeSettings, setIncludeSettings] = useState(false);
   const [dataNote, setDataNote] = useState('');
   const [confirm, setConfirm] = useState('');
   const alive = useRef(true);
 
-  const load = useCallback(async () => {
-    try {
-      const [tree, got] = await Promise.all([
-        transport.send('adopt.tree', {}),
-        transport.send('adopt.get', {}),
-      ]);
-      if (!alive.current) return;
-      setFolders(tree.folders);
-      setAll(got.selection.all);
-      setChosen(new Set((got.selection as Selection).folderIds));
-      if (got.last) setAdoptNote(describeAdopt(got.last));
-    } catch {
-      if (alive.current) setAdoptNote('Could not read your bookmark folders.');
-    }
-  }, [transport]);
-
   useEffect(() => {
     alive.current = true;
-    void load();
     return () => {
       alive.current = false;
     };
-  }, [load]);
-
-  // While an adoption runs, ask the worker how far it is ("Indexed 3,210 of 12,000").
-  useEffect(() => {
-    if (busy !== 'adopt') return;
-    const timer = setInterval(() => {
-      transport
-        .send('adopt.status', {})
-        .then(({ progress: p }) => {
-          if (alive.current && p.state === 'running' && p.total > 0) {
-            setProgress(`Indexed ${fmt(p.done)} of ${fmt(p.total)}`);
-          }
-        })
-        .catch(() => undefined);
-    }, 250);
-    return () => clearInterval(timer);
-  }, [busy, transport]);
-
-  const toggle = (id: string) =>
-    setChosen((old) => {
-      const next = new Set(old);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
-
-  const applyAdoption = async () => {
-    setBusy('adopt');
-    setProgress('Starting…');
-    try {
-      const { result } = await transport.send('adopt.set', { all, folderIds: [...chosen] });
-      setAdoptNote(describeAdopt(result));
-    } catch {
-      setAdoptNote('That did not work. Your bookmarks were not changed.');
-    } finally {
-      if (alive.current) {
-        setBusy('');
-        setProgress('');
-      }
-      await load();
-    }
-  };
+  }, []);
 
   const doExport = async () => {
     setBusy('export');
@@ -234,13 +131,14 @@ export function DataCard({
           }`
         );
         setConfirm('');
+        folderDriver(transport).forget();
+        setResets((n) => n + 1);
         onReset?.();
       }
     } catch {
       setDataNote('Reset failed. Nothing was changed.');
     } finally {
       if (alive.current) setBusy('');
-      await load();
     }
   };
 
@@ -251,39 +149,14 @@ export function DataCard({
           Data
         </h2>
 
-        <div className="grid gap-2" data-testid="adopt-section">
-          <h3 className="font-medium text-sm">Include bookmarks in search</h3>
-          <p className="text-xs opacity-70">
-            Adds your existing bookmarks to search. Tagged only reads them: it never moves, renames
-            or deletes one. Tags you add stay on this device.
-          </p>
-          <label className="flex items-center gap-2 cursor-pointer text-sm">
-            <input
-              type="checkbox"
-              className="checkbox checkbox-xs"
-              checked={all}
-              disabled={busy !== ''}
-              onChange={(e) => setAll(e.target.checked)}
-            />
-            All bookmarks
-          </label>
-          {all ? null : (
-            <FolderList folders={folders} chosen={chosen} disabled={busy !== ''} toggle={toggle} />
-          )}
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={busy !== ''}
-              onClick={() => void applyAdoption()}
-            >
-              Update search
-            </button>
-            <span className="text-sm" data-testid="adopt-progress" aria-live="polite">
-              {progress || adoptNote}
-            </span>
-          </div>
-        </div>
+        <AdoptSection
+          key={resets}
+          transport={transport}
+          disabled={busy !== '' && busy !== 'adopt'}
+          onBusy={(on) => setBusy(on ? 'adopt' : '')}
+        />
+
+        <FolderTagsPanel key={`tags-${resets}`} transport={transport} onlyIfUsed />
 
         <ImportersCard transport={transport} />
 

@@ -123,6 +123,8 @@ export interface GroupUndoRecord {
   /** Every tab of the window before the run (pinned, grouped, shared too), left to right. */
   layout?: number[];
   tabs: Array<{ tabId: number; index: number; groupId: number }>;
+  /** Other windows grouped by the same action, undone with it. */
+  also?: GroupUndoRecord[];
 }
 
 /**
@@ -167,8 +169,19 @@ export type GroupResult =
       /** Tabs left alone for want of a tag, or because a new group would hold only one. */
       left: number;
       undoId: string;
+      /** What Undo will read. */
+      record?: GroupUndoRecord;
     }
-  | { status: 'failed'; error: string };
+  | {
+      status: 'failed';
+      error: string;
+      /** Set when some tabs were grouped before it failed: they stay, with Undo. */
+      tabs?: number;
+      groupsCreated?: number;
+      groupsJoined?: number;
+      undoId?: string;
+      record?: GroupUndoRecord;
+    };
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const isCandidateTab = (t: Tab): boolean =>
@@ -341,14 +354,16 @@ export async function applyGroupPlan(
   windowId: number,
   tabs: readonly Tab[],
   plan: readonly GroupPlanEntry[],
-  eligibleCount: number
+  eligibleCount: number,
+  /** The record so far of an action over several windows: this run is added to its Undo. */
+  join?: GroupUndoRecord
 ): Promise<GroupResult> {
   const { api, db } = deps;
   // The state the undo has to restore, written BEFORE anything moves.
   const originals = new Map(tabs.map((t) => [t.id, t.index]));
   const sessionId = await getOrCreateSessionId(api);
   const undo: GroupUndoRecord = {
-    id: `${deps.now()}-${plan.length}`,
+    id: join?.id ?? `${deps.now()}-${plan.length}`,
     sessionId,
     at: deps.now(),
     windowId,
@@ -359,6 +374,10 @@ export async function applyGroupPlan(
     layout: [...tabs].sort((a, b) => a.index - b.index).map((t) => t.id),
     tabs: [],
   };
+  if (join) {
+    const { also = [], ...first } = join;
+    undo.also = [first, ...also];
+  }
   const previous = await db.meta.get(GROUP_UNDO_META_KEY).catch(() => undefined);
   try {
     await db.meta.put({ key: GROUP_UNDO_META_KEY, value: undo });
@@ -390,14 +409,32 @@ export async function applyGroupPlan(
       }
       if (target === undefined && usable.length < MIN_NEW_GROUP_TABS) continue;
       const ids = usable.map((t) => t.id);
-      let groupId: number;
-      if (target !== undefined) {
-        groupId = await api.tabs.group({ tabIds: ids, groupId: target });
-        joined += 1;
-      } else {
-        groupId = await api.tabs.group({ tabIds: ids, createProperties: { windowId } });
-        await api.tabGroups.update(groupId, { title: entry.title, color: entry.color });
+      const groupId = await api.tabs.group(
+        target !== undefined
+          ? { tabIds: ids, groupId: target }
+          : { tabIds: ids, createProperties: { windowId } }
+      );
+      // Recorded at once: naming the group can still fail, and these tabs must be undoable.
+      const rows = usable.map((t) => ({
+        tabId: t.id,
+        index: originals.get(t.id) ?? t.index,
+        groupId,
+      }));
+      undo.tabs.push(...rows);
+      try {
+        await db.meta.put({ key: GROUP_UNDO_META_KEY, value: undo });
+      } catch (e) {
+        // Nothing stays grouped that Undo does not know about.
+        undo.tabs.splice(-rows.length);
+        await undoWindow(api, { ...undo, tabs: rows }).catch(() => undefined);
+        throw new Error(`could not save Undo (${message(e)})`);
+      }
+      grouped += ids.length;
+      if (target !== undefined) joined += 1;
+      else {
+        // It exists from here on, named or not.
         created += 1;
+        await api.tabGroups.update(groupId, { title: entry.title, color: entry.color });
         const { workspaceId } = entry;
         if (workspaceId !== undefined) {
           await deps.locks.request(WORKSPACE_LOCK, () =>
@@ -405,16 +442,22 @@ export async function applyGroupPlan(
           );
         }
       }
-      grouped += ids.length;
-      for (const t of usable) {
-        undo.tabs.push({ tabId: t.id, index: originals.get(t.id) ?? t.index, groupId });
-      }
-      await db.meta.put({ key: GROUP_UNDO_META_KEY, value: undo }).catch(() => undefined);
     }
   } catch (e) {
     // What was grouped stays grouped, and Undo (already recorded) can still take it back.
-    if (grouped === 0) await restorePrevious(db, previous);
-    return { status: 'failed', error: message(e) };
+    if (grouped === 0) {
+      await restorePrevious(db, previous);
+      return { status: 'failed', error: message(e) };
+    }
+    return {
+      status: 'failed',
+      error: message(e),
+      tabs: grouped,
+      groupsCreated: created,
+      groupsJoined: joined,
+      undoId: undo.id,
+      record: undo,
+    };
   }
   if (grouped === 0) {
     await restorePrevious(db, previous);
@@ -427,6 +470,7 @@ export async function applyGroupPlan(
     groupsJoined: joined,
     left: eligibleCount - grouped,
     undoId: undo.id,
+    record: undo,
   };
 }
 
@@ -457,35 +501,47 @@ export function undoGrouping(deps: ArrangeDeps, id: string): Promise<GroupUndoRe
     const { api, db } = deps;
     const row = await db.meta.get(GROUP_UNDO_META_KEY);
     const record = row?.value as GroupUndoRecord | undefined;
+    const windows = record ? [record, ...(record.also ?? [])] : [];
     if (
       !record ||
       record.id !== id ||
-      record.tabs.length === 0 ||
+      windows.every((w) => w.tabs.length === 0) ||
       deps.now() - record.at > GROUP_UNDO_MAX_AGE_MS ||
       record.sessionId !== (await getOrCreateSessionId(api))
     ) {
       return { status: 'expired' };
     }
-    const mine: Array<{ tabId: number; index: number }> = [];
-    let skipped = 0;
-    for (const t of record.tabs) {
-      const live = await api.tabs.get(t.tabId).catch(() => undefined);
-      if (!live || live.groupId !== t.groupId || live.windowId !== record.windowId) skipped += 1;
-      else mine.push({ tabId: t.tabId, index: t.index });
+    const total = { ungrouped: 0, moved: 0, skipped: 0 };
+    for (const w of windows) {
+      const done = await undoWindow(api, w);
+      total.ungrouped += done.ungrouped;
+      total.moved += done.moved;
+      total.skipped += done.skipped;
     }
-    // A shared group is never touched, even by an Undo of ours.
-    const shared = (await sharedGroupIdsOrUnknown(api, record.windowId)) ?? new Set<number>();
-    const undoable: typeof mine = [];
-    for (const m of mine) {
-      const live = await api.tabs.get(m.tabId).catch(() => undefined);
-      if (live && !inSharedGroup(live, shared)) undoable.push(m);
-      else skipped += 1;
-    }
-    if (undoable.length > 0) await api.tabs.ungroup(undoable.map((m) => m.tabId));
-    const moved = await restoreLayout(api, record, new Set(undoable.map((m) => m.tabId)));
     await db.meta.delete(GROUP_UNDO_META_KEY).catch(() => undefined);
-    return { status: 'undone', ungrouped: undoable.length, moved, skipped };
+    return { status: 'undone', ...total };
   });
+}
+
+async function undoWindow(api: ChromeApi, record: GroupUndoRecord) {
+  const mine: Array<{ tabId: number; index: number }> = [];
+  let skipped = 0;
+  for (const t of record.tabs) {
+    const live = await api.tabs.get(t.tabId).catch(() => undefined);
+    if (!live || live.groupId !== t.groupId || live.windowId !== record.windowId) skipped += 1;
+    else mine.push({ tabId: t.tabId, index: t.index });
+  }
+  // A shared group is never touched, even by an Undo of ours.
+  const shared = (await sharedGroupIdsOrUnknown(api, record.windowId)) ?? new Set<number>();
+  const undoable: typeof mine = [];
+  for (const m of mine) {
+    const live = await api.tabs.get(m.tabId).catch(() => undefined);
+    if (live && !inSharedGroup(live, shared)) undoable.push(m);
+    else skipped += 1;
+  }
+  if (undoable.length > 0) await api.tabs.ungroup(undoable.map((m) => m.tabId));
+  const moved = await restoreLayout(api, record, new Set(undoable.map((m) => m.tabId)));
+  return { ungrouped: undoable.length, moved, skipped };
 }
 
 /**
@@ -532,6 +588,15 @@ async function restoreLayout(
   return moved;
 }
 
+/** "Grouped 4 tabs into 2 new groups". */
+function grouped(tabs: number, created: number, joined: number): string {
+  const where: string[] = [];
+  if (created) where.push(`${created} new`);
+  if (joined) where.push(`${joined} existing`);
+  const groups = created + joined === 1 ? 'group' : 'groups';
+  return `Grouped ${tabs} ${tabs === 1 ? 'tab' : 'tabs'} into ${where.join(' + ')} ${groups}`;
+}
+
 export function summariseGrouping(r: GroupResult, by: GroupBy): string {
   switch (r.status) {
     case 'nothing':
@@ -545,17 +610,13 @@ export function summariseGrouping(r: GroupResult, by: GroupBy): string {
               ? 'No ungrouped tabs with a tag to group (a new group needs two tabs).'
               : 'No ungrouped tabs to group by site (a new group needs two tabs from one site).';
     case 'refused':
+      return r.error;
     case 'failed':
-      return r.status === 'refused' ? r.error : `Could not group: ${r.error}`;
+      return r.undoId
+        ? `${grouped(r.tabs ?? 0, r.groupsCreated ?? 0, r.groupsJoined ?? 0)}, then stopped: ${r.error}`
+        : `Could not group: ${r.error}`;
     case 'grouped': {
-      const parts = [`Grouped ${r.tabs} ${r.tabs === 1 ? 'tab' : 'tabs'}`];
-      const where: string[] = [];
-      if (r.groupsCreated) where.push(`${r.groupsCreated} new`);
-      if (r.groupsJoined) where.push(`${r.groupsJoined} existing`);
-      parts.push(
-        `into ${where.join(' + ')} ${r.groupsCreated + r.groupsJoined === 1 ? 'group' : 'groups'}`
-      );
-      const head = parts.join(' ');
+      const head = grouped(r.tabs, r.groupsCreated, r.groupsJoined);
       return r.left > 0 ? `${head} · left ${r.left} alone` : head;
     }
   }
