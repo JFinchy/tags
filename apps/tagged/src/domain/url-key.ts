@@ -3,6 +3,7 @@ import {
   type RecogniseOptions,
   type UrlMatchStrategy,
   workObjectBaseUrls,
+  workObjectMatchKey,
 } from '@tag-manager/url';
 
 /**
@@ -40,6 +41,31 @@ export function pageIdentityKeys(url: string, options: RecogniseOptions | undefi
     if (!keys.includes(key)) keys.push(key);
   }
   return keys;
+}
+
+/**
+ * Finds an existing page record matching `url`: first by strict key, then (when `options` is
+ * given) by `matchKey` index, and finally by `pageIdentityKeys` for rows without `matchKey`.
+ */
+export function matchKeyOf(url: string, options: RecogniseOptions | undefined): string | undefined {
+  return options === undefined ? undefined : workObjectMatchKey(url, options);
+}
+
+/**
+ * Joins two notes without losing either: if both have distinct non-empty text, combines them with
+ * a blank line.
+ */
+export function combineNotes(
+  first: string | undefined,
+  second: string | undefined
+): string | undefined {
+  const a = first?.trim();
+  const b = second?.trim();
+  if (!a) return b || undefined;
+  if (!b || a === b) return a;
+  if (a.includes(b)) return a;
+  if (b.includes(a)) return b;
+  return `${a}\n\n${b}`;
 }
 
 /** The URL to store: no username or password (they would end up in exports and sync). */

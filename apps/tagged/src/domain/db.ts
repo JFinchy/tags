@@ -1,3 +1,4 @@
+import { workObjectMatchKey } from '@tag-manager/url';
 import Dexie, { type DexieOptions, type Table } from 'dexie';
 import type { LearnedRow } from './context/learned';
 import type { Environment } from './dev/environments';
@@ -93,6 +94,12 @@ export interface PageMeta {
    * device and per bookmark, so it is not exported. No index.
    */
   titleBase?: string;
+  /**
+   * The canonical work-object match key (PR/MR/issue, §7.17) when Developer work-object recognition
+   * applies. Lets sub-pages (`/files`, `/commits`, `/checks`) share one archive record while
+   * keeping different repos, schemes, and ports distinct. Indexed (UI-0 / tags-l5ci).
+   */
+  matchKey?: string;
 }
 
 export type JournalStatus =
@@ -454,6 +461,91 @@ export class TaggedDb extends Dexie {
       refusals: 'key',
       history: 'id, at',
     });
+    // v20 (tags-l5ci): index `matchKey` on `pages` for one-PR-one-page write-side dedupe.
+    // Existing rows sharing a `matchKey` are joined keeping every tag and combining distinct notes
+    // (never dropping a note). `stashedGroups` and `reading` references are remapped to the keeper.
+    this.version(20)
+      .stores({
+        pages: 'key, *tagIds, bookmarkId, updatedAt, matchKey',
+      })
+      .upgrade(async (tx) => {
+        const pagesTable = tx.table<PageMeta, string>('pages');
+        const all = await pagesTable.toArray();
+        const groups = new Map<string, PageMeta[]>();
+        const updates: PageMeta[] = [];
+        for (const row of all) {
+          const mk = row.matchKey ?? workObjectMatchKey(row.url);
+          if (!mk) continue;
+          if (row.matchKey !== mk) {
+            row.matchKey = mk;
+            updates.push(row);
+          }
+          const bucket = groups.get(mk) ?? [];
+          bucket.push(row);
+          groups.set(mk, bucket);
+        }
+        const remapped = new Map<string, string>();
+        const toDelete: string[] = [];
+        const mergedKeepers: PageMeta[] = [];
+        for (const rows of groups.values()) {
+          if (rows.length < 2) continue;
+          rows.sort(
+            (a, b) =>
+              a.url.length - b.url.length ||
+              a.createdAt - b.createdAt ||
+              (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
+          );
+          const keeper = { ...(rows[0] as PageMeta) };
+          const notes: string[] = [];
+          const pushNote = (n: string | undefined) => {
+            const trimmed = n?.trim();
+            if (trimmed && !notes.includes(trimmed)) notes.push(trimmed);
+          };
+          pushNote(keeper.note);
+          for (const extra of rows.slice(1)) {
+            keeper.tagIds = [...new Set([...keeper.tagIds, ...extra.tagIds])];
+            pushNote(extra.note);
+            if (!keeper.name?.trim() && extra.name?.trim()) keeper.name = extra.name;
+            if (keeper.bookmarkId === undefined && extra.bookmarkId !== undefined) {
+              keeper.bookmarkId = extra.bookmarkId;
+            }
+            if (keeper.source === undefined && extra.source !== undefined) {
+              keeper.source = extra.source;
+            }
+            keeper.createdAt = Math.min(keeper.createdAt, extra.createdAt);
+            keeper.updatedAt = Math.max(keeper.updatedAt, extra.updatedAt);
+            keeper.retrievals = Math.max(keeper.retrievals, extra.retrievals);
+            remapped.set(extra.key, keeper.key);
+            toDelete.push(extra.key);
+          }
+          if (notes.length > 0) keeper.note = notes.join('\n\n');
+          mergedKeepers.push(keeper);
+        }
+        if (updates.length > 0) await pagesTable.bulkPut(updates);
+        if (mergedKeepers.length > 0) await pagesTable.bulkPut(mergedKeepers);
+        if (toDelete.length > 0) await pagesTable.bulkDelete(toDelete);
+        if (remapped.size > 0) {
+          const groupsTable = tx.table<StashedGroup, string>('stashedGroups');
+          const stashed = await groupsTable.toArray();
+          for (const g of stashed) {
+            const nextKeys = [...new Set(g.pageKeys.map((k) => remapped.get(k) ?? k))];
+            if (
+              nextKeys.length !== g.pageKeys.length ||
+              nextKeys.some((k, i) => k !== g.pageKeys[i])
+            ) {
+              await groupsTable.put({ ...g, pageKeys: nextKeys });
+            }
+          }
+          const readingTable = tx.table<ReadingRow, string>('reading');
+          for (const [oldKey, newKey] of remapped) {
+            const oldRow = await readingTable.get(oldKey);
+            if (!oldRow) continue;
+            const existing = await readingTable.get(newKey);
+            if (!existing) await readingTable.put({ ...oldRow, key: newKey });
+            await readingTable.delete(oldKey);
+          }
+        }
+      });
     purgeWithPages(this);
   }
 }

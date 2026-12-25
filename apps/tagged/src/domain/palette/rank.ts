@@ -1,10 +1,15 @@
-import { type RecogniseOptions, recogniseWorkObject, type WorkObject } from '@tag-manager/url';
+import {
+  type RecogniseOptions,
+  recogniseWorkObject,
+  type WorkObject,
+  workObjectMatchKey,
+} from '@tag-manager/url';
 import MiniSearch from 'minisearch';
 import type { PageMeta, Tag, TagColor } from '../db';
 import { pageOrigin } from '../dev/environments';
 import { keyCovers, segmentPrefix, termName, termWithin } from '../tags/match';
 import { fold, naturalCompare } from '../tags/names';
-import { normalisedKey } from '../url-key';
+import { normalisedKey, pageIdentityKeys } from '../url-key';
 import type { WorkChip } from '../work/chip';
 import { mentions, parseRef, resolveRef, type ThreadPage, type ThreadRef } from '../work/ref';
 import type { ParsedQuery } from './parse';
@@ -170,6 +175,7 @@ const SEARCH_FIELDS = ['title', 'url', 'tags', 'note'] as const;
  */
 export class ArchiveIndex {
   private entries = new Map<string, Entry>();
+  private byMatchKey = new Map<string, Entry[]>();
   /** Work done so far, so a test (or a profiler) can see whether queries reuse the index. */
   readonly stats = { added: 0, discarded: 0, vacuums: 0 };
   private search = new MiniSearch<{
@@ -240,6 +246,14 @@ export class ArchiveIndex {
       this.stats.vacuums += 1;
       this.search.vacuum().catch(() => undefined);
     }
+    this.byMatchKey.clear();
+    for (const entry of this.entries.values()) {
+      const mk = entry.input.page.matchKey ?? workObjectMatchKey(entry.input.page.url);
+      if (!mk) continue;
+      const bucket = this.byMatchKey.get(mk) ?? [];
+      bucket.push(entry);
+      this.byMatchKey.set(mk, bucket);
+    }
   }
 
   /** @internal */
@@ -250,6 +264,26 @@ export class ArchiveIndex {
   /** @internal */
   get(key: string): Entry | undefined {
     return this.entries.get(key);
+  }
+
+  /**
+   * Finds the archive entry for `url`: strict key first, then (when `work` is enabled) via
+   * `pageIdentityKeys` and `matchKey` so sub-pages and base PR pages join both ways (§7.17).
+   */
+  findForUrl(url: string, work: RecogniseOptions | undefined): Entry | undefined {
+    const strict = this.entries.get(normalisedKey(url));
+    if (strict) return strict;
+    if (work === undefined) return undefined;
+    for (const key of pageIdentityKeys(url, work)) {
+      const entry = this.entries.get(key);
+      if (entry) return entry;
+    }
+    const mk = workObjectMatchKey(url, work);
+    if (mk !== undefined) {
+      const matches = this.byMatchKey.get(mk);
+      if (matches && matches.length > 0) return matches[0];
+    }
+    return undefined;
   }
 
   /** @internal keyword scores for `terms` (AND, prefix), keyed by page key. */
@@ -391,8 +425,8 @@ function rankOpenTabs(input: RankInput, archived: Map<string, ArchiveInput>): Ra
   const rank = new Map(mruOrder.map((id, i) => [id, i]));
   const out: Array<{ r: RankedResult; tab: OpenTab }> = [];
   for (const tab of input.openTabs) {
-    const key = normalisedKey(tab.url);
-    const page = archived.get(key);
+    const page =
+      archived.get(normalisedKey(tab.url)) ?? input.archive.findForUrl(tab.url, input.work)?.input;
     const tagNames = page?.tagNames ?? [];
     const titleUrl = fold(`${tab.title} ${tab.url}`);
     const tagKeys = tagNames.map(fold);
@@ -546,8 +580,11 @@ export function rank(input: RankInput): RankedResult[] {
 function rankPages(input: RankInput, cap: <T>(list: T[]) => T[]): RankedResult[] {
   const archivedOpen = new Map<string, ArchiveInput>();
   for (const tab of input.openTabs) {
-    const entry = input.archive.get(normalisedKey(tab.url));
-    if (entry) archivedOpen.set(entry.input.page.key, entry.input);
+    const entry = input.archive.findForUrl(tab.url, input.work);
+    if (entry) {
+      archivedOpen.set(entry.input.page.key, entry.input);
+      archivedOpen.set(normalisedKey(tab.url), entry.input);
+    }
   }
   const tabs = rankOpenTabs(input, archivedOpen);
   const openKeys = new Set(archivedOpen.keys());

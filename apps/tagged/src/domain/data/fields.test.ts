@@ -88,6 +88,7 @@ const page: Fields<PageMeta> = {
   retrievals: x,
   source: x,
   titleBase: DEVICE,
+  matchKey: left('Worked out from the URL on upgrade and write-side dedupe (tags-l5ci).'),
 };
 const reading: Fields<ReadingRow> = {
   key: x,

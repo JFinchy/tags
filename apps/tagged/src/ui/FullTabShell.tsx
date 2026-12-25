@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { type FullSpot, spotOf, withoutSpot } from '../background/full-spots';
 import { FolderTagsProgress } from './FolderTagsPanel';
 import { MergedView } from './MergedView';
 import { NoticeBanner } from './NoticeBanner';
@@ -48,7 +49,8 @@ const TAB_LABEL = {
   settings: 'Settings',
 } as const;
 
-export function routeOf(hash: string): Route {
+export function routeOf(rawHash: string): Route {
+  const hash = withoutSpot(rawHash);
   if (hash === '#shelf') return 'shelf';
   if (hash === '#reading') return 'reading';
   if (hash === '#performance') return 'performance';
@@ -88,6 +90,7 @@ export function queryOf(hash: string): string {
  */
 export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
   const [route, setRoute] = useState<Route>(() => routeOf(window.location.hash));
+  const [spot, setSpot] = useState<FullSpot | undefined>(() => spotOf(window.location.hash));
   const [find, setFind] = useState(() => ({ q: queryOf(window.location.hash), n: 0 }));
   const [shared] = useState(() => transport ?? getDefaultExtensionTransport());
 
@@ -96,6 +99,7 @@ export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
   useEffect(() => {
     const onHash = () => {
       setRoute(routeOf(window.location.hash));
+      setSpot(spotOf(window.location.hash));
       // A new `#search?q=` (the omnibox re-aiming this tab) remounts the Find view with the text.
       setFind((old) => {
         const q = queryOf(window.location.hash);
@@ -109,10 +113,11 @@ export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
   const go = (next: Route) => {
     window.location.hash = next === 'search' ? '' : `#${next}`;
     setRoute(next);
+    setSpot(undefined);
   };
 
   return (
-    <>
+    <div data-spot={spot}>
       <div
         ref={tabs}
         className="tabs tabs-border px-6 pt-3"
@@ -181,6 +186,6 @@ export function FullTabShell({ transport }: { transport?: PaletteTransport }) {
       {route === 'search' ? (
         <TaggedApp key={find.n} transport={shared} initialQuery={find.q} />
       ) : null}
-    </>
+    </div>
   );
 }

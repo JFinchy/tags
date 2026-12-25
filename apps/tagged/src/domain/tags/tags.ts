@@ -1,5 +1,6 @@
+import type { RecogniseOptions } from '@tag-manager/url';
 import { type PageMeta, TAG_COLORS, type Tag, type TagColor, type TaggedDb } from '../db';
-import { normalisedKey } from '../url-key';
+import { matchKeyOf, normalisedKey, pageIdentityKeys } from '../url-key';
 import { hostOf, registrableDomain } from './site';
 
 /** The URL to store: no username or password (they would end up in exports and sync). */
@@ -61,6 +62,8 @@ export interface TagPageOptions extends Clock {
   initialColor?: TagColor;
   /** The names were typed by the person: a NEW tag follows the nesting rules (see `newTagName`). */
   typed?: boolean;
+  /** Developer work-object recognition options: when set, sub-pages share one record via `matchKey`. */
+  work?: RecogniseOptions;
 }
 
 /** A typed name for a new tag: no empty segments, no leading or trailing slash, at most 3 levels. */
@@ -143,11 +146,22 @@ export async function tagPage(
     const now = clock.now();
     const cleanUrl = stripCredentials(page.url);
     const key = normalisedKey(cleanUrl);
+    const matchKey = matchKeyOf(cleanUrl, clock.work);
     const tags: Tag[] = [];
     for (const name of names) {
       tags.push(await ensureTag(db, name, now, clock.initialColor, clock.typed));
     }
-    const existing = await db.pages.get(key);
+    let existing = await db.pages.get(key);
+    if (!existing && matchKey !== undefined) {
+      existing = await db.pages.where('matchKey').equals(matchKey).first();
+    }
+    if (!existing && clock.work !== undefined) {
+      for (const altKey of pageIdentityKeys(cleanUrl, clock.work)) {
+        if (altKey === key) continue;
+        existing = await db.pages.get(altKey);
+        if (existing) break;
+      }
+    }
     const tagIds = [...new Set([...(existing?.tagIds ?? []), ...tags.map((t) => t.id)])];
     const next: PageMeta = existing
       ? {
@@ -156,6 +170,7 @@ export async function tagPage(
           bookmarkId: page.bookmarkId ?? existing.bookmarkId,
           tagIds,
           updatedAt: now,
+          ...(matchKey !== undefined && existing.matchKey === undefined ? { matchKey } : {}),
         }
       : {
           key,
@@ -166,6 +181,7 @@ export async function tagPage(
           createdAt: now,
           updatedAt: now,
           retrievals: 0,
+          ...(matchKey !== undefined ? { matchKey } : {}),
         };
     await db.pages.put(next);
     return next;

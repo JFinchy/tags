@@ -142,6 +142,7 @@ import {
   updateDeveloperSettings,
   validateDeveloperPatch,
 } from '../domain/settings/developer-settings';
+import { readUiNext } from '../domain/settings/ui-next';
 import {
   dismissGroupsNotice,
   moveFirstSeen,
@@ -217,6 +218,7 @@ import {
   type Tab,
 } from '../platform/chrome-api';
 import { createInMemoryLockManager, type LockManager, STASH_LOCK } from '../platform/locks';
+import { accessOf, isAllowed, type Place } from './access';
 import {
   BULK_CLOSE_COMMANDS,
   type BulkCommandReply,
@@ -227,6 +229,7 @@ import {
   runSort,
 } from './bulk';
 import { describeAsking, jumpToPreviousTab, stashSummaryDetails, summariseStash } from './commands';
+import { type FullSpot, fullHash, isFullSpot } from './full-spots';
 import { meaningRows } from './meaning';
 import { type AiMessages, createAiHandlers } from './messages.ai';
 import { type CalmMessages, createCalmHandlers } from './messages.calm';
@@ -343,6 +346,7 @@ export interface MessageMap
     result: { summary: string; stashed: number };
   };
   /** `reopen`: the palette lost the keyboard right after opening; try the toolbar popup. */
+  'full.open': { args: { spot: FullSpot }; result: { opened: true } };
   'popover.close': { args: { reopen?: true }; result: { closed: true } };
   'tags.tagPage': {
     args: { url: string; title?: string; tags: string[] };
@@ -898,6 +902,8 @@ type HandlerContext = {
   senderTabId?: number;
   policyOrigin: string;
   shelfPages: readonly string[];
+  /** Classified by the router from the sender URL and (for the dialog) its capability grant. */
+  place?: Place;
   popover?: { tabId: number; mode: PopoverMode };
   /** Target tabs only in the surface's own window (`request.*`). */
   ownWindow?: boolean;
@@ -1473,7 +1479,8 @@ async function popupTagContext(deps: FullDeps): Promise<PopoverContext | undefin
   if (!tab || !isHttpUrl(tab.url) || deps.isPrivate(tab.url)) {
     return { mode: 'tag', tabId: tab?.id ?? -1 };
   }
-  const tagNames = deps.archive.get(normalisedKey(tab.url))?.input.tagNames ?? [];
+  const work = await workCollapseOptions(deps.api);
+  const tagNames = deps.archive.findForUrl(tab.url, work)?.input.tagNames ?? [];
   return {
     mode: 'tag',
     tabId: tab.id,
@@ -1741,8 +1748,12 @@ function noTwinsView(state: NoTwinsState | undefined) {
   };
 }
 
+/**
+ * The central router enforces `ACCESS` (`./access.ts`) before any handler runs. Here we only
+ * verify that the handler received a classified context, so nothing bypasses the router.
+ */
 function requireShelfPage(ctx: HandlerContext | undefined): void {
-  if (!ctx || !ctx.shelfPages.includes(ctx.pathname)) throw new BadRequest();
+  if (!ctx?.place) throw new BadRequest();
 }
 
 /** `{ id }` and nothing else, for the dev-item deletes. */
@@ -2254,7 +2265,9 @@ const handlers: Handlers = {
               key: `tab:${hostTab.id}`,
               url: hostTab.url,
               title: hostTab.title || hostTab.url,
-              tagNames: deps.archive.get(normalisedKey(hostTab.url))?.input.tagNames ?? [],
+              tagNames:
+                deps.archive.findForUrl(hostTab.url, await workCollapseOptions(deps.api))?.input
+                  .tagNames ?? [],
             },
           }
         : {
@@ -2399,18 +2412,34 @@ const handlers: Handlers = {
     return found.filter((t) => !dropTags.some((d) => sameTag(d, t.name)));
   },
 
+  async 'full.open'(raw, deps, ctx) {
+    if (!isPlainObject(raw) || Object.keys(raw).length !== 1 || !isFullSpot(raw.spot)) {
+      throw new BadRequest();
+    }
+    await runOpenTaggedTabCommand(deps, ctx?.policyOrigin, fullHash(raw.spot));
+    return { opened: true };
+  },
+
   async 'sites.list'(raw, deps, ctx) {
     requireShelfPage(ctx);
     if (!isPlainEmptyObject(raw)) throw new BadRequest();
     await deps.sites.ready();
+    const visible =
+      ctx?.place === 'dialog'
+        ? deps.sites.rules().filter((r) => r.private !== true)
+        : deps.sites.rules();
+    const visibleIds = new Set(visible.map((r) => r.id));
     const rules = await Promise.all(
-      deps.sites.rules().map(async (r) => ({ ...r, description: await deps.sites.getNote(r.id) }))
+      visible.map(async (r) => ({ ...r, description: await deps.sites.getNote(r.id) }))
     );
     return {
       rules,
-      localOnly: [...deps.sites.localOnly()],
+      localOnly:
+        ctx?.place === 'dialog'
+          ? [...deps.sites.localOnly()].filter((id) => visibleIds.has(id))
+          : [...deps.sites.localOnly()],
       syncOk: deps.sites.syncOk(),
-      invalid: deps.sites.invalid(),
+      invalid: ctx?.place === 'dialog' ? 0 : deps.sites.invalid(),
     };
   },
 
@@ -2427,6 +2456,18 @@ const handlers: Handlers = {
       throw new BadRequest();
     }
     await deps.sites.ready();
+    if (ctx?.place === 'dialog') {
+      const incoming = raw.rule as Record<string, unknown> | null | undefined;
+      if (incoming && typeof incoming === 'object' && incoming.private === true) {
+        throw new BadRequest();
+      }
+      if (
+        raw.id !== undefined &&
+        deps.sites.rules().some((r) => r.id === raw.id && r.private === true)
+      ) {
+        throw new BadRequest();
+      }
+    }
     let saved: ({ rule: SiteRule } & { synced: boolean; error?: string }) | undefined;
     try {
       saved = await (raw.id === undefined
@@ -2458,6 +2499,12 @@ const handlers: Handlers = {
       throw new BadRequest();
     }
     await deps.sites.ready();
+    if (
+      ctx?.place === 'dialog' &&
+      deps.sites.rules().some((r) => r.id === raw.id && r.private === true)
+    ) {
+      throw new BadRequest();
+    }
     return { deleted: await deps.sites.remove(raw.id) };
   },
 
@@ -2469,6 +2516,20 @@ const handlers: Handlers = {
     await deps.sites.ready();
     const { settings } = await readDuplicateSettings(deps.api);
     const r = deps.sites.resolve(raw.url, { duplicates: settings });
+    if (ctx?.place === 'dialog') {
+      return {
+        fields: { ...r.fields, private: false },
+        sources: { ...r.sources, private: null },
+        matched: r.matched
+          .filter((m) => m.private !== true)
+          .map((m) => ({
+            id: m.id,
+            pattern: m.pattern,
+            ...(m.name === undefined ? {} : { name: m.name }),
+          })),
+        private: false,
+      };
+    }
     return {
       fields: r.fields,
       sources: r.sources,
@@ -3661,11 +3722,23 @@ export function createMessageRouter(deps: MessageDeps, policy: SenderPolicy): Me
       const authorize = async (): Promise<MessageResponse> => {
         await full.sites.ready(); // the private guard answers from a loaded cache from here on
         const sTabId = senderTabId(trusted);
+        const shelfPages = policy.shelfPages ?? DEFAULT_SHELF_PAGES;
+        let place: Place;
+        if (pathname === '/popover.html') {
+          place = 'dialog';
+        } else if (shelfPages.includes(pathname)) {
+          place = 'page';
+        } else if (pathname === '/popup.html') {
+          place = 'popup';
+        } else {
+          return { ok: false, error: 'bad-request' };
+        }
         let handlerCtx: HandlerContext = {
           pathname,
           senderTabId: sTabId,
           policyOrigin: policy.origin,
-          shelfPages: policy.shelfPages ?? DEFAULT_SHELF_PAGES,
+          shelfPages,
+          place,
         };
         if (pathname === '/popover.html') {
           const grant =
@@ -3683,6 +3756,23 @@ export function createMessageRouter(deps: MessageDeps, policy: SenderPolicy): Me
         const op = request.op;
         if (!isString(op) || !Object.hasOwn(handlers, op))
           return { ok: false, error: 'unknown-op' };
+        const access = accessOf(op);
+        if (!access) return { ok: false, error: 'unknown-op' };
+        const grade = access[place];
+        const uiNext =
+          grade === 'next' || (place === 'dialog' && access.changes)
+            ? await readUiNext(full.api.storage.local)
+            : false;
+        if (!isAllowed(grade, uiNext)) {
+          return { ok: false, error: 'bad-request' };
+        }
+        if (place === 'dialog' && access.changes && uiNext) {
+          if (sTabId === undefined) return { ok: false, error: 'bad-request' };
+          const tab = await full.api.tabs.get(sTabId).catch(() => undefined);
+          if (!tab?.active) return { ok: false, error: 'bad-request' };
+          const win = await full.api.windows.get(tab.windowId).catch(() => undefined);
+          if (!win?.focused) return { ok: false, error: 'bad-request' };
+        }
         if (op === 'popover.close') {
           const reopen = isReopen(request.args);
           if (pathname !== '/popover.html' || !(reopen || isPlainEmptyObject(request.args))) {
