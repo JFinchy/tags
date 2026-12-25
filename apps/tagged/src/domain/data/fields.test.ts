@@ -177,7 +177,18 @@ const TABLES: Record<string, Record<string, Line>> = {
   authProfiles: authProfile,
   history: whole<HistoryRow>(
     left('The History log (tags-r9jv): Undo of what happened on this device.'),
-    { id: 1, at: 1 }
+    {
+      id: 1,
+      at: 1,
+      expiresAt: 1,
+      kind: 1,
+      label: 1,
+      place: 1,
+      status: 1,
+      parts: 1,
+      undoneAt: 1,
+      redoneAt: 1,
+    }
   ),
   openings: whole<OpeningRow>(
     left(

@@ -2,6 +2,8 @@
 
 ## Critical
 
+- [ ] Tagged UI-0 History log and undo: 7-day log, write-ahead entries, idempotent retry, place permissions, tags adapter - see `tagged-ui0-history.md`
+- [ ] Tagged UI-0 extension parity loop: test-only parity host excluded from prod build, catches planted 2px/copy mistakes - see `tagged-ui0-test-loop.md`
 - [ ] Tagged UI-0 action table: single source for keys, menus, commands, and shortcuts screen - see `tagged-ui0-action-table.md`
 - [ ] Tagged UI-0 opening times and opener page: respects "Count pages I find again", skips private sites/windows, clears on reset/purge - see `tagged-ui0-openings.md`
 - [ ] Tagged UI-0 which place may do what: message permissions for dialog, popup and full page, private sites hidden in dialog, full-page spot links - see `tagged-ui0-which-place.md`

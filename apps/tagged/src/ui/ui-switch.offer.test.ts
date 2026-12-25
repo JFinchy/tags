@@ -30,6 +30,8 @@ describe('offering the `ui.next` switch', () => {
     expect(naming).toEqual([
       'src/domain/data/reset.ts',
       'src/domain/settings/ui-next.ts',
+      // Test-only parity host (excluded from production builds).
+      'src/testing/parity-host.ts',
       'src/ui/ui-switch.tsx',
     ]);
   });

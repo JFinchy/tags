@@ -69,7 +69,8 @@ export default defineConfig({
     'entrypoints:resolved'(wxt, entrypoints) {
       if (wxt.config.mode === 'e2e') return;
       for (let i = entrypoints.length - 1; i >= 0; i -= 1) {
-        if (entrypoints[i]?.name === 'harness') entrypoints.splice(i, 1);
+        const name = entrypoints[i]?.name;
+        if (name === 'harness' || name === 'parity') entrypoints.splice(i, 1);
       }
     },
     // Only the HTML pages build (not the background worker, which inlines its imports).

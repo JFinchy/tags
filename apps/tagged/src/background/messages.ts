@@ -82,6 +82,14 @@ import {
 import type { GithubService } from '../domain/github/service';
 import { groupUngroupedTabs, summariseGrouping, undoGrouping } from '../domain/groups';
 import { inSharedGroup, sharedGroupIdsOrUnknown } from '../domain/groups/shared';
+import {
+  type HistoryStepResult,
+  listHistory,
+  redoHistoryStep,
+  undoHistoryStep,
+} from '../domain/history/store';
+import { tagHistoryAdapter } from '../domain/history/tags-adapter';
+import type { HistoryRow } from '../domain/history/types';
 import { isLayoutCommand, runLayoutCommand } from '../domain/layouts/commands';
 import { withPartners } from '../domain/layouts/pairs';
 import { canSwap, splitIdOf } from '../domain/layouts/panes';
@@ -347,6 +355,9 @@ export interface MessageMap
   };
   /** `reopen`: the palette lost the keyboard right after opening; try the toolbar popup. */
   'full.open': { args: { spot: FullSpot }; result: { opened: true } };
+  'history.list': { args: { limit?: number }; result: { entries: HistoryRow[] } };
+  'history.undo': { args: { id: string }; result: HistoryStepResult };
+  'history.redo': { args: { id: string }; result: HistoryStepResult };
   'popover.close': { args: { reopen?: true }; result: { closed: true } };
   'tags.tagPage': {
     args: { url: string; title?: string; tags: string[] };
@@ -2418,6 +2429,56 @@ const handlers: Handlers = {
     }
     await runOpenTaggedTabCommand(deps, ctx?.policyOrigin, fullHash(raw.spot));
     return { opened: true };
+  },
+
+  async 'history.list'(raw, deps, ctx) {
+    if (!isPlainObject(raw)) throw new BadRequest();
+    const limit =
+      raw.limit === undefined
+        ? 50
+        : typeof raw.limit === 'number' &&
+            Number.isInteger(raw.limit) &&
+            raw.limit > 0 &&
+            raw.limit <= 200
+          ? raw.limit
+          : undefined;
+    if (limit === undefined) throw new BadRequest();
+    const place = ctx?.place ?? 'page';
+    return { entries: await listHistory(deps.db, place, deps.now(), limit) };
+  },
+
+  async 'history.undo'(raw, deps, ctx) {
+    if (!isPlainObject(raw) || !isString(raw.id) || raw.id.length === 0 || raw.id.length > 200) {
+      throw new BadRequest();
+    }
+    const place = ctx?.place ?? 'page';
+    return undoHistoryStep(
+      {
+        db: deps.db,
+        locks: deps.locks,
+        now: deps.now,
+        adapters: { 'tags.change': tagHistoryAdapter },
+      },
+      raw.id,
+      place
+    );
+  },
+
+  async 'history.redo'(raw, deps, ctx) {
+    if (!isPlainObject(raw) || !isString(raw.id) || raw.id.length === 0 || raw.id.length > 200) {
+      throw new BadRequest();
+    }
+    const place = ctx?.place ?? 'page';
+    return redoHistoryStep(
+      {
+        db: deps.db,
+        locks: deps.locks,
+        now: deps.now,
+        adapters: { 'tags.change': tagHistoryAdapter },
+      },
+      raw.id,
+      place
+    );
   },
 
   async 'sites.list'(raw, deps, ctx) {

@@ -96,7 +96,9 @@ describe('e2e build', () => {
     expect([...prod].filter((f) => !e2e.has(f))).toEqual([]);
     expect([...e2e].filter((f) => !prod.has(f)).sort()).toEqual([
       'chunks/harness-[hash].js',
+      'chunks/parity-[hash].js',
       'harness.html',
+      'parity.html',
     ]);
   });
 });

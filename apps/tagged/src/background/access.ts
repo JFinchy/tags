@@ -140,6 +140,9 @@ export const ACCESS: Readonly<Record<MessageOp, Access>> = {
   'retrieval.stats': added(READS),
   'meaning.status': added(READS),
   'full.open': added(READS),
+  'history.list': added(READS),
+  'history.undo': added(CHANGES),
+  'history.redo': added(CHANGES),
   // The popup has had these; the dialog never.
   'tags.dismissNote': popupToday('news', CHANGES),
   'offers.get': popupToday('news', READS),
