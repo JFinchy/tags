@@ -6,6 +6,7 @@ import type { QueryPreset } from './dev/presets';
 import type { AuthProfile } from './dev/profiles';
 import type { GithubItem } from './github/types';
 import type { HistoryRow } from './history/types';
+import { type OpeningRow, purgeOpeningsWithPages } from './openings/store';
 import type { ReadingRow } from './reading/types';
 import type { RefusalRow } from './refusals/store';
 import {
@@ -376,6 +377,7 @@ export class TaggedDb extends Dexie {
   splitPairs!: Table<SplitPairRow, string>;
   githubItems!: Table<GithubItem, string>;
   reading!: Table<ReadingRow, string>;
+  openings!: Table<OpeningRow, string>;
 
   constructor(name = 'tagged', options?: DexieOptions) {
     super(name, options);
@@ -546,6 +548,10 @@ export class TaggedDb extends Dexie {
           }
         }
       });
+    // v21 (tags-doek): per-page opening times and opener URL/key (last 20 per page).
+    // Cleared on reset, private-site purge, and page deletion.
+    this.version(21).stores({ openings: 'key' });
     purgeWithPages(this);
+    purgeOpeningsWithPages(this);
   }
 }

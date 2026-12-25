@@ -16,6 +16,7 @@ import { purgePrivateImport } from '../import/job';
 import { purgePrivatePairs } from '../layouts/pairs';
 import type { MruTracker } from '../mru';
 import { purgePrivateFolderTags } from '../onboarding/folder-tags';
+import { purgePrivateOpenings as purgePrivateOpeningTimes } from '../openings/store';
 import { purgePrivateReading } from '../reading/store';
 import { purgePrivateRefusals } from '../refusals/store';
 import { purgePrivateRecent } from '../retrieval/counter';
@@ -73,6 +74,7 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   'db:savedPaths': own,
   'db:refusals': { purge: (c) => purgePrivateRefusals(c.db, c.isPrivate) },
   'db:history': { purge: (c) => purgePrivateHistory(c.db, c.isPrivate) },
+  'db:openings': { purge: (c) => purgePrivateOpeningTimes(c.db, c.isPrivate) },
   // Finished ones only: a pending wake must still reopen its tab.
   'db:snoozes': { purge: (c) => purgePrivateSnoozes(c.db, c.isPrivate) },
   'db:devEnvironments': own,

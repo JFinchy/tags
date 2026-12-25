@@ -33,6 +33,7 @@ const NAMED: Record<Table, string | null> = {
   // Only the new interface writes these two; neither holds anything the person made by hand.
   refusals: null,
   history: null,
+  openings: null,
 };
 
 describe('the Reset warning', () => {

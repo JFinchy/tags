@@ -75,6 +75,7 @@ export const RESET_CLEARED = [
   'savedPaths',
   'refusals',
   'history',
+  'openings',
 ] as const;
 export const RESET_KEPT = ['meta', 'pendingClose', 'snapshots', 'siteNotes', 'snoozes'] as const;
 

@@ -631,3 +631,590 @@ export function listCommands(ctx: CommandCatalogContext, filter: string): Palett
     filter
   );
 }
+
+// ---------------------------------------------------------------------------
+// Unified action table (UI-0 / tags-yr4x): one source for keys, menus, `>`,
+// and the shortcuts screen. Extends `STATIC_COMMAND_IDS` with manifest-only
+// and UI-only actions; no second table exists.
+// ---------------------------------------------------------------------------
+
+export type ActionSurface = 'row' | 'selection' | 'command' | 'shortcut';
+export type ActionGroup = 'Tabs' | 'Tags' | 'Windows' | 'Views' | 'Work' | 'Selection';
+
+export interface KeyBinding {
+  /** Physical key code (`KeyL`, `KeyS`, `Space`, `Enter`, `Backspace`) so Option+letter works on every layout. */
+  code: string;
+  alt?: boolean;
+  shift?: boolean;
+  /** Command on Mac, Ctrl on Windows/Linux. */
+  mod?: boolean;
+}
+
+export const EXTRA_ACTION_IDS = [
+  'open-palette',
+  'tag-tab',
+  'select-all',
+  'peek',
+  'open-menu',
+  'undo-last',
+] as const;
+export type ExtraActionId = (typeof EXTRA_ACTION_IDS)[number];
+export type ActionId = StaticCommandId | ExtraActionId;
+
+export const MANIFEST_COMMANDS = [
+  'open-palette',
+  'previous-tab',
+  'stash-tab',
+  'tag-tab',
+  'swap-panes',
+  'tile-halves',
+  'tile-left',
+  'tile-right',
+] as const;
+export type ManifestCommandName = (typeof MANIFEST_COMMANDS)[number];
+
+export interface ActionEntry {
+  id: ActionId;
+  label: string;
+  group: ActionGroup;
+  key?: KeyBinding;
+  /** Old/secondary keys kept working alongside the primary key (e.g. Command+E, Command+Backspace). */
+  legacyKeys?: readonly KeyBinding[];
+  where: readonly ActionSurface[];
+  commandId?: StaticCommandId;
+  manifestCommand?: ManifestCommandName;
+}
+
+const k = (code: string, opts: Omit<KeyBinding, 'code'> = {}): KeyBinding => ({ code, ...opts });
+
+export const ACTION_TABLE: readonly ActionEntry[] = [
+  // UI / Selection / Manifest-only actions
+  {
+    id: 'open-palette',
+    label: 'Open Tagged',
+    group: 'Views',
+    key: k('KeyT', { alt: true }),
+    where: ['shortcut'],
+    manifestCommand: 'open-palette',
+  },
+  {
+    id: 'tag-tab',
+    label: 'Tag page',
+    group: 'Tags',
+    key: k('KeyL', { alt: true }),
+    where: ['row', 'selection', 'shortcut'],
+    manifestCommand: 'tag-tab',
+  },
+  {
+    id: 'select-all',
+    label: 'Select all shown',
+    group: 'Selection',
+    key: k('KeyA', { alt: true }),
+    where: ['selection', 'shortcut'],
+  },
+  {
+    id: 'peek',
+    label: 'Peek',
+    group: 'Views',
+    key: k('Space'),
+    where: ['row', 'shortcut'],
+  },
+  {
+    id: 'open-menu',
+    label: 'Actions menu',
+    group: 'Views',
+    key: k('KeyK', { mod: true }),
+    where: ['shortcut'],
+  },
+  {
+    id: 'undo-last',
+    label: 'Undo last change',
+    group: 'Selection',
+    key: k('KeyZ', { mod: true }),
+    where: ['command', 'shortcut'],
+  },
+
+  // Tabs & Stash
+  {
+    id: 'stash-tab',
+    label: 'Save and close',
+    group: 'Tabs',
+    key: k('KeyS', { alt: true }),
+    legacyKeys: [k('Backspace', { mod: true })],
+    where: ['row', 'selection', 'command', 'shortcut'],
+    commandId: 'stash-tab',
+    manifestCommand: 'stash-tab',
+  },
+  {
+    id: 'stash-window',
+    label: 'Save and close window',
+    group: 'Tabs',
+    where: ['command'],
+    commandId: 'stash-window',
+  },
+  {
+    id: 'stash-group',
+    label: 'Save and close group',
+    group: 'Tabs',
+    where: ['command'],
+    commandId: 'stash-group',
+  },
+  {
+    id: 'stash-tree',
+    label: 'Save and close tab tree',
+    group: 'Tabs',
+    where: ['row', 'command'],
+    commandId: 'stash-tree',
+  },
+  {
+    id: 'previous-tab',
+    label: 'Previous tab',
+    group: 'Tabs',
+    where: ['command', 'shortcut'],
+    commandId: 'previous-tab',
+    manifestCommand: 'previous-tab',
+  },
+  {
+    id: 'suspend-tab',
+    label: 'Suspend',
+    group: 'Tabs',
+    key: k('KeyU', { alt: true }),
+    where: ['row', 'selection', 'command', 'shortcut'],
+    commandId: 'suspend-tab',
+  },
+  {
+    id: 'suspend-others',
+    label: 'Suspend other tabs',
+    group: 'Tabs',
+    where: ['command'],
+    commandId: 'suspend-others',
+  },
+  {
+    id: 'copy-url',
+    label: 'Copy URL',
+    group: 'Tabs',
+    key: k('KeyC', { alt: true }),
+    where: ['row', 'selection', 'command'],
+    commandId: 'copy-url',
+  },
+  {
+    id: 'copy-markdown',
+    label: 'Copy Markdown',
+    group: 'Tabs',
+    key: k('KeyM', { alt: true }),
+    where: ['row', 'selection', 'command'],
+    commandId: 'copy-markdown',
+  },
+  {
+    id: 'copy-group-markdown',
+    label: 'Copy group as Markdown',
+    group: 'Tabs',
+    where: ['command'],
+    commandId: 'copy-group-markdown',
+  },
+  {
+    id: 'close-site',
+    label: 'Close tabs from site',
+    group: 'Tabs',
+    where: ['row', 'command'],
+    commandId: 'close-site',
+  },
+  {
+    id: 'close-site-all',
+    label: 'Close tabs from site in all windows',
+    group: 'Tabs',
+    where: ['command'],
+    commandId: 'close-site-all',
+  },
+  {
+    id: 'close-right',
+    label: 'Close tabs to the right',
+    group: 'Tabs',
+    where: ['row', 'command'],
+    commandId: 'close-right',
+  },
+  {
+    id: 'close-others',
+    label: 'Close other tabs',
+    group: 'Tabs',
+    where: ['command'],
+    commandId: 'close-others',
+  },
+  {
+    id: 'sort-by-site',
+    label: 'Sort tabs by site',
+    group: 'Tabs',
+    where: ['command'],
+    commandId: 'sort-by-site',
+  },
+  {
+    id: 'group-by-tag',
+    label: 'Group by tag',
+    group: 'Tags',
+    key: k('KeyG', { alt: true }),
+    where: ['selection', 'command', 'shortcut'],
+    commandId: 'group-by-tag',
+  },
+  {
+    id: 'group-by-site',
+    label: 'Group by site',
+    group: 'Tabs',
+    where: ['command'],
+    commandId: 'group-by-site',
+  },
+  {
+    id: 'group-tree',
+    label: 'Group tab tree',
+    group: 'Tabs',
+    where: ['row', 'command'],
+    commandId: 'group-tree',
+  },
+  {
+    id: 'group-by-workspace',
+    label: 'Group by workspace',
+    group: 'Work',
+    where: ['command'],
+    commandId: 'group-by-workspace',
+  },
+  {
+    id: 'save-group-workspace',
+    label: 'Save group as workspace',
+    group: 'Work',
+    where: ['command'],
+    commandId: 'save-group-workspace',
+  },
+  {
+    id: 'snooze-tab',
+    label: 'Snooze',
+    group: 'Tabs',
+    key: k('KeyZ', { alt: true }),
+    where: ['row', 'selection', 'command', 'shortcut'],
+    commandId: 'snooze-tab',
+  },
+  {
+    id: 'snooze-group',
+    label: 'Snooze group',
+    group: 'Tabs',
+    where: ['command'],
+    commandId: 'snooze-group',
+  },
+  {
+    id: 'move-site-window',
+    label: 'Move site to new window',
+    group: 'Windows',
+    where: ['row', 'command'],
+    commandId: 'move-site-window',
+  },
+  {
+    id: 'add-site-rule',
+    label: 'Site rules',
+    group: 'Views',
+    where: ['row', 'command'],
+    commandId: 'add-site-rule',
+  },
+  {
+    id: 'mark-site-private',
+    label: 'Mark site private',
+    group: 'Views',
+    where: ['row', 'command'],
+    commandId: 'mark-site-private',
+  },
+  {
+    id: 'back-to-home',
+    label: 'Back to home URL',
+    group: 'Tabs',
+    where: ['row', 'command'],
+    commandId: 'back-to-home',
+  },
+  {
+    id: 'add-reading',
+    label: 'Add to To read',
+    group: 'Tabs',
+    key: k('KeyR', { alt: true }),
+    where: ['row', 'selection', 'command', 'shortcut'],
+    commandId: 'add-reading',
+  },
+  {
+    id: 'add-reading-close',
+    label: 'Add to To read and close',
+    group: 'Tabs',
+    where: ['row', 'selection', 'command'],
+    commandId: 'add-reading-close',
+  },
+
+  // Views / Shelf / Snapshots / Performance / AI
+  {
+    id: 'open-tagged-tab',
+    label: 'Open full page',
+    group: 'Views',
+    key: k('KeyE', { alt: true }),
+    legacyKeys: [k('KeyE', { mod: true })],
+    where: ['command', 'shortcut'],
+    commandId: 'open-tagged-tab',
+  },
+  {
+    id: 'open-workspaces',
+    label: 'Open Workspaces',
+    group: 'Views',
+    where: ['command'],
+    commandId: 'open-workspaces',
+  },
+  {
+    id: 'open-reading',
+    label: 'Open To read',
+    group: 'Views',
+    where: ['command'],
+    commandId: 'open-reading',
+  },
+  {
+    id: 'shelf-now',
+    label: 'Run Shelf now',
+    group: 'Views',
+    where: ['command'],
+    commandId: 'shelf-now',
+  },
+  {
+    id: 'undo-shelf',
+    label: 'Undo Shelf',
+    group: 'Views',
+    where: ['command'],
+    commandId: 'undo-shelf',
+  },
+  {
+    id: 'open-shelf',
+    label: 'Open Shelf',
+    group: 'Views',
+    where: ['command'],
+    commandId: 'open-shelf',
+  },
+  {
+    id: 'low-power',
+    label: 'Toggle Low power',
+    group: 'Views',
+    where: ['command'],
+    commandId: 'low-power',
+  },
+  {
+    id: 'open-performance',
+    label: 'Open Performance',
+    group: 'Views',
+    where: ['command'],
+    commandId: 'open-performance',
+  },
+  {
+    id: 'snapshot-now',
+    label: 'Take snapshot now',
+    group: 'Windows',
+    where: ['command'],
+    commandId: 'snapshot-now',
+  },
+  {
+    id: 'open-snapshots',
+    label: 'Open Snapshots',
+    group: 'Windows',
+    where: ['command'],
+    commandId: 'open-snapshots',
+  },
+  {
+    id: 'restore-last-snapshot',
+    label: 'Restore last snapshot',
+    group: 'Windows',
+    where: ['command'],
+    commandId: 'restore-last-snapshot',
+  },
+  {
+    id: 'undo-bulk-close',
+    label: 'Undo bulk close',
+    group: 'Tabs',
+    where: ['command'],
+    commandId: 'undo-bulk-close',
+  },
+  {
+    id: 'tidy-tabs',
+    label: 'Tidy tabs',
+    group: 'Views',
+    where: ['command'],
+    commandId: 'tidy-tabs',
+  },
+  {
+    id: 'other-devices',
+    label: 'Tabs from other devices',
+    group: 'Views',
+    where: ['command'],
+    commandId: 'other-devices',
+  },
+  {
+    id: 'do-this',
+    label: 'Type what you want done',
+    group: 'Views',
+    where: ['command'],
+    commandId: 'do-this',
+  },
+
+  // Developer & GitHub
+  {
+    id: 'copy-chat',
+    label: 'Copy for chat',
+    group: 'Work',
+    where: ['row', 'command'],
+    commandId: 'copy-chat',
+  },
+  {
+    id: 'review-pr',
+    label: 'Review PR beside',
+    group: 'Work',
+    where: ['row', 'command'],
+    commandId: 'review-pr',
+  },
+  {
+    id: 'open-preview',
+    label: 'Open preview link',
+    group: 'Work',
+    where: ['row', 'command'],
+    commandId: 'open-preview',
+  },
+  {
+    id: 'shelve-merged',
+    label: 'Shelve merged PR tabs',
+    group: 'Work',
+    where: ['command'],
+    commandId: 'shelve-merged',
+  },
+
+  // Split & Tiling (from LAYOUT_COMMAND_IDS)
+  {
+    id: 'tile-main-side',
+    label: 'Tile main and side',
+    group: 'Windows',
+    where: ['command'],
+    commandId: 'tile-main-side',
+  },
+  {
+    id: 'swap-panes',
+    label: 'Swap split view sides',
+    group: 'Windows',
+    where: ['command', 'shortcut'],
+    commandId: 'swap-panes',
+    manifestCommand: 'swap-panes',
+  },
+  {
+    id: 'tile-halves',
+    label: 'Tile windows in halves',
+    group: 'Windows',
+    where: ['command', 'shortcut'],
+    commandId: 'tile-halves',
+    manifestCommand: 'tile-halves',
+  },
+  {
+    id: 'tile-quarters',
+    label: 'Tile windows in quarters',
+    group: 'Windows',
+    where: ['command'],
+    commandId: 'tile-quarters',
+  },
+  {
+    id: 'tile-left',
+    label: 'Tile window left',
+    group: 'Windows',
+    where: ['command', 'shortcut'],
+    commandId: 'tile-left',
+    manifestCommand: 'tile-left',
+  },
+  {
+    id: 'tile-right',
+    label: 'Tile window right',
+    group: 'Windows',
+    where: ['command', 'shortcut'],
+    commandId: 'tile-right',
+    manifestCommand: 'tile-right',
+  },
+  {
+    id: 'merge-windows',
+    label: 'Merge windows',
+    group: 'Windows',
+    where: ['command'],
+    commandId: 'merge-windows',
+  },
+  {
+    id: 'undo-layout',
+    label: 'Undo window layout',
+    group: 'Windows',
+    where: ['command'],
+    commandId: 'undo-layout',
+  },
+];
+
+const bySurface = (surface: ActionSurface): ActionEntry[] =>
+  ACTION_TABLE.filter((a) => a.where.includes(surface));
+
+export const rowMenuActions = (): ActionEntry[] => bySurface('row');
+export const selectionMenuActions = (): ActionEntry[] => bySurface('selection');
+export const commandListActions = (): ActionEntry[] => bySurface('command');
+export const shortcutListActions = (): ActionEntry[] => bySurface('shortcut');
+
+export const keySignature = (b: KeyBinding): string =>
+  `${b.mod ? 'Mod+' : ''}${b.alt ? 'Alt+' : ''}${b.shift ? 'Shift+' : ''}${b.code}`;
+
+function displayCode(code: string): string {
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  if (code === 'Backspace') return '⌫';
+  if (code === 'Space') return 'Space';
+  return code;
+}
+
+export function formatActionKey(b: KeyBinding, platform: 'mac' | 'other'): string {
+  const key = displayCode(b.code);
+  if (platform === 'mac') {
+    return `${b.mod ? '⌘' : ''}${b.alt ? '⌥' : ''}${b.shift ? '⇧' : ''}${key}`;
+  }
+  const parts: string[] = [];
+  if (b.mod) parts.push('Ctrl');
+  if (b.alt) parts.push('Alt');
+  if (b.shift) parts.push('Shift');
+  parts.push(key === '⌫' ? 'Backspace' : key);
+  return parts.join('+');
+}
+
+export interface KeyEventLike {
+  code: string;
+  altKey: boolean;
+  shiftKey: boolean;
+  metaKey: boolean;
+  ctrlKey: boolean;
+}
+
+export interface MatchKeyContext {
+  platform: 'mac' | 'other';
+  menuOpen?: boolean;
+  fieldFocused?: boolean;
+  suggestionsOpen?: boolean;
+}
+
+function bindingMatches(b: KeyBinding, e: KeyEventLike, platform: 'mac' | 'other'): boolean {
+  const modPressed = platform === 'mac' ? e.metaKey : e.ctrlKey;
+  const otherMod = platform === 'mac' ? e.ctrlKey : e.metaKey;
+  return (
+    !otherMod &&
+    e.code === b.code &&
+    e.altKey === Boolean(b.alt) &&
+    e.shiftKey === Boolean(b.shift) &&
+    modPressed === Boolean(b.mod)
+  );
+}
+
+/**
+ * Matches a keyboard event against `ACTION_TABLE` using physical `event.code`, so Option+letter
+ * works across layouts that emit dead keys or accented characters. Ignores shortcuts while menus
+ * or suggestion lists are open, and ignores bare keys while typing in a field.
+ */
+export function matchActionKey(e: KeyEventLike, ctx: MatchKeyContext): ActionEntry | undefined {
+  if (ctx.menuOpen || ctx.suggestionsOpen) return undefined;
+  const hasModifier = e.altKey || e.metaKey || e.ctrlKey;
+  if (ctx.fieldFocused && !hasModifier) return undefined;
+  for (const action of ACTION_TABLE) {
+    if (action.key && bindingMatches(action.key, e, ctx.platform)) return action;
+    if (action.legacyKeys?.some((b) => bindingMatches(b, e, ctx.platform))) return action;
+  }
+  return undefined;
+}

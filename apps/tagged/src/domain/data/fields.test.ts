@@ -20,6 +20,7 @@ import type { QueryPreset } from '../dev/presets';
 import type { AuthProfile } from '../dev/profiles';
 import type { GithubItem } from '../github/types';
 import type { HistoryRow } from '../history/types';
+import type { OpeningRow } from '../openings/store';
 import type { ReadingRow } from '../reading/types';
 import type { RefusalRow } from '../refusals/store';
 import type { EmbeddingRow, ExcerptRow, SummaryRow } from '../search/store';
@@ -177,6 +178,12 @@ const TABLES: Record<string, Record<string, Line>> = {
   history: whole<HistoryRow>(
     left('The History log (tags-r9jv): Undo of what happened on this device.'),
     { id: 1, at: 1 }
+  ),
+  openings: whole<OpeningRow>(
+    left(
+      'Per-device opening times and opener page (tags-doek): cleared on reset and private purge.'
+    ),
+    { key: 1, url: 1, entries: 1 }
   ),
   meta: whole<MetaRow>(left('Listed row by row under STORED.'), { key: 1, value: 1 }),
   pendingClose: whole<PendingClose>(SESSION, {

@@ -26,6 +26,7 @@ import { registerCollapsedGroups } from '@/src/domain/groups';
 import { registerBesideRule } from '@/src/domain/layouts/beside-rule';
 import { registerLayoutUndo } from '@/src/domain/layouts/undo';
 import { createMruTracker } from '@/src/domain/mru';
+import { registerOpenings } from '@/src/domain/openings/store';
 import {
   BATTERY_MESSAGE_TYPE,
   type BatteryReport,
@@ -87,6 +88,8 @@ export default defineBackground(() => {
   registerMemory({ api, sites });
   // What each tab did lately, so automatic suspending leaves busy tabs loaded.
   registerActivity({ api, now });
+  // Per-page opening times and opener URL/key (tags-doek).
+  registerOpenings({ api, db, sites, now });
   void clearShortcutResult(api);
   // Closes held behind "Leave site?" are finished when the tab does go.
   const heldRules = {

@@ -2,6 +2,8 @@
 
 ## Critical
 
+- [ ] Tagged UI-0 action table: single source for keys, menus, commands, and shortcuts screen - see `tagged-ui0-action-table.md`
+- [ ] Tagged UI-0 opening times and opener page: respects "Count pages I find again", skips private sites/windows, clears on reset/purge - see `tagged-ui0-openings.md`
 - [ ] Tagged UI-0 which place may do what: message permissions for dialog, popup and full page, private sites hidden in dialog, full-page spot links - see `tagged-ui0-which-place.md`
 - [ ] Tagged UI-0 saved fields: database upgrade on a real profile, export and import with the new fields, three developer addresses - see `tagged-ui0-saved-fields.md`
 - [ ] Suspending never costs a call or typed text (low power on) - see `tagged-mem-safe-suspend.md`
