@@ -1,10 +1,15 @@
 import type { PageMeta, StashedGroup, Tag, TagColor } from '../db';
+import type { Environment } from '../dev/environments';
+import type { QueryPreset } from '../dev/presets';
 import type { ReadingRow } from '../reading/types';
+import type { RefusalRow } from '../refusals/store';
+import type { SavedPath } from '../sites/saved-paths';
 
 /**
  * The `tagged-export` v1 file (reset proposal §7.9 Data).
  *
- * INCLUDED: settings (the known sections, normalised), tags (with ids and names), pages (with tag
+ * INCLUDED: settings (the known sections, normalised), developer addresses, query presets, saved
+ * paths, refused suggestions, tags (with ids and names), pages (with tag
  * NAMES and ids, note, retrievals, dates, source), stashed groups, the weekly retrieval counts, and
  * the adopted folders as `{title, path}` for reference only.
  *
@@ -14,7 +19,11 @@ import type { ReadingRow } from '../reading/types';
  *  - the Shelf log and Shelf's activity/first-seen maps: ephemeral undo state for tabs that are gone.
  *  - the retrieval de-duplication memory and the session/MRU data: ephemeral.
  *  - adopted pages that carry no tag, note or retrieval: re-derived from the bookmarks.
- *  - secrets: Tagged holds none, and only the known settings sections are written.
+ *  - secrets: test users (they hold sign-ins), the GitHub token and the AI key are never written,
+ *    and only the known settings sections are.
+ *  - the History log: Undo of what happened on this device.
+ *
+ * `data/fields.test.ts` lists every table and field as exported or left out with its reason.
  */
 export const EXPORT_FORMAT = 'tagged-export';
 export const EXPORT_VERSION = 1;
@@ -29,12 +38,16 @@ export interface ExportedTag {
   colorSet?: boolean;
   inherits?: boolean;
   createdAt: number;
+  emoji?: string;
+  about?: string;
+  slot?: number;
 }
 
 export interface ExportedPage {
   key: string;
   url: string;
   title: string;
+  name?: string;
   /** Tag names: what import trusts. */
   tags: string[];
   /** Tag ids on the exporting device, so a round trip keeps tag identity. */
@@ -55,6 +68,10 @@ export interface ExportedSite {
   shelf?: string;
   memory?: string;
   private?: boolean;
+  autoTags?: boolean;
+  openBeside?: boolean;
+  openIn?: string;
+  homeUrl?: string;
   description?: string;
   createdAt?: number;
   updatedAt?: number;
@@ -65,6 +82,8 @@ export interface ExportedWorkspace {
   color: TagColor;
   include: string[];
   exclude: string[];
+  emoji?: string;
+  note?: string;
 }
 
 export type ExportedReading = Omit<ReadingRow, 'suggested'>;
@@ -86,6 +105,11 @@ export interface TaggedExport {
   workspaces?: ExportedWorkspace[];
   /** The reading queue (M4.5-1): reading state only; the page is in `pages`. */
   reading?: ExportedReading[];
+  /** UI-0, optional: developer addresses, query presets, saved paths and refused suggestions. */
+  environments?: Environment[];
+  queryPresets?: QueryPreset[];
+  savedPaths?: SavedPath[];
+  refusals?: RefusalRow[];
 }
 
 export type { PageMeta, StashedGroup, Tag };

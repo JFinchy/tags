@@ -18,6 +18,8 @@ export interface ReadingRow {
   progress?: number;
   /** Words on the page, once it has been read with page access. Absent: length unknown. */
   words?: number;
+  /** When the person last chose to keep it, so it is not asked about for a month (UI-0). */
+  keptAt?: number;
   /** Tags offered but not applied. */
   suggested?: Suggested[];
 }

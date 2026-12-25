@@ -47,7 +47,12 @@ import {
 } from '../domain/data';
 import type { TagColor, TaggedDb } from '../domain/db';
 import { compareEnvironments, openBeside } from '../domain/dev/compare';
-import { DevInputError, type Environment, swapOrigin } from '../domain/dev/environments';
+import {
+  byRelevance,
+  DevInputError,
+  type Environment,
+  swapOrigin,
+} from '../domain/dev/environments';
 import { presetMemoryKey, type QueryPreset, togglePreset } from '../domain/dev/presets';
 import {
   type AuthProfile,
@@ -2706,10 +2711,14 @@ const handlers: Handlers = {
       // The in-page popover sits on a web page: it gets no profiles.
       ctx?.popover ? [] : listProfiles(deps.db),
     ]);
+    // Once addresses have sites, those of the page in front come first (all stay listed).
+    const page = environments.some((e) => e.site !== undefined)
+      ? (await resolveCommandTarget(deps, ctx)).targetTab
+      : undefined;
     // Kind order (environment, preset, profile), creation order inside each kind. A typed
     // filter ranks a name prefix above a substring match, like `commands.list` does.
     const items = [
-      ...environments.map((e) => ({
+      ...byRelevance(environments, page?.pendingUrl || page?.url || '').map((e) => ({
         kind: 'environment' as const,
         id: e.id,
         name: e.label,

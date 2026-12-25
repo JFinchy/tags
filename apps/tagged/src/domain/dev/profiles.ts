@@ -59,6 +59,10 @@ export interface AuthProfile {
   localStorage?: Record<string, string>;
   cookies?: ProfileCookie[];
   createdAt: number;
+  /** What this test user is for (UI-0). */
+  about?: string;
+  /** Apply by itself when a matching page opens (UI-0). Absent: off. */
+  auto?: boolean;
 }
 
 const LOCAL_PATTERN = /^http:\/\/(localhost|127\.0\.0\.1)\/.*$/;

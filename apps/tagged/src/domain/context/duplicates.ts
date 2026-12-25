@@ -351,7 +351,12 @@ function unmerge(current: PageMeta, { keeperBefore: was, merged }: MergeUndo): P
     tagIds: current.tagIds.filter((id) => !added.has(id)),
     retrievals: current.retrievals - (merged.retrievals - was.retrievals),
   };
-  const optional = { note, bookmarkId: back('bookmarkId'), source: back('source') };
+  const optional = {
+    note,
+    name: back('name'),
+    bookmarkId: back('bookmarkId'),
+    source: back('source'),
+  };
   for (const [key, value] of Object.entries(optional)) {
     if (value === undefined) delete out[key as keyof typeof optional];
     else Object.assign(out, { [key]: value });

@@ -72,6 +72,9 @@ export const RESET_CLEARED = [
   'splitPairs',
   'githubItems',
   'reading',
+  'savedPaths',
+  'refusals',
+  'history',
 ] as const;
 export const RESET_KEPT = ['meta', 'pendingClose', 'snapshots', 'siteNotes', 'snoozes'] as const;
 

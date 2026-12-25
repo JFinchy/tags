@@ -87,7 +87,7 @@ const macrotask = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 /** Whether an adopted record carries nothing the user made (so removing it loses nothing). */
 export const isEmptyRecord = (p: PageMeta): boolean =>
-  p.tagIds.length === 0 && !p.note && p.retrievals === 0;
+  p.tagIds.length === 0 && !p.note && !p.name && p.retrievals === 0;
 
 /** The bookmarks the selection covers: every folder in it, depth first, the Tagged tree excluded. */
 export async function collectAdoptable(

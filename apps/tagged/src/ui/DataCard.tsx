@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MessageMap } from '../background/messages';
+import type { ImportOutcome } from '../domain/data/import';
 import { AdoptSection } from './AdoptSection';
 import { FolderTagsPanel } from './FolderTagsPanel';
 import { folderDriver } from './folder-tags-driver';
@@ -17,6 +18,61 @@ function readingNote(r: { readingAdded?: number; rejected: { reading?: number } 
     r.rejected.reading ? `${r.rejected.reading} rejected (invalid)` : '',
   ].filter(Boolean);
   return parts.length ? ` Reading: ${parts.join(', ')}.` : '';
+}
+
+function skippedNote(r: { environmentsSkipped?: number; presetsSkipped?: number }): string {
+  return r.environmentsSkipped || r.presetsSkipped
+    ? ' Developer addresses and query presets were left out: they need “Also import settings”.'
+    : '';
+}
+
+const SETTING_NAMES: Record<string, string> = {
+  'shelf.enabled': 'Shelf on',
+  'shelf.untaggedIdleMs': 'Shelf time for untagged tabs',
+  'shelf.taggedIdleMs': 'Shelf time for tagged tabs',
+  'shelf.groups': 'Shelf and tab groups',
+  'developer.enabled': 'Developer tools',
+  'developer.subPagesAsOne': 'sub-pages as one page',
+  'developer.providers': 'developer providers',
+  'duplicates.action': 'what to do with duplicates',
+  'duplicates.match': 'what counts as a duplicate',
+  'memory.action': 'shelving under memory pressure',
+  'memory.freeThreshold': 'memory limit',
+  'memory.tabBudget': 'tab budget',
+  'lowPower.mode': 'low power',
+  'lowPower.cpuThreshold': 'low power CPU limit',
+  'lowPower.battery': 'low power battery limit',
+};
+
+/** What the file holds that was not taken, and why. */
+function leftOutNote(r: Extract<ImportOutcome, { ok: true }>): string {
+  const count = (n: number, one: string, many: string) => `${fmt(n)} ${n === 1 ? one : many}`;
+  const kept = Object.entries({
+    tags: ['tag', 'tags'],
+    pages: ['page note or name', 'page notes or names'],
+    reading: ['reading item', 'reading items'],
+    environments: ['developer address', 'developer addresses'],
+    presets: ['query preset', 'query presets'],
+    savedPaths: ['saved path', 'saved paths'],
+  } as const).flatMap(([k, [one, many]]) => {
+    const n = r.keptYours?.[k as keyof NonNullable<typeof r.keptYours>];
+    return n ? [count(n, one, many)] : [];
+  });
+  const closing = [
+    ...(r.settingsLeftOut ?? []).map((id) => SETTING_NAMES[id] ?? id),
+    ...(r.rulesLimited
+      ? [`closing options of ${count(r.rulesLimited, 'site rule', 'site rules')}`]
+      : []),
+  ];
+  return (
+    (kept.length ? ` Yours were kept where the file differs: ${kept.join(', ')}.` : '') +
+    (closing.length
+      ? ` Left out, so that no more tabs close than before: ${closing.join(', ')}. Change these in Settings if you want them.`
+      : '') +
+    (r.savedPathsElsewhere
+      ? ` ${count(r.savedPathsElsewhere, 'saved path was', 'saved paths were')} left out: the address is not one of the site’s.`
+      : '')
+  );
 }
 
 /** What happened to the file's workspaces: none of them is dropped silently. */
@@ -38,7 +94,7 @@ function workspaceNote(r: {
 /** Settings > Data: adopt bookmarks, export, import, reset. Everything goes through worker messages. */
 /** Checked against `RESET_CLEARED` / `RESET_KEPT` in `reset-wording.test.ts`. */
 export const RESET_WARNING =
-  'Reset deletes your tags, saved page records and their notes, your reading list, stashed groups, the Shelf log, noted split pairs, retrieval counts, workspaces, learned rules, the merge Undo history, the import Undo history, the Undo for folder names turned into tags, the search index (captured page text and vectors), summaries, the local AI connection and its key, login profiles, environments, query presets, the GitHub token and what was read with it, and general settings. It turns Meaning search off and removes its downloaded model. It keeps snapshots, snoozed tabs (they still reopen), site rules and their notes. It never deletes a bookmark; bookmarks in the Tagged folder are listed again, without tags. Login profiles are not in exports, so they cannot be recovered.';
+  'Reset deletes your tags, saved page records and their notes, your reading list, stashed groups, the Shelf log, noted split pairs, retrieval counts, workspaces, learned rules, the merge Undo history, the import Undo history, the Undo for folder names turned into tags, the search index (captured page text and vectors), summaries, the local AI connection and its key, login profiles, environments, saved site paths, query presets, the GitHub token and what was read with it, and general settings. It turns Meaning search off and removes its downloaded model. It keeps snapshots, snoozed tabs (they still reopen), site rules and their notes. It never deletes a bookmark; bookmarks in the Tagged folder are listed again, without tags. Login profiles are not in exports, so they cannot be recovered.';
 
 export function DataCard({
   transport,
@@ -99,13 +155,24 @@ export function DataCard({
       if (!out.ok) {
         setDataNote(out.message);
       } else {
-        const bad = out.rejected.pages + out.rejected.tags + out.rejected.groups;
+        const r = out.rejected;
+        const bad =
+          r.pages +
+          r.tags +
+          r.groups +
+          r.sites +
+          (r.environments ?? 0) +
+          (r.queryPresets ?? 0) +
+          (r.savedPaths ?? 0) +
+          (r.refusals ?? 0);
         setDataNote(
           `Imported: ${fmt(out.pagesAdded)} new pages, ${fmt(out.pagesMerged)} merged, ${fmt(out.tagsAdded)} new tags.` +
             (bad ? ` ${fmt(bad)} invalid row${bad === 1 ? '' : 's'} skipped.` : '') +
             (out.sitesKept ? ` Site rules: ${fmt(out.sitesKept)} kept yours.` : '') +
             readingNote(out) +
             workspaceNote(out) +
+            skippedNote(out) +
+            leftOutNote(out) +
             (out.settingsApplied.length ? ' Settings imported.' : '') +
             (out.settingsError ? ' Settings could not be saved.' : '')
         );

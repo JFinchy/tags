@@ -37,6 +37,30 @@ const fileWith = (sites: unknown) =>
   });
 
 describe('export and import of site rules', () => {
+  it('carries where a rule opens, its home address and open beside', async () => {
+    const r = registry();
+    await r.ready();
+    await r.create({
+      pattern: 'mail.test',
+      openIn: 'group:read',
+      homeUrl: '/inbox',
+      openBeside: true,
+    });
+    const json = await exportJson();
+    const other = makeEnv();
+    try {
+      await importExport(
+        { api: other.api, db: other.db, locks: other.locks, now: other.now, sites: other.sites },
+        json,
+        { includeSettings: true }
+      );
+      const [got] = other.sites.rules().filter((x) => x.pattern === 'mail.test');
+      expect(got).toMatchObject({ openIn: 'group:read', homeUrl: '/inbox', openBeside: true });
+    } finally {
+      other.close();
+    }
+  });
+
   it('round-trips rules and descriptions through a second, empty world (settings ticked)', async () => {
     const r = registry();
     await r.ready();
@@ -59,16 +83,18 @@ describe('export and import of site rules', () => {
       json,
       { includeSettings: true }
     );
-    expect(report).toMatchObject({ ok: true, sitesAdded: 2 });
+    // `jump` closes a tab, so no file brings it (`closers.test.ts`).
+    expect(report).toMatchObject({ ok: true, sitesAdded: 2, rulesLimited: 1 });
     const { rules } = await loadSiteRules(other.api);
     const docs = rules.find((x) => x.pattern === 'docs.test/guide');
     expect(docs).toMatchObject({
       name: 'Docs',
       defaultTags: ['docs'],
-      duplicates: { action: 'jump', match: 'exact' },
+      duplicates: { match: 'exact' },
       shelf: 'slow',
       memory: 'keep-loaded',
     });
+    expect(docs?.duplicates?.action).toBeUndefined();
     expect(docs?.id).not.toBe(a.rule.id); // ids are regenerated
     expect((await other.db.siteNotes.get(docs?.id ?? ''))?.description).toBe('Reference material');
     expect(rules.find((x) => x.pattern === 'secret.test')?.private).toBe(true);

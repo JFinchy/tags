@@ -11,11 +11,13 @@ import { purgePrivatePresetMemory } from '../dev/presets';
 import { purgePrivateClosedDuplicate } from '../duplicates/engine';
 import { purgePrivateOpenings } from '../duplicates/opened';
 import { purgePrivateGithub } from '../github/store';
+import { purgePrivateHistory } from '../history/purge';
 import { purgePrivateImport } from '../import/job';
 import { purgePrivatePairs } from '../layouts/pairs';
 import type { MruTracker } from '../mru';
 import { purgePrivateFolderTags } from '../onboarding/folder-tags';
 import { purgePrivateReading } from '../reading/store';
+import { purgePrivateRefusals } from '../refusals/store';
 import { purgePrivateRecent } from '../retrieval/counter';
 import { purgePrivateDerived } from '../search/store';
 import { purgePrivateActivity } from '../shelf/activity';
@@ -68,6 +70,9 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   'db:shelfLog': { purge: shelfUndo },
   'db:snapshots': { purge: (c) => purgePrivateSnapshots(c, c.isPrivate) },
   'db:siteNotes': own,
+  'db:savedPaths': own,
+  'db:refusals': { purge: (c) => purgePrivateRefusals(c.db, c.isPrivate) },
+  'db:history': { purge: (c) => purgePrivateHistory(c.db, c.isPrivate) },
   // Finished ones only: a pending wake must still reopen its tab.
   'db:snoozes': { purge: (c) => purgePrivateSnoozes(c.db, c.isPrivate) },
   'db:devEnvironments': own,
@@ -127,6 +132,8 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   'local:tagged.meaning.model': none,
   'local:tagged.adopted': none,
   'local:tagged.lowpower.log': none,
+  // Written by the pages, not the worker.
+  'local:ui.next': none,
   'local:tagged.sites.mirror': own,
   'local:tagged.sites.localOnly': own,
   'local:taggedWorkspaceLinkRecords': {

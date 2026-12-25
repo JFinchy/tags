@@ -893,7 +893,7 @@ describe('upgrade from v9, v11, v13, v16 and v17 to the latest, with every older
 
     const db = new TaggedDb('tagged', { indexedDB: idb, IDBKeyRange });
     await db.open();
-    expect(db.verno).toBe(18);
+    expect(db.verno).toBe(19);
     for (const table of db.tables.map((t) => t.name)) {
       const rows = await db.table(table).toArray();
       if (table in stores) expect(rows, table).toEqual([row(table)]);
@@ -919,7 +919,7 @@ describe('upgrade from v9, v11, v13, v16 and v17 to the latest, with every older
 
     const db = new TaggedDb('tagged', { indexedDB: idb, IDBKeyRange });
     await db.open();
-    expect(db.verno).toBe(18);
+    expect(db.verno).toBe(19);
     expect(await db.tags.orderBy('key').toArray()).toEqual(
       [...tags].sort((a, b) => (a.key < b.key ? -1 : 1))
     );

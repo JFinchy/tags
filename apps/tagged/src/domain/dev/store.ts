@@ -8,7 +8,8 @@
 
 import type { TaggedDb } from '../db';
 import { fold } from '../tags/names';
-import { DevInputError, type Environment, normaliseOrigin } from './environments';
+import { MAX_ABOUT } from '../text-fields';
+import { DevInputError, type Environment, normaliseOrigin, normaliseSite } from './environments';
 import type { QueryPreset } from './presets';
 import {
   type AuthProfile,
@@ -40,14 +41,19 @@ function checkName(name: string, what: string): string {
 
 /** Throws when another row of the same kind already holds this folded name. */
 async function assertNameFree(
-  table: { toArray(): Promise<Array<{ id: string; name?: string; label?: string }>> },
+  table: {
+    toArray(): Promise<Array<{ id: string; name?: string; label?: string; site?: string }>>;
+  },
   id: string,
   folded: string,
-  what: string
+  what: string,
+  /** Addresses only: a name is unique within its site, the shared group being one. */
+  site?: string
 ): Promise<void> {
   const rows = await table.toArray();
   const clash = rows.some(
-    (row) => row.id !== id && fold((row.name ?? row.label ?? '').trim()) === folded
+    (row) =>
+      row.id !== id && row.site === site && fold((row.name ?? row.label ?? '').trim()) === folded
   );
   if (clash) throw new DevInputError(`A ${what} named "${folded}" already exists.`);
 }
@@ -69,18 +75,33 @@ export async function listEnvironments(db: TaggedDb): Promise<Environment[]> {
 
 export async function saveEnvironment(
   db: TaggedDb,
-  input: { id?: string; label: string; origin: string },
+  /** `site` left out: what is stored stays. `''`: back to the shared group. */
+  input: { id?: string; label: string; origin: string; site?: string },
   now: Now
 ): Promise<Environment> {
   const label = checkName(input.label, 'environment');
   const origin = normaliseOrigin(input.origin);
+  const given = input.site ? normaliseSite(input.site) : input.site;
   const id = input.id ?? crypto.randomUUID();
-  if (input.id !== undefined) await requireExisting(db.devEnvironments, input.id);
-  await assertNameFree(db.devEnvironments, id, fold(label), 'environment');
-  const existing = input.id === undefined ? undefined : await db.devEnvironments.get(input.id);
-  const row: Environment = { id, label, origin, createdAt: existing?.createdAt ?? now() };
-  await db.devEnvironments.put(row);
-  return row;
+  return db.transaction('rw', db.devEnvironments, async () => {
+    const existing =
+      input.id === undefined
+        ? undefined
+        : await requireExisting<Environment>(db.devEnvironments, input.id);
+    const site = (given ?? existing?.site) || undefined;
+    await assertNameFree(db.devEnvironments, id, fold(label), 'environment', site);
+    const row: Environment = {
+      ...existing,
+      id,
+      label,
+      origin,
+      createdAt: existing?.createdAt ?? now(),
+    };
+    if (site === undefined) delete row.site;
+    else row.site = site;
+    await db.devEnvironments.put(row);
+    return row;
+  });
 }
 
 export async function deleteEnvironment(db: TaggedDb, id: string): Promise<boolean> {
@@ -114,6 +135,15 @@ function checkParams(params: unknown): Record<string, string> {
   return out;
 }
 
+/** A preset from outside, held to the same checks as one typed into the form. */
+export function parsePreset(raw: Record<string, unknown>): Omit<QueryPreset, 'createdAt'> {
+  const { id, name, params } = raw;
+  if (typeof id !== 'string' || id === '' || id.length > 200 || typeof name !== 'string') {
+    throw new DevInputError('A preset needs an id and a name.');
+  }
+  return { id, name: checkName(name, 'preset'), params: checkParams(params) };
+}
+
 export async function savePreset(
   db: TaggedDb,
   input: { id?: string; name: string; params: Record<string, string> },
@@ -125,7 +155,13 @@ export async function savePreset(
   if (input.id !== undefined) await requireExisting(db.queryPresets, input.id);
   await assertNameFree(db.queryPresets, id, fold(name), 'preset');
   const existing = input.id === undefined ? undefined : await db.queryPresets.get(input.id);
-  const row: QueryPreset = { id, name, params, createdAt: existing?.createdAt ?? now() };
+  const row: QueryPreset = {
+    ...existing,
+    id,
+    name,
+    params,
+    createdAt: existing?.createdAt ?? now(),
+  };
   await db.queryPresets.put(row);
   return row;
 }
@@ -250,19 +286,30 @@ export async function saveProfile(
     /** A `null` value keeps the stored one. */
     localStorage?: Record<string, string | null>;
     cookies?: CookieInput[];
+    /** Left out: what is stored stays. */
+    about?: string;
+    auto?: boolean;
   },
   now: Now
 ): Promise<AuthProfile> {
   const name = checkName(input.name, 'profile');
   validateProfilePattern(input.pattern);
   checkPort(input.port);
+  if (input.about !== undefined && input.about.length > MAX_ABOUT) {
+    throw new DevInputError('That description is too long.');
+  }
   const id = input.id ?? crypto.randomUUID();
   const existing =
     input.id === undefined
       ? undefined
       : await requireExisting<AuthProfile>(db.authProfiles, input.id);
   await assertNameFree(db.authProfiles, id, fold(name), 'profile');
+  // The form's own fields are replaced whole (left out: removed); everything else stays.
+  const { port: _p, localStorage: _l, cookies: _c, ...kept } = existing ?? ({} as AuthProfile);
   const row: AuthProfile = {
+    ...kept,
+    ...(input.about === undefined ? {} : { about: input.about }),
+    ...(input.auto === undefined ? {} : { auto: input.auto === true }),
     id,
     name,
     pattern: input.pattern,

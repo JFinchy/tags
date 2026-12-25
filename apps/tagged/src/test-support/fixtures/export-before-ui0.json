@@ -1,0 +1,103 @@
+{
+  "format": "tagged-export",
+  "version": 1,
+  "exportedAt": 1800000000000,
+  "app": {
+    "version": "0.1.0"
+  },
+  "settings": {
+    "shelf": {
+      "enabled": false,
+      "untaggedIdleMs": 86400000,
+      "taggedIdleMs": 604800000,
+      "warnLeadMs": 7200000,
+      "sweepIntervalMin": 30,
+      "groups": "unit"
+    },
+    "tags": {
+      "domainSuggestions": true,
+      "titleTags": false
+    },
+    "search": {
+      "retrievalCounter": true
+    }
+  },
+  "tags": [
+    {
+      "id": "2a4c635d-e0bb-44b2-82e5-6dee6df03ed3",
+      "name": "work",
+      "key": "work",
+      "color": "yellow",
+      "inherits": true,
+      "createdAt": 1002
+    },
+    {
+      "id": "585c1e4d-4e33-48f9-9eef-f59017af7071",
+      "name": "work/x",
+      "key": "work/x",
+      "color": "grey",
+      "inherits": true,
+      "createdAt": 1002
+    }
+  ],
+  "pages": [
+    {
+      "key": "https://docs.example/a",
+      "url": "https://docs.example/a",
+      "title": "A",
+      "tags": [
+        "work",
+        "work/x"
+      ],
+      "tagIds": [
+        "2a4c635d-e0bb-44b2-82e5-6dee6df03ed3",
+        "585c1e4d-4e33-48f9-9eef-f59017af7071"
+      ],
+      "retrievals": 0,
+      "createdAt": 1002,
+      "updatedAt": 1002,
+      "note": "n"
+    }
+  ],
+  "stashedGroups": [
+    {
+      "id": "g1",
+      "title": "G",
+      "color": "red",
+      "pageKeys": [
+        "https://docs.example/a"
+      ],
+      "stashedAt": 7
+    }
+  ],
+  "retrievalWeeks": {},
+  "reading": [
+    {
+      "key": "https://docs.example/a",
+      "status": "reading",
+      "addedAt": 5,
+      "progress": 0.5
+    }
+  ],
+  "sites": [
+    {
+      "pattern": "docs.example",
+      "name": "Docs",
+      "defaultTags": [
+        "docs"
+      ],
+      "createdAt": 1001,
+      "updatedAt": 1001
+    }
+  ],
+  "workspaces": [
+    {
+      "name": "Client",
+      "color": "blue",
+      "include": [
+        "work"
+      ],
+      "exclude": []
+    }
+  ]
+}

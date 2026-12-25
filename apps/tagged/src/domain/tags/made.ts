@@ -1,7 +1,7 @@
 import { readMergeUndos } from '../context/duplicates';
 import type { Tag, TaggedDb } from '../db';
 import { readReadingUndo } from '../reading/store';
-import { tagKey } from './names';
+import { isPersonalised, tagKey } from './names';
 
 /** A tag that a job (an import, folder names to tags) created, as it was when it was made. */
 export interface MadeTag {
@@ -41,6 +41,7 @@ export async function removeUnusedMadeTags(db: TaggedDb, made: readonly MadeTag[
       tag.name === mine.name &&
       tag.color === mine.color &&
       tag.colorSet !== true &&
+      !isPersonalised(tag) &&
       tag.createdAt === mine.createdAt;
     if (!same || named.has(mine.key) || held.has(mine.id)) continue;
     if ((await db.pages.where('tagIds').equals(mine.id).count()) === 0) {

@@ -7,7 +7,7 @@ const PAGE_URL = new URL('./2026-12-ui-v2.html', import.meta.url).href;
 const out = process.argv[2] ?? mkdtempSync(join(tmpdir(), 'tagged-ui-'));
 mkdirSync(join(out, 'new'), { recursive: true });
 const L0 = Date.now(); const b = await chromium.launch(); const log = []; console.error("launch", Date.now() - L0);
-const page = async (n, w = 1440, h = 900) => { const p = await b.newPage({ viewport: { width: w, height: h }, reducedMotion: 'reduce', colorScheme: 'dark' }); p.setDefaultTimeout(5000); p.on('pageerror', (e) => log.push(`ERR ${n}: ${e.message.slice(0, 200)}`)); return p; };
+const page = async (n, w = 1440, h = 900) => { const p = await b.newPage({ viewport: { width: w, height: h }, reducedMotion: 'reduce', colorScheme: 'dark' }); p.setDefaultTimeout(process.env.CI ? 15000 : 5000); p.on('pageerror', (e) => log.push(`ERR ${n}: ${e.message.slice(0, 200)}`)); return p; };
 const ok = (n, v) => log.push(`${v ? 'ok  ' : 'FAIL'} ${n}`);
 const newRun = async () => {
   const p = await page('new'); await p.goto(PAGE_URL); const shot = (n) => p.screenshot({ path: `${out}/new/${n}.png` });
@@ -259,6 +259,14 @@ const found2 = async () => { const { p } = await start('found2'); const errs = [
   await p.reload(); for (let i = 0; i < 3; i++) await k('ArrowDown'); const was = await p.locator('#list .row.on .t').innerText(); await k('Alt+KeyE'); ok(`the full page keeps your place: ${was}`, (await p.locator('#fullbody .row.on .t').innerText()) === was); };
 const suggestPresent = async () => { const { p } = await start('suggestPresent', 'present'); await p.waitForTimeout(100); const go = p.locator('[data-do^="present"]:visible').filter({ hasText: 'Start presenting' }); if (await go.count()) await go.click(); ok('presenting', await p.evaluate(() => document.getElementById('ext').classList.contains('live-on'))); await p.keyboard.press('Escape'); if (!(await p.locator('#pal').isVisible())) await p.keyboard.press('Alt+KeyT'); await p.keyboard.press('Alt+KeyL'); await p.locator('#tagq').fill('trav'); const l = await p.locator('.sug:visible').allInnerTexts(); ok(`hidden tags are not offered: ${l}`, l.length === 1 && /New tag/.test(l[0])); await p.locator('#tagq').fill('food'); ok('nor by meaning', !(await p.locator('.sug:visible').allInnerTexts()).some((x) => /recipes/.test(x))); };
 const T0 = Date.now(), timed = (n, x) => x.finally(() => log.push(`ok   time ${n} ${((Date.now() - T0) / 1000).toFixed(1)}s`));
-for (const r of await Promise.allSettled([timed('newRun', newRun()), timed('small', small()), timed('select', select()), timed('move', move()), timed('tabsPage', tabsPage()), timed('tagsPage', tagsPage()), timed('dev', dev()), timed('spaces', spaces()), timed('suggest', suggest()), timed('suggestPresent', suggestPresent()), timed('found2', found2()), timed('sizes', sizes()), timed('keysNew', keysNew()), timed('cmds', cmds()), timed('looks', looks()), timed('contrast0', contrast(0)), timed('contrast4', contrast(4)), timed('contrast8', contrast(8)), timed('extra', extra()), timed('map0', mapAll(0)), timed('map1', mapAll(1)), timed('map2', mapAll(2)), timed('whole', wholeApp()), timed('memory', memory()), timed('projects', projects()), timed('timely', timely()), timed('present', present()), timed('dayend', dayEnd()), timed('journeys', journeys())])) if (r.reason) log.push(`STOPPED ${r.reason.message.slice(0, 400)}`);
+const tasks = [() => timed('newRun', newRun()), () => timed('small', small()), () => timed('select', select()), () => timed('move', move()), () => timed('tabsPage', tabsPage()), () => timed('tagsPage', tagsPage()), () => timed('dev', dev()), () => timed('spaces', spaces()), () => timed('suggest', suggest()), () => timed('suggestPresent', suggestPresent()), () => timed('found2', found2()), () => timed('sizes', sizes()), () => timed('keysNew', keysNew()), () => timed('cmds', cmds()), () => timed('looks', looks()), () => timed('contrast0', contrast(0)), () => timed('contrast4', contrast(4)), () => timed('contrast8', contrast(8)), () => timed('extra', extra()), () => timed('map0', mapAll(0)), () => timed('map1', mapAll(1)), () => timed('map2', mapAll(2)), () => timed('whole', wholeApp()), () => timed('memory', memory()), () => timed('projects', projects()), () => timed('timely', timely()), () => timed('present', present()), () => timed('dayend', dayEnd()), () => timed('journeys', journeys())];
+const pool = process.env.CI ? 4 : 8;
+let nextTask = 0;
+await Promise.all(Array.from({ length: Math.min(pool, tasks.length) }, async () => {
+  while (nextTask < tasks.length) {
+    const run = tasks[nextTask++];
+    try { await run(); } catch (r) { log.push(`STOPPED ${String(r?.message ?? r).slice(0, 400)}`); }
+  }
+}));
 console.log(log.join("\n")); const C0 = Date.now(); await b.close(); console.error("close", Date.now() - C0);
 if (log.some((x) => /^(FAIL|ERR|STOPPED)/.test(x))) process.exitCode = 1;

@@ -9,6 +9,7 @@
  */
 import type { PageMeta, TaggedDb } from '../db';
 import type { ExcerptRow, SummaryRow } from '../search/store';
+import { isPersonalised } from '../tags/names';
 import { tagPage } from '../tags/tags';
 import { isHttpUrl, normalisedKey, stripCredentials } from '../url-key';
 import { READING_UNDO_KEY, type ReadingRow, type ReadingStatus } from './types';
@@ -67,7 +68,7 @@ const keepUndo = (db: TaggedDb, undo: ReadingUndo) =>
 /** Everything about an article that reading it or editing it moves. Suggestions are not part. */
 const stateOf = (page: PageMeta | undefined, row?: ReadingRow) =>
   JSON.stringify([
-    row && [row.words, row.progress],
+    row && [row.words, row.progress, ...(row.keptAt === undefined ? [] : [row.keptAt])],
     page && [
       page.title,
       page.updatedAt,
@@ -75,6 +76,7 @@ const stateOf = (page: PageMeta | undefined, row?: ReadingRow) =>
       page.bookmarkId,
       page.note,
       [...page.tagIds].sort(),
+      ...(page.name === undefined ? [] : [page.name]),
     ],
   ]);
 
@@ -133,6 +135,14 @@ export interface Added {
   undoId?: string;
 }
 
+/** What a row holds besides where the reading stands: that starts again, the rest stays. */
+function beyondReading(row: ReadingRow | undefined): Partial<ReadingRow> {
+  if (!row) return {};
+  const { openedAt: _o, finishedAt: _f, progress: _p, words: _w, keptAt: _k, ...rest } = row;
+  const { suggested: _s, ...unknown } = rest;
+  return unknown;
+}
+
 /** Puts pages in the queue, saving those Tagged has not saved yet. Never closes anything. */
 export function addToReading(deps: ReadingDeps, incoming: readonly Incoming[]): Promise<Added> {
   const { db } = deps;
@@ -174,8 +184,9 @@ export function addToReading(deps: ReadingDeps, incoming: readonly Incoming[]): 
         });
         undo.created.push(key);
       }
-      undo.rows.push([key, (await db.reading.get(key)) ?? null]);
-      await db.reading.put({ key, status: 'unread', addedAt: at });
+      const stale = await db.reading.get(key);
+      undo.rows.push([key, stale ?? null]);
+      await db.reading.put({ ...beyondReading(stale), key, status: 'unread', addedAt: at });
       out.added.push(key);
     }
     if (out.added.length > 0) {
@@ -287,7 +298,7 @@ export function removeFromReading(
 
 /** A page this module made that nothing has been put on since. */
 const untouched = (p: PageMeta) =>
-  p.tagIds.length === 0 && !p.note && p.bookmarkId === undefined && p.retrievals === 0;
+  p.tagIds.length === 0 && !p.note && !p.name && p.bookmarkId === undefined && p.retrievals === 0;
 
 /** Whether the article has moved on from what the change being undone left. */
 async function changedSince(db: TaggedDb, undo: ReadingUndo, key: string): Promise<boolean> {
@@ -334,6 +345,8 @@ export function undoReading(deps: ReadingDeps, id: string): Promise<Undone> {
       });
     }
     for (const tagId of undo.newTags) {
+      const tag = await db.tags.get(tagId);
+      if (tag && isPersonalised(tag)) continue;
       if ((await db.pages.where('tagIds').equals(tagId).count()) === 0) await db.tags.delete(tagId);
     }
     for (const page of undo.removed) {
@@ -465,4 +478,6 @@ export async function carryReading(db: TaggedDb, from: readonly string[], to: st
 /** Whether a row is still the one a merge gave: nothing opened, marked or read since. */
 export const sameReading = (a: ReadingRow | undefined, b: ReadingRow) =>
   a !== undefined &&
-  (['status', 'openedAt', 'finishedAt', 'progress', 'words'] as const).every((k) => a[k] === b[k]);
+  (['status', 'openedAt', 'finishedAt', 'progress', 'words', 'keptAt'] as const).every(
+    (k) => a[k] === b[k]
+  );

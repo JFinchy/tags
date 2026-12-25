@@ -8,6 +8,7 @@ import type { PageMeta, Tag } from '../db';
  *  - tags: the union, local ones first;
  *  - title, url, bookmarkId, source: local wins (they describe this device's bookmark); the
  *    incoming value only fills a gap;
+ *  - name (the person's own): as the note;
  *  - note: local wins when both have one (never overwrite text the user has here); else incoming;
  *  - retrievals: the larger (a count can only grow, and adding would double on a re-import);
  *  - createdAt: the earlier; updatedAt: the later.
@@ -17,7 +18,12 @@ export function mergePage(local: PageMeta, incoming: PageMeta): PageMeta {
   const note = local.note?.trim() ? local.note : incoming.note?.trim() ? incoming.note : undefined;
   const bookmarkId = local.bookmarkId ?? incoming.bookmarkId;
   const source = local.source ?? incoming.source;
+  const name = local.name?.trim() ? local.name : incoming.name?.trim() ? incoming.name : undefined;
+  // Fields this version does not know are kept from both sides. `titleBase` is per device.
+  const { titleBase: _theirs, ...theirs } = incoming;
   const merged: PageMeta = {
+    ...theirs,
+    ...local,
     key: local.key,
     url: local.url,
     title: local.title.trim() ? local.title : incoming.title,
@@ -27,15 +33,26 @@ export function mergePage(local: PageMeta, incoming: PageMeta): PageMeta {
     retrievals: Math.max(local.retrievals, incoming.retrievals),
   };
   if (note !== undefined) merged.note = note;
+  else delete merged.note;
+  if (name !== undefined) merged.name = name;
+  else delete merged.name;
   if (bookmarkId !== undefined) merged.bookmarkId = bookmarkId;
   if (source !== undefined) merged.source = source;
-  if (local.titleBase !== undefined) merged.titleBase = local.titleBase; // per device: never from a file
   return merged;
 }
 
-/** A tag from the file joining the local tag of the same key: the local name and colour stay. */
-export function mergeTag(local: Tag, incoming: Tag): Tag {
-  return { ...local, createdAt: Math.min(local.createdAt, incoming.createdAt) };
+/**
+ * A tag from the file joining the local tag of the same key: the local name and colour stay; the
+ * emoji, the description and the number key fill gaps. `taken`: keys other tags already hold.
+ */
+export function mergeTag(local: Tag, incoming: Tag, taken: ReadonlySet<number> = new Set()): Tag {
+  const merged: Tag = { ...local, createdAt: Math.min(local.createdAt, incoming.createdAt) };
+  if (merged.emoji === undefined && incoming.emoji !== undefined) merged.emoji = incoming.emoji;
+  if (merged.about === undefined && incoming.about !== undefined) merged.about = incoming.about;
+  if (merged.slot === undefined && incoming.slot !== undefined && !taken.has(incoming.slot)) {
+    merged.slot = incoming.slot;
+  }
+  return merged;
 }
 
 export const pagesEqual = (a: PageMeta, b: PageMeta): boolean =>
@@ -43,6 +60,7 @@ export const pagesEqual = (a: PageMeta, b: PageMeta): boolean =>
   a.url === b.url &&
   a.title === b.title &&
   a.note === b.note &&
+  a.name === b.name &&
   a.bookmarkId === b.bookmarkId &&
   a.source === b.source &&
   a.titleBase === b.titleBase &&

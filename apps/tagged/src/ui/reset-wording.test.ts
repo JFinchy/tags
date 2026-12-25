@@ -29,6 +29,10 @@ const NAMED: Record<Table, string | null> = {
   siteNotes: 'site rules and their notes',
   snoozes: 'snoozed tabs',
   reading: 'your reading list',
+  savedPaths: 'saved site paths',
+  // Only the new interface writes these two; neither holds anything the person made by hand.
+  refusals: null,
+  history: null,
 };
 
 describe('the Reset warning', () => {
@@ -39,7 +43,10 @@ describe('the Reset warning', () => {
   });
 
   it('names what is deleted and what stays', () => {
-    for (const table of RESET_CLEARED) expect(deleted, table).toContain(NAMED[table]);
+    for (const table of RESET_CLEARED) {
+      const phrase = NAMED[table];
+      if (phrase !== null) expect(deleted, table).toContain(phrase);
+    }
     for (const table of RESET_KEPT) {
       const phrase = NAMED[table];
       if (phrase !== null) expect(kept, table).toContain(phrase);

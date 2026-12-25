@@ -56,3 +56,7 @@ export function colorForName(name: string): TagColor {
 const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 /** Names as a person reads them: "Tab 2" before "Tab 10". */
 export const naturalCompare = (a: string, b: string): number => collator.compare(a, b);
+
+/** The person gave the tag something of their own, so no job's Undo may delete it. */
+export const isPersonalised = (tag: { emoji?: string; about?: string; slot?: number }): boolean =>
+  tag.emoji !== undefined || tag.about !== undefined || tag.slot !== undefined;

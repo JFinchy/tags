@@ -2,6 +2,7 @@
 
 ## Critical
 
+- [ ] Tagged UI-0 saved fields: database upgrade on a real profile, export and import with the new fields, three developer addresses - see `tagged-ui0-saved-fields.md`
 - [ ] Suspending never costs a call or typed text (low power on) - see `tagged-mem-safe-suspend.md`
 - [ ] Tagged foundations fixes: pages asking before they close, in-page palette clicks and focus, shortcut feedback - see `tagged-foundations-fixes.md`
 - [ ] Tagged: nothing listed or saved from private windows - see `tagged-private-windows.md`

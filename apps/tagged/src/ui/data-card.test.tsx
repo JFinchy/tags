@@ -178,6 +178,37 @@ describe('DataCard export, import, reset', () => {
     );
   });
 
+  it('the import report says what was left out, in plain words', async () => {
+    const { t } = make({
+      'data.import': () => ({
+        ok: true,
+        pagesAdded: 0,
+        pagesMerged: 0,
+        tagsAdded: 0,
+        workspacesAdded: 0,
+        workspacesKept: 0,
+        workspacesOverLimit: 0,
+        rejected: { pages: 0, tags: 0, groups: 0, sites: 0, workspaces: 0, savedPaths: 2 },
+        settingsApplied: [],
+        keptYours: { tags: 1, savedPaths: 2 },
+        settingsLeftOut: ['shelf.untaggedIdleMs'],
+        rulesLimited: 1,
+        savedPathsElsewhere: 1,
+      }),
+    });
+    render(<DataCard transport={t} />);
+    const input = await screen.findByLabelText('Import file');
+    fireEvent.change(input, { target: { files: [new File(['{}'], 'e.json')] } });
+    await waitFor(() =>
+      expect(screen.getByTestId('data-note').textContent).toContain(
+        ' 2 invalid rows skipped. Yours were kept where the file differs: 1 tag, 2 saved paths.' +
+          ' Left out, so that no more tabs close than before: Shelf time for untagged tabs,' +
+          ' closing options of 1 site rule. Change these in Settings if you want them.' +
+          ' 1 saved path was left out: the address is not one of the site’s.'
+      )
+    );
+  });
+
   it('a file over 50 MB is refused in the page without sending anything', async () => {
     const { t, calls } = make();
     render(<DataCard transport={t} />);

@@ -4,18 +4,21 @@ import type { Environment } from './dev/environments';
 import type { QueryPreset } from './dev/presets';
 import type { AuthProfile } from './dev/profiles';
 import type { GithubItem } from './github/types';
+import type { HistoryRow } from './history/types';
 import type { ReadingRow } from './reading/types';
+import type { RefusalRow } from './refusals/store';
 import {
   type EmbeddingRow,
   type ExcerptRow,
   purgeWithPages,
   type SummaryRow,
 } from './search/store';
+import type { SavedPath } from './sites/saved-paths';
 import type { Workspace } from './workspaces/types';
 
 /**
  * Tagged's IndexedDB (Dexie). v1 (M0b): the close journal and `meta`. v2 (M1a): tags and page
- * metadata. v3 (M1c): stashed groups. v4 (M2): the Shelf log. v5 (M2-3): session snapshots. v6: snapshot `seq` and `restorable` indexes. v7 (M2b-1): site descriptions. v8 (M2b-2): snoozes. v9 (M3): dev environments, query presets and auth profiles. v11 (M4-2): embeddings and page excerpts.
+ * metadata. v3 (M1c): stashed groups. v4 (M2): the Shelf log. v5 (M2-3): session snapshots. v6: snapshot `seq` and `restorable` indexes. v7 (M2b-1): site descriptions. v8 (M2b-2): snoozes. v9 (M3): dev environments, query presets and auth profiles. v11 (M4-2): embeddings and page excerpts. v19 (UI-0): saved paths, refused suggestions, the History log, and address names unique per site.
  */
 
 /** Chrome's nine tab-group colours. A tag's colour is one of them, so a tag matches the group it opens as. */
@@ -50,6 +53,12 @@ export interface Tag {
    */
   inherits?: boolean;
   createdAt: number;
+  /** One emoji shown with the tag (UI-0). No index. */
+  emoji?: string;
+  /** What the tag is for, in the person's words (UI-0). No index. */
+  about?: string;
+  /** The number key, 1 to 9, that puts this tag on pages (UI-0). One tag per key. No index. */
+  slot?: number;
 }
 
 /**
@@ -62,6 +71,8 @@ export interface PageMeta {
   key: string;
   url: string;
   title: string;
+  /** The person's own name for the page (UI-0), shown instead of `title`. No index. */
+  name?: string;
   tagIds: string[];
   note?: string;
   bookmarkId?: string;
@@ -345,6 +356,9 @@ export class TaggedDb extends Dexie {
   snapshots!: Table<Snapshot, string>;
   siteNotes!: Table<SiteNote, string>;
   snoozes!: Table<Snooze, string>;
+  savedPaths!: Table<SavedPath, string>;
+  refusals!: Table<RefusalRow, string>;
+  history!: Table<HistoryRow, string>;
   devEnvironments!: Table<Environment, string>;
   queryPresets!: Table<QueryPreset, string>;
   authProfiles!: Table<AuthProfile, string>;
@@ -431,6 +445,15 @@ export class TaggedDb extends Dexie {
     this.version(17).stores({ splitPairs: 'id, *keys, partnerTabId, at' });
     // v18 (M4.5-1): the reading queue, keyed by the page's key. Additive: v1 to v17 carry over.
     this.version(18).stores({ reading: 'key' });
+    // v19 (UI-0): saved paths, refused suggestions and the History log. An address's name is now
+    // unique within its site (checked where it is saved), so the unique index goes. No row is
+    // rewritten, and IndexedDB applies the whole change or none of it.
+    this.version(19).stores({
+      devEnvironments: 'id, label, createdAt',
+      savedPaths: 'id, site',
+      refusals: 'key',
+      history: 'id, at',
+    });
     purgeWithPages(this);
   }
 }

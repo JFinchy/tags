@@ -18,6 +18,8 @@ export interface Environment {
   /** `scheme://host[:port]`, no path, query, hash or credentials, default port dropped. */
   origin: string;
   createdAt: number;
+  /** The site it belongs to, `host[:port]` (UI-0). Absent: shared, and offered on every site. */
+  site?: string;
 }
 
 const HTTP = /^https?:$/;
@@ -77,4 +79,28 @@ export function swapOrigin(url: string, targetOrigin: string): string {
     throw new DevInputError(`Switching was refused: the result would leave ${target.origin}.`);
   }
   return next.href;
+}
+
+/** A site's id: a lower-case `host[:port]`, nothing else. Throws `DevInputError`. */
+export function normaliseSite(input: string): string {
+  const site = input.trim().toLowerCase();
+  if (site.length <= 260 && site === parseHttp(`http://${site}`, 'A site').host) return site;
+  throw new DevInputError(`A site is a host, with a port if it needs one: ${input.slice(0, 80)}`);
+}
+
+/**
+ * The addresses in the order to offer them on `pageUrl`: those of its site, then the shared ones,
+ * then other sites'. A page is on a site when its host is the site's, or its origin is one of the
+ * site's addresses. Nothing is left out.
+ */
+export function byRelevance(all: readonly Environment[], pageUrl: string): Environment[] {
+  const origin = pageOrigin(pageUrl);
+  const host = origin === undefined ? undefined : new URL(origin).host;
+  const here = new Set(
+    all.flatMap((e) =>
+      e.site !== undefined && (e.site === host || e.origin === origin) ? [e.site] : []
+    )
+  );
+  const rank = (e: Environment) => (e.site === undefined ? 1 : here.has(e.site) ? 0 : 2);
+  return [...all].sort((a, b) => rank(a) - rank(b));
 }

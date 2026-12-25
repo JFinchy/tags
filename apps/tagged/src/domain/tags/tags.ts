@@ -246,7 +246,7 @@ export async function renameTag(
   const newName = validName(to);
   return db.transaction(
     'rw',
-    [db.tags, db.pages, db.workspaces, db.learned, db.meta, db.reading],
+    [db.tags, db.pages, db.workspaces, db.learned, db.meta, db.reading, db.savedPaths],
     async () => {
       const done = await applyChange(
         db,

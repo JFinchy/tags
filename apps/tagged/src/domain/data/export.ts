@@ -2,13 +2,10 @@ import type { ChromeApi } from '../../platform/chrome-api';
 import { readSelection } from '../bookmarks/scope';
 import type { TaggedDb } from '../db';
 import { RETRIEVAL_META_KEY, sanitiseCounter } from '../retrieval/counter';
-import {
-  parseSearchSettings,
-  parseShelfSettings,
-  parseTagsSettings,
-  SETTINGS_KEY,
-} from '../settings';
+import { SETTINGS_KEY } from '../settings';
+import { exportedSettings } from '../settings/portable';
 import type { SiteLookup } from '../sites/registry';
+import type { SavedPath } from '../sites/saved-paths';
 import { loadSiteRules } from '../sites/store';
 import { listWorkspaces } from '../workspaces/store';
 import {
@@ -16,6 +13,7 @@ import {
   EXPORT_VERSION,
   type ExportedPage,
   type ExportedSite,
+  type ExportedWorkspace,
   type TaggedExport,
 } from './format';
 
@@ -52,22 +50,96 @@ async function adoptedFolderPaths(api: ChromeApi): Promise<Array<{ title: string
   return out;
 }
 
+const RULE_OPTIONS = [
+  'name',
+  'defaultTags',
+  'duplicates',
+  'shelf',
+  'memory',
+  'private',
+  'autoTags',
+  'openBeside',
+  'openIn',
+  'homeUrl',
+] as const;
+
 async function exportSites(api: ChromeApi, db: TaggedDb): Promise<ExportedSite[]> {
   const { rules } = await loadSiteRules(api);
   const notes = new Map((await db.siteNotes.toArray()).map((n) => [n.id, n.description]));
   return rules.map((r) => ({
     pattern: r.pattern,
-    ...(r.name === undefined ? {} : { name: r.name }),
-    ...(r.defaultTags === undefined ? {} : { defaultTags: r.defaultTags }),
-    ...(r.duplicates === undefined ? {} : { duplicates: r.duplicates }),
-    ...(r.shelf === undefined ? {} : { shelf: r.shelf }),
-    ...(r.memory === undefined ? {} : { memory: r.memory }),
-    ...(r.private === undefined ? {} : { private: r.private }),
-    ...(r.autoTags === undefined ? {} : { autoTags: r.autoTags }),
+    ...Object.fromEntries(RULE_OPTIONS.flatMap((k) => (r[k] === undefined ? [] : [[k, r[k]]]))),
     ...(notes.get(r.id) ? { description: notes.get(r.id) as string } : {}),
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
   }));
+}
+
+async function exportWorkspaces(db: TaggedDb): Promise<ExportedWorkspace[]> {
+  return (await listWorkspaces(db)).map(({ name, color, include, exclude, emoji, note }) => ({
+    name,
+    color,
+    include,
+    exclude,
+    ...(emoji ? { emoji } : {}),
+    ...(note ? { note } : {}),
+  }));
+}
+
+/** Addresses, query presets, saved paths and refusals, without anything on a private site. */
+async function exportExtras(
+  db: TaggedDb,
+  isPrivate: (url: string) => boolean
+): Promise<Pick<TaggedExport, 'environments' | 'queryPresets' | 'savedPaths' | 'refusals'>> {
+  const [environments, presets, savedPaths, refusals] = await db.transaction(
+    'r',
+    db.devEnvironments,
+    db.queryPresets,
+    db.savedPaths,
+    db.refusals,
+    () =>
+      Promise.all([
+        db.devEnvironments.toArray(),
+        db.queryPresets.toArray(),
+        db.savedPaths.toArray(),
+        db.refusals.toArray(),
+      ])
+  );
+  const onSite = (site: string | undefined) => site !== undefined && isPrivate(`https://${site}/`);
+  // A saved path opens on any address of its site: private on one of them is private.
+  const privatePath = (p: SavedPath) => {
+    const origins = p.origin
+      ? [p.origin]
+      : [
+          `https://${p.site}`,
+          ...environments.filter((e) => e.site === p.site).map((e) => e.origin),
+        ];
+    return onSite(p.site) || origins.some((origin) => isPrivate(`${origin}${p.path}`));
+  };
+  const out: Pick<TaggedExport, 'environments' | 'queryPresets' | 'savedPaths' | 'refusals'> = {
+    // A preset is a name and query options: no address in it.
+    queryPresets: presets.map(({ id, name, params, createdAt }) => ({
+      id,
+      name,
+      params,
+      createdAt,
+    })),
+    environments: environments
+      .filter((e) => !isPrivate(e.origin) && !onSite(e.site))
+      .map(({ id, label, origin, site, createdAt }) => ({
+        id,
+        label,
+        origin,
+        ...(site === undefined ? {} : { site }),
+        createdAt,
+      })),
+    savedPaths: savedPaths.filter((p) => !privatePath(p)),
+    refusals: refusals.filter((r) => !isPrivate(r.key)),
+  };
+  for (const key of ['environments', 'queryPresets', 'savedPaths', 'refusals'] as const) {
+    if (out[key]?.length === 0) delete out[key];
+  }
+  return out;
 }
 
 /** Builds the export. The button in Settings and the e2e harness both call exactly this. */
@@ -114,6 +186,7 @@ export async function buildExport(
       p.source === 'adopted' &&
       p.tagIds.length === 0 &&
       !p.note &&
+      !p.name &&
       p.retrievals === 0 &&
       !queued.has(p.key)
     )
@@ -130,13 +203,17 @@ export async function buildExport(
       updatedAt: p.updatedAt,
     };
     if (p.note) row.note = p.note;
+    if (p.name) row.name = p.name;
     if (p.source) row.source = p.source;
     exportedPages.push(row);
   }
   const exportedGroups = groups.flatMap((g) => {
     const pageKeys = g.pageKeys.filter((k) => !options.sites.isPrivateUrl(k));
     // A group that only held private pages says nothing a reader may see.
-    return pageKeys.length === 0 && g.pageKeys.length > 0 ? [] : [{ ...g, pageKeys }];
+    if (pageKeys.length === 0 && g.pageKeys.length > 0) return [];
+    // The Shelf's Undo state (`shelf`, `pending`) belongs to this browser session.
+    const { id, title, color, stashedAt } = g;
+    return [{ id, title, color, pageKeys, stashedAt }];
   });
   const at = options.now();
   const file: TaggedExport = {
@@ -144,11 +221,7 @@ export async function buildExport(
     version: EXPORT_VERSION,
     exportedAt: at,
     app: { version: options.appVersion },
-    settings: {
-      shelf: parseShelfSettings(stored),
-      tags: parseTagsSettings(stored),
-      search: parseSearchSettings(stored),
-    },
+    settings: exportedSettings(stored),
     tags: tags.map((t) => ({
       id: t.id,
       name: t.name,
@@ -157,6 +230,9 @@ export async function buildExport(
       ...(t.colorSet ? { colorSet: true } : {}),
       ...(t.inherits ? { inherits: true } : {}),
       createdAt: t.createdAt,
+      ...(t.emoji ? { emoji: t.emoji } : {}),
+      ...(t.about ? { about: t.about } : {}),
+      ...(t.slot === undefined ? {} : { slot: t.slot }),
     })),
     pages: exportedPages,
     stashedGroups: exportedGroups,
@@ -169,15 +245,9 @@ export async function buildExport(
   if (queue.length > 0) file.reading = queue;
   const sites = await exportSites(api, db);
   if (sites.length > 0) file.sites = sites;
-  const workspaces = await listWorkspaces(db);
-  if (workspaces.length > 0) {
-    file.workspaces = workspaces.map(({ name, color, include, exclude }) => ({
-      name,
-      color,
-      include,
-      exclude,
-    }));
-  }
+  const workspaces = await exportWorkspaces(db);
+  if (workspaces.length > 0) file.workspaces = workspaces;
+  Object.assign(file, await exportExtras(db, (url) => options.sites.isPrivateUrl(url)));
   const adopted = await adoptedFolderPaths(api);
   if (adopted.length > 0) file.adoptedFolders = adopted;
   return {

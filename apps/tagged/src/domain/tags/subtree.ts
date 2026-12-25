@@ -5,7 +5,6 @@ import type { PageMeta, Tag, TaggedDb } from '../db';
 import type { ReadingUndo } from '../reading/store';
 import { READING_UNDO_KEY, type ReadingRow } from '../reading/types';
 import { cyrb53 } from '../snapshots/capture';
-import type { Workspace } from '../workspaces/types';
 import { movedName, sameTag, tagCovers } from './match';
 import { fold, MAX_NEW_LEVELS, MAX_TAG_NAME_LENGTH, normaliseTagName, tagKey } from './names';
 
@@ -96,6 +95,10 @@ export interface UndoRecord {
   rules: RuleEdit[];
   learned: Array<{ h: string; before: Words; after: Words }>;
   recoloured?: Recoloured[];
+  /** What merge targets took over from the tags merged into them. */
+  given?: Given[];
+  /** Saved paths whose tag names the change rewrote. */
+  paths?: Array<{ id: string; before: string[]; after: string[] }>;
 }
 
 export const pageHash = (key: string): string => cyrb53(key);
@@ -136,8 +139,22 @@ interface Plan {
   /** Tags that stay where they are and take a merged tag's chosen colour. */
   recolour: Tag[];
   recoloured: Recoloured[];
+  given: Given[];
   merges: number;
 }
+
+const OWN = ['emoji', 'about', 'slot'] as const;
+type Personal = Pick<Tag, (typeof OWN)[number]>;
+interface Given {
+  id: string;
+  fields: Personal;
+}
+
+/** What `from` has of the person's own that `to` lacks. */
+const gapsOf = (to: Tag, from: Tag): Personal =>
+  Object.fromEntries(
+    OWN.flatMap((k) => (to[k] === undefined && from[k] !== undefined ? [[k, from[k]]] : []))
+  );
 
 /** What a change does to the tag rows. `to` is already checked. */
 export function planTags(tags: readonly Tag[], change: TagChange): Plan {
@@ -146,7 +163,7 @@ export function planTags(tags: readonly Tag[], change: TagChange): Plan {
       change.scope === 'all' ? tagCovers(change.name, t.name) : sameTag(change.name, t.name)
     );
     const moved = gone.map((before) => ({ before }));
-    return { moved, writes: [], recolour: [], recoloured: [], merges: 0 };
+    return { moved, writes: [], recolour: [], recoloured: [], given: [], merges: 0 };
   }
   const sources = tags
     .filter((t) => tagCovers(change.name, t.name))
@@ -156,6 +173,7 @@ export function planTags(tags: readonly Tag[], change: TagChange): Plan {
   const writes: Tag[] = [];
   const recolour = new Map<string, Tag>();
   const recoloured: Recoloured[] = [];
+  const given: Given[] = [];
   let merges = 0;
   const moved = sources.map((before): MovedTag => {
     const name = movedName(before.name, change.name, change.to) as string;
@@ -164,9 +182,17 @@ export function planTags(tags: readonly Tag[], change: TagChange): Plan {
     if (final) {
       merges += 1;
       // The target's chosen colour stays; an automatic target takes the source's chosen one.
-      if (!final.colorSet && before.colorSet) {
-        recoloured.push({ id: final.id, color: final.color, after: before.color });
-        const chosen = { ...final, color: before.color, colorSet: true };
+      // It also takes the emoji, description and number key it lacks.
+      const fields = gapsOf(final, before);
+      const colour = !final.colorSet && before.colorSet;
+      if (colour) recoloured.push({ id: final.id, color: final.color, after: before.color });
+      if (Object.keys(fields).length > 0) given.push({ id: final.id, fields });
+      if (colour || Object.keys(fields).length > 0) {
+        const chosen: Tag = {
+          ...final,
+          ...fields,
+          ...(colour ? { color: before.color, colorSet: true } : {}),
+        };
         finals.set(key, chosen);
         const at = writes.indexOf(final);
         if (at < 0) recolour.set(chosen.id, chosen);
@@ -180,7 +206,7 @@ export function planTags(tags: readonly Tag[], change: TagChange): Plan {
     }
     return { before, finalId: final.id, finalName: final.name };
   });
-  return { moved, writes, recolour: [...recolour.values()], recoloured, merges };
+  return { moved, writes, recolour: [...recolour.values()], recoloured, given, merges };
 }
 
 /** Site-rule default tags after the change (only the rules that change). */
@@ -206,8 +232,8 @@ export function planRules(
  * Workspaces that change. A rename rewrites their terms. A delete takes out each term that
  * covered a deleted tag and now covers nothing, so no exclude is left pointing at nothing.
  */
-export function planWorkspaces(
-  all: readonly Workspace[],
+export function planWorkspaces<W extends Lists>(
+  all: readonly W[],
   change: TagChange,
   tags: readonly Tag[],
   gone: readonly MovedTag[]
@@ -383,6 +409,7 @@ const TABLES = (db: TaggedDb) => [
   db.learned,
   db.meta,
   db.reading,
+  db.savedPaths,
 ];
 
 export interface Applied {
@@ -482,6 +509,15 @@ export async function applyChange(
     const workspaces = planWorkspaces(await db.workspaces.toArray(), checked, tags, plan.moved);
     for (const w of workspaces) await db.workspaces.put({ ...w.row, ...w.after, updatedAt: now });
 
+    // A saved path names tags as a workspace's include list does.
+    const paths = planWorkspaces(
+      (await db.savedPaths.toArray()).map((row) => ({ row, include: row.tags, exclude: [] })),
+      checked,
+      tags,
+      plan.moved
+    );
+    for (const p of paths) await db.savedPaths.put({ ...p.row.row, tags: p.after.include });
+
     const learned: UndoRecord['learned'] = [];
     for (const l of planLearned(await db.learned.toArray(), checked, plan.moved)) {
       const id = await writeLearned(db, l.row, l.after);
@@ -506,6 +542,12 @@ export async function applyChange(
         rules,
         learned,
         recoloured: plan.recoloured,
+        given: plan.given,
+        paths: paths.map((p) => ({
+          id: p.row.row.id,
+          before: p.before.include,
+          after: p.after.include,
+        })),
       };
       await db.meta.put({ key: UNDO_KEY, value: undo });
       await addPending(db, {
@@ -581,6 +623,9 @@ function follower(change: TagChange, before: readonly Tag[], after: readonly Tag
       : term;
 }
 
+const slotTaken = async (db: TaggedDb, slot: number) =>
+  (await db.tags.filter((t) => t.slot === slot).count()) > 0;
+
 /** The tag rows as they were. Returns where each old id lives now, and the ids that went away. */
 async function restoreTags(db: TaggedDb, record: UndoRecord) {
   // Colours taken in a merge go back, unless another has been chosen since.
@@ -589,6 +634,13 @@ async function restoreTags(db: TaggedDb, record: UndoRecord) {
     if (!row?.colorSet || row.color !== r.after) continue;
     const { colorSet: _taken, ...rest } = row;
     await db.tags.put({ ...rest, color: r.color });
+  }
+  // So does what they took over, unless edited since.
+  for (const g of record.given ?? []) {
+    const row = await db.tags.get(g.id);
+    if (!row) continue;
+    for (const k of OWN) if (g.fields[k] !== undefined && row[k] === g.fields[k]) delete row[k];
+    await db.tags.put(row);
   }
   const restore = new Map<string, string>();
   const takenOut = new Map<string, Tag>();
@@ -611,15 +663,27 @@ async function restoreTags(db: TaggedDb, record: UndoRecord) {
       // The old name was made again: merge into that tag.
       restore.set(m.before.id, existing.id);
       const mine = renamed ?? m.before;
-      if (!existing.colorSet && mine.colorSet) {
-        await db.tags.put({ ...existing, color: mine.color, colorSet: true });
+      // What it had and the tag made since lacks: colour, emoji, description and number key.
+      const colour = !existing.colorSet && mine.colorSet;
+      const fields = gapsOf(existing, mine);
+      if (fields.slot !== undefined && (await slotTaken(db, fields.slot))) delete fields.slot;
+      if (colour || Object.keys(fields).length > 0) {
+        await db.tags.put({
+          ...existing,
+          ...fields,
+          ...(colour ? { color: mine.color, colorSet: true } : {}),
+        });
       }
       continue;
     }
     const id = (await db.tags.get(m.before.id)) ? crypto.randomUUID() : m.before.id;
-    await db.tags.add(
-      renamed ? { ...renamed, name: m.before.name, key: m.before.key } : { ...m.before, id }
-    );
+    const back: Tag = renamed
+      ? { ...renamed, name: m.before.name, key: m.before.key }
+      : { ...m.before, id };
+    if (back.slot !== undefined && (await slotTaken(db, back.slot))) {
+      delete back.slot;
+    }
+    await db.tags.add(back);
     restore.set(m.before.id, id);
   }
   // Ids that left with no row of their own: whatever holds them must move to the merged tag.
@@ -707,6 +771,19 @@ async function restoreWorkspaces(
   }
 }
 
+async function restorePaths(
+  db: TaggedDb,
+  record: UndoRecord,
+  follow: (term: string) => string
+): Promise<void> {
+  const byId = new Map((record.paths ?? []).map((p) => [p.id, p]));
+  for (const row of await db.savedPaths.toArray()) {
+    const was = byId.get(row.id);
+    const tags = unique((was ? undoList(row.tags, was, record.change) : row.tags).map(follow));
+    if (!sameList(tags, row.tags)) await db.savedPaths.put({ ...row, tags });
+  }
+}
+
 async function restoreLearned(
   db: TaggedDb,
   record: UndoRecord,
@@ -747,6 +824,7 @@ export async function undoChange(
 
     await restorePages(db, record, restored, now);
     await restoreWorkspaces(db, record, follow, now);
+    await restorePaths(db, record, follow);
     await restoreLearned(db, record, follow);
 
     const recorded = new Map(record.rules.map((edit) => [edit.id, edit]));

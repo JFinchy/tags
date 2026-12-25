@@ -16,6 +16,10 @@ export interface Workspace {
   exclude: string[];
   createdAt: number;
   updatedAt: number;
+  /** One emoji shown with the workspace (UI-0). */
+  emoji?: string;
+  /** What the person wrote for themselves about where they left it (UI-0). */
+  note?: string;
 }
 
 export interface WorkspaceInput {
@@ -23,6 +27,9 @@ export interface WorkspaceInput {
   color: TagColor;
   include: string[];
   exclude: string[];
+  /** Left out: what is stored stays. `''`: cleared. */
+  emoji?: string;
+  note?: string;
 }
 
 export const MAX_WORKSPACES = 200;

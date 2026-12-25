@@ -1,8 +1,22 @@
 import { type StashedGroup, TAG_COLORS, type TagColor } from '../db';
+import { type Environment, normaliseOrigin, normaliseSite } from '../dev/environments';
+import type { QueryPreset } from '../dev/presets';
+import { parsePreset } from '../dev/store';
 import { READING_STATUSES } from '../reading/types';
+import { MAX_REFUSALS, type RefusalRow } from '../refusals/store';
 import { parseYmd } from '../retrieval/weeks';
+import { type ImportedSettings, readSettings } from '../settings/portable';
+import { MAX_SAVED_PATHS, parseSavedPath, type SavedPath } from '../sites/saved-paths';
 import { MAX_DESCRIPTION, validateSiteRuleInput } from '../sites/types';
 import { MAX_TAG_NAME_LENGTH, normaliseTagName, tagKey } from '../tags/names';
+import {
+  emojiOf,
+  MAX_ABOUT,
+  MAX_PAGE_NAME,
+  MAX_WORKSPACE_NOTE,
+  slotOf,
+  textOf,
+} from '../text-fields';
 import { isHttpUrl, normalisedKey, stripCredentials } from '../url-key';
 import { validateWorkspaceInput } from '../workspaces/store';
 import { MAX_WORKSPACES, type WorkspaceInput } from '../workspaces/types';
@@ -37,6 +51,9 @@ export const MAX_NOTE = 1_000_000;
 export const MAX_TAGS_PER_PAGE = 100;
 export const MAX_GROUP_PAGES = 5_000;
 const MAX_ID = 200;
+export const MAX_ENVIRONMENTS = 500;
+export const MAX_PRESETS = 500;
+const MAX_LABEL = 64;
 const MAX_DATE = 4_102_444_800_000; // 2100-01-01
 const MAX_COUNT = 1_000_000_000;
 
@@ -67,8 +84,12 @@ export interface ImportRejects {
   mergedDuplicates: number;
   sites: number;
   workspaces: number;
-  /** Present only when a reading row was dropped. */
+  /** Present only when a row of that kind was dropped. */
   reading?: number;
+  environments?: number;
+  queryPresets?: number;
+  savedPaths?: number;
+  refusals?: number;
 }
 
 export interface ValidatedSite {
@@ -84,16 +105,16 @@ export interface ValidatedExport {
   stashedGroups: StashedGroup[];
   retrievalWeeks: Record<string, number>;
   /** Only the fields of each settings section that passed the same checks as a settings write. */
-  settings: {
-    tags: Record<string, boolean>;
-    search: Record<string, boolean>;
-    shelf: Record<string, unknown>;
-  };
+  settings: ImportedSettings;
   adoptedFolderCount: number;
   /** Validated site rules (descriptions included). Absent from a v1 file written before M2b. */
   sites: ValidatedSite[];
   workspaces: WorkspaceInput[];
   reading: ExportedReading[];
+  environments: Environment[];
+  queryPresets: QueryPreset[];
+  savedPaths: SavedPath[];
+  refusals: RefusalRow[];
   rejected: ImportRejects;
 }
 
@@ -168,6 +189,7 @@ export function parseExport(text: unknown, colorForName: (n: string) => TagColor
   // ---- tags (unique by case-folded key; the first row wins, later ones only lower createdAt) ----
   const tagsByKey = new Map<string, ExportedTag>();
   const usedIds = new Set<string>();
+  const usedSlots = new Set<number>();
   for (const row of rawTags) {
     if (!isObj(row)) {
       rejected.tags += 1;
@@ -195,6 +217,7 @@ export function parseExport(text: unknown, colorForName: (n: string) => TagColor
       ...(own(row, 'colorSet') === true ? { colorSet: true } : {}),
       ...(own(row, 'inherits') === true ? { inherits: true } : {}),
       createdAt,
+      ...tagExtras(row, usedSlots),
     });
     usedIds.add(id);
   }
@@ -243,6 +266,8 @@ export function parseExport(text: unknown, colorForName: (n: string) => TagColor
       updatedAt: Math.max(createdAt, updatedAt),
     };
     if (typeof note === 'string' && note.trim()) page.note = note;
+    const name = textOf(own(row, 'name'), MAX_PAGE_NAME);
+    if (name !== undefined) page.name = name;
     if (own(row, 'source') === 'adopted') page.source = 'adopted';
     const earlier = pagesByKey.get(key);
     if (earlier) {
@@ -257,6 +282,7 @@ export function parseExport(text: unknown, colorForName: (n: string) => TagColor
       earlier.updatedAt = merged.updatedAt;
       if (merged.note !== undefined) earlier.note = merged.note;
       else delete earlier.note;
+      if (merged.name !== undefined) earlier.name = merged.name;
       if (merged.source) earlier.source = merged.source;
       continue;
     }
@@ -339,7 +365,7 @@ export function parseExport(text: unknown, colorForName: (n: string) => TagColor
     else {
       for (const row of rawWorkspaces.slice(0, MAX_WORKSPACES)) {
         try {
-          workspaces.push(validateWorkspaceInput(row));
+          workspaces.push(validateWorkspaceInput(isObj(row) ? withGoodExtras(row) : row));
         } catch {
           rejected.workspaces += 1;
         }
@@ -347,6 +373,12 @@ export function parseExport(text: unknown, colorForName: (n: string) => TagColor
       rejected.workspaces += Math.max(0, rawWorkspaces.length - MAX_WORKSPACES);
     }
   }
+
+  // ---- addresses, query presets, saved paths, refused suggestions (UI-0, optional) ----
+  const environments = readList(root, 'environments', MAX_ENVIRONMENTS, readEnvironment, rejected);
+  const queryPresets = readList(root, 'queryPresets', MAX_PRESETS, readPreset, rejected);
+  const savedPaths = readList(root, 'savedPaths', MAX_SAVED_PATHS, readSavedPath, rejected);
+  const refusals = readList(root, 'refusals', MAX_REFUSALS, readRefusal, rejected);
 
   // ---- the reading queue (optional) ----
   const reading = readReading(own(root, 'reading'), rejected);
@@ -374,6 +406,10 @@ export function parseExport(text: unknown, colorForName: (n: string) => TagColor
       sites,
       workspaces,
       reading,
+      environments,
+      queryPresets,
+      savedPaths,
+      refusals,
       adoptedFolderCount: Array.isArray(own(root, 'adoptedFolders'))
         ? (own(root, 'adoptedFolders') as unknown[]).length
         : 0,
@@ -397,6 +433,7 @@ function readReading(raw: unknown, rejected: ImportRejects): ExportedReading[] {
     const key = normalisedKey(stripCredentials(url));
     const openedAt = clampDate(own(row, 'openedAt'));
     const finishedAt = clampDate(own(row, 'finishedAt'));
+    const keptAt = clampDate(own(row, 'keptAt'));
     const progress = own(row, 'progress');
     const words = count(own(row, 'words'));
     out.set(key, {
@@ -407,35 +444,93 @@ function readReading(raw: unknown, rejected: ImportRejects): ExportedReading[] {
       ...(finishedAt === undefined || status !== 'finished' ? {} : { finishedAt }),
       ...(typeof progress === 'number' && progress >= 0 && progress <= 1 ? { progress } : {}),
       ...(words > 0 ? { words } : {}),
+      ...(keptAt === undefined ? {} : { keptAt }),
     });
   }
   if (bad > 0) rejected.reading = bad;
   return [...out.values()];
 }
 
-const BOOL_FIELDS = {
-  tags: ['domainSuggestions', 'titleTags'],
-  search: ['retrievalCounter'],
-} as const;
+function tagExtras(
+  row: Record<string, unknown>,
+  usedSlots: Set<number>
+): Pick<ExportedTag, 'emoji' | 'about' | 'slot'> {
+  const emoji = emojiOf(own(row, 'emoji'));
+  const about = textOf(own(row, 'about'), MAX_ABOUT);
+  const given = slotOf(own(row, 'slot'));
+  // One number key holds one tag: the first row keeps it.
+  const slot = given !== undefined && !usedSlots.has(given) ? given : undefined;
+  if (slot !== undefined) usedSlots.add(slot);
+  return {
+    ...(emoji === undefined ? {} : { emoji }),
+    ...(about === undefined ? {} : { about }),
+    ...(slot === undefined ? {} : { slot }),
+  };
+}
 
-/** Only fields that are present AND valid; `shelf.enabled` is left out on purpose (it closes tabs). */
-function readSettings(raw: unknown): ValidatedExport['settings'] {
-  const out: ValidatedExport['settings'] = { tags: {}, search: {}, shelf: {} };
-  if (!isObj(raw)) return out;
-  for (const section of ['tags', 'search'] as const) {
-    const s = own(raw, section);
-    if (!isObj(s)) continue;
-    for (const f of BOOL_FIELDS[section]) {
-      const v = own(s, f);
-      if (typeof v === 'boolean') out[section][f] = v;
-    }
+/** A workspace row without an emoji or note that would get the whole row refused. */
+function withGoodExtras(row: Record<string, unknown>): Record<string, unknown> {
+  const { emoji, note, ...rest } = row;
+  const good = { emoji: emojiOf(emoji), note: textOf(note, MAX_WORKSPACE_NOTE) };
+  return {
+    ...rest,
+    ...(good.emoji === undefined ? {} : { emoji: good.emoji }),
+    ...(good.note === undefined ? {} : { note: good.note }),
+  };
+}
+
+/** An optional list: each row read on its own, bad and surplus ones counted under its name. */
+function readList<T>(
+  root: Record<string, unknown>,
+  name: 'environments' | 'queryPresets' | 'savedPaths' | 'refusals',
+  max: number,
+  read: (row: Record<string, unknown>) => T | undefined,
+  rejected: ImportRejects
+): T[] {
+  const raw = own(root, name);
+  if (raw === undefined) return [];
+  const rows = Array.isArray(raw) ? raw : [];
+  const out = rows.slice(0, max).flatMap((row) => (isObj(row) ? [read(row)] : [undefined]));
+  const good = out.filter((v): v is T => v !== undefined);
+  const bad = Array.isArray(raw) ? raw.length - good.length : 1;
+  if (bad > 0) rejected[name] = bad;
+  return good;
+}
+
+function readEnvironment(row: Record<string, unknown>): Environment | undefined {
+  const id = textOf(own(row, 'id'), MAX_ID);
+  const label = textOf(own(row, 'label'), MAX_LABEL)?.trim();
+  const origin = str(own(row, 'origin'), MAX_URL);
+  const site = own(row, 'site');
+  if (!id || !label || !origin || (site !== undefined && typeof site !== 'string')) return;
+  try {
+    return {
+      id,
+      label,
+      origin: normaliseOrigin(origin),
+      ...(site ? { site: normaliseSite(site) } : {}),
+      createdAt: clampDate(own(row, 'createdAt')) ?? 0,
+    };
+  } catch {
+    return;
   }
-  const shelf = own(raw, 'shelf');
-  if (isObj(shelf)) {
-    for (const f of ['untaggedIdleMs', 'taggedIdleMs', 'warnLeadMs', 'sweepIntervalMin'] as const) {
-      const v = own(shelf, f);
-      if (v === null || typeof v === 'number') out.shelf[f] = v;
-    }
+}
+
+function readPreset(row: Record<string, unknown>): QueryPreset | undefined {
+  try {
+    return { ...parsePreset(row), createdAt: clampDate(own(row, 'createdAt')) ?? 0 };
+  } catch {
+    return;
   }
-  return out;
+}
+
+function readSavedPath(row: Record<string, unknown>): SavedPath | undefined {
+  const path = parseSavedPath(row);
+  return path && { ...path, createdAt: clampDate(own(row, 'createdAt')) ?? 0 };
+}
+
+function readRefusal(row: Record<string, unknown>): RefusalRow | undefined {
+  const url = str(own(row, 'key'), MAX_URL);
+  if (url === undefined || !isHttpUrl(url)) return;
+  return { key: normalisedKey(stripCredentials(url)), at: clampDate(own(row, 'at')) ?? 0 };
 }
