@@ -5,6 +5,7 @@ export {
   bulkClose,
   type ClosedTab,
   confirmToken,
+  describeClosed,
   planNow,
   previewBulkClose,
   UNDO_META_KEY,
@@ -37,6 +38,7 @@ export {
 } from './sort';
 export {
   readUndo,
+  reopenTabs,
   UNDO_EAGER_LIMIT,
   UNDO_MAX_AGE_MS,
   type UndoResult,

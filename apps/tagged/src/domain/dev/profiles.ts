@@ -185,7 +185,17 @@ export type ProfileApplyResult =
   /** The optional permission for `missing` is not held: nothing was injected (§7.2). */
   | { status: 'denied'; missing: 'host' | 'cookies' };
 
-const portOf = (url: URL) => Number(url.port || (url.protocol === 'https:' ? 443 : 80));
+/** The document now in the tab when it is at `origin`; undefined when it is not, or is closed to us. */
+export async function documentAt(
+  api: ChromeApi,
+  tabId: number,
+  origin: string
+): Promise<string | undefined> {
+  const at = await inject(api, { tabId }, origin, {});
+  return at && !at.report.pageChanged ? at.documentId : undefined;
+}
+
+export const portOf = (url: URL) => Number(url.port || (url.protocol === 'https:' ? 443 : 80));
 
 /** One injection. `undefined` when it threw or gave no report: the caller counts that a failure. */
 async function inject(

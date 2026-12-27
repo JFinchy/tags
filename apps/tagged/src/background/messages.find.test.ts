@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { clearHistory } from '../domain/history/clear';
 import { RETRIEVAL_META_KEY, readRetrievalStats, sanitiseCounter } from '../domain/retrieval';
 import { readSection, SETTINGS_KEY, updateDeveloperSettings } from '../domain/settings';
 import { createSiteRegistry } from '../domain/sites';
@@ -155,7 +156,7 @@ describe('retrieval.* and settings.* messages', () => {
     await e.enable({ untaggedIdleMs: 12 * 3_600_000 });
     await value('settings.set', { section: 'tags', patch: { domainSuggestions: false } });
     const got = await value('settings.get', {});
-    expect(got).toEqual({
+    expect(got).toMatchObject({
       tags: { domainSuggestions: false, titleTags: false },
       search: { retrievalCounter: true },
     });
@@ -170,10 +171,74 @@ describe('retrieval.* and settings.* messages', () => {
       call('settings.set', { section: 'tags', patch: { domainSuggestions: false } }),
       call('settings.set', { section: 'search', patch: { retrievalCounter: false } }),
     ]);
-    expect(await value('settings.get', {})).toEqual({
+    expect(await value('settings.get', {})).toMatchObject({
       tags: { domainSuggestions: false, titleTags: false },
       search: { retrievalCounter: false },
     });
+  });
+});
+
+describe('the look section, history.clear and shelf.keep', () => {
+  const look = async () => (await value('settings.get', {})).look;
+
+  it('keeps a theme, forgets it with null, and leaves the other fields and sections alone', async () => {
+    expect(await look()).not.toHaveProperty('theme');
+    await value('settings.set', { section: 'look', patch: { theme: 'nord', tint: false } });
+    await value('settings.set', { section: 'tags', patch: { domainSuggestions: false } });
+    expect(await look()).toMatchObject({ theme: 'nord', tint: false });
+    const r = await value('settings.set', { section: 'look', patch: { theme: null } });
+    expect(r.look).toMatchObject({ tint: false });
+    expect(r.look).not.toHaveProperty('theme');
+    expect(await look()).not.toHaveProperty('theme');
+    expect((await value('settings.get', {})).tags.domainSuggestions).toBe(false);
+  });
+
+  it.each([
+    [{ theme: 'NOT OK' }],
+    [{ theme: 3 }],
+    [{ tint: null }],
+    [{ other: true }],
+    [null],
+  ])('refuses the look patch %j', async (patch) => {
+    expect(await call('settings.set', { section: 'look', patch })).toEqual({
+      ok: false,
+      error: 'bad-request',
+    });
+  });
+
+  it('clears what this place can see, never a step that is still under way', async () => {
+    const row = (id: string, place: string, status: string) => ({
+      id,
+      at: e.deps.now(),
+      expiresAt: e.deps.now() + 1e9,
+      kind: 'x',
+      label: id,
+      place,
+      status,
+      parts: [],
+    });
+    await e.db.history.bulkPut([
+      row('a', 'dialog', 'done'),
+      row('b', 'page', 'done'),
+      row('c', 'dialog', 'pending'),
+    ] as never);
+    expect(await clearHistory(e.db, e.locks, 'dialog')).toBe(1);
+    expect((await e.db.history.toCollection().primaryKeys()).sort()).toEqual(['b', 'c']);
+    expect(await value('history.clear', {})).toEqual({ cleared: 1 });
+    expect(await call('history.clear', { id: 'c' })).toMatchObject({ ok: false });
+  });
+
+  it('keeps a tab open: not on the way out, listed, and let go again', async () => {
+    await e.enable();
+    const tab = e.api.fake.addTab({ url: URL_A, title: 'A', active: false });
+    expect(await value('shelf.keep', { tabId: tab.id, on: true })).toEqual({ kept: true });
+    expect((await value('shelf.state', {})).kept).toEqual([
+      { tabId: tab.id, url: URL_A, title: 'A' },
+    ]);
+    await value('shelf.keep', { tabId: tab.id, on: false });
+    expect((await value('shelf.state', {})).kept).toEqual([]);
+    expect(await value('shelf.keep', { tabId: 9999, on: true })).toEqual({ kept: false });
+    expect(await call('shelf.keep', { tabId: tab.id })).toMatchObject({ ok: false });
   });
 });
 

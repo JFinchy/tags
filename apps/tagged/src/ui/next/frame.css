@@ -1,0 +1,259 @@
+/*
+ * Four-tab frame and sub-screen layout (`tags-wj8e`).
+ * Strictly scoped under `.tagged-next` (tests/dialog.test.ts).
+ */
+.tagged-next {
+  display: flex;
+  flex-direction: column;
+  background: var(--b1);
+  color: var(--ink);
+  overflow: hidden;
+}
+
+.tagged-next-popover {
+  width: min(720px, calc(100% - 24px));
+  height: min(680px, calc(100% - 52px));
+  margin: 28px auto 0;
+  border-radius: 14px;
+  box-shadow: 0 0 0 1px var(--edge), var(--shade);
+}
+
+.tagged-next-popup {
+  width: 100%;
+  min-height: 420px;
+}
+
+.tagged-next-full-tab {
+  width: 100%;
+  min-height: 100vh;
+}
+
+.tagged-next .full-nav {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  height: 48px;
+  padding: 0 10px 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.tagged-next .nav {
+  position: relative;
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--soft);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tagged-next .nav:hover,
+.tagged-next .nav[aria-current="page"] {
+  color: var(--ink);
+}
+
+.tagged-next .nav[aria-current="page"] {
+  background: var(--press);
+}
+
+.tagged-next .right {
+  margin-left: auto;
+}
+
+.tagged-next .icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--soft);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tagged-next .icon:hover,
+.tagged-next .icon[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.tagged-next .full-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 20px 24px;
+}
+
+.tagged-next .panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 720px;
+  margin-inline: auto;
+}
+
+.tagged-next .panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tagged-next .panel-head h1,
+.tagged-next .panel-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+}
+
+.tagged-next .panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tagged-next .soft {
+  color: var(--soft);
+  margin: 0;
+}
+
+.tagged-next .small {
+  font-size: 12px;
+}
+
+.tagged-next .btn {
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--hover);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.tagged-next .btn:hover {
+  background: var(--press);
+}
+
+.tagged-next .btn.go {
+  background: var(--go);
+  color: var(--go-ink);
+}
+
+.tagged-next .set-head {
+  margin: 12px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--soft);
+}
+
+.tagged-next .set-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tagged-next .set-item:hover {
+  background: var(--hover);
+}
+
+.tagged-next .shortcuts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tagged-next .shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.tagged-next .shortcut-keys {
+  display: flex;
+  gap: 6px;
+}
+
+.tagged-next .kbd {
+  display: inline-flex;
+  align-items: center;
+  min-width: 18px;
+  height: 18px;
+  justify-content: center;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-family: "Instrument Sans", system-ui, sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--soft-2);
+  background: var(--hover);
+  white-space: nowrap;
+}
+
+.tagged-next .said {
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--well);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.tagged-next .said.bad {
+  color: var(--bad);
+}
+
+@media (max-width: 760px) {
+  .tagged-next-popover {
+    width: calc(100% - 16px);
+    height: min(680px, calc(100% - 24px));
+    margin: 12px auto 0;
+  }
+
+  .tagged-next .full-body {
+    padding: 12px 14px 18px;
+  }
+}
+
+@media (max-width: 480px) {
+  .tagged-next .full-nav {
+    padding: 0 6px;
+    gap: 1px;
+  }
+
+  .tagged-next .nav {
+    padding: 0 7px;
+    font-size: 12.5px;
+  }
+
+  .tagged-next .icon {
+    width: 26px;
+    height: 26px;
+  }
+}

@@ -14,6 +14,7 @@ export const FULL_SPOTS = {
   export: 'settings',
   extensions: 'performance',
   github: 'settings',
+  habits: 'settings',
   import: 'settings',
   learned: 'settings',
   news: '',
@@ -23,6 +24,7 @@ export const FULL_SPOTS = {
   'search-model': 'settings',
   setup: 'setup',
   'stored-data': 'settings',
+  'tag-titles': 'settings',
   'test-users': 'settings',
   tidy: 'tidy',
 } as const;

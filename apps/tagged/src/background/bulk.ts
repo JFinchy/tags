@@ -14,7 +14,9 @@ import type { StaticCommandId } from '../domain/commands';
 import { RESTORE_LOCK } from '../domain/snapshots';
 import type { Tab } from '../platform/chrome-api';
 import { STASH_LOCK } from '../platform/locks';
+import { getOrCreateSessionId } from '../platform/session';
 import { describeAsking } from './commands';
+import { recordHistorySafe } from './history-wire';
 
 /** The worker side of the bulk tab commands (§3.8): turns a palette command into a result. */
 
@@ -79,20 +81,68 @@ export async function runBulkClose(
     protectedIds,
     ...(confirm === undefined ? {} : { confirm }),
   });
+  if (result.status === 'closed' && result.closed > 0) {
+    const undo = await readUndo(deps.db).catch(() => undefined);
+    if (undo && undo.id === result.undoId) {
+      await recordHistorySafe(deps.db, {
+        id: result.undoId,
+        kind: 'bulk.close',
+        label: `Closed ${plural(result.closed, 'tab')}`,
+        place: 'dialog',
+        at: undo.closedAt,
+        urls: undo.tabs.map((t) => t.url),
+        isPrivate: deps.isPrivate,
+        parts: undo.tabs.map((t, i) => ({
+          id: `t-${i}`,
+          payload: { ...t, ...(undo.sessionId ? { sessionId: undo.sessionId } : {}) },
+        })),
+      });
+    }
+  }
   return summariseBulkClose(result);
 }
 
 export async function runSort(deps: BulkDeps, windowId: number): Promise<BulkCommandReply> {
+  const before = await deps.api.tabs.query({ windowId }).catch(() => [] as Tab[]);
   const r = await deps.locks.request(STASH_LOCK, () => sortWindowBySite(deps.api, windowId));
   if (r.status === 'failed') return { summary: `Could not sort: ${r.error}` };
   if (r.status === 'interrupted') {
     return { summary: 'Sort interrupted: the window changed while sorting. Run it again.' };
   }
   if (r.status === 'already-sorted') return { summary: 'Already sorted by site.' };
+  const after = await deps.api.tabs.query({ windowId }).catch(() => [] as Tab[]);
+  const afterById = new Map(after.map((t) => [t.id, t]));
+  const moves = before.flatMap((t) => {
+    const next = afterById.get(t.id);
+    if (!next || next.index === t.index || !t.url || deps.isPrivate(t.url)) return [];
+    return [
+      {
+        tabId: t.id,
+        url: t.url,
+        fromWindowId: t.windowId,
+        fromIndex: t.index,
+        toWindowId: next.windowId,
+        toIndex: next.index,
+      },
+    ];
+  });
+  if (moves.length > 0) {
+    const sessionId = await getOrCreateSessionId(deps.api);
+    await recordHistorySafe(deps.db, {
+      kind: 'tabs.arrange',
+      label: `Sorted ${plural(r.tabs, 'tab')} by site`,
+      place: 'dialog',
+      at: deps.now(),
+      urls: moves.map((m) => m.url),
+      isPrivate: deps.isPrivate,
+      parts: [{ id: 'sort-0', payload: { op: 'sort', sessionId, windowId, moves } }],
+    });
+  }
   return { summary: `Sorted ${plural(r.tabs, 'tab')} by site` };
 }
 
 export async function runMoveSite(deps: BulkDeps, host: Tab): Promise<BulkCommandReply> {
+  const before = await deps.api.tabs.query({ windowId: host.windowId }).catch(() => [] as Tab[]);
   const r = await moveSiteToNewWindow(deps.api, deps.locks, host);
   if (r.status === 'failed') return { summary: `Could not move the tabs: ${r.error}` };
   if (r.status === 'nothing') {
@@ -103,13 +153,43 @@ export async function runMoveSite(deps: BulkDeps, host: Tab): Promise<BulkComman
           : 'No tabs from that site to move.',
     };
   }
+  const afterAll = await deps.api.tabs.query({}).catch(() => [] as Tab[]);
+  const afterById = new Map(afterAll.map((t) => [t.id, t]));
+  const moves = before.flatMap((t) => {
+    const next = afterById.get(t.id);
+    if (!next || next.windowId === t.windowId || !t.url || deps.isPrivate(t.url)) return [];
+    return [
+      {
+        tabId: t.id,
+        url: t.url,
+        fromWindowId: t.windowId,
+        fromIndex: t.index,
+        toWindowId: next.windowId,
+        toIndex: next.index,
+      },
+    ];
+  });
+  if (moves.length > 0) {
+    const sessionId = await getOrCreateSessionId(deps.api);
+    await recordHistorySafe(deps.db, {
+      kind: 'tabs.arrange',
+      label: `Moved ${plural(r.moved, 'tab')} to a new window`,
+      place: 'dialog',
+      at: deps.now(),
+      urls: moves.map((m) => m.url),
+      isPrivate: deps.isPrivate,
+      parts: [
+        { id: 'move-0', payload: { op: 'move-site', sessionId, windowId: host.windowId, moves } },
+      ],
+    });
+  }
   return { summary: `Moved ${plural(r.moved, 'tab')} to a new window` };
 }
 
 export async function runBulkUndo(
   deps: BulkDeps,
   id: string
-): Promise<{ summary: string; restored: number }> {
+): Promise<{ summary: string; restored: number; failed: number }> {
   // Lock order everywhere: stash, then restore (a restore never takes the stash lock), so an Undo
   // and a snapshot restore cannot both open the same tabs.
   const r = await deps.locks.request(STASH_LOCK, () =>
@@ -120,13 +200,14 @@ export async function runBulkUndo(
       summary:
         'Undo is no longer available (it lasts one hour, and ends when the browser restarts). The tabs are in Snapshots.',
       restored: 0,
+      failed: 0,
     };
   }
   const parts = [`Restored ${plural(r.restored, 'tab')}`];
   if (r.alreadyOpen) parts.push(`${r.alreadyOpen} already open`);
   if (r.failed)
     parts.push(`${r.failed} could not be reopened (run "Undo last bulk close" to retry)`);
-  return { summary: parts.join(' · '), restored: r.restored };
+  return { summary: parts.join(' · '), restored: r.restored, failed: r.failed };
 }
 
 /**

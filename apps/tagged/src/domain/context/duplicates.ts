@@ -376,84 +376,100 @@ function unmergeKeys(now: string[], before: string[], keeper: string, losers: Se
   return [...now.slice(0, stays ? at + 1 : at), ...back, ...now.slice(at + 1)];
 }
 
-export function undoMerge(deps: HealthDeps, undoId: string): Promise<{ summary: string }> {
+export interface UndoneMerge {
+  summary: string;
+  undone: boolean;
+}
+
+export function undoMerge(deps: HealthDeps, undoId: string): Promise<UndoneMerge> {
   return deps.locks.request(STASH_LOCK, () =>
-    deps.locks.request(DATA_LOCK, async () => {
-      const { api, db } = deps;
-      const list = await readMergeUndos(db);
-      const undo = list.find((u) => u.id === undoId);
-      if (!undo) return { summary: 'There is nothing to undo.' };
-      const save = (next: MergeUndo) =>
-        writeMergeUndos(
-          db,
-          list.map((u) => (u.id === undoId ? next : u))
-        );
-      const record: MergeUndo = { ...undo, bookmarks: [...undo.bookmarks], recordsDone: true };
-      // Records first (without their removed bookmark ids), so the bookmark events find them.
-      if (!undo.recordsDone) {
-        const removed = new Set(undo.bookmarks.map((b) => b.id));
-        const losers = new Set(undo.losers.map((p) => p.key));
-        const tables = [db.pages, db.stashedGroups, db.meta, db.excerpts, db.summaries, db.reading];
-        await db.transaction('rw', tables, async () => {
-          for (const p of undo.losers) {
-            const existing = await db.pages.get(p.key);
-            const back =
-              p.bookmarkId !== undefined && removed.has(p.bookmarkId)
-                ? { ...p, bookmarkId: undefined }
-                : p;
-            await db.pages.put(existing ? mergeKeepingNotes(existing, back) : back);
-          }
-          const current = await db.pages.get(undo.merged.key);
-          if (current) await db.pages.put(unmerge(current, undo));
-          for (const g of undo.groups) {
-            const now = await db.stashedGroups.get(g.id);
-            if (!now) continue;
-            const pageKeys = unmergeKeys(now.pageKeys, g.pageKeys, undo.merged.key, losers);
-            await db.stashedGroups.update(g.id, { pageKeys });
-          }
-          const kept = undo.merged.key;
-          const { text } = undo;
-          // The row the kept page was given goes, unless it was read or marked since.
-          const given = undo.reading?.given;
-          if (given && sameReading(await db.reading.get(given.key), given)) {
-            await db.reading.delete(given.key);
-          }
-          for (const row of undo.reading?.gone ?? []) {
-            if (!(await db.reading.get(row.key))) await db.reading.put(row);
-          }
-          if (text) {
-            await restoreRows(db.excerpts, text.excerpts, text.keptExcerpt, kept);
-            await restoreRows(db.summaries, text.summaries, text.keptSummary, kept);
-          }
-          await save(record);
-        });
-      }
-      for (const [i, b] of undo.bookmarks.entries()) {
-        if (await liveBookmark(api, b.id)) {
-          await db.pages.update(b.pageKey, { bookmarkId: b.id });
-          continue;
-        }
-        const parent = b.parentId
-          ? await api.bookmarks.get(b.parentId).catch(() => undefined)
-          : undefined;
-        const node = await api.bookmarks.create({
-          parentId: parent?.id ?? (await ensureTaggedFolder(api, db)),
-          title: b.title,
-          url: b.url,
-        });
-        // Remembered at once: a second run must find it, not make another.
-        record.bookmarks[i] = { ...b, id: node.id };
-        await save(record);
-        await db.pages.update(b.pageKey, { bookmarkId: node.id });
-      }
-      await retitleKept(deps, undo.keeperBefore);
-      await writeMergeUndos(
-        db,
-        list.filter((u) => u.id !== undoId)
-      );
-      return { summary: 'Merge undone' };
-    })
+    deps.locks.request(DATA_LOCK, () => undoMergeRecord(deps, undoId))
   );
+}
+
+/**
+ * The caller holds `STASH_LOCK` and `DATA_LOCK`. `kept`: History's copy, for a merge that has left
+ * the list of the last 20. It goes back in the list, which is where a half-done Undo is resumed.
+ */
+export async function undoMergeRecord(
+  deps: HealthDeps,
+  undoId: string,
+  kept?: MergeUndo
+): Promise<UndoneMerge> {
+  const { api, db } = deps;
+  let list = await readMergeUndos(db);
+  if (kept && !list.some((u) => u.id === undoId)) list = [kept, ...list.slice(1 - MAX_UNDO)];
+  const undo = list.find((u) => u.id === undoId);
+  if (!undo) return { summary: 'There is nothing to undo.', undone: false };
+  const save = (next: MergeUndo) =>
+    writeMergeUndos(
+      db,
+      list.map((u) => (u.id === undoId ? next : u))
+    );
+  const record: MergeUndo = { ...undo, bookmarks: [...undo.bookmarks], recordsDone: true };
+  // Records first (without their removed bookmark ids), so the bookmark events find them.
+  if (!undo.recordsDone) {
+    const removed = new Set(undo.bookmarks.map((b) => b.id));
+    const losers = new Set(undo.losers.map((p) => p.key));
+    const tables = [db.pages, db.stashedGroups, db.meta, db.excerpts, db.summaries, db.reading];
+    await db.transaction('rw', tables, async () => {
+      for (const p of undo.losers) {
+        const existing = await db.pages.get(p.key);
+        const back =
+          p.bookmarkId !== undefined && removed.has(p.bookmarkId)
+            ? { ...p, bookmarkId: undefined }
+            : p;
+        await db.pages.put(existing ? mergeKeepingNotes(existing, back) : back);
+      }
+      const current = await db.pages.get(undo.merged.key);
+      if (current) await db.pages.put(unmerge(current, undo));
+      for (const g of undo.groups) {
+        const now = await db.stashedGroups.get(g.id);
+        if (!now) continue;
+        const pageKeys = unmergeKeys(now.pageKeys, g.pageKeys, undo.merged.key, losers);
+        await db.stashedGroups.update(g.id, { pageKeys });
+      }
+      const keeper = undo.merged.key;
+      const { text } = undo;
+      // The row the kept page was given goes, unless it was read or marked since.
+      const given = undo.reading?.given;
+      if (given && sameReading(await db.reading.get(given.key), given)) {
+        await db.reading.delete(given.key);
+      }
+      for (const row of undo.reading?.gone ?? []) {
+        if (!(await db.reading.get(row.key))) await db.reading.put(row);
+      }
+      if (text) {
+        await restoreRows(db.excerpts, text.excerpts, text.keptExcerpt, keeper);
+        await restoreRows(db.summaries, text.summaries, text.keptSummary, keeper);
+      }
+      await save(record);
+    });
+  }
+  for (const [i, b] of undo.bookmarks.entries()) {
+    if (await liveBookmark(api, b.id)) {
+      await db.pages.update(b.pageKey, { bookmarkId: b.id });
+      continue;
+    }
+    const parent = b.parentId
+      ? await api.bookmarks.get(b.parentId).catch(() => undefined)
+      : undefined;
+    const node = await api.bookmarks.create({
+      parentId: parent?.id ?? (await ensureTaggedFolder(api, db)),
+      title: b.title,
+      url: b.url,
+    });
+    // Remembered at once: a second run must find it, not make another.
+    record.bookmarks[i] = { ...b, id: node.id };
+    await save(record);
+    await db.pages.update(b.pageKey, { bookmarkId: node.id });
+  }
+  await retitleKept(deps, undo.keeperBefore);
+  await writeMergeUndos(
+    db,
+    list.filter((u) => u.id !== undoId)
+  );
+  return { summary: 'Merge undone', undone: true };
 }
 
 export async function purgePrivateMergeUndo(db: TaggedDb, isPrivate: (url: string) => boolean) {

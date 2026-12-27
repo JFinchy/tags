@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { updateDeveloperSettings } from '../domain/settings/developer-settings';
 import { tagPage } from '../domain/tags';
 import { type Env, makeEnv } from '../test-support/env';
@@ -295,6 +295,41 @@ describe('>open gathers the pages already open', () => {
     expect(await strip(here)).toEqual(before);
   });
 
+  it('moves and opens nothing when the Undo cannot be saved first', async () => {
+    open(PR, PR_TITLE);
+    await save(ISSUE, 'Follow up tags#482', ['x']);
+    const before = await allUrls();
+    const put = vi.spyOn(e.db.meta, 'put').mockRejectedValue(new Error('disk full'));
+    const r = await run();
+    put.mockRestore();
+    expect(r.summary).toMatch(/could not save the Undo/);
+    expect(r.undo).toBeUndefined();
+    expect(await e.api.tabGroups.query({})).toEqual([]);
+    expect(await allUrls()).toEqual(before);
+  });
+
+  it('takes the tabs out again when the Undo cannot be finished, and keeps the earlier one', async () => {
+    open(PR, PR_TITLE);
+    open('https://ci.example/', 'Run for tags#482');
+    const before = await strip(here);
+    const earlier = { key: 'groupUndo', value: { id: 'earlier' } };
+    await e.db.meta.put(earlier);
+    const real = e.db.meta.put.bind(e.db.meta);
+    const put = vi
+      .spyOn(e.db.meta, 'put')
+      .mockImplementation(((row: { value?: any }) =>
+        row.value?.tabs?.length
+          ? Promise.reject(new Error('disk full'))
+          : real(row as never)) as never);
+    const r = await run();
+    put.mockRestore();
+    expect(r.undo).toBeUndefined();
+    expect(r.summary).toMatch(/2 tabs left ungrouped/);
+    expect(await e.api.tabGroups.query({})).toEqual([]);
+    expect(await strip(here)).toEqual(before);
+    expect(await e.db.meta.get('groupUndo')).toEqual(earlier);
+  });
+
   it('opens the saved ones and groups both; Undo leaves what it opened', async () => {
     open(PR, PR_TITLE);
     await save(ISSUE, 'Follow up tags#482', ['x']);
@@ -462,5 +497,15 @@ describe('low findings', () => {
     const unkeyed = await urls('-key:ENG-9');
     expect(unkeyed).toContain(PR);
     expect(unkeyed).not.toContain('https://news.example/');
+  });
+});
+
+describe('copying never takes a name or password along', () => {
+  it.each(['copy-url', 'copy-markdown', 'copy-group-markdown', 'copy-chat'])('%s', async (id) => {
+    const tab = open(PR.replace('https://', 'https://bob:hunter2@'), PR_TITLE, true);
+    await e.api.tabs.group({ tabIds: [tab.id] });
+    const { clipboardText } = await value('commands.run', { id });
+    expect(clipboardText).toContain(PR);
+    expect(clipboardText).not.toMatch(/bob|hunter2/);
   });
 });

@@ -37,7 +37,7 @@ export interface TidyUndoDeps {
 }
 
 /** Equal as data, whatever order the keys are in. */
-function same(a: unknown, b: unknown): boolean {
+export function same(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
   const x = a as Record<string, unknown>;
@@ -94,57 +94,71 @@ async function undoPage(
 }
 
 /** Called after the tabs were reopened. Says what it did, or `''` when this Undo was not Tidy's. */
-export function undoTidyStash(deps: TidyUndoDeps, id: string): Promise<string> {
+export function undoTidyStash(
+  deps: TidyUndoDeps,
+  id: string
+): Promise<{ said: string; left: number }> {
+  const nothing = { said: '', left: 0 };
   const { api, db } = deps;
   return deps.locks.request(STASH_LOCK, async () => {
     const record = (await db.meta.get(TIDY_UNDO_KEY))?.value as TidyMade | undefined;
-    if (!record || record.id !== id) return '';
+    if (!record || record.id !== id) return nothing;
     if (
       record.sessionId !== (await getOrCreateSessionId(api)) ||
       deps.now() - record.at > UNDO_MAX_AGE_MS
     ) {
-      return '';
+      return nothing;
     }
-    const open = await openKeys(api);
-    const tally = { removed: 0, kept: 0 };
-    const waiting: TidyPageMade[] = [];
-    for (const made of record.pages) {
-      if (open.has(made.key)) await undoPage(deps, made, tally);
-      else waiting.push(made);
-    }
-
-    const groups: StashedGroup[] = [];
-    for (const group of record.groups) {
-      const current = await db.stashedGroups.get(group.id);
-      if (!current) continue;
-      if (!same(current, group)) tally.kept += 1;
-      else if (group.pageKeys.every((key) => open.has(key))) {
-        await db.stashedGroups.delete(group.id);
-      } else groups.push(group);
-    }
-
-    const tags: Tag[] = [];
-    await db.transaction('rw', db.tags, db.pages, async () => {
-      const used = new Set((await db.pages.toArray()).flatMap((p) => p.tagIds));
-      for (const tag of record.tags) {
-        const current = await db.tags.get(tag.id);
-        if (!current) continue;
-        if (!used.has(tag.id) && same(current, tag)) await db.tags.delete(tag.id);
-        else if (waiting.length > 0) tags.push(tag);
-      }
-    });
-
-    if (waiting.length === 0) await db.meta.delete(TIDY_UNDO_KEY);
+    const left = await undoTidyMade(deps, record);
+    if (left.pages.length === 0) await db.meta.delete(TIDY_UNDO_KEY);
     else {
-      const value: TidyMade = { ...record, pages: waiting, groups, tags };
-      await db.meta.put({ key: TIDY_UNDO_KEY, value });
+      const { pages, groups, tags } = left;
+      await db.meta.put({ key: TIDY_UNDO_KEY, value: { ...record, pages, groups, tags } });
     }
-    const said: string[] = [];
-    if (tally.removed > 0) said.push('Removed what Tidy saved for the reopened tabs');
-    if (tally.kept > 0) said.push(`${tally.kept} edited since, so kept`);
-    if (waiting.length > 0) said.push(`${waiting.length} not open again, so kept`);
-    return said.join(' · ');
+    return { said: left.said, left: left.pages.length };
   });
+}
+
+/** The caller holds `STASH_LOCK`. Answers with what is not open again yet, and what to say. */
+export async function undoTidyMade(
+  deps: TidyUndoDeps,
+  record: Pick<TidyMade, 'pages' | 'groups' | 'tags'>
+): Promise<Pick<TidyMade, 'pages' | 'groups' | 'tags'> & { said: string }> {
+  const { api, db } = deps;
+  const open = await openKeys(api);
+  const tally = { removed: 0, kept: 0 };
+  const waiting: TidyPageMade[] = [];
+  for (const made of record.pages) {
+    if (open.has(made.key)) await undoPage(deps, made, tally);
+    else waiting.push(made);
+  }
+
+  const groups: StashedGroup[] = [];
+  for (const group of record.groups) {
+    const current = await db.stashedGroups.get(group.id);
+    if (!current) continue;
+    if (!same(current, group)) tally.kept += 1;
+    else if (group.pageKeys.every((key) => open.has(key))) {
+      await db.stashedGroups.delete(group.id);
+    } else groups.push(group);
+  }
+
+  const tags: Tag[] = [];
+  await db.transaction('rw', db.tags, db.pages, async () => {
+    const used = new Set((await db.pages.toArray()).flatMap((p) => p.tagIds));
+    for (const tag of record.tags) {
+      const current = await db.tags.get(tag.id);
+      if (!current) continue;
+      if (!used.has(tag.id) && same(current, tag)) await db.tags.delete(tag.id);
+      else if (waiting.length > 0) tags.push(tag);
+    }
+  });
+
+  const said: string[] = [];
+  if (tally.removed > 0) said.push('Removed what Tidy saved for the reopened tabs');
+  if (tally.kept > 0) said.push(`${tally.kept} edited since, so kept`);
+  if (waiting.length > 0) said.push(`${waiting.length} not open again, so kept`);
+  return { pages: waiting, groups, tags, said: said.join(' · ') };
 }
 
 /** A site that turned private: its pages, their tags and any group holding them leave the record. */

@@ -4,8 +4,11 @@
  */
 
 import Dexie from 'dexie';
+import type { LockManager } from '../../platform/locks';
 import { MERGE_UNDO_KEY } from '../context/merge-undo-key';
 import type { TaggedDb } from '../db';
+import { HISTORY_LOCK } from '../history/store';
+import { READING_UNDO_KEY } from '../reading/types';
 
 export interface EmbeddingRow {
   /** Page identity: the `pages` key. */
@@ -86,17 +89,47 @@ export async function clearDerived(db: TaggedDb): Promise<void> {
     await db.embeddings.clear();
     await db.excerpts.clear();
     await db.meta.delete(FAILED_KEY);
-    await dropMergeText(db);
+    await dropUndoText(db);
   });
   bumpRevision(db);
 }
 
-/** "Delete the captured text" also means the copies kept to undo a merge. */
-async function dropMergeText(db: TaggedDb) {
-  const row = await db.meta.get(MERGE_UNDO_KEY);
-  if (!Array.isArray(row?.value)) return;
-  const value = row.value.map(({ text: _text, ...undo }: { text?: unknown }) => undo);
-  await db.meta.put({ key: MERGE_UNDO_KEY, value });
+/** "Delete the captured text" also means the copies kept to undo a merge or a delete. */
+async function dropUndoText(db: TaggedDb) {
+  const merges = await db.meta.get(MERGE_UNDO_KEY);
+  if (Array.isArray(merges?.value)) {
+    const value = merges.value.map(({ text: _text, ...undo }: { text?: unknown }) => undo);
+    await db.meta.put({ key: MERGE_UNDO_KEY, value });
+  }
+  const reading = await db.meta.get(READING_UNDO_KEY);
+  if (typeof reading?.value === 'object' && reading.value !== null) {
+    const value = { ...reading.value, excerpts: [], summaries: [] };
+    await db.meta.put({ key: READING_UNDO_KEY, value });
+  }
+}
+
+/** The copies in History. Not for a caller that holds its lock. */
+export function dropHistoryText(db: TaggedDb, locks: LockManager): Promise<void> {
+  return locks.request(HISTORY_LOCK, async () => {
+    await db.history
+      .filter((row) => row.kind === 'archive.merge' || row.kind === 'reading.change')
+      .modify((row) => {
+        for (const part of row.parts) {
+          const payload = part.payload as Record<string, unknown> | null;
+          delete payload?.excerpt;
+          delete payload?.summary;
+          delete (payload?.record as { text?: unknown } | undefined)?.text;
+        }
+      });
+  });
+}
+
+/** Deletes the text of every page, and the vectors made from it, wherever a copy is. */
+export async function deleteAllText(db: TaggedDb, locks: LockManager): Promise<void> {
+  await bumpGeneration(db);
+  await deleteDerived(db, (await db.excerpts.toCollection().primaryKeys()) as string[]);
+  await db.transaction('rw', db.meta, () => dropUndoText(db));
+  await dropHistoryText(db, locks);
 }
 
 /** Every way a page record goes (delete, bulkDelete, clear) takes its derived rows with it. */

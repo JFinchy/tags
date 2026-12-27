@@ -28,7 +28,7 @@ export function decodeImportFile(bytes: Uint8Array): string | undefined {
   }
 }
 
-const SKIP_TEXT: Record<keyof Preview['skipped'], string> = {
+export const SKIP_TEXT: Record<keyof Preview['skipped'], string> = {
   browser: 'browser pages (chrome://, about:, extensions)',
   file: 'files on this computer (file:)',
   javascript: 'javascript: links',
@@ -83,7 +83,7 @@ function PreviewSummary({ preview }: { preview: Preview }) {
   );
 }
 
-function progressText(s: State): string {
+export function progressText(s: State): string {
   const c = s.counts;
   const parts = [
     `${fmt(c.added)} new`,
@@ -95,7 +95,7 @@ function progressText(s: State): string {
   return `${fmt(s.done)} of ${fmt(s.total)}: ${parts.join(', ')}.`;
 }
 
-function undoneText(c: State['counts']): string {
+export function undoneText(c: State['counts']): string {
   const why = c.kept === 1 ? 'it was' : 'they were';
   const kept = c.kept
     ? `, ${fmt(c.kept)} kept because ${why} changed or merged since the import`
@@ -108,7 +108,7 @@ function undoneText(c: State['counts']): string {
 }
 
 /** What is true after a message to the worker failed. */
-const FAILED = {
+export const FAILED = {
   preview: 'That could not be read, so nothing was changed.',
   import: 'That did not work. What was imported stays; you can resume or undo it.',
   undo: 'Undo did not finish. Part of the import may already be taken back; run Undo again to finish it.',

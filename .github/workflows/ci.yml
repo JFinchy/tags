@@ -114,6 +114,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
+      # The scenarios also run on the extension's own test page.
+      - run: pnpm turbo run build:e2e --filter=@tag-manager/tagged
       - run: pnpm test:parity --shard=${{ matrix.shard }}/2
       # Attached to every run, for reviewers; they never pass or fail by themselves.
       - name: Upload the shared tests' pictures

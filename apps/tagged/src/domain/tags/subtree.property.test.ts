@@ -52,6 +52,7 @@ interface Last {
   before: Array<Set<string>>;
   untagged: Set<string>;
   added: Set<string>;
+  leftovers: Set<string>;
 }
 
 let runs = 0;
@@ -119,6 +120,9 @@ async function run(commands: Command[]): Promise<void> {
     const covered = async (term: string) => (await names()).some((n) => tagCovers(term, n));
     // Terms left empty because their tags were moved out from under them, on purpose.
     const emptied = new Set<string>();
+    // `page tag` pairs left by a rename that was undone after a merge had copied its new name to
+    // the kept page. Nobody put them there, so undoing that merge may take them away.
+    let leftovers = new Set<string>();
 
     for (const c of commands) {
       now += 1;
@@ -128,6 +132,8 @@ async function run(commands: Command[]): Promise<void> {
       if (c.do === 'tag') {
         await tagPage(db, { url: url(c.page, c.dup) }, [c.name], clock);
         const key = `${c.page} ${fold(c.name)}`;
+        leftovers.delete(key);
+        last?.leftovers.delete(key);
         if (last && !last.untagged.delete(key) && !before[c.page]?.has(fold(c.name))) {
           last.added.add(key);
         }
@@ -147,8 +153,9 @@ async function run(commands: Command[]): Promise<void> {
         await undoMerge(deps, newest.id);
         const after = await state();
         for (const p of PAGES) {
-          for (const n of before[p] as Set<string>)
-            expect([...(after[p] as Set<string>)]).toContain(n);
+          for (const n of before[p] as Set<string>) {
+            if (!leftovers.has(`${p} ${n}`)) expect([...(after[p] as Set<string>)]).toContain(n);
+          }
         }
       } else if (c.do === 'untag') {
         const done = await untagPage(db, url(c.page), c.name, clock);
@@ -169,6 +176,7 @@ async function run(commands: Command[]): Promise<void> {
         const after = await state();
         const live = (await names()).map(fold);
         const { change } = last as Last;
+        leftovers = new Set((last as Last).leftovers);
         if (change.op === 'rename') movedFrom = change.to;
         for (const p of PAGES) {
           const expected = new Set<string>();
@@ -187,6 +195,9 @@ async function run(commands: Command[]): Promise<void> {
             expected.add(back);
           }
           for (const n of expected) expect([...(after[p] as Set<string>)]).toContain(n);
+          for (const n of after[p] as Set<string>) {
+            if (!expected.has(n)) leftovers.add(`${p} ${n}`);
+          }
         }
         last = undefined;
       } else {
@@ -215,7 +226,18 @@ async function run(commands: Command[]): Promise<void> {
           expect([...(after[p] as Set<string>)].sort()).toEqual([...new Set(expected)].sort());
         }
         if (done && done.moved.length > 0) {
-          last = { change, before, untagged: new Set(), added: new Set() };
+          last = { change, before, untagged: new Set(), added: new Set(), leftovers };
+          // A leftover follows its tag, unless the page had the new name in its own right.
+          const own = (p: string, n: string) =>
+            before[Number(p)]?.has(n) && !leftovers.has(`${p} ${n}`);
+          leftovers = new Set(
+            [...leftovers].flatMap((key) => {
+              const [p, n] = key.split(' ') as [string, string];
+              const to =
+                change.op === 'rename' ? fold(movedName(n, change.name, change.to) ?? n) : n;
+              return to !== n && own(p, to) ? [] : [`${p} ${to}`];
+            })
+          );
         }
       }
 
@@ -246,9 +268,18 @@ async function run(commands: Command[]): Promise<void> {
 }
 
 describe('tag changes under random sequences', () => {
+  it('a rename undone after a merge leaves nothing behind once the merge is undone', async () => {
+    await run([
+      { do: 'rename', name: 'a/b/c', to: 'a' },
+      { do: 'merge', page: 1 },
+      { do: 'undo' },
+      { do: 'unmerge' },
+    ]);
+  });
+
   it('never lose a tag or leave a reference to nothing', async () => {
     await fc.assert(fc.asyncProperty(fc.array(command, { maxLength: 14 }), run), {
-      numRuns: 300,
+      numRuns: Number(process.env.RUNS ?? 300),
     });
   }, 120_000);
 });

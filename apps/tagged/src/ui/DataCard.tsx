@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import type { MessageMap } from '../background/messages';
 import type { ImportOutcome } from '../domain/data/import';
 import { AdoptSection } from './AdoptSection';
 import { FolderTagsPanel } from './FolderTagsPanel';
@@ -9,7 +8,7 @@ import type { PaletteTransport } from './runtime-client';
 
 export { describeAdopt } from './AdoptSection';
 
-const MAX_FILE_BYTES = 50 * 1024 * 1024;
+export const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const fmt = (n: number) => n.toLocaleString('en-US');
 
 function readingNote(r: { readingAdded?: number; rejected: { reading?: number } }): string {
@@ -91,6 +90,31 @@ function workspaceNote(r: {
   return parts.length ? ` Workspaces: ${parts.join(', ')}.` : '';
 }
 
+/** What a restore added, kept, refused and left out. */
+export function describeImport(out: Extract<ImportOutcome, { ok: true }>): string {
+  const r = out.rejected;
+  const bad =
+    r.pages +
+    r.tags +
+    r.groups +
+    r.sites +
+    (r.environments ?? 0) +
+    (r.queryPresets ?? 0) +
+    (r.savedPaths ?? 0) +
+    (r.refusals ?? 0);
+  return (
+    `Imported: ${fmt(out.pagesAdded)} new pages, ${fmt(out.pagesMerged)} merged, ${fmt(out.tagsAdded)} new tags.` +
+    (bad ? ` ${fmt(bad)} invalid row${bad === 1 ? '' : 's'} skipped.` : '') +
+    (out.sitesKept ? ` Site rules: ${fmt(out.sitesKept)} kept yours.` : '') +
+    readingNote(out) +
+    workspaceNote(out) +
+    skippedNote(out) +
+    leftOutNote(out) +
+    (out.settingsApplied.length ? ' Settings imported.' : '') +
+    (out.settingsError ? ' Settings could not be saved.' : '')
+  );
+}
+
 /** Settings > Data: adopt bookmarks, export, import, reset. Everything goes through worker messages. */
 /** Checked against `RESET_CLEARED` / `RESET_KEPT` in `reset-wording.test.ts`. */
 export const RESET_WARNING =
@@ -155,27 +179,7 @@ export function DataCard({
       if (!out.ok) {
         setDataNote(out.message);
       } else {
-        const r = out.rejected;
-        const bad =
-          r.pages +
-          r.tags +
-          r.groups +
-          r.sites +
-          (r.environments ?? 0) +
-          (r.queryPresets ?? 0) +
-          (r.savedPaths ?? 0) +
-          (r.refusals ?? 0);
-        setDataNote(
-          `Imported: ${fmt(out.pagesAdded)} new pages, ${fmt(out.pagesMerged)} merged, ${fmt(out.tagsAdded)} new tags.` +
-            (bad ? ` ${fmt(bad)} invalid row${bad === 1 ? '' : 's'} skipped.` : '') +
-            (out.sitesKept ? ` Site rules: ${fmt(out.sitesKept)} kept yours.` : '') +
-            readingNote(out) +
-            workspaceNote(out) +
-            skippedNote(out) +
-            leftOutNote(out) +
-            (out.settingsApplied.length ? ' Settings imported.' : '') +
-            (out.settingsError ? ' Settings could not be saved.' : '')
-        );
+        setDataNote(describeImport(out));
       }
     } catch {
       setDataNote('Import failed. Nothing was changed.');

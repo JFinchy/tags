@@ -10,6 +10,7 @@ import {
   purgePrivateOpenings,
   REDIRECT_DEDUPE_MS,
   recordOpening,
+  registerOpenings,
 } from './store';
 
 describe('openings store (tags-doek)', () => {
@@ -144,6 +145,47 @@ describe('openings store (tags-doek)', () => {
       expect(await env.db.openings.count()).toBe(1);
       await resetData({ api: env.api, db: env.db, locks: env.locks, now: () => 6_000 });
       expect(await env.db.openings.count()).toBe(0);
+    } finally {
+      env.close();
+    }
+  });
+
+  it('registerOpenings skips intermediate redirect hops and stops attributing opener after first navigation', async () => {
+    const env = makeEnv();
+    try {
+      let t = 10_000;
+      const off = registerOpenings({
+        api: env.api,
+        db: env.db,
+        sites: { ready: async () => undefined, isPrivateUrl: () => false },
+        now: () => t,
+      });
+      try {
+        const opener = env.api.fake.addTab({ url: 'https://source.example/list' });
+        const child = env.api.fake.addTab({
+          url: 'https://hop1.example/',
+          openerTabId: opener.id,
+          loading: true,
+        });
+        await env.api.tabs.update(child.id, { url: 'https://hop2.example/' });
+        await env.api.tabs.update(child.id, { url: 'https://final.example/page' });
+        env.api.fake.completeLoad(child.id);
+        t += REDIRECT_DEDUPE_MS + 100;
+        await env.api.tabs.update(child.id, { url: 'https://next.example/other' });
+        env.api.fake.completeLoad(child.id);
+        await new Promise((r) => setTimeout(r, 30));
+
+        expect(await listOpenings(env.db, normalisedKey('https://hop1.example/'))).toEqual([]);
+        expect(await listOpenings(env.db, normalisedKey('https://hop2.example/'))).toEqual([]);
+        const first = await listOpenings(env.db, normalisedKey('https://final.example/page'));
+        expect(first).toHaveLength(1);
+        expect(first[0]?.openerUrl).toBe('https://source.example/list');
+        const second = await listOpenings(env.db, normalisedKey('https://next.example/other'));
+        expect(second).toHaveLength(1);
+        expect(second[0]?.openerUrl).toBeUndefined();
+      } finally {
+        off();
+      }
     } finally {
       env.close();
     }

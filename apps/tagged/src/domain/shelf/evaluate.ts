@@ -129,7 +129,7 @@ function keepSplitsWhole(tabs: EvaluatedTab[]): void {
 export async function evaluateTabs(
   api: ChromeApi,
   db: TaggedDb,
-  mru: Pick<MruTracker, 'activations'>,
+  mru: Pick<MruTracker, 'activations'> & Partial<Pick<MruTracker, 'kept'>>,
   sessionId: string,
   settings: ShelfSettings,
   now: number,
@@ -138,6 +138,7 @@ export async function evaluateTabs(
 ): Promise<Evaluation> {
   await sites.ready();
   const allTabs = await api.tabs.query({});
+  const kept = await mru.kept?.();
   const [activations, tagged, journal, activity] = await Promise.all([
     mru.activations(),
     taggedKeys(db, allTabs, collapse),
@@ -155,6 +156,7 @@ export async function evaluateTabs(
   const protect = await readProtection(api, () => now);
   const contextOf = (tab: Tab): ShelfContext => ({
     busy: protect(tab) !== undefined,
+    kept: kept?.has(tab.id) === true,
     tagged:
       isStashableUrl(tab.url) && pageIdentityKeys(tab.url, collapse).some((key) => tagged.has(key)),
     hasPendingClose: pending.has(`${sessionId}|${tab.id}`),

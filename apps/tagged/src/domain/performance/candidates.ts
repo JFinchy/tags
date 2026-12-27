@@ -21,7 +21,7 @@ import {
 export interface PerformanceDeps {
   api: ChromeApi;
   db: TaggedDb;
-  mru: Pick<MruTracker, 'activations' | 'flush'>;
+  mru: Pick<MruTracker, 'activations' | 'flush'> & Partial<Pick<MruTracker, 'kept'>>;
   locks: LockManager;
   now: () => number;
   sites: SiteLookup;
@@ -72,6 +72,7 @@ export async function gatherCandidates(
     deps.mru.activations(),
   ]);
   const pending = new Set(journal.map((r) => r.key));
+  const kept = await deps.mru.kept?.();
   const split = activeSplitIds(tabs);
   // "Suspend first" may win over a guess where the tab would be unloaded, never where closed.
   const protect = await readProtection(api, now, options.withTagged ? undefined : deps.sites);
@@ -103,7 +104,7 @@ export async function gatherCandidates(
       idleMs,
       suspendFirst: deps.sites.resolve(tab.url ?? '').fields.memory === 'suspend-first',
       tagged: options.withTagged ? await isTaggedUrl(db, tab.url, collapse) : false,
-      neverShelve: neverShelve(deps, tab),
+      neverShelve: neverShelve(deps, tab) || kept?.has(tab.id) === true,
     });
   }
   return {

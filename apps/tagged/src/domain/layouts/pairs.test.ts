@@ -166,8 +166,12 @@ describe('Shelf', () => {
     expect(await shelveOneTab(s.deps, a.id)).toMatchObject({ status: 'kept' });
     expect(await splits()).toEqual(SPLIT);
     s.api.fake.setAudible(b.id, false);
-    expect(await shelveOneTab(s.deps, a.id)).toMatchObject({ status: 'shelved' });
+    const r = await shelveOneTab(s.deps, a.id);
     expect((await open()).map((t) => t.id)).not.toContain(b.id);
+    // Undo needs the names of both.
+    const log = (await s.db.shelfLog.toArray()).map((e) => e.id);
+    expect(log).toHaveLength(2);
+    expect(r).toMatchObject({ status: 'shelved', undoIds: expect.arrayContaining(log) });
   });
 
   it.each([

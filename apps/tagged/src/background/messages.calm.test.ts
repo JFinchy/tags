@@ -241,3 +241,56 @@ describe('back-to-home', () => {
     expect(after.pendingUrl ?? after.url).toBe('https://mail.test/inbox');
   });
 });
+
+describe('sites.clearData', () => {
+  const ask = { origin: 'https://shop.test:8443', confirm: true };
+  const labels = async () => (await e.db.history.toArray()).map((h) => h.label);
+
+  it('clears any site’s exact address, and never cookies', async () => {
+    e.api.fake.setPermission('browsingData', true);
+    expect(await value('sites.clearData', ask)).toEqual({ status: 'cleared' });
+    expect(removals()[0]?.detail).toEqual({
+      options: { origins: ['https://shop.test:8443'] },
+      data: {
+        cacheStorage: true,
+        cache: true,
+        fileSystems: true,
+        indexedDB: true,
+        localStorage: true,
+        serviceWorkers: true,
+      },
+    });
+    expect(await labels()).toEqual(['Cleared the data of https://shop.test:8443']);
+    expect((await call('sites.clearData', { ...ask, cookies: true })).ok).toBe(false);
+    expect(removals()).toHaveLength(1);
+  });
+
+  it.each([
+    ['a path', 'https://shop.test/x'],
+    ['a slash at the end', 'https://shop.test/'],
+    ['a whole domain', 'https://*.shop.test'],
+    ['sign-in details', 'https://me:pw@shop.test'],
+    ['no scheme', 'shop.test'],
+    ['a file', 'file:///x'],
+    ['one of Chrome’s own pages', 'chrome://settings'],
+  ])('refuses %s', async (_name, origin) => {
+    e.api.fake.setPermission('browsingData', true);
+    expect((await call('sites.clearData', { origin, confirm: true })).ok).toBe(false);
+    expect(removals()).toEqual([]);
+  });
+
+  it('needs the permission, the confirmation, and the full page', async () => {
+    expect(await value('sites.clearData', ask)).toEqual({ status: 'denied' });
+    e.api.fake.setPermission('browsingData', true);
+    expect((await call('sites.clearData', { ...ask, confirm: false })).ok).toBe(false);
+    expect((await call('sites.clearData', ask, popup)).ok).toBe(false);
+    expect(removals()).toEqual([]);
+  });
+
+  it('never writes a private site’s name into History', async () => {
+    e.api.fake.setPermission('browsingData', true);
+    await sites.create({ pattern: 'shop.test', private: true });
+    expect(await value('sites.clearData', ask)).toEqual({ status: 'cleared' });
+    expect(JSON.stringify(await e.db.history.toArray())).not.toContain('shop.test');
+  });
+});

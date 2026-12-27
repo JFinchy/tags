@@ -345,8 +345,7 @@ test('a second Undo says it is gone and changes nothing', async () => {
   expect(first.restored).toBe(2);
   const second = await harness.request('tabs.bulkUndo', { id: closed.undo?.id as string });
   expect(second.restored).toBe(0);
-  expect(second.summary).toContain('no longer available');
-  expect(second.summary).toContain('Snapshots');
+  expect(second.summary).toBe('Already undone.');
   expect(await urlsIn(w)).toEqual([page('/d0'), page('/d1'), page('/d2')]);
 });
 

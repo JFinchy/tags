@@ -510,9 +510,12 @@ export class TaggedDb extends Dexie {
             if (!keeper.name?.trim() && extra.name?.trim()) keeper.name = extra.name;
             if (keeper.bookmarkId === undefined && extra.bookmarkId !== undefined) {
               keeper.bookmarkId = extra.bookmarkId;
-            }
-            if (keeper.source === undefined && extra.source !== undefined) {
-              keeper.source = extra.source;
+              if (keeper.source === undefined && extra.source !== undefined) {
+                keeper.source = extra.source;
+              }
+              if (keeper.titleBase === undefined && extra.titleBase !== undefined) {
+                keeper.titleBase = extra.titleBase;
+              }
             }
             keeper.createdAt = Math.min(keeper.createdAt, extra.createdAt);
             keeper.updatedAt = Math.max(keeper.updatedAt, extra.updatedAt);

@@ -1,8 +1,10 @@
+import type { RecogniseOptions } from '@tag-manager/url';
 import type { ChromeApi, TabGroup } from '../../platform/chrome-api';
 import { STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
 import type { PageMeta, StashedGroup, TagColor, TaggedDb } from '../db';
 import { resplit } from '../layouts/pairs';
+import { workCollapseOptions } from '../settings';
 import { MAX_TAG_NAME_LENGTH, normaliseTagName, tagPage } from '../tags';
 import { normalisedKey } from '../url-key';
 import { ownGroups } from '../workspaces/links';
@@ -116,8 +118,11 @@ async function stashGroupLocked(
     return { status: 'empty', groupId, title, color: group.color, stash };
   }
 
+  const work = await workCollapseOptions(api);
   record.pageKeys = [...new Set(stashedPages.map((p) => p.key))];
-  for (const page of stashedPages) await keepInGroup(db, page, tagName, group.color, options.now);
+  for (const page of stashedPages) {
+    await keepInGroup(db, page, tagName, group.color, options.now, work);
+  }
   await db.stashedGroups.put(record);
   return {
     status: 'stashed',
@@ -133,13 +138,14 @@ async function keepInGroup(
   page: { key: string; url: string; title: string; bookmarkId?: string },
   tagName: string | undefined,
   color: TagColor,
-  now: () => number
+  now: () => number,
+  work?: RecogniseOptions
 ): Promise<void> {
   const { url, title, bookmarkId } = page;
   if (tagName) {
-    await tagPage(db, { url, title, bookmarkId }, [tagName], { now, initialColor: color });
+    await tagPage(db, { url, title, bookmarkId }, [tagName], { now, initialColor: color, work });
   } else if (bookmarkId !== undefined && !(await db.pages.get(page.key))) {
-    await recordArchivedPage(db, { key: page.key, url, title, bookmarkId, at: now() });
+    await recordArchivedPage(db, { key: page.key, url, title, bookmarkId, at: now() }, work);
   }
 }
 

@@ -28,6 +28,7 @@ import {
   TagMoveError,
   undoChange,
 } from '../domain/tags/subtree';
+import { recordHistorySafe } from './history-wire';
 
 export interface TagRow {
   name: string;
@@ -260,11 +261,20 @@ export function createTagHandlers<Ctx>(guards: {
       const tag = await deps.db.tags.where('key').equals(fold(wanted)).first();
       if (!tag || !sameTag(tag.name, wanted)) return { done: false };
       const { colorSet: _was, ...rest } = tag;
-      await deps.db.tags.put(
+      const next =
         color === null
           ? { ...rest, inherits: true }
-          : { ...rest, color: color as TagColor, colorSet: true }
-      );
+          : { ...rest, color: color as TagColor, colorSet: true };
+      await deps.db.tags.put(next);
+      await recordHistorySafe(deps.db, {
+        kind: 'tags.subtree',
+        label: `Changed color of #${tag.name}`,
+        place: 'dialog',
+        at: deps.now(),
+        parts: [
+          { id: 'tc-0', payload: { op: 'setColor', tagId: tag.id, before: tag, after: next } },
+        ],
+      });
       return { done: true };
     },
 

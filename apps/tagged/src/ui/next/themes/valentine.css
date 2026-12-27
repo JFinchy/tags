@@ -1,0 +1,9 @@
+/* Theme: Valentine (light) — loaded lazily when chosen (tags-d0t7). */
+.tagged-next[data-theme-id="valentine"] {
+  --b1: oklch(97% 0.014 343.198);
+  --b2: oklch(94% 0.028 342.258);
+  --b3: oklch(89% 0.061 343.231);
+  --ink: oklch(40% 0.17 3.958);
+  --go: oklch(55% 0.23 354.308);
+  --go-ink: oklch(100% 0 0);
+}

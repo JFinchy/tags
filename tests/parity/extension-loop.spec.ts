@@ -49,4 +49,19 @@ test.describe('extension parity loop (tags-65lg)', () => {
     expect(badTitle).not.toBe(refTitle);
     expect(badPad).not.toBe(refPad);
   });
+
+  test('static server returns 404 for traversal attempts and directories without crashing', async ({
+    page,
+  }) => {
+    const clean = createExtensionDriver({ query: { stub: '1' } });
+    await clean.open(page, { size: 'dialog', theme: 'dark', release: 1 });
+    const origin = new URL(page.url()).origin;
+    const traversal = await page.request.get(`${origin}/../chrome-mv3-e2e-other/secret`);
+    expect(traversal.status()).toBe(404);
+    const dir = await page.request.get(`${origin}/chunks`);
+    expect(dir.status()).toBe(404);
+    // Server stays healthy after invalid requests.
+    const ok = await page.request.get(`${origin}/parity.html`);
+    expect(ok.status()).toBe(200);
+  });
 });

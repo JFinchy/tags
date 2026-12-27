@@ -21,6 +21,18 @@ export interface SavedPath {
   createdAt: number;
 }
 
+/** A saved path opens on any address of its site: private on one of them is private. */
+export function isPrivatePath(
+  p: SavedPath,
+  environments: ReadonlyArray<{ site?: string; origin: string }>,
+  isPrivate: (url: string) => boolean
+): boolean {
+  const origins = p.origin
+    ? [p.origin]
+    : [`https://${p.site}`, ...environments.filter((e) => e.site === p.site).map((e) => e.origin)];
+  return isPrivate(`https://${p.site}/`) || origins.some((o) => isPrivate(`${o}${p.path}`));
+}
+
 export const MAX_SAVED_PATHS = 2_000;
 const MAX_PARAMS = 32;
 const MAX_PARAM_KEY = 100;

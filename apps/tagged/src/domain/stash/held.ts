@@ -2,6 +2,7 @@ import type { ChromeApi } from '../../platform/chrome-api';
 import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
 import type { PendingClose, TaggedDb } from '../db';
+import { workCollapseOptions } from '../settings';
 import { recordShelfLog, shelfLogId } from '../shelf/log';
 import { tagPage } from '../tags';
 import { normalisedKey, stripCredentials } from '../url-key';
@@ -66,8 +67,9 @@ export async function settleHeld(
   }
   const url = stripCredentials(row.url);
   const page = { key: row.normalisedUrl, url, title: row.title, bookmarkId };
-  await recordArchivedPage(db, { ...page, at: now() });
-  if (row.heldTags?.length) await tagPage(db, page, row.heldTags, { now });
+  const work = await workCollapseOptions(api);
+  await recordArchivedPage(db, { ...page, at: now() }, work);
+  if (row.heldTags?.length) await tagPage(db, page, row.heldTags, { now, work });
   if (row.groupStashId !== undefined) await addToGroup(db, row.groupStashId, page.key);
   await db.pendingClose
     .where('normalisedUrl')

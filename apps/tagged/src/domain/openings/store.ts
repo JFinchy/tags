@@ -143,13 +143,17 @@ export function registerOpenings(deps: {
   sites: { ready: () => Promise<void>; isPrivateUrl: (url: string) => boolean };
   now: () => number;
 }): () => void {
-  const lastUrlByTab = new Map<number, string>();
+  const tabState = new Map<number, { url: string; hasRecorded: boolean }>();
   const offUpdated = deps.api.tabs.onUpdated((tabId, changeInfo, tab) => {
-    const url = changeInfo.url ?? (changeInfo.status === 'complete' ? tab.url : undefined);
+    const isComplete = changeInfo.status === 'complete';
+    const isSpaChange = tab.status === 'complete' && changeInfo.url !== undefined;
+    if (!isComplete && !isSpaChange) return;
+    const url = changeInfo.url ?? tab.url;
     if (!url || !isHttpUrl(url)) return;
-    if (changeInfo.status !== 'complete' && changeInfo.url === undefined) return;
-    if (lastUrlByTab.get(tabId) === url) return;
-    lastUrlByTab.set(tabId, url);
+    const prev = tabState.get(tabId);
+    if (prev?.url === url) return;
+    const openerTabId = prev?.hasRecorded ? undefined : tab.openerTabId;
+    tabState.set(tabId, { url, hasRecorded: true });
     void deps.sites
       .ready()
       .then(() =>
@@ -160,13 +164,13 @@ export function registerOpenings(deps: {
             now: deps.now,
             isPrivate: (u) => deps.sites.isPrivateUrl(u),
           },
-          { url, openerTabId: tab.openerTabId, incognito: tab.incognito }
+          { url, openerTabId, incognito: tab.incognito }
         )
       )
       .catch(() => undefined);
   });
   const offRemoved = deps.api.tabs.onRemoved((tabId) => {
-    lastUrlByTab.delete(tabId);
+    tabState.delete(tabId);
   });
   return () => {
     offUpdated();

@@ -22,7 +22,7 @@ export const NEW_TOKEN_URL =
   'https://github.com/settings/personal-access-tokens/new?name=Tagged+read-only' +
   '&description=Read+only+state+for+Tagged&pull_requests=read&issues=read&statuses=read&deployments=read';
 
-const PROBLEMS: Record<NonNullable<Status['problem']>, string> = {
+export const PROBLEMS: Record<NonNullable<Status['problem']>, string> = {
   auth: 'GitHub rejected the token: it has expired or was revoked. Connect again.',
   sso: 'The token needs to be authorised for your organisation’s single sign-on.',
   denied: 'GitHub refused the request. Check the token’s permissions and repositories.',

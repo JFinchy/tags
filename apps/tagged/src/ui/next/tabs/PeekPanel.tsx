@@ -1,0 +1,177 @@
+import { useEffect, useRef, useState } from 'react';
+import type { TagColor } from '../../../domain/db';
+import type { TabListItem } from '../../../domain/tabs/list';
+import type { PaletteTransport } from '../../runtime-client';
+import { Icon } from '../icons';
+import { Button, Tag } from '../parts';
+
+interface PeekData {
+  title: string;
+  url: string;
+  site: string;
+  private: boolean;
+  note?: string;
+  description?: string;
+  tags: Array<{ name: string; color: TagColor; emoji?: string }>;
+  related: Array<{ key: string; url: string; title: string; site: string; open: boolean }>;
+  reading?: { status: string; words?: number; progress?: number };
+}
+
+interface PeekPanelProps {
+  transport: PaletteTransport;
+  item: TabListItem | undefined;
+  onClose: () => void;
+  onOpenRelated?: (url: string, key: string) => void;
+}
+
+/**
+ * Space-to-peek panel (`tags-zhvf`): note, description/AI summary, tags, and related pages.
+ * Text only; omits description and note on private or presented-away pages.
+ */
+export function PeekPanel({ transport, item, onClose, onOpenRelated }: PeekPanelProps) {
+  const [data, setData] = useState<PeekData | undefined>();
+  const [summary, setSummary] = useState<string | undefined>();
+  const [summarising, setSummarising] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const aliveRef = useRef(true);
+
+  const key = item?.key;
+  const url = item?.url;
+  const tabId = item?.tabId;
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    setData(undefined);
+    setSummary(undefined);
+    setFailed(false);
+    if (!key || !url) {
+      return;
+    }
+    let alive = true;
+    transport.send('tabs.peek', { key, url, ...(tabId !== undefined ? { tabId } : {}) }).then(
+      (res) => {
+        if (alive) setData(res);
+      },
+      () => {
+        if (alive) setFailed(true);
+      }
+    );
+    transport.send('ai.summary', { url }).then(
+      (res) => {
+        if (alive && res?.available && 'text' in res && typeof res.text === 'string') {
+          setSummary(res.text);
+        }
+      },
+      () => undefined
+    );
+    return () => {
+      alive = false;
+    };
+  }, [transport, key, url, tabId]);
+
+  if (!item) return null;
+
+  const summarise = () => {
+    if (!url || summarising) return;
+    setSummarising(true);
+    transport
+      .send('ai.summarise', { url, requestId: crypto.randomUUID() })
+      .then(
+        (res) => {
+          if (aliveRef.current && res?.available && 'text' in res && typeof res.text === 'string') {
+            setSummary(res.text);
+          }
+        },
+        () => undefined
+      )
+      .finally(() => {
+        if (aliveRef.current) setSummarising(false);
+      });
+  };
+
+  return (
+    <aside className="peek" data-part="peek" aria-label={`Peek: ${item.title}`}>
+      <div className="peek-head">
+        <div>
+          <h3 className="peek-title" dir="auto">
+            {data?.title ?? item.title}
+          </h3>
+          <small className="soft">{item.site}</small>
+        </div>
+        <button
+          type="button"
+          className="icon"
+          data-part="icon-button"
+          aria-label="Close peek"
+          onClick={onClose}
+        >
+          <Icon name="x" />
+        </button>
+      </div>
+
+      {failed ? (
+        <p className="peek-desc">This page could not be loaded (it may have closed).</p>
+      ) : data?.private ? (
+        <p className="peek-desc">Private page — nothing is saved or shown here.</p>
+      ) : (
+        <>
+          {(data?.note ?? item.note) ? (
+            <p className="peek-note" dir="auto">
+              {data?.note ?? item.note}
+            </p>
+          ) : null}
+
+          {summary ? (
+            <p className="peek-desc" dir="auto">
+              {summary}
+            </p>
+          ) : data?.description ? (
+            <p className="peek-desc" dir="auto">
+              {data.description}
+            </p>
+          ) : (
+            <p className="peek-desc">No description saved for this page yet.</p>
+          )}
+
+          {!summary ? (
+            <div>
+              <Button disabled={summarising} onClick={summarise}>
+                {summarising ? 'Summarising…' : 'Summarise'}
+              </Button>
+            </div>
+          ) : null}
+
+          {(data?.tags.length ?? 0) > 0 ? (
+            <div className="tags" data-part="row-tags">
+              {data?.tags.map((t) => (
+                <Tag key={t.name} name={t.name} color={t.color} emoji={t.emoji} size="sm" />
+              ))}
+            </div>
+          ) : null}
+
+          {(data?.related.length ?? 0) > 0 ? (
+            <div className="peek-related">
+              <span className="soft small">Goes with:</span>
+              {data?.related.map((r) => (
+                <button
+                  key={r.key}
+                  type="button"
+                  onClick={() => onOpenRelated?.(r.url, r.key)}
+                  dir="auto"
+                >
+                  {r.title} <span className="soft small">{r.site}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </>
+      )}
+    </aside>
+  );
+}

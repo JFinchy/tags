@@ -1,0 +1,9 @@
+/* Theme: Paper (light) — loaded lazily when chosen (tags-d0t7). */
+.tagged-next[data-theme-id="paper"] {
+  --b1: oklch(99.2% .002 17.911);
+  --b2: oklch(96.6% .004 17.911);
+  --b3: oklch(92.4% .006 17.911);
+  --ink: oklch(25% .01 17.911);
+  --go: oklch(50% .16 148.958);
+  --go-ink: #fff;
+}

@@ -1,6 +1,7 @@
 import { Component, type ReactNode, StrictMode } from 'react';
 import { browser } from 'wxt/browser';
 import { readUiNext, type SwitchArea, UI_NEXT_KEY } from '../domain/settings/ui-next';
+import type { PageScreens } from './next/settings/kit';
 import type { PaletteTransport } from './runtime-client';
 import type { PaletteSurface } from './TaggedApp';
 
@@ -13,6 +14,8 @@ export interface StartUiOptions {
   transport?: PaletteTransport;
   /** The new interface's code. Imported only when the switch is on. */
   load?: () => Promise<typeof import('./next/next')>;
+  /** Settings the dialog must not be able to load: the full page and the popup pass them. */
+  pageScreens?: () => Promise<PageScreens>;
 }
 
 /** Shows the old interface in place of a new one that threw: otherwise the page is left blank. */
@@ -34,6 +37,7 @@ export async function startUi({
   area = browser.storage.local,
   transport,
   load = () => import('./next/next'),
+  pageScreens,
 }: StartUiOptions): Promise<void> {
   const show = (node: ReactNode) => root.render(<StrictMode>{node}</StrictMode>);
   if (!(await readUiNext(area))) return show(old);
@@ -50,7 +54,12 @@ export async function startUi({
   };
   show(
     <OrOld old={old}>
-      <next.NextApp surface={surface} onUseOld={useOld} transport={transport} />
+      <next.NextApp
+        surface={surface}
+        onUseOld={useOld}
+        transport={transport}
+        pageScreens={pageScreens}
+      />
     </OrOld>
   );
 }

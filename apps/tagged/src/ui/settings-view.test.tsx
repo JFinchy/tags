@@ -22,6 +22,7 @@ function transport(initial: Stats = stats()) {
   const settings = {
     tags: { domainSuggestions: true, titleTags: false },
     search: { retrievalCounter: true },
+    look: {},
   };
   let current = initial;
   const t: PaletteTransport = {

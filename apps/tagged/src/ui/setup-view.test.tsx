@@ -130,7 +130,8 @@ describe('SetupView', () => {
     env.set({ step: 5, status: 'active' });
     render(<SetupView transport={env.t} onLeave={left} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Leave it off' }));
-    await waitFor(() => expect(env.calls.at(-1)?.op).toBe('setup.save'));
+    // Not "the last message": the next step asks for its own things at once.
+    await waitFor(() => expect(env.state()).toMatchObject({ step: 6 }));
     expect(env.calls.map((c) => c.op)).not.toContain('shelf.settings.set');
   });
 });
@@ -349,6 +350,7 @@ describe('after review R1', () => {
     render(<SetupView transport={env.t} onLeave={() => undefined} />);
     const all = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'All bookmarks' });
     expect(all.disabled).toBe(true);
+    await waitFor(() => expect(env.calls.map((c) => c.op)).toContain('adopt.get'));
     release();
     await waitFor(() => expect(all.disabled).toBe(false));
   });

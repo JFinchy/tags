@@ -170,6 +170,9 @@ test('Shelf is off until it is turned on: a sweep closes nothing and schedules n
   context,
   harness,
 }) => {
+  // Low power comes on by itself on a busy computer and suspends the tab, which crashes a Chrome
+  // whose page size is fixed (see `launchExtension`).
+  await harness.request('performance.set', { patch: { lowPower: { mode: 'off' } } });
   const url = `${site.origin}/off-by-default`;
   await openBackgroundPage(context, harness, '/off-by-default');
   await harness.setNow(Date.now() + 30 * DAY);

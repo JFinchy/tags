@@ -2,6 +2,7 @@ import { type ChromeApi, isBookmarkNotFound } from '../../platform/chrome-api';
 import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
 import type { PendingClose, TaggedDb } from '../db';
+import { workCollapseOptions } from '../settings';
 import { finishGroupTrims } from '../shelf/group-shelf';
 import { recordShelfLog, shelfLogId } from '../shelf/log';
 import { normalisedKey, stripCredentials } from '../url-key';
@@ -107,14 +108,19 @@ async function replayLocked(
     result.stillFailing += 1;
   };
 
+  const work = await workCollapseOptions(api);
   const savePage = (row: PendingClose, bookmarkId: string) =>
-    recordArchivedPage(db, {
-      key: row.normalisedUrl,
-      url: stripCredentials(row.url),
-      title: row.title,
-      bookmarkId,
-      at: now(),
-    });
+    recordArchivedPage(
+      db,
+      {
+        key: row.normalisedUrl,
+        url: stripCredentials(row.url),
+        title: row.title,
+        bookmarkId,
+        at: now(),
+      },
+      work
+    );
 
   for (const row of rows) {
     if (row.status === 'failed') {

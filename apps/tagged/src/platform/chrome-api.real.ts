@@ -306,6 +306,9 @@ export function createRealChromeApi(): ChromeApi {
         if (!tab) throw new Error(`No tab with id: ${id}.`);
         return toTab(tab);
       },
+      reload: async (id) => {
+        await browser.tabs.reload(id);
+      },
       remove: (ids) => browser.tabs.remove([ids].flat()),
       discard: async (id) => {
         const tab = await browser.tabs.discard(id);
@@ -493,6 +496,18 @@ export function createRealChromeApi(): ChromeApi {
       ),
     },
     cookies: {
+      getAll: async ({ url }) => {
+        if (!browser.cookies) throw new Error('The cookies permission is not granted');
+        return (await browser.cookies.getAll({ url })).map((c) => ({
+          name: c.name,
+          value: c.value,
+          path: c.path,
+          secure: c.secure,
+          httpOnly: c.httpOnly,
+          sameSite: c.sameSite,
+          ...(c.expirationDate === undefined ? {} : { expirationDate: c.expirationDate }),
+        }));
+      },
       set: async (props) => {
         // `browser.cookies` does not exist until the optional permission is granted.
         if (!browser.cookies) throw new Error('The cookies permission is not granted');

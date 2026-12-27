@@ -1534,17 +1534,38 @@ export const chromeApiContractCases: ContractCase[] = [
     },
   },
   {
-    name: 'cookies.set and cookies.remove reject while the optional cookies permission is not held',
+    name: 'cookies.getAll, set and remove reject while the optional cookies permission is not held',
     async run(api, assert, ctx) {
       // Same shape as notifications: the API does not exist until the grant, so the refusal is
       // what both the fake and real Chrome must answer with (the grant itself needs a gesture).
       const url = ctx.pageUrl(ctx.unique('ck'));
+      await assert.rejects(api.cookies.getAll({ url }), /cookie/i, 'reading rejects too');
       await assert.rejects(api.cookies.set({ url, name: 'contract-ck', value: 'v' }), /cookie/i);
       await assert.rejects(
         api.cookies.remove({ url, name: 'contract-ck' }),
         /cookie/i,
         'remove rejects too'
       );
+    },
+  },
+  {
+    name: 'tabs.reload loads the same address again, and rejects for a tab that is gone',
+    async run(api, assert, ctx) {
+      // With a `#`, `tabs.update` to the same address would only move within the page.
+      const url = `${ctx.pageUrl(ctx.unique('rl'))}#part`;
+      const tab = await newTab(api, ctx, { url, active: true });
+      let loads = 0;
+      const off = api.tabs.onUpdated((id, change) => {
+        if (id === tab.id && change.status === 'complete') loads += 1;
+      });
+      try {
+        await api.tabs.reload(tab.id);
+        await ctx.waitFor(() => loads >= 1, 'the page never loaded again');
+        assert.equal((await api.tabs.get(tab.id)).url, url);
+      } finally {
+        off();
+      }
+      await assert.rejects(api.tabs.reload(987_654_321));
     },
   },
   {

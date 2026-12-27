@@ -1111,7 +1111,7 @@ describe('Tidy Undo of a page put in Reading since', () => {
   it('is left alone, bookmark and tags, once it has a note', async () => {
     await tidied();
     await e.db.pages.update(A, { note: 'mine' });
-    expect(await undo()).toContain('1 edited since, so kept');
+    expect((await undo()).said).toContain('1 edited since, so kept');
     expect(await tagNames(A)).toEqual(['tidy']);
     expect(await bookmarked(A)).toBe(1);
   });

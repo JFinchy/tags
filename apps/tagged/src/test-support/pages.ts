@@ -16,14 +16,22 @@ export function fakePages(e: Env) {
     calls: 0,
     storage: (origin: string): Record<string, string> =>
       Object.fromEntries(stores.get(origin) ?? []),
+    fill: (origin: string, values: Record<string, string>) =>
+      void stores.set(origin, new Map(Object.entries(values))),
   };
+  // Loading a page again gives it a new document.
+  const loads = new Map<number, number>();
+  e.api.tabs.onUpdated((id, change) => {
+    if (change.status === 'loading') loads.set(id, (loads.get(id) ?? 0) + 1);
+  });
   e.api.fake.setInjectionHandler(async ({ target, func, args }) => {
     controls.calls += 1;
     controls.before(controls.calls);
     const tab = await e.api.tabs.get(target.tabId);
     // A navigation in flight: the document is already the new one.
     const url = tab.pendingUrl || tab.url || '';
-    const documentId = `${target.tabId}:${url}`;
+    const again = loads.get(target.tabId);
+    const documentId = `${target.tabId}:${url}${again ? `:${again}` : ''}`;
     if (target.documentIds && !target.documentIds.includes(documentId)) {
       throw new Error('No document with that id');
     }
@@ -36,6 +44,11 @@ export function fakePages(e: Env) {
         setItem: (key: string, value: string) => {
           if (controls.failKeys.has(key)) throw new Error(`quota: ${value}`);
           store.set(key, value);
+        },
+        getItem: (key: string) => store.get(key) ?? null,
+        key: (i: number) => [...store.keys()][i] ?? null,
+        get length() {
+          return store.size;
         },
       },
     };

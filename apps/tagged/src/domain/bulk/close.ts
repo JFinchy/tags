@@ -44,6 +44,7 @@ export interface ClosedTab {
   /** The tab's group when it was closed (its old id; the group may be gone since). */
   groupId?: number;
   group?: { title: string; color: TagColor; collapsed: boolean };
+  pinned?: boolean;
 }
 
 export interface UndoRecord {
@@ -304,7 +305,8 @@ async function restorableUrls(db: TaggedDb, snapshotId: string): Promise<Set<str
   return urls;
 }
 
-async function describeClosed(api: ChromeApi, tab: Tab, index: number): Promise<ClosedTab> {
+/** Everything needed to put this tab back where it is now. Read before it closes. */
+export async function describeClosed(api: ChromeApi, tab: Tab, index: number): Promise<ClosedTab> {
   const gid = groupOf(tab);
   const record: ClosedTab = {
     url: tabUrl(tab),

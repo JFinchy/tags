@@ -14,7 +14,7 @@ import type { MessageMap, PopoverTagTarget } from '../background/messages';
 import type { PaletteCommandId, PaletteCommandItem } from '../domain/commands';
 import { parseOpenThreadId, parseOpenWorkspaceId } from '../domain/commands';
 import type { TagColor } from '../domain/db';
-import { formatMarkdownLinks } from '../domain/markdown';
+import { copiedUrl, formatMarkdownLinks } from '../domain/markdown';
 import type { RankedResult } from '../domain/palette';
 import { backspaceTarget, type CommitResult, commit, commitOnKey } from '../domain/palette/parse';
 import { looksLikeRequest } from '../domain/request/intent';
@@ -131,7 +131,7 @@ const isCopyableLink = (result: RankedResult): boolean =>
 
 /** The addresses among `results`, in their order, each once. Workspaces have none. */
 const copyUrls = (results: readonly RankedResult[]): string[] => [
-  ...new Set(results.filter(isCopyableLink).map((r) => resultUrl(r)?.trim() as string)),
+  ...new Set(results.filter(isCopyableLink).map((r) => copiedUrl(resultUrl(r) as string))),
 ];
 const copyUrlLabel = (count: number) => (count > 1 ? `Copy ${count} URLs` : 'Copy URL');
 

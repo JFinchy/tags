@@ -1,0 +1,511 @@
+// @vitest-environment happy-dom
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { TabListItem, TabsListResult } from '../../../domain/tabs/list';
+import type { PaletteTransport } from '../../runtime-client';
+import {
+  buildTabsHash,
+  chipFromWord,
+  isReadingStale,
+  parseTabsHash,
+  readingMinutes,
+  renderHighlighted,
+} from './helpers';
+import { NameTargetScreen } from './NameTargetScreen';
+import { SessionsScreen } from './SessionsScreen';
+import { TabsScreen } from './TabsScreen';
+import { ToReadView } from './ToReadView';
+import { VirtualList } from './VirtualList';
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+const NOW = Date.UTC(2026, 11, 26, 12);
+
+function makeItem(overrides: Partial<TabListItem> & { id: string; title: string }): TabListItem {
+  const url = overrides.url ?? `https://example.com/${overrides.id}`;
+  return {
+    kind: overrides.open === false ? 'saved' : 'tab',
+    tabId: overrides.open === false ? undefined : Number(overrides.id.replace(/\D/g, '')) || 1,
+    windowId: 1,
+    index: 0,
+    key: url,
+    url,
+    site: 'example.com',
+    open: true,
+    tags: [],
+    workspaceIds: [],
+    lastUsed: NOW - 3_600_000,
+    ...overrides,
+  };
+}
+
+function makeListResult(
+  open: TabListItem[],
+  saved: TabListItem[] = [],
+  extra: Partial<TabsListResult> = {}
+): TabsListResult {
+  return {
+    open,
+    saved,
+    totalOpen: open.length,
+    totalSaved: saved.length,
+    hasMoreSaved: false,
+    counts: {
+      all: open.length + saved.length,
+      open: open.length,
+      saved: saved.length,
+      reading: open.concat(saved).filter((i) => i.reading?.status === 'unread').length,
+      untagged: open.concat(saved).filter((i) => i.tags.length === 0 && !i.pinned).length,
+      dup: open.filter((i) => i.duplicate).length,
+      idle: open.filter((i) => i.idle).length,
+      asleep: open.filter((i) => i.asleep).length,
+      pinned: open.filter((i) => i.pinned).length,
+      snoozed: open.concat(saved).filter((i) => i.snooze).length,
+      finished: open.concat(saved).filter((i) => i.reading?.status === 'finished').length,
+    },
+    tagColors: { work: 'blue', auth: 'green' },
+    tagSlots: [
+      { slot: 1, name: 'work', color: 'blue', count: 1 },
+      { slot: 2, name: 'auth', color: 'green', count: 1 },
+    ],
+    windows: [{ id: 1, focused: true, count: open.length }],
+    presenting: false,
+    now: NOW,
+    ...extra,
+  };
+}
+
+function makeTransport(handler: (op: string, args: unknown) => unknown): PaletteTransport {
+  return {
+    send: vi.fn(async (op: string, args: unknown) => handler(op, args)) as PaletteTransport['send'],
+  };
+}
+
+describe('tabs helpers', () => {
+  it('parses chips, highlights safely, computes reading minutes and stale items', () => {
+    expect(chipFromWord('-figma')).toEqual({ text: 'figma', not: true, tag: false });
+    expect(chipFromWord('#work')).toEqual({ text: 'work', not: false, tag: true });
+    expect(chipFromWord('plain')).toBeNull();
+    expect(renderHighlighted('Fix login redirect loop', ['login'])).toEqual([
+      { text: 'Fix ', mark: false },
+      { text: 'login', mark: true },
+      { text: ' redirect loop', mark: false },
+    ]);
+    const item = makeItem({
+      id: 'tab:1',
+      title: 'Article',
+      reading: { status: 'unread', words: 1100, addedAt: NOW - 40 * 24 * 3_600_000 },
+    });
+    expect(readingMinutes(item)).toBe(5);
+    expect(isReadingStale(item, NOW)).toBe(true);
+    const hash = buildTabsHash({
+      filter: 'reading',
+      query: 'oauth',
+      tag: 'work',
+      includeSaved: false,
+    });
+    expect(parseTabsHash(hash)).toEqual({
+      filter: 'reading',
+      query: 'oauth',
+      tag: 'work',
+      includeSaved: false,
+    });
+  });
+});
+
+describe('TabsScreen', () => {
+  const baseProps = {
+    surface: 'popover' as const,
+    onOpenShortcuts: vi.fn(),
+    onOpenSettings: vi.fn(),
+    onCloseDialog: vi.fn(async () => undefined),
+    onSaid: vi.fn(),
+    onProblem: vi.fn(),
+  };
+
+  it('renders tabs, filter pills with counts, hides Snoozed when 0, and focuses search', async () => {
+    const t1 = makeItem({ id: 'tab:1', title: 'Login redirect PR', tags: ['work'] });
+    const t2 = makeItem({ id: 'tab:2', title: 'OAuth docs', tags: [] });
+    const transport = makeTransport((op) => {
+      if (op === 'tabs.list') return makeListResult([t1, t2]);
+      if (op === 'workspaces.list') return { workspaces: [] };
+      return {};
+    });
+
+    render(<TabsScreen {...baseProps} transport={transport} />);
+    await screen.findByText('Login redirect PR');
+    expect(screen.getByText('OAuth docs')).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Search tabs' }));
+    expect(screen.queryByRole('button', { name: /Snoozed/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /Untagged/ })).toBeTruthy();
+  });
+
+  it('opens Peek on Space when search is empty, but types a space when search has text', async () => {
+    const t1 = makeItem({ id: 'tab:1', title: 'Login redirect PR', tags: ['work'] });
+    const transport = makeTransport((op) => {
+      if (op === 'tabs.list') return makeListResult([t1]);
+      if (op === 'tabs.peek') {
+        return {
+          title: 'Login redirect PR',
+          url: t1.url,
+          site: t1.site,
+          private: false,
+          note: 'Same bug, Safari only',
+          tags: [{ name: 'work', color: 'blue' }],
+          related: [
+            {
+              key: 'rel',
+              url: 'https://example.com/rel',
+              title: 'Related',
+              site: 'example.com',
+              open: false,
+            },
+          ],
+        };
+      }
+      if (op === 'ai.summary') return { available: false };
+      if (op === 'workspaces.list') return { workspaces: [] };
+      return {};
+    });
+
+    render(<TabsScreen {...baseProps} transport={transport} />);
+    await screen.findByText('Login redirect PR');
+
+    const input = screen.getByRole('textbox', { name: 'Search tabs' });
+    await act(async () => {
+      fireEvent.keyDown(input, { code: 'Space', key: ' ' });
+    });
+    expect(await screen.findByText('Same bug, Safari only')).toBeTruthy();
+    expect(screen.getByText('Goes with:')).toBeTruthy();
+
+    fireEvent.change(input, { target: { value: 'hello' } });
+    await act(async () => {
+      fireEvent.keyDown(input, { code: 'Space', key: ' ' });
+    });
+    // Still open (not toggled off when search input has text)
+    expect(screen.getByText('Same bug, Safari only')).toBeTruthy();
+  });
+
+  it('handles selection bar, unseen-selected, and virtualized 500-tab lists', async () => {
+    const many = Array.from({ length: 500 }, (_, i) =>
+      makeItem({ id: `tab:${i + 1}`, title: `Page ${i + 1}`, index: i })
+    );
+    const transport = makeTransport((op) => {
+      if (op === 'tabs.list') return makeListResult(many);
+      if (op === 'workspaces.list') return { workspaces: [] };
+      return {};
+    });
+
+    const { container } = render(<TabsScreen {...baseProps} transport={transport} />);
+    await screen.findByText('Page 1');
+    // Virtualized: renders far fewer than 500 row elements in the DOM
+    const renderedRows = container.querySelectorAll('[data-part="row"]');
+    expect(renderedRows.length).toBeLessThan(100);
+
+    fireEvent.click(screen.getByText('Page 1'));
+    expect(await screen.findByText('1 selected')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Open 1/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Save and close/ })).toBeTruthy();
+  });
+
+  it('shows create offers when typing non-prefix text and toggles tags via Alt+1', async () => {
+    const t1 = makeItem({ id: 'tab:1', title: 'Login PR', tags: [] });
+    const transport = makeTransport((op) => {
+      if (op === 'tabs.list') return makeListResult([t1]);
+      if (op === 'workspaces.list') return { workspaces: [] };
+      if (op === 'tabs.toggleTag') return { summary: 'Put #work on 1 page.', changed: 1 };
+      return {};
+    });
+
+    render(<TabsScreen {...baseProps} transport={transport} />);
+    await screen.findByText('Login PR');
+
+    await act(async () => {
+      fireEvent.keyDown(window, { code: 'Digit1', key: '1', altKey: true });
+    });
+    await waitFor(() =>
+      expect(transport.send).toHaveBeenCalledWith('tabs.toggleTag', {
+        pages: [{ url: t1.url, title: t1.title }],
+        tag: 'work',
+        remove: false,
+      })
+    );
+
+    const input = screen.getByRole('textbox', { name: 'Search tabs' });
+    fireEvent.change(input, { target: { value: 'sprint' } });
+    expect(await screen.findByText(/Create and add #sprint/)).toBeTruthy();
+    expect(screen.getByText(/Create tab group “sprint”/)).toBeTruthy();
+    expect(screen.getByText(/Create workspace “sprint”/)).toBeTruthy();
+  });
+
+  it.each([
+    0, 1, 14, 500, 2000,
+  ])('renders %i tabs with matching counts and virtualization', async (n) => {
+    const rows = Array.from({ length: n }, (_, i) =>
+      makeItem({ id: `tab:${i + 1}`, title: `Row ${i + 1}`, index: i })
+    );
+    const transport = makeTransport((op) => {
+      if (op === 'tabs.list') return makeListResult(rows);
+      if (op === 'workspaces.list') return { workspaces: [] };
+      return {};
+    });
+
+    const { container } = render(<TabsScreen {...baseProps} transport={transport} />);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: new RegExp(`All\\s*${n}`) })).toBeTruthy();
+    });
+    const rendered = container.querySelectorAll('[data-part="row"]');
+    if (n === 0) {
+      expect(rendered.length).toBe(0);
+      expect(screen.getByText('Nothing here.')).toBeTruthy();
+    } else if (n <= 60) {
+      expect(rendered.length).toBe(n);
+    } else {
+      expect(rendered.length).toBeLessThan(80);
+    }
+  });
+
+  it('distinguishes two pages with the same title and prunes a tab that closes under the pointer', async () => {
+    const a = makeItem({
+      id: 'tab:1',
+      title: 'Duplicate Title',
+      url: 'https://example.com/a',
+      duplicate: true,
+      duplicateCount: 2,
+      heavy: true,
+    });
+    const b = makeItem({ id: 'tab:2', title: 'Duplicate Title', url: 'https://example.com/b' });
+    let current = [a, b];
+    const transport = makeTransport((op) => {
+      if (op === 'tabs.list') return makeListResult(current);
+      if (op === 'workspaces.list') return { workspaces: [] };
+      return {};
+    });
+
+    const { container } = render(<TabsScreen {...baseProps} transport={transport} />);
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-part="row"]').length).toBe(2);
+    });
+    expect(screen.getByText('twice')).toBeTruthy();
+    expect(screen.getByText('idle, memory is low')).toBeTruthy();
+
+    const firstRow = container.querySelector('[data-tab="tab:1"]');
+    const secondRow = container.querySelector('[data-tab="tab:2"]');
+    expect(firstRow).toBeTruthy();
+    expect(secondRow).toBeTruthy();
+
+    fireEvent.click(firstRow as Element);
+    expect(await screen.findByText('1 selected')).toBeTruthy();
+    expect(firstRow?.getAttribute('data-selected')).toBe('true');
+    expect(secondRow?.getAttribute('data-selected')).toBe('false');
+
+    // Simulate tab:1 closing under the pointer and a live refresh firing.
+    current = [b];
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-part="row"]').length).toBe(1);
+      expect(screen.queryByText('1 selected')).toBeNull();
+    });
+  });
+
+  it('clears stale peek content immediately when moving to another row', async () => {
+    const a = makeItem({ id: 'tab:1', title: 'First', url: 'https://example.com/1' });
+    const b = makeItem({ id: 'tab:2', title: 'Second', url: 'https://example.com/2' });
+    let resolveB: ((v: unknown) => void) | undefined;
+    const transport = makeTransport((op, args) => {
+      if (op === 'tabs.list') return makeListResult([a, b]);
+      if (op === 'workspaces.list') return { workspaces: [] };
+      if (op === 'ai.summary') return { available: false };
+      if (op === 'tabs.peek') {
+        const key = (args as { key?: string })?.key;
+        if (key === a.key) {
+          return {
+            title: 'First',
+            url: a.url,
+            site: a.site,
+            private: false,
+            note: 'Note from First',
+            tags: [],
+            related: [],
+          };
+        }
+        return new Promise((r) => {
+          resolveB = r;
+        });
+      }
+      return {};
+    });
+
+    render(<TabsScreen {...baseProps} transport={transport} />);
+    await screen.findByText('First');
+
+    const input = screen.getByRole('textbox', { name: 'Search tabs' });
+    await act(async () => {
+      fireEvent.keyDown(input, { code: 'Space', key: ' ' });
+    });
+    expect(await screen.findByText('Note from First')).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+    });
+    expect(screen.queryByText('Note from First')).toBeNull();
+
+    await act(async () => {
+      resolveB?.({
+        title: 'Second',
+        url: b.url,
+        site: b.site,
+        private: false,
+        note: 'Note from Second',
+        tags: [],
+        related: [],
+      });
+    });
+    expect(await screen.findByText('Note from Second')).toBeTruthy();
+  });
+
+  it('shows retry error state when tabs.list fails instead of staying on Loading', async () => {
+    let calls = 0;
+    const transport = makeTransport((op) => {
+      if (op === 'tabs.list') {
+        calls += 1;
+        if (calls === 1) return Promise.reject(new Error('boom'));
+        return makeListResult([makeItem({ id: 'tab:1', title: 'Recovered Tab' })]);
+      }
+      if (op === 'workspaces.list') return { workspaces: [] };
+      return {};
+    });
+
+    render(<TabsScreen {...baseProps} transport={transport} />);
+    expect(await screen.findByText('Could not load your tabs.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Recovered Tab')).toBeTruthy();
+  });
+
+  it('uses gridColumn 1/-1 on VirtualList spacers and responds to parent scroll', async () => {
+    const items = Array.from({ length: 100 }, (_, i) =>
+      makeItem({ id: `tab:${i}`, title: `Item ${i}`, index: i })
+    );
+    const { container } = render(
+      <div className="tabs-list" style={{ height: 400, overflow: 'auto' }}>
+        <VirtualList
+          items={items}
+          layout="grid"
+          activeIndex={0}
+          renderItem={(it) => <li key={it.id}>{it.title}</li>}
+        />
+      </div>
+    );
+    const spacers = container.querySelectorAll('li[aria-hidden="true"]');
+    expect(spacers.length).toBeGreaterThan(0);
+    expect((spacers[0] as HTMLElement).style.gridColumn).toBe('1 / -1');
+  });
+
+  it('renders valid ul > li semantics in ToReadView stale section', () => {
+    const staleItem = makeItem({
+      id: 'saved:1',
+      kind: 'saved',
+      open: false,
+      title: 'Old Article',
+      reading: { status: 'unread', addedAt: 1 },
+    });
+    const { container } = render(
+      <ToReadView
+        items={[staleItem]}
+        now={100 * 24 * 3_600_000}
+        renderRow={(it) => <li key={it.id}>{it.title}</li>}
+        onMarkRead={vi.fn()}
+        onKeep={vi.fn()}
+        onLetGo={vi.fn()}
+        onOpenAddLinks={vi.fn()}
+      />
+    );
+    expect(container.querySelectorAll('ul > div')).toHaveLength(0);
+  });
+
+  it('disables group submission when 0 open targets are passed to NameTargetScreen', () => {
+    render(
+      <NameTargetScreen
+        mode="group"
+        targets={[]}
+        onBack={vi.fn()}
+        onSubmit={vi.fn().mockResolvedValue(undefined)}
+      />
+    );
+    expect(screen.getByRole('alert').textContent).toContain('No open tabs');
+    const btn = screen.getByRole('button', { name: 'Make group' }) as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+  });
+
+  it('guards SessionsScreen restore against double-submit and shows error on failure', async () => {
+    let restoreCalls = 0;
+    let rejectRestore: ((e: Error) => void) | undefined;
+    const transport = makeTransport((op) => {
+      if (op === 'snapshots.list') {
+        return {
+          snapshots: [
+            { id: 's1', takenAt: Date.UTC(2026, 11, 24, 14), tabCount: 3, windowCount: 1 },
+          ],
+        };
+      }
+      if (op === 'tabs.devices') return { granted: false, devices: [] };
+      if (op === 'snapshots.restore') {
+        restoreCalls += 1;
+        return new Promise((_r, rej) => {
+          rejectRestore = rej;
+        });
+      }
+      return {};
+    });
+
+    render(<SessionsScreen transport={transport} onBack={vi.fn()} onDone={vi.fn()} />);
+    const btn = await screen.findByRole('button', { name: 'Open all' });
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+    expect(restoreCalls).toBe(1);
+    await act(async () => {
+      rejectRestore?.(new Error('fail'));
+    });
+    expect(await screen.findByRole('alert')).toBeTruthy();
+  });
+
+  it('runs a highlighted create offer on Enter even when items exist', async () => {
+    const item = makeItem({ id: 'tab:1', title: 'Alpha Page' });
+    const sent: Array<{ op: string; args: unknown }> = [];
+    const transport = makeTransport((op, args) => {
+      sent.push({ op, args });
+      if (op === 'tabs.list') return makeListResult([item]);
+      if (op === 'workspaces.list') return { workspaces: [] };
+      if (op === 'meaning.query') return { results: [] };
+      if (op === 'tags.tagPage') return {};
+      return {};
+    });
+
+    render(<TabsScreen {...baseProps} transport={transport} />);
+    await screen.findByText('Alpha Page');
+
+    const input = screen.getByRole('textbox', { name: 'Search tabs' });
+    await act(async () => {
+      fireEvent.change(input, { target: { value: 'fresh' } });
+    });
+    await screen.findByText(/Create and add #fresh/);
+
+    // activeIndex starts at 0 (Alpha Page); ArrowDown moves to index 1 (first create offer).
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+    });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+
+    await waitFor(() => {
+      expect(sent.some((s) => s.op === 'tags.tagPage')).toBe(true);
+      expect(sent.some((s) => s.op === 'results.open')).toBe(false);
+    });
+  });
+});

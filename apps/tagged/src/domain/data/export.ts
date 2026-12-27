@@ -5,7 +5,7 @@ import { RETRIEVAL_META_KEY, sanitiseCounter } from '../retrieval/counter';
 import { SETTINGS_KEY } from '../settings';
 import { exportedSettings } from '../settings/portable';
 import type { SiteLookup } from '../sites/registry';
-import type { SavedPath } from '../sites/saved-paths';
+import { isPrivatePath } from '../sites/saved-paths';
 import { loadSiteRules } from '../sites/store';
 import { listWorkspaces } from '../workspaces/store';
 import {
@@ -106,16 +106,6 @@ async function exportExtras(
       ])
   );
   const onSite = (site: string | undefined) => site !== undefined && isPrivate(`https://${site}/`);
-  // A saved path opens on any address of its site: private on one of them is private.
-  const privatePath = (p: SavedPath) => {
-    const origins = p.origin
-      ? [p.origin]
-      : [
-          `https://${p.site}`,
-          ...environments.filter((e) => e.site === p.site).map((e) => e.origin),
-        ];
-    return onSite(p.site) || origins.some((origin) => isPrivate(`${origin}${p.path}`));
-  };
   const out: Pick<TaggedExport, 'environments' | 'queryPresets' | 'savedPaths' | 'refusals'> = {
     // A preset is a name and query options: no address in it.
     queryPresets: presets.map(({ id, name, params, createdAt }) => ({
@@ -133,7 +123,7 @@ async function exportExtras(
         ...(site === undefined ? {} : { site }),
         createdAt,
       })),
-    savedPaths: savedPaths.filter((p) => !privatePath(p)),
+    savedPaths: savedPaths.filter((p) => !isPrivatePath(p, environments, isPrivate)),
     refusals: refusals.filter((r) => !isPrivate(r.key)),
   };
   for (const key of ['environments', 'queryPresets', 'savedPaths', 'refusals'] as const) {

@@ -13,6 +13,7 @@ const TAB = { id: 5, url: 'https://news.example/' };
 const fullTab = { id: ID, url: `${ORIGIN}/tagged.html`, frameId: 0, tab: TAB };
 const popup = { id: ID, origin: ORIGIN, url: `${ORIGIN}/popup.html` };
 const URL_A = 'https://example.com/a';
+const URL_B = 'https://example.com/b';
 
 let e: ShelfEnv;
 let router: ReturnType<typeof createMessageRouter>;
@@ -172,6 +173,27 @@ describe('shelf.* messages', () => {
     expect(r.summary).toContain('Restored');
     expect((await value('shelf.undo', {})).result.status).toBe('not-found');
     expect(await call('shelf.undo', { id: 5 })).toEqual({ ok: false, error: 'bad-request' });
+  });
+
+  it('Undo by the names a close gave back leaves what closed later alone', async () => {
+    await e.enable();
+    await e.pastGrace();
+    const a = e.idleTab(URL_A, 0);
+    const b = e.idleTab(URL_B, 0);
+    await e.seen();
+    const { undoIds } = (await value('shelf.shelve', { tabId: a.id })).result;
+    e.clock.t += 1000;
+    await value('shelf.shelve', { tabId: b.id }); // the newest is now another
+    const r = await value('shelf.undo', { ids: undoIds });
+    expect(r.result).toMatchObject({ status: 'undone', url: URL_A });
+    expect((await e.api.tabs.query({})).map((t) => t.url)).not.toContain(URL_B);
+    for (const args of [
+      { ids: [] },
+      { ids: ['a', 'b', 'c'] },
+      { ids: ['a'], id: 'a' },
+      { ids: [5] },
+    ])
+      expect(await call('shelf.undo', args)).toEqual({ ok: false, error: 'bad-request' });
   });
 });
 

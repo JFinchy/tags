@@ -1,0 +1,123 @@
+/*
+ * Base design tokens and font for the new Tagged interface (`tags-d0t7`).
+ * Strictly scoped under `.tagged-next` (never `:root`, `*`, or `body`) because these stylesheets
+ * remain loaded after switching back to the old interface (`tests/dialog.test.ts`).
+ */
+@font-face {
+  font-family: "Instrument Sans";
+  font-weight: 400 700;
+  font-display: block;
+  src: url("./fonts/instrument-sans.woff2") format("woff2");
+}
+
+.tagged-next {
+  --check: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23000%22%20stroke-width%3D%223%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M20%206%209%2017l-5-5%22%20/%3E%3C/svg%3E");
+  --chev: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23000%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m6%209%206%206%206-6%22%20/%3E%3C/svg%3E");
+  --out: cubic-bezier(0.22, 1, 0.36, 1);
+  --spring: cubic-bezier(0.34, 1.35, 0.64, 1);
+  --b0: var(--b1);
+  --soft: color-mix(in oklab, var(--ink) 80%, var(--b1));
+  --soft-2: color-mix(in oklab, var(--ink) 84%, var(--b1));
+  --line: color-mix(in oklab, var(--ink) 10%, var(--b1));
+  --hover: color-mix(in oklab, var(--ink) 6%, transparent);
+  --press: color-mix(in oklab, var(--ink) 11%, transparent);
+  --float: color-mix(in oklab, var(--ink) 6%, var(--b1));
+  --well: color-mix(in oklab, var(--ink) 5%, var(--b1));
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --live: #c8321f;
+  font-family: "Instrument Sans", system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink);
+  background: var(--b1);
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "ss01" 0;
+  box-sizing: border-box;
+}
+
+.tagged-next *,
+.tagged-next *::before,
+.tagged-next *::after {
+  box-sizing: border-box;
+}
+
+.tagged-next .ic {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vertical-align: -3px;
+}
+
+.tagged-next[data-theme="dark"] {
+  color-scheme: dark;
+  --b1: oklch(20.5% 0.006 265);
+  --b2: oklch(23.5% 0.007 265);
+  --b3: oklch(15% 0.006 265);
+  --ink: oklch(95.5% 0.003 265);
+  --go: oklch(95.5% 0.003 265);
+  --go-ink: oklch(20% 0.006 265);
+  --bad: oklch(76% 0.14 24);
+  --warn: oklch(82% 0.12 80);
+  --dim: rgb(6 7 9 / 52%);
+  --shade: 0 1px 2px rgb(0 0 0 / 30%), 0 28px 70px -16px rgb(0 0 0 / 70%);
+  --shade-s: 0 10px 30px -6px rgb(0 0 0 / 55%);
+  --edge: rgb(255 255 255 / 9%);
+  --grey: oklch(76% 0.012 265);
+  --blue: oklch(76% 0.125 255);
+  --purple: oklch(76% 0.135 300);
+  --green: oklch(79% 0.135 155);
+  --orange: oklch(80% 0.13 62);
+  --pink: oklch(77% 0.14 352);
+  --cyan: oklch(81% 0.105 212);
+  --red: oklch(74% 0.15 24);
+  --yellow: oklch(86% 0.135 95);
+  --tgp: 58%;
+  --tge: #fff;
+  --tgf: 24%;
+  --site: #0f1216;
+  --site-ink: #c9ced6;
+  --site-line: #262b33;
+  --chrome: #1c1d20;
+  --chrome-tab: #313236;
+  --chrome-ink: #dfe1e5;
+}
+
+.tagged-next[data-theme="light"] {
+  color-scheme: light;
+  --b1: oklch(99.3% 0.0015 265);
+  --b2: oklch(97% 0.003 265);
+  --b3: oklch(94.2% 0.005 265);
+  --ink: oklch(23% 0.012 265);
+  --go: oklch(23% 0.012 265);
+  --go-ink: oklch(99% 0.001 265);
+  --float: var(--b1);
+  --bad: oklch(50% 0.19 25);
+  --warn: oklch(50% 0.11 70);
+  --dim: rgb(24 26 32 / 26%);
+  --shade: 0 1px 2px rgb(20 22 30 / 8%), 0 28px 70px -16px rgb(20 22 30 / 34%);
+  --shade-s: 0 10px 30px -8px rgb(20 22 30 / 26%);
+  --edge: rgb(20 22 30 / 10%);
+  --grey: oklch(54% 0.014 265);
+  --blue: oklch(56% 0.17 257);
+  --purple: oklch(54% 0.19 300);
+  --green: oklch(56% 0.135 155);
+  --orange: oklch(62% 0.15 55);
+  --pink: oklch(57% 0.19 355);
+  --cyan: oklch(57% 0.105 220);
+  --red: oklch(56% 0.19 25);
+  --yellow: oklch(66% 0.13 88);
+  --tgp: 64%;
+  --tge: #000;
+  --tgf: 19%;
+  --site: #fff;
+  --site-ink: #23262d;
+  --site-line: #e6e8ec;
+  --chrome: #dfe1e6;
+  --chrome-tab: #fff;
+  --chrome-ink: #2b2d33;
+}

@@ -39,6 +39,7 @@ import { siteOf } from '../domain/tags/site';
 import { isHttpUrl, normalisedKey } from '../domain/url-key';
 import type { ChromeApi, Tab } from '../platform/chrome-api';
 import type { LockManager } from '../platform/locks';
+import { markHistoryUndoneById, recordHistorySafe } from './history-wire';
 
 export interface ReadingItem {
   key: string;
@@ -106,6 +107,10 @@ export interface ReadingMessages {
   'reading.status': {
     args: { keys: string[]; status: ReadingStatus };
     result: { summary: string; undo?: string };
+  };
+  'reading.keep': {
+    args: { keys: string[] };
+    result: { summary: string; kept: number };
   };
   'reading.remove': {
     args: { keys: string[]; deletePages: boolean };
@@ -358,6 +363,7 @@ export async function addTabsAndKeys(
 export async function runReadingUndo(deps: ReadingHandlerDeps, id: string) {
   await deps.sites.ready();
   const done = await deps.locks.request(DATA_LOCK, () => undoReading(deps, id));
+  if (done.undone) await markHistoryUndoneById(deps.db, deps.locks, id, deps.now());
   if (!done.undone) return { summary: 'There is nothing left to undo.' };
   await syncTitlesForPages(deps, done.keys).catch(() => undefined);
   if (done.kept === 0) {
@@ -582,10 +588,59 @@ export function createReadingHandlers<Ctx, D extends ReadingHandlerDeps>(guards:
       const status = READING_STATUSES.find((s) => s === args.status);
       if (!status) throw bad();
       const keys = keysOf(args.keys);
+      const beforeRows = await deps.db.reading.bulkGet(keys);
       const done = await locked(deps, () => setReadingStatus(deps, keys, status));
+      if (done.undoId) {
+        const afterRows = await deps.db.reading.bulkGet(keys);
+        const kept = keys
+          .map((k, i) => ({ k, before: beforeRows[i], after: afterRows[i] }))
+          .filter((entry) => entry.before !== undefined || entry.after !== undefined);
+        if (kept.length > 0) {
+          await recordHistorySafe(deps.db, {
+            id: done.undoId,
+            kind: 'reading.change',
+            label: `Marked ${plural(done.changed, 'article')} ${status}`,
+            place: 'dialog',
+            at: deps.now(),
+            urls: kept.map((entry) => entry.k),
+            isPrivate: deps.isPrivate,
+            parts: kept.map((entry, i) => ({
+              id: `rd-${i}`,
+              payload: {
+                key: entry.k,
+                url: entry.k,
+                ...(entry.before ? { beforeReading: entry.before } : {}),
+                ...(entry.after ? { afterReading: entry.after } : {}),
+              },
+            })),
+          });
+        }
+      }
       return {
         summary: `Marked ${plural(done.changed, 'article')} ${status}.`,
         ...(done.undoId ? { undo: done.undoId } : {}),
+      };
+    },
+
+    async 'reading.keep'(raw: unknown, deps: D, ctx?: Ctx) {
+      requireFullTab(ctx);
+      const args = object(raw, ['keys']);
+      const keys = keysOf(args.keys);
+      const at = deps.now();
+      let kept = 0;
+      await locked(deps, async () => {
+        await deps.db.transaction('rw', deps.db.reading, async () => {
+          const rows = await deps.db.reading.bulkGet(keys);
+          for (const row of rows) {
+            if (!row) continue;
+            await deps.db.reading.put({ ...row, keptAt: at });
+            kept += 1;
+          }
+        });
+      });
+      return {
+        summary: `Kept ${plural(kept, 'page')} for another month.`,
+        kept,
       };
     },
 
@@ -595,7 +650,37 @@ export function createReadingHandlers<Ctx, D extends ReadingHandlerDeps>(guards:
       if (typeof args.deletePages !== 'boolean') throw bad();
       const keys = keysOf(args.keys);
       const deletePages = args.deletePages;
+      const beforeRows = await deps.db.reading.bulkGet(keys);
+      const [beforePages, excerpts, summaries] = deletePages
+        ? await Promise.all([
+            deps.db.pages.bulkGet(keys),
+            deps.db.excerpts.bulkGet(keys),
+            deps.db.summaries.bulkGet(keys),
+          ])
+        : [[], [], []];
       const done = await locked(deps, () => removeFromReading(deps, keys, deletePages));
+      if (done.undoId) {
+        await recordHistorySafe(deps.db, {
+          id: done.undoId,
+          kind: 'reading.change',
+          label: `Removed ${plural(done.removed, 'article')} from Reading`,
+          place: 'dialog',
+          at: deps.now(),
+          urls: keys,
+          isPrivate: deps.isPrivate,
+          parts: keys.map((k, i) => ({
+            id: `rd-${i}`,
+            payload: {
+              key: k,
+              url: k,
+              ...(beforeRows[i] ? { beforeReading: beforeRows[i] } : {}),
+              ...(beforePages[i] ? { beforePage: beforePages[i] } : {}),
+              ...(excerpts[i] ? { excerpt: excerpts[i] } : {}),
+              ...(summaries[i] ? { summary: summaries[i] } : {}),
+            },
+          })),
+        });
+      }
       return {
         summary: deletePages
           ? `Removed ${plural(done.removed, 'article')} and deleted the saved page with its tags and note. Any bookmark stays, so the page can come back without them.`

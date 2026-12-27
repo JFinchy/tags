@@ -38,6 +38,7 @@ export type ShelfReason =
   | 'incognito'
   | 'private'
   | 'never'
+  | 'kept'
   | 'not-idle'
   | 'warning'
   | 'idle';
@@ -55,6 +56,8 @@ export interface ShelfContext {
   private?: boolean;
   /** A site rule's Shelf setting: `fast` (2 h), `slow` (3 d) or `never` replace the idle thresholds. */
   shelfOverride?: ShelfOverride;
+  /** The person said "Keep open". */
+  kept?: boolean;
   /** It may be in a call, or is doing something (`suspend/protect.ts`). */
   busy?: boolean;
   /** The tab sits in a shared Chrome tab group: never shelved (§7.11). */
@@ -88,6 +91,7 @@ export function idleBaseline(tab: Tab, ctx: ShelfContext, now: number): number {
 function exemption(tab: Tab, ctx: ShelfContext): ShelfReason | undefined {
   if (ctx.private === true) return 'private';
   if (tab.pinned) return 'pinned';
+  if (ctx.kept === true) return 'kept';
   if (tab.audible === true) return 'audible';
   if (ctx.busy === true) return 'busy';
   if (tab.active) return 'active';

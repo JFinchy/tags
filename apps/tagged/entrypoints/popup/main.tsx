@@ -5,7 +5,12 @@ import './style.css';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Tagged popup root is missing');
-void startUi({ surface: 'popup', root: createRoot(root), old: <App /> });
+void startUi({
+  surface: 'popup',
+  root: createRoot(root),
+  old: <App />,
+  pageScreens: () => import('../../src/ui/next/settings/page').then((m) => m.pages),
+});
 
 if (import.meta.env.MODE === 'e2e') {
   // Playwright cannot obtain a Page for Chrome's toolbar popup. Let the real surface call the

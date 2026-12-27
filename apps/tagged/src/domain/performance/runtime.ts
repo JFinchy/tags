@@ -320,7 +320,7 @@ export function createPerformanceRuntime(
       const why = next.reasons.filter((r) => r !== 'manual');
       return {
         summary: on
-          ? 'Low power on: background tabs are being muted and suspended.'
+          ? 'Low power is on: background tabs are being muted and suspended.'
           : next.on
             ? `Manual switch off, but low power stays on because of ${why.join(', ')}.`
             : 'Low power off: muted tabs are unmuted.',

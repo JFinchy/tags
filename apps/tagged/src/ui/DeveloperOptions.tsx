@@ -6,7 +6,7 @@ import type {
 } from '../domain/settings/developer-settings';
 import type { PaletteTransport } from './runtime-client';
 
-const PROVIDERS: ReadonlyArray<[WorkProvider, string]> = [
+export const PROVIDERS: ReadonlyArray<[WorkProvider, string]> = [
   ['github', 'GitHub'],
   ['gitlab', 'GitLab'],
   ['bitbucket', 'Bitbucket'],

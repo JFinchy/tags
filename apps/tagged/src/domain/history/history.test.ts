@@ -213,4 +213,110 @@ describe('History log and undo (tags-r9jv)', () => {
       env.close();
     }
   });
+
+  it('checkpoints each part on throw, refuses redo on pending, and never resurrects purged rows', async () => {
+    const env = makeEnv();
+    try {
+      const pending = await beginHistoryStep(env.db, {
+        kind: 'tags.change',
+        label: 'Pending action',
+        place: 'page',
+        at: 1_000,
+        parts: [{ id: 'p1', payload: {} }],
+      });
+      const redoPending = await redoHistoryStep(
+        {
+          db: env.db,
+          locks: env.locks,
+          now: () => 2_000,
+          adapters: { 'tags.change': tagHistoryAdapter },
+        },
+        pending!.id,
+        'page'
+      );
+      expect(redoPending.ok).toBe(false);
+      expect(redoPending.status).toBe('pending');
+      expect((await env.db.history.get(pending!.id))?.status).toBe('pending');
+
+      // Throwing adapter still checkpoints already-completed part p2 so retry skips it.
+      const calls: string[] = [];
+      let throwOnce = true;
+      const throwing: HistoryAdapter = {
+        async undoPart(part) {
+          calls.push(part.id);
+          if (part.id === 'p1' && throwOnce) {
+            throwOnce = false;
+            throw new Error('boom');
+          }
+          return { status: 'ok' };
+        },
+        async redoPart() {
+          return { status: 'ok' };
+        },
+      };
+      const two = await recordHistoryInTx(env.db, {
+        kind: 'throwing',
+        label: 'Two parts',
+        place: 'page',
+        at: 2_000,
+        parts: [
+          { id: 'p1', payload: {} },
+          { id: 'p2', payload: {} },
+        ],
+      });
+      const first = await undoHistoryStep(
+        { db: env.db, locks: env.locks, now: () => 3_000, adapters: { throwing } },
+        two!.id,
+        'page'
+      );
+      expect(first.ok).toBe(false);
+      expect(first.status).toBe('partial');
+      expect(first.notes).toContain('boom');
+      expect(calls).toEqual(['p2', 'p1']);
+      const afterFirst = await env.db.history.get(two!.id);
+      expect(afterFirst?.parts.find((p) => p.id === 'p2')?.undone).toBe(true);
+
+      const second = await undoHistoryStep(
+        { db: env.db, locks: env.locks, now: () => 4_000, adapters: { throwing } },
+        two!.id,
+        'page'
+      );
+      expect(second.ok).toBe(true);
+      expect(calls).toEqual(['p2', 'p1', 'p1']);
+
+      // Concurrent purge during slow undo must not resurrect the deleted row.
+      let release!: () => void;
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      const slow: HistoryAdapter = {
+        async undoPart() {
+          await gate;
+          return { status: 'ok' };
+        },
+        async redoPart() {
+          return { status: 'ok' };
+        },
+      };
+      const doomed = await recordHistoryInTx(env.db, {
+        kind: 'slow',
+        label: 'Doomed',
+        place: 'page',
+        at: 5_000,
+        urls: ['https://turn-private.example/a'],
+        parts: [{ id: 's1', payload: { url: 'https://turn-private.example/a' } }],
+      });
+      const undoPromise = undoHistoryStep(
+        { db: env.db, locks: env.locks, now: () => 6_000, adapters: { slow } },
+        doomed!.id,
+        'page'
+      );
+      await env.db.history.delete(doomed!.id);
+      release();
+      await undoPromise;
+      expect(await env.db.history.get(doomed!.id)).toBeUndefined();
+    } finally {
+      env.close();
+    }
+  });
 });

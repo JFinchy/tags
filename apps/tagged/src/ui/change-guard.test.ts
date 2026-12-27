@@ -35,6 +35,27 @@ describe('change-guard', () => {
     });
   });
 
+  it('fails closed when unobstructed is undefined or rect is zero/non-finite', () => {
+    expect(canChangeFromDialog({ ...base, unobstructed: undefined })).toEqual({
+      allowed: false,
+      reason: 'covered',
+    });
+    expect(
+      canChangeFromDialog({
+        ...base,
+        currentRect: { left: 100, top: 80, width: 0, height: 420 },
+      })
+    ).toEqual({ allowed: false, reason: 'covered' });
+    expect(
+      canChangeFromDialog({
+        ...base,
+        currentRect: { left: Number.NaN, top: 80, width: 640, height: 420 },
+      })
+    ).toEqual({ allowed: false, reason: 'covered' });
+    expect(rectShifted(base.expectedRect, base.currentRect, Number.NaN)).toBe(true);
+    expect(rectShifted(base.expectedRect, base.currentRect, -1)).toBe(true);
+  });
+
   it('refuses when moved or resized more than 1px', () => {
     expect(
       canChangeFromDialog({

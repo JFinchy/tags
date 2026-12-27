@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { RESET_CLEARED, RESET_KEPT } from '../domain/data/reset';
 import { RESET_WARNING } from './DataCard';
+import { RESET_DELETES, RESET_KEEPS } from './next/settings/page/DataScreen';
 
 type Table = (typeof RESET_CLEARED)[number] | (typeof RESET_KEPT)[number];
 
@@ -36,9 +37,12 @@ const NAMED: Record<Table, string | null> = {
   openings: null,
 };
 
-describe('the Reset warning', () => {
-  const [deleted = '', kept = ''] = RESET_WARNING.split('It keeps ');
+const [oldDeletes = '', oldKeeps = ''] = RESET_WARNING.split('It keeps ');
 
+describe.each([
+  ['old', oldDeletes, oldKeeps],
+  ['new', RESET_DELETES, RESET_KEEPS],
+])('the Reset warning of the %s interface', (which, deleted, kept) => {
   it('covers exactly the tables reset knows about', () => {
     expect(Object.keys(NAMED).sort()).toEqual([...RESET_CLEARED, ...RESET_KEPT].sort());
   });
@@ -54,8 +58,10 @@ describe('the Reset warning', () => {
     }
     expect(deleted).toContain('retrieval counts');
     expect(deleted).toContain('the local AI connection and its key');
-    expect(kept).toContain('Login profiles are not in exports');
-    expect(deleted).toContain('merge Undo history');
+    expect(deleted).toContain('settings');
+    // The new one says this on a line of its own.
+    if (which === 'old') expect(kept).toContain('Login profiles are not in exports');
+    expect(deleted).toMatch(/merge Undo history|every other Undo/);
     expect(deleted).toContain('the GitHub token');
   });
 });

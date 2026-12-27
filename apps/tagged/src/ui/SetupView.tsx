@@ -7,7 +7,7 @@ import { type MutableRefObject, useCallback, useEffect, useRef, useState } from 
 import type { MessageMap } from '../background/messages';
 import { AdoptSection } from './AdoptSection';
 import { busyButton, describeJob, FolderTagsPanel, FolderTagsProgress } from './FolderTagsPanel';
-import { useFolderRun } from './folder-tags-driver';
+import { folderDriver, useFolderRun } from './folder-tags-driver';
 import { ImportersCard } from './ImportersCard';
 import { resultTarget, resultTitle, resultUrl } from './palette-results';
 import type { PaletteTransport } from './runtime-client';
@@ -100,7 +100,6 @@ function WhatYouHave({ transport }: { transport: PaletteTransport }) {
 type Pending = MutableRefObject<(() => Promise<void>) | null>;
 
 function Bookmarks({ transport, pending }: { transport: PaletteTransport; pending: Pending }) {
-  const [applied, setApplied] = useState(0);
   const addTicked = useCallback(async () => pending.current?.(), [pending]);
   return (
     <>
@@ -111,9 +110,10 @@ function Bookmarks({ transport, pending }: { transport: PaletteTransport; pendin
       <AdoptSection
         transport={transport}
         pending={pending}
-        onApplied={() => setApplied((n) => n + 1)}
+        // An open list is out of date now. At once: in an effect it could wipe the list read next.
+        onApplied={() => folderDriver(transport).setRows(undefined)}
       />
-      <FolderTagsPanel transport={transport} refresh={applied} before={addTicked} />
+      <FolderTagsPanel transport={transport} before={addTicked} />
     </>
   );
 }
@@ -230,7 +230,7 @@ function TrySearch({ transport }: { transport: PaletteTransport }) {
 }
 
 /** The palette shortcut, watched: it is set in another tab, and pressed anywhere. */
-function useShortcut(transport: PaletteTransport) {
+export function useShortcut(transport: PaletteTransport) {
   const [found, setFound] = useState<{ shortcut: string; pressedAt: number }>();
   const [pressed, setPressed] = useState(false);
   useEffect(() => {

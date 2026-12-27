@@ -1,3 +1,4 @@
+import { type ReactNode, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createParityHost } from '@/src/testing/parity-host';
 import { NextApp } from '@/src/ui/next/next';
@@ -10,6 +11,16 @@ const planted = params.get('planted') === '1';
 
 document.documentElement.dataset.theme = theme;
 document.documentElement.dataset.paritySize = size;
+
+function ReadyMark({ rootEl, children }: { rootEl: HTMLElement; children: ReactNode }) {
+  useEffect(() => {
+    rootEl.dataset.parityReady = '1';
+    return () => {
+      delete rootEl.dataset.parityReady;
+    };
+  }, [rootEl]);
+  return children;
+}
 
 function ParityStub({ plantedMistake }: { plantedMistake: boolean }) {
   return (
@@ -33,18 +44,34 @@ function ParityStub({ plantedMistake }: { plantedMistake: boolean }) {
 }
 
 async function mount() {
-  const host = await createParityHost();
   const rootEl = document.getElementById('root');
   if (!rootEl) return;
   const surface = size === 'page' ? 'full-tab' : 'popover';
+  // Parts that load when first opened: in before the page counts as ready, so nothing is measured
+  // while one is still on its way.
+  await Promise.all([
+    import('@/src/ui/next/tabs/TabsScreen'),
+    import('@/src/ui/next/history/HistoryScreen'),
+    import('@/src/ui/next/settings/SettingsScreen'),
+    import('@/src/ui/next/site/SiteScreen'),
+    ...(size === 'page' ? [import('@/src/ui/next/settings/page')] : []),
+  ]);
+  const host = await createParityHost({ surface, given: params.get('given') ?? undefined });
   createRoot(rootEl).render(
-    stub ? (
-      <ParityStub plantedMistake={planted} />
-    ) : (
-      <NextApp surface={surface} transport={host.transport} onUseOld={async () => undefined} />
-    )
+    <ReadyMark rootEl={rootEl}>
+      {stub ? (
+        <ParityStub plantedMistake={planted} />
+      ) : (
+        <NextApp
+          surface={surface}
+          theme={theme}
+          transport={host.transport}
+          onUseOld={async () => undefined}
+          pageScreens={() => import('@/src/ui/next/settings/page').then((m) => m.pages)}
+        />
+      )}
+    </ReadyMark>
   );
-  rootEl.dataset.parityReady = '1';
 }
 
 void mount();

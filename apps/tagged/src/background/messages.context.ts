@@ -17,6 +17,7 @@ import {
   recordCorrection,
 } from '../domain/context/learned';
 import type { TaggedDb } from '../domain/db';
+import { workCollapseOptions } from '../domain/settings';
 import type { SiteLookup } from '../domain/sites/registry';
 import { tagPage } from '../domain/tags';
 import { nestedNote } from '../domain/tags/finish';
@@ -25,6 +26,7 @@ import { isHttpUrl, normalisedKey } from '../domain/url-key';
 import { relink } from '../domain/workspaces/links';
 import type { ChromeApi } from '../platform/chrome-api';
 import type { LockManager } from '../platform/locks';
+import { markHistoryUndoneById, recordHistorySafe } from './history-wire';
 import { runSnapshotRestore } from './snapshots';
 
 /** The runtime messages of M4-3b: offers that wait for a yes, learned rules and archive health. */
@@ -159,7 +161,11 @@ export function createContextHandlers<Ctx>(wire: {
         if (!offer.tags.some((t) => sameTag(t, tag)) || deps.isPrivate(offer.url)) {
           throw wire.bad();
         }
-        await tagPage(deps.db, { url: offer.url, title: offer.title }, [tag], deps);
+        const work = await workCollapseOptions(deps.api);
+        await tagPage(deps.db, { url: offer.url, title: offer.title }, [tag], {
+          now: deps.now,
+          work,
+        });
         summary = `Tagged #${tag}`;
       }
       const left =
@@ -230,11 +236,29 @@ export function createContextHandlers<Ctx>(wire: {
         health(deps),
         keys.map((k) => text(k, 8192))
       );
+      if (r.status === 'merged') {
+        const mergeRecord = (await readMergeUndos(deps.db)).find((u) => u.id === r.undoId);
+        if (mergeRecord) {
+          await recordHistorySafe(deps.db, {
+            id: r.undoId,
+            kind: 'archive.merge',
+            label: 'Merged duplicate pages',
+            place: 'popup',
+            at: deps.now(),
+            urls: keys.map((k) => text(k, 8192)),
+            isPrivate: deps.isPrivate,
+            parts: [{ id: 'm-0', payload: { record: mergeRecord } }],
+          });
+        }
+      }
       return { summary: r.summary };
     }),
-    'health.mergeUndo': handler(full, ['id'], async (args, deps) =>
-      undoMerge(health(deps), text(args.id))
-    ),
+    'health.mergeUndo': handler(full, ['id'], async (args, deps) => {
+      const id = text(args.id);
+      const { summary, undone } = await undoMerge(health(deps), id);
+      if (undone) await markHistoryUndoneById(deps.db, deps.locks, id, deps.now());
+      return { summary };
+    }),
     'health.checkLinks': handler(full, ['offset'], async (args, deps) => {
       const offset = args.offset;
       if (!Number.isSafeInteger(offset) || (offset as number) < 0) throw wire.bad();

@@ -1,6 +1,6 @@
 import { TAB_GROUP_ID_NONE, type Tab, type TabGroup } from '../../platform/chrome-api';
 import { confirmTokenValid, issueConfirmToken } from '../confirm-token';
-import { recordGathering } from '../groups/arrange';
+import { type Gathering, startGathering } from '../groups/arrange';
 import { resplit } from '../layouts/pairs';
 import { focusTab } from '../mru';
 import { readGroupSettings, workCollapseOptions } from '../settings';
@@ -339,12 +339,25 @@ export async function openWorkspace(
         (adding ? existing.windowId : (free[0]?.windowId ?? kept[0]?.windowId)) ??
         (await targetWindow(deps, options.windowId, options.where ?? settings.workspaceOpen));
       const before = free.length > 0 ? await deps.api.tabs.query({ windowId: here }) : [];
+      // On record before anything opens or moves: without an Undo nothing is grouped.
+      let gathering: Gathering | undefined;
+      try {
+        if (free.length > 0) gathering = await startGathering(deps, before, free);
+      } catch (e) {
+        console.error('[tagged] workspace: no Undo', e instanceof Error ? e.name : e);
+        return {
+          status: 'nothing',
+          summary: 'Nothing was opened or grouped: Tagged could not save the Undo first.',
+          elsewhere,
+        };
+      }
       const made = await createTabs(deps, toOpen, wanted);
       const tabs = [...free, ...kept, ...made.tabs];
       const [landing] = tabs;
       // Only tabs Tagged created are unloaded.
       const rest = [...kept, ...made.tabs].filter((t) => t.id !== landing?.id);
       if (!landing || made.windowId === undefined) {
+        await gathering?.drop();
         return { status: 'nothing', summary: `Could not open ${name}.`, elsewhere };
       }
       const { groupId, done } = await gather(
@@ -365,6 +378,7 @@ export async function openWorkspace(
       // The landing tab stays loaded even when it is one kept from an earlier try.
       unload = rest;
       if (!done) {
+        await gathering?.drop();
         remembered = workspace.id;
         return {
           status: 'partial',
@@ -373,14 +387,15 @@ export async function openWorkspace(
           elsewhere,
         };
       }
-      const undoId =
-        free.length > 0 && groupId !== undefined
-          ? await recordGathering(deps, before, free, groupId)
-          : undefined;
+      const undoId = groupId === undefined ? undefined : await gathering?.done(groupId);
+      const ungrouped =
+        gathering && undoId === undefined
+          ? ` · ${count(free.length, 'tab')} left ungrouped: no Undo could be saved`
+          : '';
       const already = elsewhere.length ? ` · ${count(elsewhere.length, 'page')} already open` : '';
       return {
         status: 'opened',
-        summary: `Opened ${name}: ${count(tabs.length, 'tab')}${already}`,
+        summary: `Opened ${name}: ${count(tabs.length, 'tab')}${already}${ungrouped}`,
         opened: made.tabs.length,
         elsewhere,
         ...(undoId === undefined ? {} : { undoId }),

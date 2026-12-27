@@ -50,6 +50,19 @@ export interface Tab {
   openerTabId?: number;
 }
 
+/** A cookie as the browser holds it. Its value is private: never log it or put it in History. */
+export interface Cookie {
+  name: string;
+  value: string;
+  path: string;
+  secure: boolean;
+  httpOnly: boolean;
+  /** `unspecified`: the site did not say. */
+  sameSite: 'lax' | 'strict' | 'no_restriction' | 'unspecified';
+  /** Seconds since epoch. Absent: until the browser closes. */
+  expirationDate?: number;
+}
+
 /** `tabs.SPLIT_VIEW_ID_NONE`: a tab that is not in a split view. */
 export const SPLIT_VIEW_ID_NONE = -1;
 
@@ -298,6 +311,8 @@ export interface ChromeApi {
     get(tabId: number): Promise<Tab>;
     create(props: TabCreateProps): Promise<Tab>;
     update(tabId: number, props: TabUpdateProps): Promise<Tab>;
+    /** Loads the page again, also when its address has a `#`. Rejects when the tab does not exist. */
+    reload(tabId: number): Promise<void>;
     /** Rejects when any id does not exist. */
     remove(tabIds: number | number[]): Promise<void>;
     /**
@@ -475,10 +490,12 @@ export interface ChromeApi {
   };
   /**
    * Cookies, behind the OPTIONAL `cookies` permission (§7.2, M3 profiles). Without the grant the
-   * browser has no such API: `set` and `remove` reject, as `notifications.create` does. The
+   * browser has no such API: `getAll`, `set` and `remove` reject, as `notifications.create` does. The
    * domain's profile applier checks `permissions.contains` first and fails with a clear message.
    */
   cookies: {
+    /** The cookies a page at `url` is sent, HttpOnly ones too. Needs access to that host. */
+    getAll(props: { url: string }): Promise<Cookie[]>;
     /** `domain`/`path` default to the ones `url` implies, as in Chrome. */
     set(props: {
       url: string;

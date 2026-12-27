@@ -1,0 +1,9 @@
+/* Theme: Graphite (dark) — loaded lazily when chosen (tags-d0t7). */
+.tagged-next[data-theme-id="graphite"] {
+  --b1: oklch(20.5% .006 265);
+  --b2: oklch(23.5% .007 265);
+  --b3: oklch(15% .006 265);
+  --ink: oklch(95.500% .003 265);
+  --go: oklch(95.500% .003 265);
+  --go-ink: oklch(20% .006 265);
+}

@@ -9,17 +9,22 @@ import { UNDO_META_KEY } from '../bulk/close';
 import { restoreCalm } from '../calm';
 import { PICKED_KEY, readPaused } from '../calm/extensions';
 import { CRASH_KEY } from '../context/crash';
+import { LINK_HOLDS_KEY } from '../context/dead-links';
 import { MERGE_UNDO_KEY } from '../context/duplicates';
 import { TAG_OFFERS_KEY } from '../context/group-watch';
 import type { TaggedDb } from '../db';
+import { AUTO_USERS_KEY } from '../dev/auto-user';
 import { PRESET_MEMORY_PREFIX } from '../dev/presets';
 import { profileOrigin } from '../dev/profiles';
+import { DUPLICATE_CLOSED_KEY } from '../duplicates/engine';
 import { forgetGithub } from '../github/store';
 import { GROUP_UNDO_META_KEY } from '../groups/arrange';
+import { HISTORY_LOCK } from '../history/store';
 import { clearImportState } from '../import/job';
 import { LAYOUT_UNDO_KEY } from '../layouts/tile';
 import { clearFolderTagState } from '../onboarding/folder-tags';
 import { SETUP_KEY } from '../onboarding/setup-state';
+import { LOW_POWER_LOG_KEY } from '../performance/low-power';
 import { READING_PREFS_KEY } from '../reading/prefs';
 import { READING_UNDO_KEY } from '../reading/store';
 import { RETRIEVAL_META_KEY } from '../retrieval/counter';
@@ -27,10 +32,13 @@ import { MEANING_KEY, MODEL_STATUS_KEY } from '../search/settings';
 import { clearDerived } from '../search/store';
 import { CALM_SWITCHES_KEY, SETTINGS_KEY, updatePerformanceSettings } from '../settings';
 import { UI_NEXT_KEY } from '../settings/ui-next';
+import { LAST_SWEEP_KEY } from '../shelf/activity';
+import { GROUP_TRIM_PREFIX } from '../shelf/group-shelf';
 import { ROUTE_STATE_KEY } from '../sites/routing';
 import { NOTE_KEY } from '../tags/finish';
 import { PENDING_KEY, UNDO_KEY } from '../tags/subtree';
 import { isHttpUrl, normalisedKey, stripCredentials } from '../url-key';
+import { PRESENTING_STATE_KEY } from '../visibility/filter';
 import { LINKS_KEY, RECORDS_KEY, RENAMES_KEY, UNGROUPED_KEY } from '../workspaces/links';
 import { DATA_LOCK } from './import';
 
@@ -129,90 +137,112 @@ async function reindexTaggedTree(deps: ResetDeps, now: () => number): Promise<nu
 
 export function resetData(deps: ResetDeps): Promise<ResetResult> {
   return deps.locks.request(STASH_LOCK, () =>
-    deps.locks.request(DATA_LOCK, async (): Promise<ResetResult> => {
-      const { api, db } = deps;
-      // A `removing` row is a page that asked "Leave site?": it may wait for days, and Reset keeps
-      // the journal anyway.
-      const rows = await db.pendingClose.filter((r) => !r.removing).count();
-      if (rows > 0) {
-        return {
-          status: 'blocked',
-          reason: 'close-in-progress',
-          rows,
-          message: 'A close is in progress, so nothing was reset. Try again in a moment.',
-        };
-      }
-      // First: lighter pages and paused extensions, while the access to undo them is still held.
-      await updatePerformanceSettings(api, {
-        lowPower: { lightenPages: false, pauseExtensions: false },
-      }).catch(() => undefined);
-      await restoreCalm(deps);
-      await deps.meaning?.reset();
-      // The token goes first: a refresh still out finds it gone and stores nothing.
-      await forgetGithub(deps);
-      if (await titleTagsEnabled(api)) await applyTitleTags(deps, false);
-      // Hosts added for profiles go back with the profiles that asked for them.
-      for (const { pattern } of await db.authProfiles.toArray()) {
-        if (!pattern.startsWith('https://')) continue;
-        await api.permissions.remove({ origins: [profileOrigin(pattern)] }).catch(() => false);
-      }
-      const tables = [...RESET_CLEARED, 'meta'].map((name) => db.table(name));
-      const counts = await db.transaction('rw', tables, async () => {
-        const out = { pages: await db.pages.count(), tags: await db.tags.count() };
-        await Promise.all(RESET_CLEARED.map((name) => db.table(name).clear()));
-        // The folder-id rows stay: the Tagged folder and its bookmarks are kept.
-        await db.meta.bulkDelete([
-          RETRIEVAL_META_KEY,
-          NOTICE_KEY,
-          TIDY_UNDO_KEY,
-          MERGE_UNDO_KEY,
-          UNDO_META_KEY,
-          GROUP_UNDO_META_KEY,
-          UNDO_KEY,
-          PENDING_KEY,
-          NOTE_KEY,
-          READING_UNDO_KEY,
-          SETUP_KEY,
+    deps.locks.request(DATA_LOCK, () =>
+      deps.locks.request(HISTORY_LOCK, async (): Promise<ResetResult> => {
+        const { api, db } = deps;
+        // A `removing` row is a page that asked "Leave site?": it may wait for days, so it does not
+        // stop a Reset (see below).
+        const rows = await db.pendingClose.filter((r) => !r.removing).count();
+        if (rows > 0) {
+          return {
+            status: 'blocked',
+            reason: 'close-in-progress',
+            rows,
+            message: 'A close is in progress, so nothing was reset. Try again in a moment.',
+          };
+        }
+        // First: lighter pages and paused extensions, while the access to undo them is still held.
+        await updatePerformanceSettings(api, {
+          lowPower: { lightenPages: false, pauseExtensions: false },
+        }).catch(() => undefined);
+        await restoreCalm(deps);
+        await deps.meaning?.reset();
+        // The token goes first: a refresh still out finds it gone and stores nothing.
+        await forgetGithub(deps);
+        if (await titleTagsEnabled(api)) await applyTitleTags(deps, false);
+        // Hosts added for profiles go back with the profiles that asked for them.
+        for (const { pattern } of await db.authProfiles.toArray()) {
+          if (!pattern.startsWith('https://')) continue;
+          await api.permissions.remove({ origins: [profileOrigin(pattern)] }).catch(() => false);
+        }
+        const tables = [...RESET_CLEARED, 'meta', 'pendingClose'].map((name) => db.table(name));
+        const counts = await db.transaction('rw', tables, async () => {
+          const out = { pages: await db.pages.count(), tags: await db.tags.count() };
+          await Promise.all(RESET_CLEARED.map((name) => db.table(name).clear()));
+          // The folder-id rows stay: the Tagged folder and its bookmarks are kept.
+          await db.meta.bulkDelete([
+            RETRIEVAL_META_KEY,
+            NOTICE_KEY,
+            TIDY_UNDO_KEY,
+            MERGE_UNDO_KEY,
+            UNDO_META_KEY,
+            GROUP_UNDO_META_KEY,
+            UNDO_KEY,
+            PENDING_KEY,
+            NOTE_KEY,
+            READING_UNDO_KEY,
+            SETUP_KEY,
+          ]);
+          await db.meta.where('key').startsWith(GROUP_TRIM_PREFIX).delete();
+          // A page still asking "Leave site?" would bring its tags and its group back once it
+          // closes. Its bookmark was written before the close, so nothing is lost with the row. A
+          // snooze keeps its row: the snoozes stay.
+          for (const row of await db.pendingClose.toArray()) {
+            if (row.reason !== 'snooze' && row.bookmarkId !== undefined) {
+              await db.pendingClose.delete(row.key);
+            } else {
+              await db.pendingClose.update(row.key, {
+                heldTags: undefined,
+                groupStashId: undefined,
+              });
+            }
+          }
+          await clearImportState(db);
+          await clearFolderTagState(db);
+          return out;
+        });
+        await api.storage.session.remove([
+          LINKS_KEY,
+          RENAMES_KEY,
+          UNGROUPED_KEY,
+          TAG_OFFERS_KEY,
+          LAYOUT_UNDO_KEY,
+          ROUTE_STATE_KEY,
+          PRESENTING_STATE_KEY,
+          AUTO_USERS_KEY,
+          DUPLICATE_CLOSED_KEY,
+          LINK_HOLDS_KEY,
         ]);
-        await clearImportState(db);
-        await clearFolderTagState(db);
-        return out;
-      });
-      await api.storage.session.remove([
-        LINKS_KEY,
-        RENAMES_KEY,
-        UNGROUPED_KEY,
-        TAG_OFFERS_KEY,
-        LAYOUT_UNDO_KEY,
-        ROUTE_STATE_KEY,
-      ]);
-      await api.storage.local.remove(CRASH_KEY);
-      await api.storage.local.remove([
-        RECORDS_KEY,
-        ADOPTED_KEY,
-        MEANING_KEY,
-        MODEL_STATUS_KEY,
-        AI_KEY,
-        CALM_SWITCHES_KEY,
-        READING_PREFS_KEY,
-        UI_NEXT_KEY,
-      ]);
-      // Also bumps the index generation, so a late embed cannot write into the emptied tables.
-      await clearDerived(db);
-      await api.storage.sync.remove(SETTINGS_KEY);
-      // Again, now the toggles are surely gone. A paused extension that cannot be turned back on
-      // stays on the list.
-      await restoreCalm(deps);
-      await api.storage.local.remove(PICKED_KEY);
-      const session = Object.keys(await api.storage.session.get());
-      await api.storage.session.remove(session.filter((k) => k.startsWith(PRESET_MEMORY_PREFIX)));
-      await reindexTaggedTree(deps, deps.now ?? Date.now);
-      const extensionsStillOff = (await readPaused(api)).length;
-      return {
-        status: 'reset',
-        ...counts,
-        ...(extensionsStillOff > 0 ? { extensionsStillOff } : {}),
-      };
-    })
+        await api.storage.local.remove(CRASH_KEY);
+        await api.storage.local.remove([
+          RECORDS_KEY,
+          ADOPTED_KEY,
+          MEANING_KEY,
+          MODEL_STATUS_KEY,
+          AI_KEY,
+          CALM_SWITCHES_KEY,
+          READING_PREFS_KEY,
+          UI_NEXT_KEY,
+          LAST_SWEEP_KEY,
+          LOW_POWER_LOG_KEY,
+        ]);
+        // Also bumps the index generation, so a late embed cannot write into the emptied tables.
+        await clearDerived(db);
+        await api.storage.sync.remove(SETTINGS_KEY);
+        // Again, now the toggles are surely gone. A paused extension that cannot be turned back on
+        // stays on the list.
+        await restoreCalm(deps);
+        await api.storage.local.remove(PICKED_KEY);
+        const session = Object.keys(await api.storage.session.get());
+        await api.storage.session.remove(session.filter((k) => k.startsWith(PRESET_MEMORY_PREFIX)));
+        await reindexTaggedTree(deps, deps.now ?? Date.now);
+        const extensionsStillOff = (await readPaused(api)).length;
+        return {
+          status: 'reset',
+          ...counts,
+          ...(extensionsStillOff > 0 ? { extensionsStillOff } : {}),
+        };
+      })
+    )
   );
 }

@@ -1,0 +1,9 @@
+/* Theme: Porcelain (light) — loaded lazily when chosen (tags-d0t7). */
+.tagged-next[data-theme-id="porcelain"] {
+  --b1: oklch(99.300% .0015 265);
+  --b2: oklch(97% .003 265);
+  --b3: oklch(94.200% .005 265);
+  --ink: oklch(23% .012 265);
+  --go: oklch(23% .012 265);
+  --go-ink: oklch(99% .001 265);
+}

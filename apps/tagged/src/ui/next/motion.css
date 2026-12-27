@@ -1,0 +1,40 @@
+/*
+ * Motion transitions and reduced-motion kill switch (`tags-ukhi`).
+ * Strictly scoped under `.tagged-next` (tests/dialog.test.ts).
+ */
+.tagged-next .btn {
+  transition: background-color 0.2s, scale 0.15s var(--out);
+}
+
+.tagged-next .btn:active {
+  scale: 0.97;
+  transition-duration: 0.1s, 0.08s;
+}
+
+.tagged-next .tg {
+  transition: background-color 0.15s, scale 0.15s var(--out);
+}
+
+.tagged-next .lead > * {
+  transition: opacity 0.16s ease-in-out, scale 0.16s ease-in-out, filter 0.16s ease-in-out;
+}
+
+.tagged-next .pop {
+  transition: opacity 0.15s var(--out), scale 0.15s var(--out);
+}
+
+.tagged-next .sw-toggle::after {
+  transition: translate 0.35s var(--spring);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tagged-next,
+  .tagged-next *,
+  .tagged-next *::before,
+  .tagged-next *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

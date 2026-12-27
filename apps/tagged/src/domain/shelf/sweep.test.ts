@@ -774,6 +774,7 @@ describe('summariseSweep', () => {
       summariseSweep({
         status: 'ok',
         shelved: 3,
+        undoIds: [],
         leftOpen: 1,
         failed: 2,
         failures: [],

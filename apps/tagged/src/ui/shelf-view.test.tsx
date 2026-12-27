@@ -19,6 +19,7 @@ const preview = (over: Partial<ShelfPreview> = {}): ShelfPreview => ({
   now: NOW,
   settings: { ...DEFAULT_SHELF_SETTINGS, enabled: true },
   settingsOk: true,
+  kept: [],
   nextSweepAt: NOW + 14 * 60_000,
   upcoming: [
     {

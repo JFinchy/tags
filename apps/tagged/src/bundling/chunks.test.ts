@@ -30,6 +30,13 @@ describe('which chunk a module goes to', () => {
   it('leaves the new interface to Rollup, so what it loads lazily stays lazy', () => {
     expect(chunkFor(next, info)).toBeUndefined();
     expect(chunkFor(id('src/ui/next/next.css'), info)).toBeUndefined();
+    expect(chunkFor(id('src/ui/next/site/SiteScreen.tsx'), info)).toBeUndefined();
+    expect(chunkFor(id('src/ui/next/settings/page/index.tsx'), info)).toBeUndefined();
+  });
+
+  it('puts what the new screens share in one file with a fixed name', () => {
+    for (const file of ['parts/TagSuggest.tsx', 'use-rpc.ts', 'Screen.tsx', 'site/rule.ts'])
+      expect(chunkFor(id(`src/ui/next/${file}`), info)).toBe('parts');
     expect(chunkFor(id('src/ui/next/themes/dark.css'), info)).toBeUndefined();
   });
 

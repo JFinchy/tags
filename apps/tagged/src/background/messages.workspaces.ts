@@ -33,6 +33,7 @@ import {
 } from '../domain/workspaces';
 import type { ChromeApi } from '../platform/chrome-api';
 import type { LockManager } from '../platform/locks';
+import { recordHistorySafe } from './history-wire';
 
 /** The `workspaces.*` runtime messages. Editing is full-tab only; opening is for the palette too. */
 export interface PreviewPage {
@@ -209,7 +210,18 @@ export function createWorkspaceHandlers<C extends { senderTabId?: number }>(guar
       requireFullTab(ctx);
       const { id } = object(raw);
       if (!isId(id)) throw bad();
-      return deleteWorkspace(deps, id);
+      const before = await deps.db.workspaces.get(id);
+      const res = await deleteWorkspace(deps, id);
+      if (res.deleted && before) {
+        await recordHistorySafe(deps.db, {
+          kind: 'workspaces.delete',
+          label: `Deleted workspace "${before.name}"`,
+          place: 'dialog',
+          at: deps.now(),
+          parts: [{ id: 'ws-0', payload: { workspace: before } }],
+        });
+      }
+      return res;
     },
     async 'workspaces.open'(raw: unknown, deps: WorkspaceHandlerDeps, ctx?: C) {
       const { id, where, confirm, add } = object(raw);

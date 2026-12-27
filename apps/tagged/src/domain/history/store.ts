@@ -1,6 +1,7 @@
 import type { Place } from '../../background/access';
 import type { LockManager } from '../../platform/locks';
 import type { TaggedDb } from '../db';
+import { historyMentionsPrivate } from './purge';
 import type { HistoryPart, HistoryRow } from './types';
 
 export const HISTORY_RETENTION_MS = 7 * 86_400_000;
@@ -34,8 +35,27 @@ export type PartOutcome =
   | { status: 'failed'; note: string };
 
 export interface HistoryAdapter {
-  undoPart(part: HistoryPart, db: TaggedDb, now: number): Promise<PartOutcome>;
-  redoPart(part: HistoryPart, db: TaggedDb, now: number): Promise<PartOutcome>;
+  /** Taken before `HISTORY_LOCK`, in this order: what the adapter changes is guarded by them. */
+  locks?: readonly string[];
+  undoPart(
+    part: HistoryPart,
+    db: TaggedDb,
+    now: number,
+    isPrivate?: (url: string) => boolean
+  ): Promise<PartOutcome>;
+  /** For parts that can only be undone together. One outcome for each, in the same order. */
+  undoTogether?(
+    parts: readonly HistoryPart[],
+    db: TaggedDb,
+    now: number,
+    isPrivate?: (url: string) => boolean
+  ): Promise<PartOutcome[]>;
+  redoPart(
+    part: HistoryPart,
+    db: TaggedDb,
+    now: number,
+    isPrivate?: (url: string) => boolean
+  ): Promise<PartOutcome>;
 }
 
 export interface HistoryStepResult {
@@ -80,26 +100,36 @@ export async function finishHistoryStep(
   db: TaggedDb,
   id: string,
   completedPartIds: readonly string[],
-  label?: string
+  label?: string,
+  locks?: LockManager
 ): Promise<HistoryRow | undefined> {
-  const existing = await db.history.get(id);
-  if (!existing) return undefined;
-  const doneSet = new Set(completedPartIds);
-  const parts = existing.parts
-    .filter((p) => doneSet.has(p.id))
-    .map((p) => ({ ...p, done: true, undone: false }));
-  if (parts.length === 0) {
-    await db.history.delete(id);
-    return undefined;
-  }
-  const updated: HistoryRow = {
-    ...existing,
-    status: 'done',
-    parts,
-    ...(label === undefined ? {} : { label }),
+  const run = async (): Promise<HistoryRow | undefined> => {
+    const existing = await db.history.get(id);
+    if (!existing) return undefined;
+    if (existing.status !== 'pending') return existing;
+    const doneSet = new Set(completedPartIds);
+    const parts = existing.parts
+      .filter((p) => doneSet.has(p.id))
+      .map((p) => ({ ...p, done: true, undone: false }));
+    if (parts.length === 0) {
+      await db.history.delete(id);
+      return undefined;
+    }
+    const updated: HistoryRow = {
+      ...existing,
+      status: 'done',
+      parts,
+      ...(label === undefined ? {} : { label }),
+    };
+    await db.history.update(id, {
+      status: 'done',
+      parts,
+      ...(label === undefined ? {} : { label }),
+    });
+    return updated;
   };
-  await db.history.put(updated);
-  return updated;
+  if (locks) return locks.request(HISTORY_LOCK, run);
+  return run();
 }
 
 /** Records a completed DB-only change inside the caller's active transaction. */
@@ -125,11 +155,17 @@ export async function listHistory(
   db: TaggedDb,
   place: Place,
   now: number,
-  limit = 50
+  limit = 50,
+  isPrivate?: (url: string) => boolean
 ): Promise<HistoryRow[]> {
   await pruneHistory(db, now);
   const all = await db.history.orderBy('at').reverse().toArray();
-  return all.filter((row) => canPlaceAccess(row.place, place)).slice(0, limit);
+  return all
+    .filter(
+      (row) =>
+        canPlaceAccess(row.place, place) && !(isPrivate && historyMentionsPrivate(row, isPrivate))
+    )
+    .slice(0, limit);
 }
 
 export interface HistoryRunnerDeps {
@@ -137,6 +173,21 @@ export interface HistoryRunnerDeps {
   locks: LockManager;
   now: () => number;
   adapters: Readonly<Record<string, HistoryAdapter>>;
+  isPrivate?: (url: string) => boolean;
+}
+
+/** `HISTORY_LOCK` is always the last one taken, so an adapter must not ask for its own inside. */
+async function underLocks<T>(
+  { db, locks, adapters }: HistoryRunnerDeps,
+  id: string,
+  work: () => Promise<T>
+): Promise<T> {
+  const kind = (await db.history.get(id))?.kind;
+  const names = [...((kind && adapters[kind]?.locks) || []), HISTORY_LOCK];
+  return names.reduceRight<() => Promise<T>>(
+    (next, name) => () => locks.request(name, next),
+    work
+  )();
 }
 
 /**
@@ -148,11 +199,14 @@ export async function undoHistoryStep(
   id: string,
   place: Place
 ): Promise<HistoryStepResult> {
-  return deps.locks.request(HISTORY_LOCK, async () => {
+  return underLocks(deps, id, async () => {
     const row = await deps.db.history.get(id);
     if (!row) return { ok: false, status: 'not-found', notes: ['History entry not found.'] };
     if (!canPlaceAccess(row.place, place)) {
       return { ok: false, status: 'refused', notes: ['Not allowed from this place.'] };
+    }
+    if (deps.isPrivate && historyMentionsPrivate(row, deps.isPrivate)) {
+      return { ok: false, status: 'refused', notes: ['Entry references a private site.'] };
     }
     if (row.status === 'undone') return { ok: true, status: 'undone', notes: [] };
     const adapter = deps.adapters[row.kind];
@@ -162,10 +216,22 @@ export async function undoHistoryStep(
     const notes: string[] = [];
     let failed = false;
     const parts: HistoryPart[] = [...row.parts];
+    const wrong = (err: unknown): PartOutcome => ({
+      status: 'failed',
+      note: err instanceof Error ? err.message : 'Undo failed.',
+    });
+    const left = parts.filter((p) => !p.undone);
+    const together = adapter.undoTogether
+      ? await adapter
+          .undoTogether(left, deps.db, now, deps.isPrivate)
+          .catch((err): PartOutcome[] => left.map(() => wrong(err)))
+      : undefined;
     for (let i = parts.length - 1; i >= 0; i -= 1) {
       const part = parts[i] as HistoryPart;
       if (part.undone) continue;
-      const outcome = await adapter.undoPart(part, deps.db, now);
+      const outcome =
+        together?.[left.indexOf(part)] ??
+        (await adapter.undoPart(part, deps.db, now, deps.isPrivate).catch(wrong));
       if (outcome.status === 'failed') {
         failed = true;
         notes.push(outcome.note);
@@ -173,12 +239,12 @@ export async function undoHistoryStep(
       }
       if (outcome.status === 'skipped') notes.push(outcome.note);
       parts[i] = { ...part, undone: true };
+      await deps.db.history.update(row.id, { parts: [...parts], status: 'partial' });
     }
 
     const allUndone = parts.every((p) => p.undone);
     const status: HistoryRow['status'] = allUndone ? 'undone' : 'partial';
-    await deps.db.history.put({
-      ...row,
+    await deps.db.history.update(row.id, {
       parts,
       status,
       ...(allUndone ? { undoneAt: now } : {}),
@@ -193,13 +259,22 @@ export async function redoHistoryStep(
   id: string,
   place: Place
 ): Promise<HistoryStepResult> {
-  return deps.locks.request(HISTORY_LOCK, async () => {
+  return underLocks(deps, id, async () => {
     const row = await deps.db.history.get(id);
     if (!row) return { ok: false, status: 'not-found', notes: ['History entry not found.'] };
     if (!canPlaceAccess(row.place, place)) {
       return { ok: false, status: 'refused', notes: ['Not allowed from this place.'] };
     }
+    if (deps.isPrivate && historyMentionsPrivate(row, deps.isPrivate)) {
+      return { ok: false, status: 'refused', notes: ['Entry references a private site.'] };
+    }
+    if (row.status === 'pending') {
+      return { ok: false, status: 'pending', notes: ['Nothing to redo: action did not finish.'] };
+    }
     if (row.status === 'done') return { ok: true, status: 'done', notes: [] };
+    if (!row.parts.some((p) => p.undone)) {
+      return { ok: false, status: row.status, notes: ['Nothing to redo.'] };
+    }
     const adapter = deps.adapters[row.kind];
     if (!adapter) return { ok: false, status: row.status, notes: ['No redo handler available.'] };
 
@@ -210,7 +285,15 @@ export async function redoHistoryStep(
     for (let i = 0; i < parts.length; i += 1) {
       const part = parts[i] as HistoryPart;
       if (!part.undone) continue;
-      const outcome = await adapter.redoPart(part, deps.db, now);
+      let outcome: PartOutcome;
+      try {
+        outcome = await adapter.redoPart(part, deps.db, now, deps.isPrivate);
+      } catch (err) {
+        outcome = {
+          status: 'failed',
+          note: err instanceof Error ? err.message : 'Redo failed.',
+        };
+      }
       if (outcome.status === 'failed') {
         failed = true;
         notes.push(outcome.note);
@@ -218,12 +301,13 @@ export async function redoHistoryStep(
       }
       if (outcome.status === 'skipped') notes.push(outcome.note);
       parts[i] = { ...part, undone: false, done: true };
+      await deps.db.history.update(row.id, { parts: [...parts], status: 'partial' });
     }
 
     const allDone = parts.every((p) => !p.undone);
-    const status: HistoryRow['status'] = allDone ? 'done' : 'partial';
-    await deps.db.history.put({
-      ...row,
+    const noneDone = parts.every((p) => p.undone);
+    const status: HistoryRow['status'] = allDone ? 'done' : noneDone ? 'undone' : 'partial';
+    await deps.db.history.update(row.id, {
       parts,
       status,
       ...(allDone ? { redoneAt: now } : {}),

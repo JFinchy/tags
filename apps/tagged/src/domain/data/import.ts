@@ -1,10 +1,12 @@
+import { workObjectMatchKey } from '@tag-manager/url';
 import type { Table } from 'dexie';
 import { bookmarkNodeExists, type ChromeApi } from '../../platform/chrome-api';
 import type { LockManager } from '../../platform/locks';
 import { collectAdoptable } from '../bookmarks/adopt';
 import { loadSelection, taggedTreeBookmarks } from '../bookmarks/scope';
 import { applyTitleTags, syncTitlesForPages, titleTagsEnabled } from '../bookmarks/title-sync';
-import type { PageMeta, Tag, TaggedDb } from '../db';
+import type { PageMeta, StashedGroup, Tag, TaggedDb } from '../db';
+import type { ReadingRow } from '../reading/types';
 import { MAX_REFUSALS } from '../refusals/store';
 import { pruneWeeks, RETRIEVAL_META_KEY, sanitiseCounter } from '../retrieval/counter';
 import { systemTimeZone, weekStartOf } from '../retrieval/weeks';
@@ -16,8 +18,9 @@ import type { SiteRegistry } from '../sites/registry';
 import { MAX_SAVED_PATHS, onItsSite } from '../sites/saved-paths';
 import { validateSiteRuleInput } from '../sites/types';
 import { colorForName, fold, tagKey } from '../tags/names';
-import { isHttpUrl, normalisedKey, stripCredentials } from '../url-key';
+import { combineNotes, isHttpUrl, normalisedKey, stripCredentials } from '../url-key';
 import { findByName, saveWorkspace } from '../workspaces/store';
+import type { Workspace } from '../workspaces/types';
 import { MAX_WORKSPACES } from '../workspaces/types';
 import { mergePage, mergeTag, pagesEqual } from './merge';
 import {
@@ -210,9 +213,19 @@ const tagLost = (stays: Tag, file: ValidatedExport['tags'][number]) =>
  * Merges a validated file into the local data in ONE Dexie transaction (a crash halfway leaves
  * nothing half-imported). Never replaces, never creates a bookmark, never touches a bookmark.
  */
+/** The rows an import added, as they were when its transaction ended. */
+export interface ImportMade {
+  pages: PageMeta[];
+  reading: ReadingRow[];
+  tags: Tag[];
+  workspaces: Workspace[];
+  groups: StashedGroup[];
+}
+
 export async function mergeIntoDb(
   db: TaggedDb,
-  data: ValidatedExport
+  data: ValidatedExport,
+  onMade?: (made: ImportMade) => void
 ): Promise<
   Omit<
     ImportReport,
@@ -273,6 +286,15 @@ export async function mergeIntoDb(
     db.refusals,
   ];
   await db.transaction('rw', tables, async () => {
+    // Read in here, where nothing else can write: a page saved meanwhile is not the import's.
+    const keysOf = async (table: { toCollection(): { primaryKeys(): PromiseLike<unknown[]> } }) =>
+      new Set<unknown>(onMade ? await table.toCollection().primaryKeys() : []);
+    const had = {
+      pages: await keysOf(db.pages),
+      tags: await keysOf(db.tags),
+      workspaces: await keysOf(db.workspaces),
+      groups: await keysOf(db.stashedGroups),
+    };
     // ---- workspaces: local wins; the file fills a missing emoji or note ----
     for (const w of data.workspaces) {
       const mine = await findByName(db, w.name);
@@ -329,6 +351,7 @@ export async function mergeIntoDb(
       out.tagsAdded += 1;
     }
     // ---- pages ----
+    const chunkByMatchKey = new Map<string, PageMeta>();
     for (let start = 0; start < data.pages.length; start += CHUNK) {
       const chunk = data.pages.slice(start, start + CHUNK);
       const existing = await db.pages.bulkGet(chunk.map((p) => p.key));
@@ -353,6 +376,7 @@ export async function mergeIntoDb(
           }
           if (!tagIds.includes(tag.id)) tagIds.push(tag.id);
         }
+        const matchKey = workObjectMatchKey(p.url);
         const incoming: PageMeta = {
           key: p.key,
           url: p.url,
@@ -364,23 +388,58 @@ export async function mergeIntoDb(
           ...(p.note ? { note: p.note } : {}),
           ...(p.name ? { name: p.name } : {}),
           ...(p.source ? { source: p.source } : {}),
+          ...(matchKey !== undefined ? { matchKey } : {}),
         };
-        const local = existing[i];
+        let local = existing[i];
+        let matchedByMatchKey = false;
+        if (local && matchKey !== undefined) {
+          const inBatch = chunkByMatchKey.get(matchKey);
+          if (inBatch && inBatch.key === local.key) {
+            local = inBatch;
+            matchedByMatchKey = true;
+          }
+        }
+        if (!local && matchKey !== undefined) {
+          const inBatch = chunkByMatchKey.get(matchKey);
+          if (inBatch) {
+            local = inBatch;
+            matchedByMatchKey = true;
+          } else {
+            const byMk = await db.pages.where('matchKey').equals(matchKey).first();
+            if (byMk) {
+              local = byMk;
+              matchedByMatchKey = true;
+            }
+          }
+        }
         if (!local) {
           puts.push(incoming);
+          if (matchKey !== undefined) chunkByMatchKey.set(matchKey, incoming);
           out.pagesAdded += 1;
         } else {
           const merged = mergePage(local, incoming);
+          if (matchedByMatchKey) {
+            const joined = combineNotes(local.note, incoming.note);
+            if (joined !== undefined) merged.note = joined;
+            else delete merged.note;
+            if (local.matchKey === undefined && matchKey !== undefined) {
+              merged.matchKey = matchKey;
+            }
+          }
           if (
+            !matchedByMatchKey &&
             (['note', 'name'] as const).some(
               (f) => incoming[f]?.trim() && incoming[f] !== merged[f]
             )
           ) {
             keep('pages');
           }
+          if (matchKey !== undefined) chunkByMatchKey.set(matchKey, merged);
           if (pagesEqual(local, merged)) out.pagesUnchanged += 1;
           else {
-            puts.push(merged);
+            const idx = puts.findIndex((x) => x.key === merged.key);
+            if (idx >= 0) puts[idx] = merged;
+            else puts.push(merged);
             out.pagesMerged += 1;
           }
         }
@@ -426,6 +485,17 @@ export async function mergeIntoDb(
           value: { v: 1, weeks: pruneWeeks(weeks, anchor), recent: stored.recent },
         });
       }
+    }
+    if (onMade) {
+      const pages = (await db.pages.toArray()).filter((p) => !had.pages.has(p.key));
+      const reading = await db.reading.bulkGet(pages.map((p) => p.key));
+      onMade({
+        pages,
+        reading: reading.flatMap((r) => (r ? [r] : [])),
+        tags: (await db.tags.toArray()).filter((t) => !had.tags.has(t.id)),
+        workspaces: (await db.workspaces.toArray()).filter((w) => !had.workspaces.has(w.id)),
+        groups: (await db.stashedGroups.toArray()).filter((g) => !had.groups.has(g.id)),
+      });
     }
   });
   return out;
@@ -554,7 +624,7 @@ async function readClosing(deps: ImportDeps): Promise<Closing> {
 export async function importExport(
   deps: ImportDeps,
   text: unknown,
-  options: { includeSettings: boolean }
+  options: { includeSettings: boolean; onMade?: (made: ImportMade) => void }
 ): Promise<ImportOutcome> {
   const parsed = parseExport(text, colorForName);
   if (!parsed.ok) return { ok: false, error: parsed.error, message: ERROR_TEXT[parsed.error] };
@@ -576,7 +646,7 @@ export async function importExport(
       data.environments = [];
       data.queryPresets = [];
     }
-    const merged = await mergeIntoDb(deps.db, data);
+    const merged = await mergeIntoDb(deps.db, data, options.onMade);
     const keys = new Set(data.pages.map((p) => p.key));
     const rebound = await rebindBookmarks(deps, keys);
     const report: ImportReport = {

@@ -62,6 +62,7 @@ async function createInWindow(
         url: closed.url,
         index: closed.index,
         active: false,
+        ...(closed.pinned ? { pinned: true } : {}),
       });
       out.push({ closed, tab, windowId });
     } catch (e) {
@@ -83,6 +84,7 @@ async function createInNewWindow(
   try {
     const win = await api.windows.create({ url: head.url, focused: false });
     const [first] = await api.tabs.query({ windowId: win.id });
+    if (first && head.pinned) await api.tabs.update(first.id, { pinned: true });
     if (first) out.push({ closed: head, tab: first, windowId: win.id });
     const originals = new Map<ClosedTab, ClosedTab>();
     const shifted = rest.map((r, i) => {
@@ -98,7 +100,7 @@ async function createInNewWindow(
   }
 }
 
-async function regroup(api: ChromeApi, created: Created[]): Promise<void> {
+async function regroup(api: ChromeApi, created: Created[], sameSession: boolean): Promise<void> {
   const sets = new Map<string, Created[]>();
   for (const c of created) {
     if (c.closed.groupId === undefined) continue;
@@ -110,7 +112,8 @@ async function regroup(api: ChromeApi, created: Created[]): Promise<void> {
     const oldId = first.closed.groupId as number;
     const ids = members.map((m) => m.tab.id);
     try {
-      const live = await api.tabGroups.get(oldId).catch(() => undefined);
+      // In another browser session the old id names some other group.
+      const live = sameSession ? await api.tabGroups.get(oldId).catch(() => undefined) : undefined;
       // Never into a group that is shared with other people: the tabs come back ungrouped.
       if (live?.shared === true) continue;
       if (live && live.windowId === first.windowId) {
@@ -128,6 +131,34 @@ async function regroup(api: ChromeApi, created: Created[]): Promise<void> {
       console.error('[tagged] undo: could not regroup', message(e));
     }
   }
+}
+
+/**
+ * Opens closed tabs again, all of one step at once: only together do they come back in order and
+ * in one group. In another browser session the old windows mean nothing: a normal one takes them.
+ */
+export async function reopenTabs(
+  api: ChromeApi,
+  tabs: readonly ClosedTab[],
+  sameSession: boolean
+): Promise<{ created: Created[]; failed: ClosedTab[] }> {
+  const windows = await api.windows.getAll();
+  const live = new Set(windows.map((w) => w.id));
+  const normal = windows.find((w) => w.incognito !== true && (w.type ?? 'normal') === 'normal');
+  const byWindow = new Map<number, ClosedTab[]>();
+  for (const t of tabs) byWindow.set(t.windowId, [...(byWindow.get(t.windowId) ?? []), t]);
+  const created: Created[] = [];
+  const failed: ClosedTab[] = [];
+  for (const [old, records] of byWindow) {
+    const windowId = sameSession ? (live.has(old) ? old : undefined) : normal?.id;
+    failed.push(
+      ...(windowId === undefined
+        ? await createInNewWindow(api, records, created)
+        : await createInWindow(api, records, windowId, created))
+    );
+  }
+  await regroup(api, created, sameSession);
+  return { created, failed };
 }
 
 /** Why an Undo record is no longer usable, or undefined when it is. */
@@ -164,20 +195,7 @@ export async function undoBulkClose(
     }
     return true;
   });
-  const liveWindows = new Set((await api.windows.getAll()).map((w) => w.id));
-  const byWindow = new Map<number, ClosedTab[]>();
-  for (const t of wanted) byWindow.set(t.windowId, [...(byWindow.get(t.windowId) ?? []), t]);
-
-  const created: Created[] = [];
-  const failed: ClosedTab[] = [];
-  for (const [windowId, records] of byWindow) {
-    failed.push(
-      ...(liveWindows.has(windowId)
-        ? await createInWindow(api, records, windowId, created)
-        : await createInNewWindow(api, records, created))
-    );
-  }
-  await regroup(api, created);
+  const { created, failed } = await reopenTabs(api, wanted, true);
   let restored = created.length;
   if (created.length > UNDO_EAGER_LIMIT) {
     // Every tab that is not showing is unloaded, each only once its URL has committed (the

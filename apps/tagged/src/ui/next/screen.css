@@ -1,0 +1,170 @@
+/* What the screens inside the frame share: History and Settings. Always under `.tagged-next`. */
+.tagged-next .panel-head.on-screen {
+  justify-content: flex-start;
+  gap: 8px;
+  margin-inline: -8px;
+}
+.tagged-next .panel-head.on-screen h2:focus-visible {
+  outline: 0;
+  box-shadow: none;
+}
+.tagged-next .panel-head .kbd {
+  margin-left: auto;
+}
+.tagged-next .panel p {
+  margin: 0;
+}
+.tagged-next .set-item {
+  gap: 12px;
+  min-height: 50px;
+}
+.tagged-next .set-item b,
+.tagged-next .tick b {
+  font-size: 13.5px;
+  font-weight: 550;
+}
+.tagged-next .set-item small,
+.tagged-next .tick b,
+.tagged-next .tick small {
+  display: block;
+}
+.tagged-next .set-item small,
+.tagged-next .tick small,
+.tagged-next .from {
+  max-width: 62ch;
+  font-size: 12px;
+  color: var(--soft);
+}
+.tagged-next .set-item > span:last-child {
+  text-align: right;
+}
+.tagged-next .settings {
+  gap: 0;
+}
+.tagged-next .line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.tagged-next .tick {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  cursor: pointer;
+}
+.tagged-next .tick.start {
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+}
+.tagged-next .cb:checked::after,
+.tagged-next .cb:indeterminate::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  background: var(--b1);
+  mask: var(--check) center / 12px no-repeat;
+}
+.tagged-next .say {
+  display: grid;
+  grid-template-columns: minmax(150px, 200px) minmax(0, 1fr);
+  gap: 4px 16px;
+  align-items: center;
+}
+.tagged-next .from {
+  grid-column: 2;
+}
+.tagged-next .section {
+  padding: 10px 0;
+}
+.tagged-next .section + .section {
+  border-top: 1px solid var(--line);
+}
+.tagged-next .section > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+}
+.tagged-next .section h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.tagged-next .sort {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 44px;
+  padding: 5px 0;
+}
+.tagged-next .sort + .sort {
+  border-top: 1px solid var(--line);
+}
+.tagged-next .sort > button {
+  flex: none;
+}
+.tagged-next .step time {
+  flex: none;
+  width: 62px;
+  font-variant-numeric: tabular-nums;
+}
+.tagged-next .step.gone b {
+  text-decoration: line-through;
+  color: var(--soft);
+}
+.tagged-next .said-bar {
+  position: sticky;
+  bottom: 0;
+}
+.tagged-next .said-bar .said {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--float);
+  box-shadow: 0 0 0 1px var(--edge), var(--shade-s);
+}
+.tagged-next .text {
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--well);
+  color: inherit;
+  font: inherit;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.tagged-next .form {
+  display: grid;
+  gap: 10px;
+}
+.tagged-next .form label:not(.tick) {
+  display: grid;
+  gap: 5px;
+  max-width: 460px;
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.tagged-next .form > .link {
+  justify-self: start;
+}
+.tagged-next .bad-text {
+  color: var(--bad);
+}
+.tagged-next .short {
+  width: 180px;
+}
+@media (max-width: 640px) {
+  .tagged-next .say {
+    grid-template-columns: 1fr;
+  }
+  .tagged-next .from {
+    grid-column: 1;
+  }
+}
+.tagged-next .icon.low {
+  color: var(--warn);
+}

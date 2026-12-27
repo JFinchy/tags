@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type Env, makeEnv, tabExists } from '../../test-support/env';
 import { bulkClose } from '../bulk/close';
 import { stashGroup } from './group';
-import { CLOSE_WAIT, removeTab } from './remove';
+import { CLOSE_WAIT, forgetCloseNotes, removeTab } from './remove';
 import { replayJournal } from './replay';
 import { type StashOptions, stashTabs, stashWindow } from './stash';
 
@@ -117,17 +117,15 @@ describe('a tab that has asked is never removed again', () => {
     const stuck = asks('stuck');
     let noted: unknown;
     env.api.fake.beforeCall('tabs.remove', async () => {
-      noted = (await env.api.storage.session.get(`closeAsked:${stuck.id}`))[
-        `closeAsked:${stuck.id}`
-      ];
+      noted = (await env.api.storage.local.get(`closeAsked:${stuck.id}`))[`closeAsked:${stuck.id}`];
     });
     await removeTab(env.api, stuck.id);
-    expect(noted).toEqual(expect.any(String));
+    expect(noted).toBe(true);
   });
 
   it('a note that cannot be written means no close', async () => {
     const tab = open('x');
-    env.api.fake.failNext('storage.session.set', 'quota');
+    env.api.fake.failNext('storage.local.set', 'quota');
     await expect(removeTab(env.api, tab.id)).rejects.toThrow('quota');
     expect(removesOf(tab.id)).toBe(0);
     expect(await tabExists(env.api, tab.id)).toBe(true);
@@ -135,7 +133,7 @@ describe('a tab that has asked is never removed again', () => {
 
   it('a note that cannot be read means no close', async () => {
     const tab = open('x');
-    env.api.fake.failNext('storage.session.get', 'gone');
+    env.api.fake.failNext('storage.local.get', 'gone');
     await expect(removeTab(env.api, tab.id)).rejects.toThrow('gone');
     expect(removesOf(tab.id)).toBe(0);
   });
@@ -171,6 +169,67 @@ describe('a tab that has asked is never removed again', () => {
     expect(removesOf(stuck.id)).toBe(1);
   });
 
+  it('after the extension reloads there is still no second remove, and unsaved work stays', async () => {
+    const stuck = asks('stuck');
+    await removeTab(env.api, stuck.id);
+    // What a reload or an update of the extension does.
+    await env.api.storage.session.remove(Object.keys(await env.api.storage.session.get()));
+    expect(await removeTab(env.api, stuck.id)).toBe('asking');
+    expect(removesOf(stuck.id)).toBe(1);
+    expect(await tabExists(env.api, stuck.id)).toBe(true);
+  });
+
+  it('a browser start forgets the notes and nothing else', async () => {
+    const stuck = asks('stuck');
+    await removeTab(env.api, stuck.id);
+    await env.api.storage.local.set({ 'tagged.crash': 1 });
+    await forgetCloseNotes(env.api);
+    expect(await env.api.storage.local.get()).toMatchObject({ 'tagged.crash': 1 });
+    expect(await env.api.storage.local.get(`closeAsked:${stuck.id}`)).toEqual({});
+  });
+
+  it('nothing made from the address reaches the disk, for any site', async () => {
+    const pages = [asks('one'), asks('two')];
+    for (const tab of pages) await removeTab(env.api, tab.id);
+    const disk = await env.api.storage.local.get();
+    expect(pages.map((t) => disk[`closeAsked:${t.id}`])).toEqual([true, true]);
+  });
+
+  it('after a reload of the extension, a tab that asked is left alone on any page', async () => {
+    const stuck = asks('stuck');
+    await removeTab(env.api, stuck.id);
+    await env.api.storage.session.remove(Object.keys(await env.api.storage.session.get()));
+    env.api.fake.pushStateUrl(stuck.id, 'https://a.example/next');
+    expect(await removeTab(env.api, stuck.id)).toBe('asking');
+    expect(removesOf(stuck.id)).toBe(1);
+  });
+
+  it('a browser start lets the tab be closed again', async () => {
+    const stuck = asks('stuck');
+    await removeTab(env.api, stuck.id);
+    env.api.fake.answerClose(stuck.id, 'cancel');
+    await forgetCloseNotes(env.api);
+    await removeTab(env.api, stuck.id);
+    expect(removesOf(stuck.id)).toBe(2);
+  });
+
+  it('a normal close leaves nothing behind', async () => {
+    const tab = open('x');
+    expect(await removeTab(env.api, tab.id)).toBe('closed');
+    const key = `closeAsked:${tab.id}`;
+    expect(await env.api.storage.local.get(key)).toEqual({});
+    expect(await env.api.storage.session.get(key)).toEqual({});
+  });
+
+  it('a private window leaves no note on the disk', async () => {
+    const stuck = asks('stuck');
+    env.api.fake.setIncognito(stuck.id, true);
+    await removeTab(env.api, stuck.id);
+    expect(await env.api.storage.local.get(`closeAsked:${stuck.id}`)).toEqual({});
+    expect(await removeTab(env.api, stuck.id)).toBe('asking');
+    expect(removesOf(stuck.id)).toBe(1);
+  });
+
   it('a late end of an old call does not clear the note of a newer one', async () => {
     const tab = open('x');
     const ends: Array<() => void> = [];
@@ -188,13 +247,13 @@ describe('a tab that has asked is never removed again', () => {
     ends[0]?.();
     await new Promise((r) => setTimeout(r, 10));
     const stuck = tab;
-    const note = await env.api.storage.session.get(`closeAsked:${stuck.id}`);
+    const note = await env.api.storage.local.get(`closeAsked:${stuck.id}`);
     expect(Object.keys(note)).toHaveLength(1);
   });
 
   it('a tab that moved between the note and the call is left open', async () => {
     const tab = open('x');
-    env.api.fake.beforeCall('storage.session.set', () => {
+    env.api.fake.beforeCall('storage.local.set', () => {
       env.api.fake.pushStateUrl(tab.id, 'https://a.example/y');
     });
     expect(await removeTab(env.api, tab.id)).toBe('changed');

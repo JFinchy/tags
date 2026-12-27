@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatMarkdownLink, formatMarkdownLinks } from './markdown';
+import { copiedUrl, formatMarkdownLink, formatMarkdownLinks } from './markdown';
 
 describe('markdown link formatter', () => {
   it('formats a normal link', () => {
@@ -114,4 +114,27 @@ it('escapes HTML, autolinks and code spans in a title someone else wrote', () =>
   expect(
     formatMarkdownLink({ title: 'Bad <https://evil.example> <img src=x> `', url: 'https://a.b/' })
   ).toBe('[Bad \\<https://evil.example\\> \\<img src=x\\> \\`](https://a.b/)');
+});
+
+describe('a name and password in an address', () => {
+  const secret = 'https://bob:hunter2@a.example/x?q=1#top';
+  it('is never copied, as an address or as Markdown', () => {
+    expect(copiedUrl(` ${secret} `)).toBe('https://a.example/x?q=1#top');
+    expect(formatMarkdownLink({ title: 'A', url: secret })).toBe(
+      '[A](https://a.example/x?q=1#top)'
+    );
+    expect(formatMarkdownLinks([{ url: secret }, { title: secret, url: secret }])).not.toMatch(
+      /bob|hunter2/
+    );
+  });
+  it('leaves every other address exactly as it was', () => {
+    for (const url of [
+      'https://A.example',
+      'http://x.test/a@b?c=d:e@f',
+      'mailto:a@b.test',
+      'chrome://flags',
+    ]) {
+      expect(copiedUrl(url)).toBe(url);
+    }
+  });
 });

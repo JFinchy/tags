@@ -1,0 +1,9 @@
+/* Theme: Forest (dark) — loaded lazily when chosen (tags-d0t7). */
+.tagged-next[data-theme-id="forest"] {
+  --b1: oklch(20.84% 0.008 17.911);
+  --b2: oklch(18.522% 0.007 17.911);
+  --b3: oklch(16.203% 0.007 17.911);
+  --ink: oklch(83.768% 0.001 17.911);
+  --go: oklch(68.628% 0.185 148.958);
+  --go-ink: oklch(0% 0 0);
+}

@@ -37,7 +37,7 @@ const start = (s: ReturnType<typeof setup>, extra: object = {}) =>
       ...extra,
     })
   );
-const heading = () => screen.queryByRole('heading', { name: 'New interface' });
+const searchInput = () => screen.queryByRole('textbox', { name: 'Search tabs' });
 
 describe('which interface a page starts', () => {
   it('switch off: renders the old one and never asks for the new code', async () => {
@@ -53,7 +53,7 @@ describe('which interface a page starts', () => {
   it('switch on: shows the new one and not the old', async () => {
     const s = setup({ 'ui.next': true });
     await start(s);
-    expect(heading()).toBeTruthy();
+    expect(await screen.findByRole('textbox', { name: 'Search tabs' })).toBeTruthy();
     expect(screen.queryByText('the old interface')).toBeNull();
   });
 
@@ -90,11 +90,15 @@ describe('which interface a page starts', () => {
     const s = setup({ 'ui.next': true });
     await start(s);
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Use the old interface' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    });
+    const oldBtn = await screen.findByRole('button', { name: 'Use the old interface' });
+    await act(async () => {
+      fireEvent.click(oldBtn);
     });
     expect(s.data['ui.next']).toBe(false);
     expect(screen.getByText('the old interface')).toBeTruthy();
-    expect(heading()).toBeNull();
+    expect(searchInput()).toBeNull();
   });
 
   it('stays and says so when the switch cannot be saved', async () => {
@@ -102,27 +106,31 @@ describe('which interface a page starts', () => {
     s.area.set.mockRejectedValue(new Error('quota'));
     await start(s);
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Use the old interface' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     });
-    expect(heading()).toBeTruthy();
+    const oldBtn = await screen.findByRole('button', { name: 'Use the old interface' });
+    await act(async () => {
+      fireEvent.click(oldBtn);
+    });
+    expect(screen.getByRole('heading', { name: 'Settings' })).toBeTruthy();
     expect(screen.getByRole('alert').textContent).toMatch(/could not/i);
   });
 
-  it('in the dialog, the way back has the keyboard and Escape closes the dialog', async () => {
+  it('in the dialog, the search input has the keyboard and Escape closes the dialog', async () => {
     const s = setup({ 'ui.next': true });
     await start(s);
-    const back = screen.getByRole('button', { name: 'Use the old interface' });
-    expect(document.activeElement).toBe(back);
+    const input = await screen.findByRole('textbox', { name: 'Search tabs' });
+    expect(document.activeElement).toBe(input);
     await act(async () => {
-      fireEvent.keyDown(back, { key: 'Escape' });
+      fireEvent.keyDown(input, { key: 'Escape' });
     });
     expect(s.transport.send).toHaveBeenCalledWith('popover.close', {});
   });
 
-  it('in the dialog, Escape still closes after a click has taken focus off the button', async () => {
+  it('in the dialog, Escape still closes after a click has taken focus off the input', async () => {
     const s = setup({ 'ui.next': true });
     await start(s);
-    screen.getByRole<HTMLButtonElement>('button').blur();
+    (await screen.findByRole<HTMLInputElement>('textbox', { name: 'Search tabs' })).blur();
     await act(async () => {
       fireEvent.keyDown(document.body, { key: 'Escape' });
     });
@@ -133,27 +141,31 @@ describe('which interface a page starts', () => {
     const s = setup({ 'ui.next': true });
     await start(s);
     await act(async () => {
-      fireEvent.click(screen.getByRole('heading'));
+      fireEvent.click(screen.getByRole('textbox', { name: 'Search tabs' }));
     });
-    expect(s.transport.send).not.toHaveBeenCalled();
+    expect(s.transport.send).not.toHaveBeenCalledWith('popover.close', expect.anything());
     await act(async () => {
       fireEvent.click(document.body);
     });
     expect(s.transport.send).toHaveBeenCalledWith('popover.close', {});
   });
 
-  it('in the popup, the way back has the keyboard', async () => {
+  it('in the popup, the search input has the keyboard', async () => {
     const s = setup({ 'ui.next': true });
     await start(s, { surface: 'popup' });
-    expect(document.activeElement).toBe(screen.getByRole('button'));
+    expect(document.activeElement).toBe(
+      await screen.findByRole('textbox', { name: 'Search tabs' })
+    );
   });
 
   it('on the full page Escape closes nothing', async () => {
     const s = setup({ 'ui.next': true });
     await start(s, { surface: 'full-tab' });
     await act(async () => {
-      fireEvent.keyDown(screen.getByRole('button'), { key: 'Escape' });
+      fireEvent.keyDown(await screen.findByRole('textbox', { name: 'Search tabs' }), {
+        key: 'Escape',
+      });
     });
-    expect(s.transport.send).not.toHaveBeenCalled();
+    expect(s.transport.send).not.toHaveBeenCalledWith('popover.close', expect.anything());
   });
 });

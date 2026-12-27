@@ -23,8 +23,17 @@ import {
   type TidyResult,
   type TidyWindowChoice,
 } from '../domain/ai/tidy';
+import { TIDY_UNDO_KEY, type TidyMade } from '../domain/ai/tidy-undo';
+import { UNDO_META_KEY, type UndoRecord } from '../domain/bulk/close';
 import { learnedRuleFor } from '../domain/context/learned';
-import { type GroupUndoResult, undoGrouping } from '../domain/groups/arrange';
+import {
+  GROUP_UNDO_META_KEY,
+  type GroupUndoRecord,
+  type GroupUndoResult,
+  undoGrouping,
+} from '../domain/groups/arrange';
+import { getOrCreateSessionId } from '../platform/session';
+import { markHistoryUndoneById, recordHistorySafe } from './history-wire';
 
 export interface AiMessages {
   'ai.status': { args: Record<string, never>; result: AiStatus | null };
@@ -195,7 +204,54 @@ export function createAiHandlers<C, D extends Deps>(helpers: AiHandlerHelpers<C,
       const args = object(raw, ['windowId', 'mode', 'groups']);
       if (!Number.isSafeInteger(args.windowId)) throw bad();
       if (args.mode !== 'group' && args.mode !== 'stash') throw bad();
-      return applyTidy(deps, args.windowId as number, args.mode, choices(args.groups));
+      const result = await applyTidy(
+        deps,
+        args.windowId as number,
+        args.mode,
+        choices(args.groups)
+      );
+      if ('undo' in result && result.undo) {
+        const sessionId = await getOrCreateSessionId(deps.api);
+        if (args.mode === 'group') {
+          const groupUndo = (await deps.db.meta.get(GROUP_UNDO_META_KEY))?.value as
+            | GroupUndoRecord
+            | undefined;
+          if (groupUndo) {
+            await recordHistorySafe(deps.db, {
+              id: result.undo.id,
+              kind: 'tidy.apply',
+              label: 'Tidied tabs',
+              place: 'popup',
+              at: deps.now(),
+              parts: [{ id: 'td-0', payload: { mode: 'group', sessionId, groupUndo } }],
+            });
+          }
+        } else {
+          const bulkUndo = (await deps.db.meta.get(UNDO_META_KEY))?.value as UndoRecord | undefined;
+          const tidyMade = (await deps.db.meta.get(TIDY_UNDO_KEY))?.value as TidyMade | undefined;
+          if (bulkUndo || tidyMade) {
+            await recordHistorySafe(deps.db, {
+              id: result.undo.id,
+              kind: 'tidy.apply',
+              label: 'Tidied tabs',
+              place: 'popup',
+              at: deps.now(),
+              parts: [
+                {
+                  id: 'td-0',
+                  payload: {
+                    mode: 'stash',
+                    sessionId,
+                    ...(bulkUndo ? { closedTabs: bulkUndo.tabs } : {}),
+                    ...(tidyMade ? { tidyMade } : {}),
+                  },
+                },
+              ],
+            });
+          }
+        }
+      }
+      return result;
     },
 
     async 'tidy.planAll'(raw: unknown, deps: D, ctx?: C) {
@@ -227,7 +283,10 @@ export function createAiHandlers<C, D extends Deps>(helpers: AiHandlerHelpers<C,
     async 'tidy.undo'(raw: unknown, deps: D, ctx?: C) {
       helpers.requireFullTab(ctx);
       const id = text(object(raw, ['id']).id, 100);
-      return { summary: undoSummary(await undoGrouping(deps, id)) };
+      const r = await undoGrouping(deps, id);
+      // Too late here can still be in time for History, so the step stays as it is.
+      if (r.status === 'undone') await markHistoryUndoneById(deps.db, deps.locks, id, deps.now());
+      return { summary: undoSummary(r) };
     },
   };
 }

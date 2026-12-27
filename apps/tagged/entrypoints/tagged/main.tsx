@@ -7,4 +7,9 @@ followSystemTheme();
 
 const container = document.getElementById('root');
 if (!container) throw new Error('#root not found');
-void startUi({ surface: 'full-tab', root: ReactDOM.createRoot(container), old: <FullTabShell /> });
+void startUi({
+  surface: 'full-tab',
+  root: ReactDOM.createRoot(container),
+  old: <FullTabShell />,
+  pageScreens: () => import('@/src/ui/next/settings/page').then((m) => m.pages),
+});

@@ -12,10 +12,12 @@ import {
 } from '../domain/calm/extensions';
 import { ALL_SITES } from '../domain/calm/pages';
 import type { TaggedDb } from '../domain/db';
+import { pageOrigin } from '../domain/dev/environments';
 import { clearSiteData } from '../domain/dev/site-data';
 import { updatePerformanceSettings } from '../domain/settings';
 import type { ChromeApi } from '../platform/chrome-api';
 import type { LockManager } from '../platform/locks';
+import { recordHistorySafe } from './history-wire';
 
 export interface CalmExtension {
   id: string;
@@ -42,12 +44,18 @@ export interface CalmMessages {
     args: { id: string; origin: string; confirm: true };
     result: { status: 'cleared' | 'denied' | 'changed' };
   };
+  'sites.clearData': {
+    /** Any website's exact address (scheme, host and port), as the person was shown it. */
+    args: { origin: string; confirm: true };
+    result: { status: 'cleared' | 'denied' };
+  };
 }
 
 interface CalmHandlerDeps {
   api: ChromeApi;
   db: TaggedDb;
   locks: LockManager;
+  isPrivate: (url: string) => boolean;
   meaning?: { set(patch: { indexAll: boolean }): Promise<unknown> };
 }
 
@@ -143,7 +151,38 @@ export function createCalmHandlers<Ctx>(guard: {
       // Only a dev environment's origin, and only the one the person was shown.
       const environment = await deps.db.devEnvironments.get(id);
       if (!environment || environment.origin !== origin) return { status: 'changed' as const };
-      return { status: await clearSiteData(deps.api, environment.origin) };
+      const status = await clearSiteData(deps.api, environment.origin);
+      if (status === 'cleared') {
+        await recordHistorySafe(deps.db, {
+          kind: 'site.storage',
+          label: `Cleared site data for ${environment.label}`,
+          place: 'page',
+          at: Date.now(),
+          parts: [{ id: 'st-0', payload: { origin: environment.origin, types: ['siteData'] } }],
+        });
+      }
+      return { status };
+    },
+
+    async 'sites.clearData'(raw: unknown, deps: CalmHandlerDeps, ctx?: Ctx) {
+      guard.requirePage(ctx);
+      if (!keysAre(raw, ['origin', 'confirm'])) throw guard.bad();
+      const { origin, confirm } = raw;
+      // Exactly an origin: anything longer or wider is refused, never trimmed.
+      if (typeof origin !== 'string' || confirm !== true) throw guard.bad();
+      if (origin.includes('*') || pageOrigin(origin) !== origin) throw guard.bad();
+      const status = await clearSiteData(deps.api, origin);
+      if (status === 'cleared') {
+        const secret = deps.isPrivate(`${origin}/`);
+        await recordHistorySafe(deps.db, {
+          kind: 'site.storage',
+          label: secret ? 'Cleared a private site’s data' : `Cleared the data of ${origin}`,
+          place: 'page',
+          at: Date.now(),
+          parts: [{ id: 'st-0', payload: { ...(secret ? {} : { origin }), types: ['siteData'] } }],
+        });
+      }
+      return { status };
     },
   };
 }

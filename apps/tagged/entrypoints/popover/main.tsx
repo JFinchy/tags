@@ -1,5 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { browser } from 'wxt/browser';
+import { createDialogGuardTransport } from '../../src/ui/change-guard';
+import { getDefaultExtensionTransport } from '../../src/ui/runtime-client';
 import { startUi } from '../../src/ui/ui-switch';
 import App from './App';
 import './style.css';
@@ -36,4 +38,11 @@ connectPopoverPort();
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Tagged popover root is missing');
-void startUi({ surface: 'popover', root: createRoot(root), old: <App /> });
+const guarded = createDialogGuardTransport(getDefaultExtensionTransport(), () => root);
+window.addEventListener('pagehide', () => guarded.dispose(), { once: true });
+void startUi({
+  surface: 'popover',
+  root: createRoot(root),
+  old: <App transport={guarded.transport} />,
+  transport: guarded.transport,
+});

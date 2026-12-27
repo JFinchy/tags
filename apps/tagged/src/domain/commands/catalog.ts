@@ -657,6 +657,7 @@ export const EXTRA_ACTION_IDS = [
   'peek',
   'open-menu',
   'undo-last',
+  'open-history',
 ] as const;
 export type ExtraActionId = (typeof EXTRA_ACTION_IDS)[number];
 export type ActionId = StaticCommandId | ExtraActionId;
@@ -702,6 +703,7 @@ export const ACTION_TABLE: readonly ActionEntry[] = [
     label: 'Tag page',
     group: 'Tags',
     key: k('KeyL', { alt: true }),
+    legacyKeys: [k('KeyE', { mod: true })],
     where: ['row', 'selection', 'shortcut'],
     manifestCommand: 'tag-tab',
   },
@@ -732,6 +734,13 @@ export const ACTION_TABLE: readonly ActionEntry[] = [
     group: 'Selection',
     key: k('KeyZ', { mod: true }),
     where: ['command', 'shortcut'],
+  },
+  {
+    id: 'open-history',
+    label: 'History: undo any step',
+    group: 'Views',
+    key: k('KeyH', { alt: true }),
+    where: ['shortcut'],
   },
 
   // Tabs & Stash
@@ -778,7 +787,7 @@ export const ACTION_TABLE: readonly ActionEntry[] = [
     id: 'suspend-tab',
     label: 'Suspend',
     group: 'Tabs',
-    key: k('KeyU', { alt: true }),
+    key: k('KeyF', { alt: true }),
     where: ['row', 'selection', 'command', 'shortcut'],
     commandId: 'suspend-tab',
   },
@@ -948,7 +957,6 @@ export const ACTION_TABLE: readonly ActionEntry[] = [
     label: 'Open full page',
     group: 'Views',
     key: k('KeyE', { alt: true }),
-    legacyKeys: [k('KeyE', { mod: true })],
     where: ['command', 'shortcut'],
     commandId: 'open-tagged-tab',
   },
@@ -1182,12 +1190,17 @@ export interface KeyEventLike {
   shiftKey: boolean;
   metaKey: boolean;
   ctrlKey: boolean;
+  isComposing?: boolean;
 }
 
 export interface MatchKeyContext {
   platform: 'mac' | 'other';
   menuOpen?: boolean;
   fieldFocused?: boolean;
+  /** True when the focused text field is empty (allows `Mod+Z` undo per prototype). */
+  fieldEmpty?: boolean;
+  /** True when rows are selected (allows `Mod+Backspace` stash per legacy behavior). */
+  hasSelection?: boolean;
   suggestionsOpen?: boolean;
 }
 
@@ -1205,13 +1218,18 @@ function bindingMatches(b: KeyBinding, e: KeyEventLike, platform: 'mac' | 'other
 
 /**
  * Matches a keyboard event against `ACTION_TABLE` using physical `event.code`, so Option+letter
- * works across layouts that emit dead keys or accented characters. Ignores shortcuts while menus
- * or suggestion lists are open, and ignores bare keys while typing in a field.
+ * works across layouts that emit dead keys or accented characters. Ignores shortcuts while menus,
+ * suggestion lists, or IME composition are active, and preserves native text-field editing keys.
  */
 export function matchActionKey(e: KeyEventLike, ctx: MatchKeyContext): ActionEntry | undefined {
-  if (ctx.menuOpen || ctx.suggestionsOpen) return undefined;
+  if (e.isComposing || ctx.menuOpen || ctx.suggestionsOpen) return undefined;
   const hasModifier = e.altKey || e.metaKey || e.ctrlKey;
+  const modPressed = ctx.platform === 'mac' ? e.metaKey : e.ctrlKey;
   if (ctx.fieldFocused && !hasModifier) return undefined;
+  if (ctx.fieldFocused && modPressed && !e.altKey) {
+    if (e.code === 'Backspace' && !ctx.hasSelection) return undefined;
+    if (e.code === 'KeyZ' && !ctx.fieldEmpty) return undefined;
+  }
   for (const action of ACTION_TABLE) {
     if (action.key && bindingMatches(action.key, e, ctx.platform)) return action;
     if (action.legacyKeys?.some((b) => bindingMatches(b, e, ctx.platform))) return action;

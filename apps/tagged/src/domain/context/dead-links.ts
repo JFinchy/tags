@@ -21,7 +21,7 @@ export const LINK_DELAY_MS = 1_000;
 export const LINK_TIMEOUT_MS = 8_000;
 const ALL = { origins: ['<all_urls>'] };
 /** Hosts that answered 429, with the time each may be asked again. */
-const HELD_KEY = 'tagged.linkHosts';
+export const LINK_HOLDS_KEY = 'tagged.linkHosts';
 const HOLD_DEFAULT_MS = 10 * 60_000;
 const HOLD_MAX_MS = 24 * 60 * 60_000;
 export const LINKS_LOCK = 'tagged-links';
@@ -217,7 +217,7 @@ async function run(deps: LinkDeps, offset: number, cancel?: AbortSignal): Promis
     notChecked: [],
     total: pages.length,
   };
-  const stored = (await deps.api.storage.session.get(HELD_KEY))[HELD_KEY];
+  const stored = (await deps.api.storage.session.get(LINK_HOLDS_KEY))[LINK_HOLDS_KEY];
   const held = (stored ?? {}) as Record<string, number>;
   let at = offset;
   for (; at < pages.length && report.checked < LINK_BATCH; at += 1) {
@@ -237,7 +237,7 @@ async function run(deps: LinkDeps, offset: number, cancel?: AbortSignal): Promis
       else if (verdict !== 'ok') report.unknown += 1;
       if (verdict === 'limited') {
         held[url.host] = deps.now() + holdMs(retryAfter, deps.now());
-        await deps.api.storage.session.set({ [HELD_KEY]: held });
+        await deps.api.storage.session.set({ [LINK_HOLDS_KEY]: held });
       }
     } catch (e) {
       if (!(e instanceof Stop)) throw e;
@@ -252,11 +252,11 @@ async function run(deps: LinkDeps, offset: number, cancel?: AbortSignal): Promis
 
 /** The "wait before asking again" times are kept by host: private hosts go. */
 export async function purgePrivateLinkHolds(api: ChromeApi, isPrivate: (url: string) => boolean) {
-  const raw = (await api.storage.session.get(HELD_KEY))[HELD_KEY];
+  const raw = (await api.storage.session.get(LINK_HOLDS_KEY))[LINK_HOLDS_KEY];
   if (!raw || typeof raw !== 'object') return;
   const kept = Object.entries(raw).filter(
     ([host]) => !(isPrivate(`https://${host}/`) || isPrivate(`http://${host}/`))
   );
   if (kept.length === Object.keys(raw).length) return;
-  await api.storage.session.set({ [HELD_KEY]: Object.fromEntries(kept) });
+  await api.storage.session.set({ [LINK_HOLDS_KEY]: Object.fromEntries(kept) });
 }

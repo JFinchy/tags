@@ -34,6 +34,8 @@ interface SessionEntry {
   windowId: number;
   /** When it was last activated (ms). Only used to order a rebuild; live order is the array order. */
   at: number;
+  /** "Keep open": the Shelf leaves this tab alone for as long as it is open. */
+  keep?: true;
 }
 
 /** What survives a browser restart: enough to re-find the tab without its id. */
@@ -42,6 +44,7 @@ interface SavedEntry {
   at: number;
   windowOrdinal: number;
   index: number;
+  keep?: true;
 }
 
 interface SavedState {
@@ -69,6 +72,9 @@ export interface MruTracker {
   order(): Promise<number[]>;
   /** When each tracked tab was last activated (ms, by tab id). Tabs never activated are absent. */
   activations(): Promise<ReadonlyMap<number, number>>;
+  /** Tabs the person said to keep open. Remembered over a restart, forgotten when the tab closes. */
+  kept(): Promise<ReadonlySet<number>>;
+  keep(tab: Pick<Tab, 'id' | 'windowId'>, on: boolean): Promise<void>;
   /** The most recent live tab other than `currentTabId`, across windows. */
   previousTab(currentTabId: number): Promise<Tab | undefined>;
   /** Writes `storage.local` now (use before the worker is suspended, and in tests). */
@@ -131,7 +137,12 @@ export function rebuildOrder(saved: SavedEntry[], tabs: Tab[], cap = MRU_CAP): S
     }
     if (best) {
       claimed.add(best.id);
-      out.push({ tabId: best.id, windowId: best.windowId, at: entry.at });
+      out.push({
+        tabId: best.id,
+        windowId: best.windowId,
+        at: entry.at,
+        ...(entry.keep === true ? { keep: true } : {}),
+      });
     }
   }
   for (const tab of tabs) {
@@ -139,7 +150,7 @@ export function rebuildOrder(saved: SavedEntry[], tabs: Tab[], cap = MRU_CAP): S
     out.push({ tabId: tab.id, windowId: tab.windowId, at: tab.lastAccessed });
   }
   // Stable sort: equal times keep matched-before-unmatched order.
-  return out.sort((a, b) => b.at - a.at).slice(0, cap);
+  return out.sort((a, b) => b.at - a.at).filter((e, i) => i < cap || e.keep);
 }
 
 export function createMruTracker(api: ChromeApi, options: MruOptions): MruTracker {
@@ -189,6 +200,7 @@ export function createMruTracker(api: ChromeApi, options: MruOptions): MruTracke
         at: e.at,
         windowOrdinal: windowIds.indexOf(tab.windowId),
         index: tab.index,
+        ...(e.keep ? { keep: true } : {}),
       });
     }
     await api.storage.local.set({ [MRU_LOCAL_KEY]: { v: 1, entries: saved } satisfies SavedState });
@@ -219,15 +231,20 @@ export function createMruTracker(api: ChromeApi, options: MruOptions): MruTracke
     // Found by id: the active tab may already be another one by the time this runs.
     const open = await api.tabs.query({ windowId, includePrivate: true });
     if (open.find((t) => t.id === tabId)?.incognito) return;
-    entries = [{ tabId, windowId, at: options.now() }, ...entries.filter((e) => e.tabId !== tabId)];
-    if (entries.length > cap) entries = entries.slice(0, cap);
+    const keep = entries.find((e) => e.tabId === tabId)?.keep;
+    entries = [
+      { tabId, windowId, at: options.now(), ...(keep ? { keep } : {}) },
+      ...entries.filter((e) => e.tabId !== tabId),
+    ];
+    // A tab to keep open stays on the list however long ago it was used.
+    if (entries.length > cap) entries = entries.filter((e, i) => i < cap || e.keep);
     await commit();
   }
 
   async function load() {
     const session = (await api.storage.session.get(MRU_SESSION_KEY))[MRU_SESSION_KEY];
     if (Array.isArray(session)) {
-      entries = session.filter(isSessionEntry).slice(0, cap);
+      entries = session.filter(isSessionEntry).filter((e, i) => i < cap || e.keep);
       return;
     }
     // No session state: a fresh browser session (restart), or a first run. Tab ids are new.
@@ -281,6 +298,24 @@ export function createMruTracker(api: ChromeApi, options: MruOptions): MruTracke
       await settle();
       return new Map(entries.map((e) => [e.tabId, e.at]));
     },
+    kept: async () => {
+      await settle();
+      return new Set(entries.filter((e) => e.keep).map((e) => e.tabId));
+    },
+    keep: (tab, on) =>
+      enqueue(async () => {
+        if (!entries.some((e) => e.tabId === tab.id)) {
+          if (!on) return;
+          // Never activated: last in the order, as before, now with something to remember.
+          entries = [...entries, { tabId: tab.id, windowId: tab.windowId, at: 0 }];
+        }
+        entries = entries.map((e) => {
+          if (e.tabId !== tab.id) return e;
+          const { keep: _was, ...rest } = e;
+          return on ? { ...rest, keep: true } : rest;
+        });
+        await commit();
+      }),
     previousTab: (currentTabId) =>
       enqueue(async () => {
         // One query, not a `tabs.get` per candidate: closed tabs are dropped (and the trimmed

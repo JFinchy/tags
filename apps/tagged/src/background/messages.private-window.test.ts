@@ -224,6 +224,8 @@ describe('writes', () => {
 
 describe('the in-page palette on a private page', () => {
   it('has no tag target, says why, and cannot tag', async () => {
+    await e.api.tabs.update(secret.id, { active: true });
+    await e.api.windows.update(secret.windowId, { focused: true });
     const url = await mintPopoverUrl(e.api, secret.id, 'tag', (p) => `${ORIGIN}${p}`);
     const sender = { id: ID, url, frameId: 2, tab: { id: secret.id, url: HIDDEN } };
     const r = await value('palette.query', { input: '' }, sender);

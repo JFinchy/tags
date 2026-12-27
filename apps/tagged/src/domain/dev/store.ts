@@ -21,14 +21,14 @@ import {
 } from './profiles';
 
 const MAX_NAME = 64;
-const MAX_PARAMS = 32;
-const MAX_KEYS = 100;
+export const MAX_PARAMS = 32;
+export const MAX_KEYS = 100;
 const MAX_VALUE = 1000;
 /** A profile's localStorage value: tokens are long. */
-const MAX_STORAGE_BYTES = 16 * 1024;
+export const MAX_STORAGE_BYTES = 16 * 1024;
 /** Chrome's own limit on a cookie's name plus value. */
-const MAX_COOKIE_BYTES = 4096;
-const MAX_COOKIES = 50;
+export const MAX_COOKIE_BYTES = 4096;
+export const MAX_COOKIES = 50;
 
 type Now = () => number;
 

@@ -127,6 +127,7 @@ describe('the bulk tab commands over the palette', () => {
   it('close-site-all reaches other windows but still spares the tab the palette is in', async () => {
     const one = await windowWith(['https://github.com/a', 'https://x.test/']);
     const two = await windowWith(['https://github.com/b', 'https://y.test/']);
+    await e.api.windows.update(one.windowId, { focused: true });
     const popover = await popoverOver(one.tabs[0] as Tab);
     const r = await value('commands.run', { id: 'close-site-all' }, popover);
     expect(r.summary).toBe('Closed 1 tab');
@@ -261,6 +262,19 @@ describe('the bulk tab commands over the palette', () => {
     expect(r.ok && (r.value as { summary: string }).summary).toContain(
       'Undo is no longer available'
     );
+  });
+
+  it('Undo still brings the tabs back after the extension reloads', async () => {
+    const { windowId, tabs } = await windowWith(['https://a.example/1', 'https://a.example/2']);
+    const popover = await popoverOver(tabs[0] as Tab);
+    const r = await value('commands.run', { id: 'close-others' }, popover);
+    expect(await urlsIn(windowId)).toEqual(['https://a.example/1']);
+    await e.api.storage.session.remove(Object.keys(await e.api.storage.session.get()));
+    const back = await value('tabs.bulkUndo', { id: (r.undo as { id: string }).id }, popup);
+    expect(back.restored).toBe(1);
+    // Which window it was cannot be trusted after a reload: it is open again, somewhere.
+    const all = (await e.api.tabs.query({})).map((t) => t.url || t.pendingUrl);
+    expect(all.filter((u) => u === 'https://a.example/2')).toHaveLength(1);
   });
 
   it('tabs.bulkUndo validates its arguments', async () => {

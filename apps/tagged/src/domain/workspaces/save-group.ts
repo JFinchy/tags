@@ -1,5 +1,6 @@
 import { TAB_GROUP_ID_NONE } from '../../platform/chrome-api';
 import { confirmTokenValid, issueConfirmToken } from '../confirm-token';
+import { workCollapseOptions } from '../settings';
 import { tagPage } from '../tags';
 import { sameTag } from '../tags/match';
 import { normaliseTagName } from '../tags/names';
@@ -65,6 +66,7 @@ export function saveGroupAsWorkspace(
       existing?.id
     );
     await deps.sites.ready();
+    const work = await workCollapseOptions(deps.api);
     let tagged = 0;
     for (const t of await deps.api.tabs.query({ windowId: group.windowId, groupId: group.id })) {
       const url = t.url || t.pendingUrl;
@@ -73,7 +75,7 @@ export function saveGroupAsWorkspace(
       const had = (await deps.db.tags.bulkGet(page?.tagIds ?? [])).flatMap((x) => (x ? [x] : []));
       const names = had.map((x) => x.name);
       if (!had.some((x) => sameTag(x.name, tag))) names.push(tag);
-      await tagPage(deps.db, { url, title: t.title }, names, tagDeps);
+      await tagPage(deps.db, { url, title: t.title }, names, { ...tagDeps, work });
       tagged += 1;
     }
     await setLink(deps.api, group, workspace.id);

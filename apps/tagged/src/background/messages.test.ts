@@ -212,7 +212,7 @@ describe('the router', () => {
     ['tags.suggest', {}],
     ['tags.suggest', { prefix: 3 }],
     ['tags.suggest', { prefix: '', limit: 0 }],
-    ['tags.suggest', { prefix: '', limit: 1000 }],
+    ['tags.suggest', { prefix: '', limit: 1001 }],
     ['palette.query', { input: 7 }],
     ['palette.query', { input: 'x'.repeat(10_001) }],
     ['palette.query', { input: '', chips: 'nope' }],
@@ -1077,8 +1077,8 @@ describe('the router', () => {
       value: { summary: 'No URL to copy.' },
     });
     expect(await call('commands.run', { id: 'stash-window' }, popSender)).toEqual({
-      ok: true,
-      value: { summary: 'No active window to stash.' },
+      ok: false,
+      error: 'bad-request',
     });
     expect((await env.api.tabs.get(web2.id)).url).toBe('https://example.com/focused-web2');
   });

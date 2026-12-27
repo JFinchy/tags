@@ -450,6 +450,8 @@ const STORED: Record<string, Line> = {
   'local:tagged.sites.mirror': left('A copy of the rules, which are exported.'),
   'local:tagged.sites.localOnly': left('Rules waiting to sync; exported with the rules.'),
   'local:taggedWorkspaceLinkRecords': DEVICE,
+  'local:closeAsked:': DEVICE,
+  'session:tagged.autoUsers': SESSION,
   'session:tagged.tagOffers': SESSION,
   'session:tagged.dup.closed': SESSION,
   'session:tagged.dup.opening': SESSION,
@@ -488,6 +490,7 @@ const STORED: Record<string, Line> = {
   'session:tagged.lowpower.muted': SESSION,
   'session:tagged.offscreen.reasons': SESSION,
   'session:tagged.e2e.toolbarPopupReply': SESSION,
+  'session:tagged.presenting': SESSION,
 };
 
 const storeIds = Object.keys(PRIVATE_STORES).filter((id) => !id.startsWith('db:'));

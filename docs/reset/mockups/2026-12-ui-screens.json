@@ -9,14 +9,14 @@
       "ticket": [
         "tags-wj8e"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/dialog-over-page.ts"
     },
     {
       "screen": "Ways in: Toolbar button, for pages that allow no dialog",
       "ticket": [
         "tags-wj8e"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/toolbar-popup.ts"
     },
     {
       "screen": "Ways in: Full page (⌥E)",
@@ -38,7 +38,7 @@
       "ticket": [
         "tags-6wob"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/setup.ts"
     },
     {
       "screen": "Tabs: Why is this open? (⌥Y)",
@@ -108,14 +108,14 @@
       "ticket": [
         "tags-v9tj"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/history.ts"
     },
     {
       "screen": "Tabs: Suggest tab groups",
       "ticket": [
         "tags-5vwx"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/suggest-tab-groups.ts"
     },
     {
       "screen": "Tabs: Search, with -word to leave out",
@@ -221,7 +221,7 @@
       "ticket": [
         "tags-5vwx"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/worth-keeping.ts"
     },
     {
       "screen": "Tags: Tags and their pages",
@@ -313,21 +313,21 @@
       "ticket": [
         "tags-sq37"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/site-rules.ts"
     },
     {
       "screen": "Site: Pages",
       "ticket": [
         "tags-sq37"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/site-pages.ts"
     },
     {
       "screen": "Site: Paths and link options",
       "ticket": [
         "tags-6v8o"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/site-paths.ts"
     },
     {
       "screen": "Site: Stored data",
@@ -342,7 +342,7 @@
       "ticket": [
         "tags-sr2t"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/site-users.ts"
     },
     {
       "screen": "Site: ! developer commands",
@@ -356,84 +356,84 @@
       "ticket": [
         "tags-6v8o"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/site-compare.ts"
     },
     {
       "screen": "Settings: All settings",
       "ticket": [
         "tags-lw33"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/settings-list.ts"
     },
     {
       "screen": "Settings: Color themes",
       "ticket": [
         "tags-nofs"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/settings-colors.ts"
     },
     {
       "screen": "Settings: Closing idle tabs",
       "ticket": [
         "tags-lw33"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/settings-idle.ts"
     },
     {
       "screen": "Settings: Duplicates, groups and snooze",
       "ticket": [
         "tags-lw33"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/settings-habits.ts"
     },
     {
       "screen": "Settings: Memory and low power",
       "ticket": [
         "tags-lw33"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/settings-power.ts"
     },
     {
       "screen": "Settings: Search",
       "ticket": [
         "tags-5vwx"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/settings-search.ts"
     },
     {
       "screen": "Settings: AI",
       "ticket": [
         "tags-5vwx"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/settings-ai.ts"
     },
     {
       "screen": "Settings: What Tagged has learned",
       "ticket": [
         "tags-5vwx"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/settings-learned.ts"
     },
     {
       "screen": "Settings: GitHub",
       "ticket": [
         "tags-gnre"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/settings-github.ts"
     },
     {
       "screen": "Settings: Back up, import and reset",
       "ticket": [
         "tags-6q0l"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/settings-data.ts"
     },
     {
       "screen": "Settings: Check saved pages",
       "ticket": [
         "tags-6q0l"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/settings-health.ts"
     },
     {
       "screen": "Your day: End of day",
@@ -538,14 +538,14 @@
       "ticket": [
         "tags-lw33"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/idle-closed.ts"
     },
     {
       "screen": "When something happens: Low power is on",
       "ticket": [
         "tags-lw33"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/low-power-on.ts"
     },
     {
       "screen": "Not designed yet: Reading list on your phone",
@@ -582,7 +582,7 @@
       "ticket": [
         "tags-b2y9"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/tag-suggestions.ts"
     },
     {
       "screen": "What to try: New: tags that land",
@@ -617,7 +617,7 @@
         "tags-rvhh",
         "tags-d0t7"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/new-light.ts"
     },
     {
       "screen": "What to try: Presenting",
@@ -721,7 +721,7 @@
       "ticket": [
         "tags-v9tj"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-history.ts"
     },
     {
       "screen": "What to try: Peek",
@@ -761,7 +761,7 @@
       "ticket": [
         "tags-lw33"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-settings.ts"
     },
     {
       "screen": "What to try: First-time setup",
@@ -769,7 +769,7 @@
       "ticket": [
         "tags-6wob"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-setup.ts"
     },
     {
       "screen": "What to try: Closing idle tabs",
@@ -777,7 +777,7 @@
       "ticket": [
         "tags-lw33"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-idle.ts"
     },
     {
       "screen": "What to try: Memory and low power",
@@ -785,7 +785,7 @@
       "ticket": [
         "tags-lw33"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-power.ts"
     },
     {
       "screen": "What to try: Say what you want done",
@@ -849,7 +849,7 @@
       "ticket": [
         "tags-6q0l"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-data.ts"
     },
     {
       "screen": "What to try: No mouse needed",
@@ -875,7 +875,7 @@
       "ticket": [
         "tags-nofs"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-colors.ts"
     },
     {
       "screen": "What to try: Emoji",
@@ -949,7 +949,7 @@
       "ticket": [
         "tags-sq37"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-site.ts"
     },
     {
       "screen": "What to try: Click selects, Enter opens",
@@ -989,7 +989,7 @@
       "ticket": [
         "tags-6v8o"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-paths.ts"
     },
     {
       "screen": "What to try: Site: stored data",
@@ -1005,7 +1005,7 @@
       "ticket": [
         "tags-sr2t"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-users.ts"
     },
     {
       "screen": "What to try: Colored tags on number keys",
@@ -1046,7 +1046,7 @@
       "ticket": [
         "tags-5vwx"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-keep.ts"
     },
     {
       "screen": "What to try: Setting up AI",
@@ -1054,7 +1054,7 @@
       "ticket": [
         "tags-5vwx"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-ai.ts"
     },
     {
       "screen": "What to try: Rules for this site",
@@ -1062,7 +1062,7 @@
       "ticket": [
         "tags-sq37"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-rules.ts"
     },
     {
       "screen": "What to try: One key to the first screen",
@@ -1080,7 +1080,7 @@
         "tags-wj8e",
         "tags-lw33"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-settings-palette.ts"
     },
     {
       "screen": "What to try: From your first prototypes",

@@ -53,7 +53,9 @@ describe('a kept tab does not block data actions', () => {
     await hold();
     const r = await resetData({ api: env.api, db: env.db, locks: env.locks });
     expect(r.status).toBe('reset');
-    expect(await env.db.pendingClose.count()).toBe(1);
+    // Its row would bring the page's tags back (`tags-mbnv`); the tab itself is left alone.
+    expect(await env.db.pendingClose.count()).toBe(0);
+    expect(await env.api.tabs.query({ url: 'https://a.example/stuck' })).toHaveLength(1);
   });
 
   it('Merge duplicates goes ahead for other pages, not for the held one', async () => {

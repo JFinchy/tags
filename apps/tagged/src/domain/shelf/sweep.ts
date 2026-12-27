@@ -28,7 +28,7 @@ import {
   isTaggedUrl,
   siteContext,
 } from './evaluate';
-import { shelveGroup } from './group-shelf';
+import { groupShelfLogId, shelveGroup } from './group-shelf';
 import { pruneShelfLog, recordShelfLog, shelfLogId } from './log';
 
 /**
@@ -50,7 +50,7 @@ export const SHELF_ALARM = 'shelf-sweep';
 export interface ShelfDeps {
   api: ChromeApi;
   db: TaggedDb;
-  mru: Pick<MruTracker, 'activations' | 'flush'>;
+  mru: Pick<MruTracker, 'activations' | 'flush'> & Partial<Pick<MruTracker, 'kept'>>;
   locks: LockManager;
   now: () => number;
   /** `chrome-extension://<id>`: Tagged's own pages are left out of the pre-sweep snapshot. */
@@ -72,6 +72,8 @@ export type ShelfSweepResult =
   | {
       status: 'ok';
       shelved: number;
+      /** For Undo: what this sweep closed, by name (a group is one). */
+      undoIds: string[];
       /** The tab changed (navigated, activated, pinned, ...) between the decision and the close. */
       leftOpen: number;
       failed: number;
@@ -124,7 +126,9 @@ export function shelfMode(
   api: ChromeApi,
   db: TaggedDb,
   now: () => number,
-  groups: ShelfSettings['groups']
+  groups: ShelfSettings['groups'],
+  /** Gets the log id of each tab closed. */
+  logged: (id: string) => void = () => undefined
 ): StashMode {
   return {
     reason: 'shelf',
@@ -141,8 +145,9 @@ export function shelfMode(
     ...(groups === 'tab' ? { canClose: (tab: Tab) => notShared(api, tab) } : {}),
     ensureFolder: ensureShelfFolder,
     onClosed: async ({ row, bookmarkId, tab }) => {
+      const id = shelfLogId(row.key, row.createdAt);
       await recordShelfLog(db, {
-        id: shelfLogId(row.key, row.createdAt),
+        id,
         sessionId: row.sessionId,
         url: row.url,
         title: row.title,
@@ -151,6 +156,7 @@ export function shelfMode(
         index: tab.index,
         shelvedAt: now(),
       });
+      logged(id);
     },
   };
 }
@@ -171,6 +177,7 @@ async function decideAgain(
       hasPendingClose: false,
       // Read again: a call may have started since the sweep began.
       busy: (await readProtection(api, now))(fresh) !== undefined,
+      kept: (await deps.mru.kept?.())?.has(fresh.id) === true,
       lastActivated: (await deps.mru.activations()).get(fresh.id),
       firstSeen: evaluation.activity.firstSeen.get(fresh.id),
       ...siteContext(deps.sites, fresh.url),
@@ -247,6 +254,7 @@ async function sweepLocked(deps: ShelfDeps): Promise<ShelfSweepResult> {
   const result = {
     status: 'ok' as const,
     shelved: 0,
+    undoIds: [] as string[],
     leftOpen: 0,
     failed: 0,
     failures: [] as ShelfFailure[],
@@ -273,7 +281,7 @@ async function sweepLocked(deps: ShelfDeps): Promise<ShelfSweepResult> {
     if (!safety.ok) console.error('[tagged] shelf: no snapshot before the sweep', safety.error);
   }
 
-  const mode = shelfMode(api, db, now, settings.groups);
+  const mode = shelfMode(api, db, now, settings.groups, (id) => result.undoIds.push(id));
 
   let folder: Promise<FolderState> | undefined;
   const getSession = async () => sessionId;
@@ -297,8 +305,10 @@ async function sweepLocked(deps: ShelfDeps): Promise<ShelfSweepResult> {
         },
         unit.groupId
       );
-      if (r.status === 'shelved') result.shelved += r.closed;
-      else if (r.status === 'left-open') result.leftOpen += unit.tabs.length;
+      if (r.status === 'shelved') {
+        result.shelved += r.closed;
+        result.undoIds.push(groupShelfLogId(r.groupStashId));
+      } else if (r.status === 'left-open') result.leftOpen += unit.tabs.length;
       else {
         result.failed += unit.tabs.length;
         result.failures.push({ url: unit.tabs[0]?.tab.url ?? '', reason: r.error });
@@ -439,7 +449,8 @@ async function groupContext(
 }
 
 export type ShelveOneResult =
-  | { status: 'shelved'; title: string }
+  /** `undoIds`: two when both sides of a split view went. */
+  | { status: 'shelved'; title: string; undoIds: string[] }
   | { status: 'kept'; reason: string }
   | { status: 'not-found' }
   | { status: 'failed'; error: string };
@@ -539,6 +550,7 @@ export function shelveOneTab(
           };
         }
       }
+      const undoIds: string[] = [];
       const shelve = (t: Tab) =>
         stashOne(
           api,
@@ -548,12 +560,15 @@ export function shelveOneTab(
           now,
           async () => sessionId,
           () => loadFolderState(api, db, ensureShelfFolder),
-          shelfMode(api, db, now, settings.groups === 'tab' ? 'tab' : 'never')
+          shelfMode(api, db, now, settings.groups === 'tab' ? 'tab' : 'never', (id) =>
+            undoIds.push(id)
+          )
         );
       const outcome = await shelve(tab);
       // A pane that stays (it is on screen, or changed) is simply an ordinary tab again.
       if (outcome.kind === 'stashed' && partner) await shelve(partner);
-      if (outcome.kind === 'stashed') return { status: 'shelved', title: tab.title || tab.url };
+      if (outcome.kind === 'stashed')
+        return { status: 'shelved', title: tab.title || tab.url, undoIds };
       if (outcome.kind === 'alreadyClosed') return { status: 'not-found' };
       if (outcome.asking) return { status: 'kept', reason: `${ASKING_REASON}.` };
       if (outcome.error === 'navigated') return { status: 'kept', reason: 'the tab changed.' };

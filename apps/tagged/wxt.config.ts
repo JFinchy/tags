@@ -87,9 +87,12 @@ export default defineConfig({
         entryFileNames: (chunk) =>
           chunk.name === 'popover' ? 'popover/[name]-[hash].js' : 'chunks/[name]-[hash].js',
         // Everything else the pages load on the way: the old interface's chunk, the new one's
-        // chunks and WXT's virtual helper. Only the model runtime stays out of reach.
+        // chunks and WXT's virtual helper. Only the model runtime and the
+        // screens kept from websites stay out of reach.
         chunkFileNames: (chunk) =>
-          chunk.moduleIds.some((id) => /@huggingface|onnxruntime/.test(id))
+          chunk.moduleIds.some((id) =>
+            /@huggingface|onnxruntime|\/src\/ui\/next\/(settings|site)\/page\//.test(id)
+          )
             ? 'chunks/[name]-[hash].js'
             : 'popover/[name]-[hash].js',
         // Stylesheets, fonts and images: the dialog must reach them.

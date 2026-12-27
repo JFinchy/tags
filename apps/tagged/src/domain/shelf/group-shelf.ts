@@ -40,7 +40,10 @@ export interface GroupShelfDeps {
   db: TaggedDb;
   now: () => number;
   sessionId: string;
-  mru: { activations(): Promise<ReadonlyMap<number, number>> };
+  mru: {
+    activations(): Promise<ReadonlyMap<number, number>>;
+    kept?(): Promise<ReadonlySet<number>>;
+  };
   firstSeen: ReadonlyMap<number, number>;
   sites: SiteLookup;
   /** Settings as the sweep started, to notice a change mid-sweep. */
@@ -137,6 +140,7 @@ export async function shelveGroup(
     );
     if (tabs.length === 0) return { status: 'left-open', reason: 'the group is empty' };
     const activations = await deps.mru.activations();
+    const kept = await deps.mru.kept?.();
     // One read for the whole group, not one per member (review R2).
     const collapse = await workCollapseOptions(api);
     // The real pending-close check, as the sweep does it: a member the journal is closing keeps the group.
@@ -148,6 +152,7 @@ export async function shelveGroup(
         tab,
         ctx: {
           busy: protect(tab) !== undefined,
+          kept: kept?.has(tab.id) === true,
           tagged: await isTaggedUrl(db, tab.url, collapse),
           hasPendingClose: pending.has(`${deps.sessionId}|${tab.id}`),
           lastActivated: activations.get(tab.id),

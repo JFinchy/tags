@@ -29,19 +29,19 @@ export function part(page: Page, path: string): Locator {
  * Until the page has stopped changing (a framework draws after the event, and a
  * reply from the worker later still), then two frames and whatever still moves.
  */
-const settle = (page: Page) =>
-  page.evaluate(async () => {
+const settle = (page: Page, quietFor = 200) =>
+  page.evaluate(async (quietFor) => {
     await new Promise<void>((done) => {
       const end = () => {
         watch.disconnect();
         clearTimeout(cap);
         done();
       };
-      let quiet = setTimeout(end, 200);
+      let quiet = setTimeout(end, quietFor);
       const cap = setTimeout(end, 3000);
       const watch = new MutationObserver(() => {
         clearTimeout(quiet);
-        quiet = setTimeout(end, 200);
+        quiet = setTimeout(end, quietFor);
       });
       watch.observe(document, {
         subtree: true,
@@ -57,7 +57,7 @@ const settle = (page: Page) =>
         .filter((a) => a.effect?.getComputedTiming().endTime !== Number.POSITIVE_INFINITY)
         .map((a) => a.finished.catch(() => undefined))
     );
-  });
+  }, quietFor);
 
 /** Every font the page ships must be in before anything is measured. */
 export async function loadFonts(page: Page) {
@@ -72,7 +72,7 @@ export async function loadFonts(page: Page) {
     throw new Error(`Instrument Sans is not loaded: ${JSON.stringify(state)}`);
 }
 
-async function act(page: Page, step: Step) {
+async function act(page: Page, step: Step, quietFor?: number) {
   if ('press' in step) await page.keyboard.press(step.press);
   else if ('type' in step) await page.keyboard.type(step.type);
   else if ('hover' in step) await part(page, step.hover).hover();
@@ -83,7 +83,7 @@ async function act(page: Page, step: Step) {
       right ? { button: 'right' } : undefined
     );
   }
-  await settle(page);
+  await settle(page, quietFor);
 }
 
 /** The frame's tree without what floats in it, then the tree of each floating thing. */
@@ -147,7 +147,7 @@ async function runSide(
     await page.clock.setFixedTime(NOW);
     await driver.open(page, env);
     await loadFonts(page);
-    await settle(page);
+    await settle(page, driver.quietFor);
     const read = async () => {
       const options = { root: scenario.root, parts: scenario.parts };
       const found = await page.evaluate(measure, options);
@@ -160,7 +160,7 @@ async function runSide(
     let last: Step | undefined;
     for (const step of scenario.steps) {
       last = step;
-      await act(page, step);
+      await act(page, step, driver.quietFor);
       const now = await look();
       const same = !!shown?.equals(now);
       shown = now;
@@ -173,7 +173,7 @@ async function runSide(
     // Park the pointer, so the two sides do not differ by where a click left it.
     if (last && ('click' in last || 'rightClick' in last)) {
       await page.mouse.move(viewport.width - 1, viewport.height - 1);
-      await settle(page);
+      await settle(page, driver.quietFor);
     }
     const snapshot = await read();
     return { driver, context, page, snapshot, idle, problems };

@@ -92,14 +92,11 @@ export function FolderTagsProgress({
 export function FolderTagsPanel({
   transport,
   onlyIfUsed = false,
-  refresh = 0,
   before,
 }: {
   transport: PaletteTransport;
   /** Settings: nothing at all until there is something to show or take back. */
   onlyIfUsed?: boolean;
-  /** Changes when the searchable folders change: an open preview is then out of date. */
-  refresh?: number;
   /** Runs ahead of a preview: the setup adds the ticked folders to search here. */
   before?: () => Promise<void>;
 }) {
@@ -114,9 +111,6 @@ export function FolderTagsPanel({
   const off = busy !== '' || looking;
 
   useEffect(() => driver.watch(), [driver]);
-  useEffect(() => {
-    if (refresh > 0) driver.setRows(undefined);
-  }, [refresh, driver]);
 
   // The button that had focus is gone once its work is done: move it to the result.
   useEffect(() => {
@@ -304,4 +298,4 @@ export function FolderTagsPanel({
 }
 
 /** The tag a row would add; '' when the name has nothing left in it. */
-const named = (tag: string) => pathTag(tag.split('/')).toLowerCase();
+export const named = (tag: string) => pathTag(tag.split('/')).toLowerCase();

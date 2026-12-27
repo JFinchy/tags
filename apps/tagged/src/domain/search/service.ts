@@ -23,7 +23,8 @@ import {
 import {
   bumpGeneration,
   clearDerived,
-  deleteDerived,
+  deleteAllText,
+  dropHistoryText,
   givenUp,
   purgePrivateDerived,
   readFailures,
@@ -199,6 +200,16 @@ export function createMeaningService(deps: MeaningDeps) {
     };
   }
 
+  async function wipe(): Promise<void> {
+    await writeMeaningSettings(api, { enabled: false, indexAll: false });
+    await clearDerived(db);
+    cache = undefined;
+    await host.remove();
+    await stop();
+    await writeModelStatus(api, ABSENT);
+    await dropAllSites();
+  }
+
   return {
     status,
     /** On, with a model to ask. Nothing is ranked for meaning otherwise. */
@@ -244,13 +255,8 @@ export function createMeaningService(deps: MeaningDeps) {
 
     /** Turns the feature off and deletes the model, the vectors and the captured text. */
     async remove(): Promise<MeaningStatus> {
-      await writeMeaningSettings(api, { enabled: false, indexAll: false });
-      await clearDerived(db);
-      cache = undefined;
-      await host.remove();
-      await stop();
-      await writeModelStatus(api, ABSENT);
-      await dropAllSites();
+      await wipe();
+      await dropHistoryText(db, deps.locks);
       return status();
     },
 
@@ -260,7 +266,7 @@ export function createMeaningService(deps: MeaningDeps) {
       const stored = await api.storage.local.get([MEANING_KEY, MODEL_STATUS_KEY]);
       if (Object.keys(stored).length === 0) return;
       try {
-        await this.remove();
+        await wipe(); // the reset holds the lock of History, and empties it itself
       } catch (e) {
         console.error('[tagged] could not remove the model', e);
         await stop();
@@ -269,8 +275,7 @@ export function createMeaningService(deps: MeaningDeps) {
 
     /** Deletes the captured text, and the vectors made from it (they are rebuilt without it). */
     async deleteText(): Promise<MeaningStatus> {
-      await bumpGeneration(db);
-      await deleteDerived(db, (await db.excerpts.toCollection().primaryKeys()) as string[]);
+      await deleteAllText(db, deps.locks);
       cache = undefined;
       return status();
     },

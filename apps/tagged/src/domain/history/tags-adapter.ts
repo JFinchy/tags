@@ -30,36 +30,55 @@ async function applyTagState(
   db: TaggedDb,
   payload: TagHistoryPayload,
   shouldHaveTag: boolean,
-  now: number
+  now: number,
+  isPrivate?: (url: string) => boolean
 ): Promise<PartOutcome> {
-  const page = await db.pages.get(payload.pageKey);
-  if (!page) return { status: 'skipped', note: `Left alone: page was removed.` };
-  if (shouldHaveTag) {
-    const tag = await db.tags.get(payload.tagId);
-    if (!tag) return { status: 'skipped', note: `Left alone: #${payload.tagName} was deleted.` };
-    if (page.tagIds.includes(payload.tagId)) return { status: 'ok' };
-    await db.pages.put({ ...page, tagIds: [...page.tagIds, payload.tagId], updatedAt: now });
-    return { status: 'ok' };
+  if (isPrivate?.(payload.url)) {
+    return { status: 'skipped', note: 'Left alone: site is private.' };
   }
-  if (!page.tagIds.includes(payload.tagId)) return { status: 'ok' };
-  await db.pages.put({
-    ...page,
-    tagIds: page.tagIds.filter((id) => id !== payload.tagId),
-    updatedAt: now,
+  return db.transaction('rw', db.pages, db.tags, async () => {
+    const page = await db.pages.get(payload.pageKey);
+    if (!page) return { status: 'skipped', note: `Left alone: page was removed.` };
+    if (isPrivate?.(page.url)) {
+      return { status: 'skipped', note: 'Left alone: site is private.' };
+    }
+    if (shouldHaveTag) {
+      const tag = await db.tags.get(payload.tagId);
+      if (!tag) return { status: 'skipped', note: `Left alone: #${payload.tagName} was deleted.` };
+      if (page.tagIds.includes(payload.tagId)) return { status: 'ok' };
+      await db.pages.put({ ...page, tagIds: [...page.tagIds, payload.tagId], updatedAt: now });
+      return { status: 'ok' };
+    }
+    if (!page.tagIds.includes(payload.tagId)) return { status: 'ok' };
+    await db.pages.put({
+      ...page,
+      tagIds: page.tagIds.filter((id) => id !== payload.tagId),
+      updatedAt: now,
+    });
+    return { status: 'ok' };
   });
-  return { status: 'ok' };
 }
 
 /** First History adapter (tags-r9jv): reverses/reapplies tag add/remove per page. */
 export const tagHistoryAdapter: HistoryAdapter = {
-  async undoPart(part: HistoryPart, db: TaggedDb, now: number): Promise<PartOutcome> {
+  async undoPart(
+    part: HistoryPart,
+    db: TaggedDb,
+    now: number,
+    isPrivate?: (url: string) => boolean
+  ): Promise<PartOutcome> {
     const payload = asPayload(part.payload);
     if (!payload) return { status: 'failed', note: 'Malformed tag history entry.' };
-    return applyTagState(db, payload, payload.action === 'remove', now);
+    return applyTagState(db, payload, payload.action === 'remove', now, isPrivate);
   },
-  async redoPart(part: HistoryPart, db: TaggedDb, now: number): Promise<PartOutcome> {
+  async redoPart(
+    part: HistoryPart,
+    db: TaggedDb,
+    now: number,
+    isPrivate?: (url: string) => boolean
+  ): Promise<PartOutcome> {
     const payload = asPayload(part.payload);
     if (!payload) return { status: 'failed', note: 'Malformed tag history entry.' };
-    return applyTagState(db, payload, payload.action === 'add', now);
+    return applyTagState(db, payload, payload.action === 'add', now, isPrivate);
   },
 };

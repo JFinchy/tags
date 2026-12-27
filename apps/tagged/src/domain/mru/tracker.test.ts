@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { WINDOW_ID_NONE } from '../../platform/chrome-api';
+import { type Tab, WINDOW_ID_NONE } from '../../platform/chrome-api';
 import { createFakeChromeApi, type FakeChromeApi } from '../../platform/chrome-api.fake';
 import { noSites } from '../../test-support/no-sites';
 import {
@@ -492,3 +492,72 @@ function controllableFocus(base: FakeChromeApi) {
 function for_(listeners: Set<(id: number) => void>, id: number) {
   for (const l of listeners) l(id);
 }
+
+describe('keep open', () => {
+  it('survives use, a worker restart and a browser restart, and goes when the tab closes', async () => {
+    const a = await open('a');
+    const b = await open('b');
+    await mru.keep(a, true); // never activated
+    await activate(a.id);
+    await activate(b.id);
+    expect(await mru.kept()).toEqual(new Set([a.id]));
+    await mru.flush();
+    mru.stop();
+    mru = createMruTracker(api, { sites: noSites, now, persistThrottleMs: 0 });
+    expect(await mru.kept()).toEqual(new Set([a.id]));
+    mru.stop();
+    await api.storage.session.remove(MRU_SESSION_KEY); // the browser restarted
+    mru = createMruTracker(api, { sites: noSites, now, persistThrottleMs: 0 });
+    expect(await mru.kept()).toEqual(new Set([a.id]));
+    await api.tabs.remove(a.id);
+    expect(await mru.kept()).toEqual(new Set());
+  });
+
+  it('outlasts the cap, and can be taken back', async () => {
+    mru.stop();
+    mru = createMruTracker(api, { sites: noSites, now, persistThrottleMs: 0, cap: 2 });
+    const [a, b, c, d] = [await open('a'), await open('b'), await open('c'), await open('d')];
+    await activate(a.id);
+    await mru.keep(a, true);
+    for (const t of [b, c, d]) await activate(t.id);
+    expect(await mru.kept()).toEqual(new Set([a.id]));
+    await mru.keep(a, false);
+    expect(await mru.kept()).toEqual(new Set());
+  });
+
+  it('outlasts the cap over a browser restart too', () => {
+    const tabs = [1, 2, 3].map((id) => ({
+      id,
+      windowId: 1,
+      index: id,
+      url: `https://example.com/${id}`,
+      lastAccessed: id * 10,
+    })) as Tab[];
+    const saved = [{ key: 'https://example.com/1', at: 0, windowOrdinal: 0, index: 1, keep: true }];
+    const kept = rebuildOrder(saved as never, tabs, 1);
+    expect(kept.map((e) => [e.tabId, e.keep])).toEqual([
+      [3, undefined],
+      [1, true],
+    ]);
+  });
+
+  it('is remembered past the cap when the worker starts again', async () => {
+    const entry = (tabId: number, keep?: true) => ({ tabId, windowId: 1, at: 9 - tabId, keep });
+    await api.storage.session.set({ [MRU_SESSION_KEY]: [entry(1), entry(2), entry(3, true)] });
+    mru.stop();
+    mru = createMruTracker(api, { sites: noSites, now, cap: 1 });
+    expect(await mru.order()).toEqual([1, 3]);
+    expect([...(await mru.kept())]).toEqual([3]);
+  });
+
+  it('never writes a private tab to disk', async () => {
+    mru.stop();
+    const sites = { ready: async () => undefined, isPrivateUrl: () => true };
+    mru = createMruTracker(api, { sites, now, persistThrottleMs: 0 });
+    const a = await open('a');
+    await mru.keep(a, true);
+    await mru.flush();
+    const local = (await api.storage.local.get(MRU_LOCAL_KEY))[MRU_LOCAL_KEY];
+    expect(JSON.stringify(local)).not.toContain('example.com');
+  });
+});

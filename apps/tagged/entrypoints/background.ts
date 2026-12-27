@@ -1,5 +1,6 @@
 import { browser } from 'wxt/browser';
 import { handleCommand } from '@/src/background/commands';
+import { registerLiveSignal } from '@/src/background/live-signal';
 import { createDescriber } from '@/src/background/meaning';
 import {
   createMessageRouter,
@@ -20,6 +21,7 @@ import { registerCrashRecovery } from '@/src/domain/context/crash';
 import { registerGroupWatch } from '@/src/domain/context/group-watch';
 import { createMoveMarkers } from '@/src/domain/context/own-moves';
 import { TaggedDb } from '@/src/domain/db';
+import { registerAutoUsers } from '@/src/domain/dev/auto-user';
 import { createOpenMarkers, refreshNoTwins, registerDuplicates } from '@/src/domain/duplicates';
 import { createGithubService } from '@/src/domain/github/service';
 import { registerCollapsedGroups } from '@/src/domain/groups';
@@ -60,6 +62,7 @@ import {
   createTestClock,
   registerTestHooks,
 } from '@/src/testing/worker-hooks';
+import { forgetCloseNotes } from '../src/domain/stash/remove';
 
 export default defineBackground(() => {
   // Tokens and keys are not for scripts injected into pages.
@@ -86,6 +89,8 @@ export default defineBackground(() => {
   const mru = createMruTracker(api, { now, sites });
   observeMruReady(mru);
   registerMemory({ api, sites });
+  // Test users that apply by themselves (`tags-sr2t`).
+  registerAutoUsers({ api, db, locks, now, sites });
   // What each tab did lately, so automatic suspending leaves busy tabs loaded.
   registerActivity({ api, now });
   // Per-page opening times and opener URL/key (tags-doek).
@@ -285,6 +290,9 @@ export default defineBackground(() => {
   );
   void snapshots.ready;
   browser.runtime.onStartup.addListener(() => {
+    forgetCloseNotes(api).catch((e) =>
+      console.error('[tagged] could not clear the close notes', e)
+    );
     duplicates.engine.noteBrowserStart();
     routing.noteBrowserStart();
     performance.browserStarted().catch((e) => console.error('[tagged] start restore failed', e));
@@ -327,6 +335,13 @@ export default defineBackground(() => {
   );
 
   registerPopoverCleanup(api);
+  // Coalesced change signal for open UI surfaces (tags-qgz7).
+  registerLiveSignal({
+    api,
+    broadcast: (signal) => {
+      browser.runtime.sendMessage(signal).catch(() => undefined);
+    },
+  });
   const senderPolicy: SenderPolicy = {
     extensionId: browser.runtime.id,
     origin: originOf(browser.runtime.getURL('/')) ?? '',

@@ -6,6 +6,7 @@ import {
   type BookmarkNode,
   type BrowserWindow,
   type ChromeApi,
+  type Cookie,
   type Device,
   type DisplayInfo,
   type ExtensionInfo,
@@ -41,6 +42,7 @@ export const SYNC_QUOTA_BYTES_PER_ITEM = 8_192;
 export const SYNC_MAX_ITEMS = 512;
 
 type TabMethod =
+  | 'reload'
   | 'query'
   | 'get'
   | 'create'
@@ -837,6 +839,17 @@ export function createFakeChromeApi(
       },
       (id, props) => ({ id, ...props })
     ),
+    reload: op(
+      'tabs.reload',
+      (id: number) => {
+        const tab = mustTab(id);
+        tab.status = 'loading';
+        tab.discarded = false;
+        scheduleLoad(tab);
+        tabUpdated.emit(tab.id, { status: 'loading' }, snapshot(tab));
+      },
+      (id) => ({ id })
+    ),
     remove: op(
       'tabs.remove',
       (ids: number | number[]) => {
@@ -1598,14 +1611,28 @@ export function createFakeChromeApi(
 
   // ---- cookies (optional `cookies` permission, M3 profiles) --------------------------------
 
-  const cookieStore = new Map<string, { url: string; name: string; value: string }>();
+  const cookieStore = new Map<string, Cookie & { url: string }>();
   const cookiesApi: ChromeApi['cookies'] = {
+    getAll: async ({ url }) => {
+      if (!granted.has('cookies')) throw new Error('The cookies permission is not granted');
+      const at = new URL(url);
+      // Cookies ignore ports. Longer paths first, as Chrome sorts them.
+      return [...cookieStore.values()]
+        .filter((c) => new URL(c.url).hostname === at.hostname && at.pathname.startsWith(c.path))
+        .sort((a, b) => b.path.length - a.path.length)
+        .map(({ url: _, ...c }) => c);
+    },
     set: async (props) => {
       if (!granted.has('cookies')) throw new Error('The cookies permission is not granted');
       cookieStore.set(`${props.url}|${props.name}`, {
         url: props.url,
         name: props.name,
         value: props.value,
+        path: props.path ?? '/',
+        secure: props.secure ?? false,
+        httpOnly: props.httpOnly ?? false,
+        sameSite: props.sameSite ?? 'unspecified',
+        ...(props.expirationDate === undefined ? {} : { expirationDate: props.expirationDate }),
       });
     },
     remove: async (props) => {

@@ -6,8 +6,10 @@ import {
   openBeside,
   replacePane,
 } from '../domain/layouts/split';
-import type { ChromeApi, Tab } from '../platform/chrome-api';
+import { type ChromeApi, TAB_GROUP_ID_NONE, type Tab } from '../platform/chrome-api';
 import type { LockManager } from '../platform/locks';
+import { getOrCreateSessionId } from '../platform/session';
+import { recordHistorySafe } from './history-wire';
 import { openArchivePage } from './open';
 
 /** The `layouts.*` runtime messages: putting a palette result beside the current tab (§7.15). */
@@ -68,7 +70,38 @@ export function createLayoutHandlers<Ctx, D extends LayoutHandlerDeps>(options: 
         done: r.status === 'done' || r.status === 'windows',
         summary: r.summary,
       });
-      if (byTab) return reply(await beside({ tabId: args.tabId as number }));
+      if (byTab) {
+        const was = await deps.api.tabs.get(args.tabId as number);
+        const res = await beside({ tabId: was.id });
+        if ((res.status === 'done' || res.status === 'windows') && res.tabId !== undefined) {
+          const sessionId = await getOrCreateSessionId(deps.api);
+          await recordHistorySafe(deps.db, {
+            kind: 'layouts.change',
+            // No titles: one may belong to a private site, now or later.
+            label:
+              args.replace === true ? 'Replaced the other pane' : 'Opened a tab beside another',
+            place: 'dialog',
+            at: deps.now(),
+            parts: [
+              {
+                id: 'ly-0',
+                payload: {
+                  sessionId,
+                  kind: 'split',
+                  splitViewId: splitIdOf(await deps.api.tabs.get(was.id)),
+                  moved: {
+                    tabId: was.id,
+                    windowId: was.windowId,
+                    index: was.index,
+                    grouped: (was.groupId ?? TAB_GROUP_ID_NONE) !== TAB_GROUP_ID_NONE,
+                  },
+                },
+              },
+            ],
+          });
+        }
+        return reply(res);
+      }
 
       // A saved page: the URL comes from our own records, as when it is opened any other way.
       const outcome: { r?: LayoutResult } = {};

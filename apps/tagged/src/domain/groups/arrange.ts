@@ -127,35 +127,56 @@ export interface GroupUndoRecord {
   also?: GroupUndoRecord[];
 }
 
+/** The Undo of `>open`'s gathering, on record before a tab moves. */
+export interface Gathering {
+  /** The tabs are in `groupId`. Returns the undo id; if that cannot be saved they are taken out again. */
+  done(groupId: number): Promise<string | undefined>;
+  /** Nothing was gathered: the Undo that was there before comes back. */
+  drop(): Promise<void>;
+}
+
 /**
  * Makes `>open`'s gathering undoable like a "Group tabs by": `before` is the window as it was,
- * `gathered` the open tabs that went into `groupId`. Returns the undo id.
+ * `gathered` the open tabs that will go into a group. Throws, with nothing moved, when it cannot
+ * be saved.
  */
-export async function recordGathering(
+export async function startGathering(
   deps: Pick<ArrangeDeps, 'api' | 'db' | 'now'>,
   before: readonly Tab[],
-  gathered: readonly Tab[],
-  groupId: number
-): Promise<string | undefined> {
+  gathered: readonly Tab[]
+): Promise<Gathering> {
+  const { api, db } = deps;
   const ordered = [...before].sort((a, b) => a.index - b.index);
   const ids = new Set(gathered.map((t) => t.id));
   const record: GroupUndoRecord = {
     id: `${deps.now()}-gather`,
-    sessionId: await getOrCreateSessionId(deps.api),
+    sessionId: await getOrCreateSessionId(api),
     at: deps.now(),
     windowId: gathered[0]?.windowId as number,
     order: ordered.filter((t) => !t.pinned && !isGrouped(t)).map((t) => t.id),
     layout: ordered.map((t) => t.id),
-    tabs: ordered
-      .filter((t) => ids.has(t.id))
-      .map((t) => ({ tabId: t.id, index: t.index, groupId })),
+    tabs: [],
   };
-  try {
-    await deps.db.meta.put({ key: GROUP_UNDO_META_KEY, value: record });
-    return record.id;
-  } catch {
-    return undefined;
-  }
+  const previous = await db.meta.get(GROUP_UNDO_META_KEY).catch(() => undefined);
+  await db.meta.put({ key: GROUP_UNDO_META_KEY, value: record });
+  const drop = () => restorePrevious(db, previous);
+  return {
+    drop,
+    async done(groupId) {
+      const tabs = ordered
+        .filter((t) => ids.has(t.id))
+        .map((t) => ({ tabId: t.id, index: t.index, groupId }));
+      try {
+        await db.meta.put({ key: GROUP_UNDO_META_KEY, value: { ...record, tabs } });
+        return record.id;
+      } catch {
+        // Nothing stays grouped that Undo does not know about.
+        await undoWindow(api, { ...record, tabs }).catch(() => undefined);
+        await drop();
+        return undefined;
+      }
+    },
+  };
 }
 
 export type GroupResult =

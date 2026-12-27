@@ -59,19 +59,25 @@ describe('unified ACTION_TABLE (tags-yr4x)', () => {
 
   it('formats Mac Option and Windows/Linux Alt keys, and keeps legacy secondary keys', () => {
     const tag = ACTION_TABLE.find((a) => a.id === 'tag-tab')!;
-    const full = ACTION_TABLE.find((a) => a.id === 'open-tagged-tab')!;
+    const suspend = ACTION_TABLE.find((a) => a.id === 'suspend-tab')!;
     expect(formatActionKey(tag.key!, 'mac')).toBe('⌥L');
     expect(formatActionKey(tag.key!, 'other')).toBe('Alt+L');
-    expect(formatActionKey(full.legacyKeys![0]!, 'mac')).toBe('⌘E');
-    expect(formatActionKey(full.legacyKeys![0]!, 'other')).toBe('Ctrl+E');
+    expect(formatActionKey(tag.legacyKeys![0]!, 'mac')).toBe('⌘E');
+    expect(formatActionKey(tag.legacyKeys![0]!, 'other')).toBe('Ctrl+E');
+    expect(formatActionKey(suspend.key!, 'mac')).toBe('⌥F');
+    expect(formatActionKey(suspend.key!, 'other')).toBe('Alt+F');
   });
 
-  it('matches by physical event.code (Option+letter layouts) and respects open menus, fields, and suggestions', () => {
+  it('matches by physical event.code (Option+letter layouts) and respects open menus, fields, IME, and suggestions', () => {
     const optionL = { code: 'KeyL', altKey: true, shiftKey: false, metaKey: false, ctrlKey: false };
     expect(matchActionKey(optionL, { platform: 'mac' })?.id).toBe('tag-tab');
     expect(matchActionKey(optionL, { platform: 'mac', menuOpen: true })).toBeUndefined();
     expect(matchActionKey(optionL, { platform: 'mac', suggestionsOpen: true })).toBeUndefined();
     expect(matchActionKey(optionL, { platform: 'mac', fieldFocused: true })?.id).toBe('tag-tab');
+    expect(matchActionKey({ ...optionL, isComposing: true }, { platform: 'mac' })).toBeUndefined();
+
+    const optionF = { code: 'KeyF', altKey: true, shiftKey: false, metaKey: false, ctrlKey: false };
+    expect(matchActionKey(optionF, { platform: 'mac' })?.id).toBe('suspend-tab');
 
     const bareSpace = {
       code: 'Space',
@@ -84,7 +90,7 @@ describe('unified ACTION_TABLE (tags-yr4x)', () => {
     expect(matchActionKey(bareSpace, { platform: 'mac', fieldFocused: true })).toBeUndefined();
 
     const cmdE = { code: 'KeyE', altKey: false, shiftKey: false, metaKey: true, ctrlKey: false };
-    expect(matchActionKey(cmdE, { platform: 'mac' })?.id).toBe('open-tagged-tab');
+    expect(matchActionKey(cmdE, { platform: 'mac' })?.id).toBe('tag-tab');
     const cmdBack = {
       code: 'Backspace',
       altKey: false,
@@ -93,5 +99,15 @@ describe('unified ACTION_TABLE (tags-yr4x)', () => {
       ctrlKey: false,
     };
     expect(matchActionKey(cmdBack, { platform: 'mac' })?.id).toBe('stash-tab');
+    expect(matchActionKey(cmdBack, { platform: 'mac', fieldFocused: true })).toBeUndefined();
+    expect(
+      matchActionKey(cmdBack, { platform: 'mac', fieldFocused: true, hasSelection: true })?.id
+    ).toBe('stash-tab');
+
+    const cmdZ = { code: 'KeyZ', altKey: false, shiftKey: false, metaKey: true, ctrlKey: false };
+    expect(matchActionKey(cmdZ, { platform: 'mac', fieldFocused: true })).toBeUndefined();
+    expect(
+      matchActionKey(cmdZ, { platform: 'mac', fieldFocused: true, fieldEmpty: true })?.id
+    ).toBe('undo-last');
   });
 });

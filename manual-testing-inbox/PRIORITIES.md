@@ -2,6 +2,14 @@
 
 ## Critical
 
+- [ ] Tagged UI-1 & UI-2 Tabs view: tab list, filters, layouts, search/commands, Peek, full page, To read, bulk actions, tag rack, Snooze/sessions, drag reorder, group/workspace, pin/rename/note, side by side (compare with Tabs screens) - see `tagged-ui1-tabs.md`
+- [ ] Tagged UI-5 back up, import, reset and check saved pages (use a test profile; compare with Settings: Back up, import and reset) - see `tagged-ui5-data.md`
+- [ ] Tagged UI-0 History adapters & migration: 18 History kinds, place refusal matrix, cross-interface Undo idempotency, 7-day bulk close surviving restart, transactional legacy migration (compare with App map → History) - see `tagged-ui0-history-adapters.md`
+- [ ] Tagged UI-0 worker tab list, visibility filter and live signal: enriched `tabs.list`, Presenting/private/incognito filter audit, coalesced `tagged:changed` signal (compare with App map → Tabs & Presenting) - see `tagged-ui0-tabs-list.md`
+- [ ] Tagged UI-0 motion: prototype curves/durations, interruptible FLIP, zero animation while typing/arrowing, reduced motion - see `tagged-ui0-motion.md`
+- [ ] Tagged UI-0 shared parts: Tag (3 sizes), PageRow (3 layouts, RTL/emoji/badges), Button/Switch/Checkbox/Select/Field/Menu/MessageBar, keyboard-only focus ring - see `tagged-ui0-shared-parts.md`
+- [ ] Tagged UI-0 four-tab frame: Tabs/Tags/Workspaces/Site, focus/click guards, Shortcuts, full-page gate, reload message, 1440/760/480 (compare with Ways in: Dialog over a page & Settings in the palette) - see `tagged-ui0-frame.md`
+- [ ] Tagged UI-0 colors, 14 themes, font and icons: lazy theme CSS, bundled Instrument Sans, Lucide icons, live OS dark/light follow (compare with What to try: New: light) - see `tagged-ui0-themes-font-icons.md`
 - [ ] Tagged UI-0 History log and undo: 7-day log, write-ahead entries, idempotent retry, place permissions, tags adapter - see `tagged-ui0-history.md`
 - [ ] Tagged UI-0 extension parity loop: test-only parity host excluded from prod build, catches planted 2px/copy mistakes - see `tagged-ui0-test-loop.md`
 - [ ] Tagged UI-0 action table: single source for keys, menus, commands, and shortcuts screen - see `tagged-ui0-action-table.md`
@@ -19,6 +27,16 @@
 
 ## Important
 
+- [ ] Closing a page that asks "Leave site?", after a reload - see `tagged-close-notes-after-reload.md`
+- [ ] Tagged UI-1 History screen (compare with Tabs: History, undo any step) - see `tagged-ui1-history.md`
+- [ ] Tagged UI-5 Settings and tidy tabs (compare with Settings: All settings) - see `tagged-ui5-settings.md`
+- [ ] UI-4: Site rules and pages - see `tagged-ui4-site-rules.md`
+- [ ] UI-4: Paths, addresses and compare - see `tagged-ui4-paths.md`
+- [ ] UI-4: Test users - see `tagged-ui4-test-users.md`
+- [ ] UI-5: First-time setup - see `tagged-ui5-setup.md`
+- [ ] Tagged UI-5 AI, search, what’s worth keeping, learned habits (compare with Settings: AI) - see `tagged-ui5-ai-search-keep.md`
+- [ ] Tagged UI-5 GitHub settings (compare with Settings: GitHub) - see `tagged-ui5-github.md`
+- [ ] Tagged UI-1 tag suggestions (compare with What to try: New: tag suggestions) - see `tagged-ui1-tag-suggestions.md`
 - [ ] Tagged UI-0 `ui.next` switch: placeholder in the dialog, popup and full page, Esc, the way back - see `tagged-ui0-new-interface-switch.md`
 - [ ] Tagged setup over your own tabs and bookmarks: counts, folder names to tags and Undo, tab groups, shortcut, resume - see `tagged-onboarding.md`
 - [ ] Tagged palette first findings: menu not cut off, website behind the dialog, clickable boxes, split actions, Add tags higher - see `tagged-palette-first-findings.md`
@@ -49,9 +67,12 @@
 - [ ] No Twins port-aware matching and canonical rule hosts - see `no-twins-port-aware-matching.md`
 - [ ] Tagged M4 merged behaviour: private windows, learned rules in Tidy, shared localhost access - see `tagged-m4-merge.md`
 - [ ] Tagged Open in, Home URL, lighter pages, paused extensions, clear site data - see `tagged-m4b-calm.md`
+- [ ] Settings that ask Chrome for access, from the toolbar popup - see `popup-permission-question.md`
 
 ## Minor
 
+- [ ] Tagged UI-5 theme picker and workspace tint (compare with Settings: Color themes) - see `tagged-ui5-colors.md`
 - [ ] Tagged UI-0 prototype as the test reference: what `?release=1` hides - see `tagged-ui0-prototype-reference.md`
+- [ ] Memory experiment: one command, about an hour on a quiet computer - see `memory-experiment.md`
 
 ## Backlog (passed)

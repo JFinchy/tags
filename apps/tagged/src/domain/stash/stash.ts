@@ -1,3 +1,4 @@
+import type { RecogniseOptions } from '@tag-manager/url';
 import {
   type BookmarkNode,
   type ChromeApi,
@@ -9,8 +10,9 @@ import { getOrCreateSessionId } from '../../platform/session';
 import type { PageMeta, PendingClose, TaggedDb } from '../db';
 import { recordSplitClose } from '../layouts/pairs';
 import { beforeClose } from '../search/capture';
+import { workCollapseOptions } from '../settings';
 import { tagPage } from '../tags';
-import { normalisedKey, stripCredentials } from '../url-key';
+import { matchKeyOf, normalisedKey, pageIdentityKeys, stripCredentials } from '../url-key';
 import { type CloseGuards, closeIfUnchanged } from './close';
 import { ensureTaggedFolder } from './folder';
 import { ASKING_REASON } from './remove';
@@ -314,10 +316,23 @@ export async function stashLocked(
 /** Saves (or updates) the local page record for a page that was just bookmarked and closed. */
 export async function recordArchivedPage(
   db: TaggedDb,
-  page: { key: string; url: string; title: string; bookmarkId: string; at: number }
+  page: { key: string; url: string; title: string; bookmarkId: string; at: number },
+  work?: RecogniseOptions
 ): Promise<void> {
   await db.transaction('rw', db.pages, async () => {
-    const existing = await db.pages.get(page.key);
+    const cleanUrl = stripCredentials(page.url);
+    const matchKey = matchKeyOf(cleanUrl, work);
+    let existing = await db.pages.get(page.key);
+    if (!existing && matchKey !== undefined) {
+      existing = await db.pages.where('matchKey').equals(matchKey).first();
+    }
+    if (!existing && work !== undefined) {
+      for (const altKey of pageIdentityKeys(cleanUrl, work)) {
+        if (altKey === page.key) continue;
+        existing = await db.pages.get(altKey);
+        if (existing) break;
+      }
+    }
     // A page Tagged now bookmarks in its own folder is no longer merely "adopted" from the user's
     // bookmarks: the Tagged copy is the one Tagged owns, so the adopted marker goes.
     const { source: _adopted, ...owned } = existing ?? ({} as PageMeta);
@@ -327,6 +342,7 @@ export async function recordArchivedPage(
           title: page.title,
           bookmarkId: page.bookmarkId,
           updatedAt: page.at,
+          ...(matchKey !== undefined && existing.matchKey === undefined ? { matchKey } : {}),
         }
       : {
           key: page.key,
@@ -337,6 +353,7 @@ export async function recordArchivedPage(
           createdAt: page.at,
           updatedAt: page.at,
           retrievals: 0,
+          ...(matchKey !== undefined ? { matchKey } : {}),
         };
     await db.pages.put(next);
   });
@@ -533,17 +550,22 @@ export async function finishStash(
     if (closed === 'closed') {
       // The page record comes BEFORE the journal row goes: a worker that dies in between leaves
       // the row, and replay writes the record. Both writes are safe to repeat.
-      await recordArchivedPage(db, {
-        key: normalisedUrl,
-        url: cleanUrl,
-        title,
-        bookmarkId: bookmark.id,
-        at: now(),
-      });
+      const work = await workCollapseOptions(api);
+      await recordArchivedPage(
+        db,
+        {
+          key: normalisedUrl,
+          url: cleanUrl,
+          title,
+          bookmarkId: bookmark.id,
+          at: now(),
+        },
+        work
+      );
       // A failure to tag is not fatal: the page is stashed and findable.
       if (tags.length > 0) {
         const page = { url: cleanUrl, title };
-        await tagPage(db, page, tags, { now }).catch(() => undefined);
+        await tagPage(db, page, tags, { now, work }).catch(() => undefined);
       }
       // The page is safely bookmarked now: earlier failed attempts for it are resolved.
       await db.pendingClose

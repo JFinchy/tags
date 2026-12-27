@@ -7,6 +7,7 @@ import { purgePrivateMergeUndo } from '../context/duplicates';
 import { purgePrivateTagOffers } from '../context/group-watch';
 import { purgePrivateLearned } from '../context/learned';
 import type { TaggedDb } from '../db';
+import { purgePrivateAutoUsers } from '../dev/auto-user';
 import { purgePrivatePresetMemory } from '../dev/presets';
 import { purgePrivateClosedDuplicate } from '../duplicates/engine';
 import { purgePrivateOpenings } from '../duplicates/opened';
@@ -73,7 +74,7 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   'db:siteNotes': own,
   'db:savedPaths': own,
   'db:refusals': { purge: (c) => purgePrivateRefusals(c.db, c.isPrivate) },
-  'db:history': { purge: (c) => purgePrivateHistory(c.db, c.isPrivate) },
+  'db:history': { purge: (c) => purgePrivateHistory(c.db, c.isPrivate, c.locks) },
   'db:openings': { purge: (c) => purgePrivateOpeningTimes(c.db, c.isPrivate) },
   // Finished ones only: a pending wake must still reopen its tab.
   'db:snoozes': { purge: (c) => purgePrivateSnoozes(c.db, c.isPrivate) },
@@ -121,6 +122,7 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   'meta:shelfGroupsNoticeDismissed': none,
   'meta:snoozeBackBadge': none,
 
+  'session:tagged.autoUsers': { purge: (c) => purgePrivateAutoUsers(c, c.isPrivate) },
   'local:tagged.mru.local': { purge: mru },
   'local:tagged.shelf.seen': { purge: (c) => purgePrivateActivity(c.api, c.isPrivate) },
   'local:tagged.memory.claims': { purge: (c) => purgePrivateClaims(c.api, c.isPrivate) },
@@ -167,6 +169,8 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   'session:taggedSessionId': none,
   // Per tab id, a hash of the URL: which tabs asked "Leave site?".
   'session:closeAsked:': none,
+  // For a normal window, only that the tab was asked: it outlives a reload of the extension.
+  'local:closeAsked:': none,
   'session:tagged.popupTagAt': none,
   'session:tagged.crash.session': none,
   'session:tagged.lastGroup': none,
@@ -194,6 +198,9 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   'session:tagged.e2e.toolbarPopupReply': {
     exempt: 'Written only by the e2e build; the production build drops it.',
   },
+  'session:tagged.presenting': {
+    exempt: 'Presenting mode toggle and workspace id filter only; no URLs, titles or notes.',
+  },
 
   'sync:tagged.settings': own,
   'sync:site:': own,
@@ -204,7 +211,7 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
 
 /** Writes whose key is not a `*_KEY` constant: `file#expression` to the store it is. */
 export const SOURCE_ALIASES: Record<string, string> = {
-  'domain/stash/remove.ts#key': 'session:closeAsked:',
+  'domain/stash/remove.ts#key': 'local:closeAsked:',
   'background/messages.ts#storageKey': 'session:devPreset:',
   'background/popover.ts#popoverCapabilityKey(tabId)': 'session:tagged.popoverCap.v1.',
   // Each of these puts back a row the same file read a moment before.

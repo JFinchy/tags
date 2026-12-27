@@ -17,6 +17,7 @@ import {
   setAdoption,
   syncTitlesForPages,
 } from '../domain/bookmarks';
+import { describeClosed } from '../domain/bulk/close';
 import { releaseAllSites } from '../domain/calm/access';
 import {
   type ActiveGroupContext,
@@ -45,7 +46,9 @@ import {
   type ResetResult,
   resetData,
 } from '../domain/data';
+import type { ImportMade } from '../domain/data/import';
 import type { TagColor, TaggedDb } from '../domain/db';
+import { applyChosen } from '../domain/dev/auto-user';
 import { compareEnvironments, openBeside } from '../domain/dev/compare';
 import {
   byRelevance,
@@ -56,7 +59,6 @@ import {
 import { presetMemoryKey, type QueryPreset, togglePreset } from '../domain/dev/presets';
 import {
   type AuthProfile,
-  applyProfile,
   type ProfileCookie,
   pickCookieFields,
   profileOrigin,
@@ -82,18 +84,20 @@ import {
 import type { GithubService } from '../domain/github/service';
 import { groupUngroupedTabs, summariseGrouping, undoGrouping } from '../domain/groups';
 import { inSharedGroup, sharedGroupIdsOrUnknown } from '../domain/groups/shared';
+import { createHistoryAdapters } from '../domain/history/adapters';
+import { importRunPayload } from '../domain/history/adapters/saved-adapters';
+import { clearHistory } from '../domain/history/clear';
 import {
   type HistoryStepResult,
   listHistory,
   redoHistoryStep,
   undoHistoryStep,
 } from '../domain/history/store';
-import { tagHistoryAdapter } from '../domain/history/tags-adapter';
 import type { HistoryRow } from '../domain/history/types';
 import { isLayoutCommand, runLayoutCommand } from '../domain/layouts/commands';
 import { withPartners } from '../domain/layouts/pairs';
 import { canSwap, splitIdOf } from '../domain/layouts/panes';
-import { formatMarkdownLink, formatMarkdownLinks } from '../domain/markdown';
+import { copiedUrl, formatMarkdownLink, formatMarkdownLinks } from '../domain/markdown';
 import { focusTab, type MruTracker } from '../domain/mru';
 import {
   ArchiveIndex,
@@ -150,6 +154,13 @@ import {
   updateDeveloperSettings,
   validateDeveloperPatch,
 } from '../domain/settings/developer-settings';
+import {
+  type LookPatch,
+  type LookSettings,
+  readLookSettings,
+  updateLookSettings,
+  validateLookPatch,
+} from '../domain/settings/look-settings';
 import { readUiNext } from '../domain/settings/ui-next';
 import {
   dismissGroupsNotice,
@@ -173,6 +184,7 @@ import {
   createSiteRegistry,
   InvalidSiteRuleError,
   MAX_PATTERN_LENGTH,
+  resolveSiteRules,
   SitePatternError,
   type SiteRegistry,
   type SiteResolution,
@@ -195,6 +207,7 @@ import {
   wakeDueSnoozes,
 } from '../domain/snooze';
 import { restoreStashedGroup, stashGroup, stashTabs, stashWindow } from '../domain/stash';
+import { removeTab } from '../domain/stash/remove';
 import {
   keptByRule,
   type SuspendSkipReason,
@@ -204,7 +217,8 @@ import {
 import { siteOf, suggestTags, suggestTagsForUrl, tagPage } from '../domain/tags';
 import { ancestorNames, effectiveColors, sameTag } from '../domain/tags/match';
 import { colorForName, fold } from '../domain/tags/names';
-import { normalisedKey, pageIdentityKeys, webScheme } from '../domain/url-key';
+import { matchKeyOf, normalisedKey, pageIdentityKeys, webScheme } from '../domain/url-key';
+import { createVisibilityFilter, readPresentingState } from '../domain/visibility/filter';
 import { chipOf } from '../domain/work/chip';
 import { chatLink } from '../domain/work/copy';
 import { workOptions } from '../domain/work/options';
@@ -226,6 +240,7 @@ import {
   type Tab,
 } from '../platform/chrome-api';
 import { createInMemoryLockManager, type LockManager, STASH_LOCK } from '../platform/locks';
+import { getOrCreateSessionId } from '../platform/session';
 import { accessOf, isAllowed, type Place } from './access';
 import {
   BULK_CLOSE_COMMANDS,
@@ -238,6 +253,12 @@ import {
 } from './bulk';
 import { describeAsking, jumpToPreviousTab, stashSummaryDetails, summariseStash } from './commands';
 import { type FullSpot, fullHash, isFullSpot } from './full-spots';
+import {
+  bridgeLegacyUndo,
+  markHistoryUndoneById,
+  recordHistorySafe,
+  shownRow,
+} from './history-wire';
 import { meaningRows } from './meaning';
 import { type AiMessages, createAiHandlers } from './messages.ai';
 import { type CalmMessages, createCalmHandlers } from './messages.calm';
@@ -253,6 +274,7 @@ import {
 import { createImporterHandlers, type ImporterMessages } from './messages.importers';
 import { createLayoutHandlers, type LayoutMessages } from './messages.layouts';
 import { createOnboardingHandlers, type OnboardingMessages } from './messages.onboarding';
+import { createPathsHandlers, type PathsMessages } from './messages.paths';
 import {
   addTabsAndKeys,
   createReadingHandlers,
@@ -260,7 +282,14 @@ import {
   runReadingUndo,
 } from './messages.reading';
 import { createRequestHandlers, type RequestMessages } from './messages.request';
+import { createTabsHandlers, type TabsMessages } from './messages.tabs';
+import {
+  createTabsEditHandlers,
+  ensureLastWindowTab,
+  type TabsEditMessages,
+} from './messages.tabs-edit';
 import { createTagHandlers, type TagMessages } from './messages.tags';
+import { createUsersHandlers, type UsersMessages } from './messages.users';
 import { createWorkspaceHandlers, type WorkspaceMessages } from './messages.workspaces';
 import { openArchivePage } from './open';
 import {
@@ -322,7 +351,11 @@ export interface MessageMap
     GithubMessages,
     LayoutMessages,
     RequestMessages,
-    ReadingMessages {
+    ReadingMessages,
+    TabsMessages,
+    TabsEditMessages,
+    PathsMessages,
+    UsersMessages {
   /** Meaning search (M4). `query` answers any palette page; the rest only the full tab. */
   'meaning.query': {
     args: { input: string; chips?: string[] };
@@ -350,11 +383,13 @@ export interface MessageMap
     result: { tabId: number; url: string; kind: 'tab' | 'archive' };
   };
   'stash.tabs': {
-    args: { tabIds: number[] };
+    /** `exact`: only these. Otherwise the other pane of a split view goes with its tab. */
+    args: { tabIds: number[]; exact?: boolean };
     result: { summary: string; stashed: number };
   };
   /** `reopen`: the palette lost the keyboard right after opening; try the toolbar popup. */
   'full.open': { args: { spot: FullSpot }; result: { opened: true } };
+  'history.clear': { args: Record<string, never>; result: { cleared: number } };
   'history.list': { args: { limit?: number }; result: { entries: HistoryRow[] } };
   'history.undo': { args: { id: string }; result: HistoryStepResult };
   'history.redo': { args: { id: string }; result: HistoryStepResult };
@@ -518,6 +553,9 @@ export interface MessageMap
       port?: number;
       localStorage?: Record<string, string | null>;
       cookies?: CookieInput[];
+      /** Left out: what is stored stays. */
+      about?: string;
+      auto?: boolean;
     };
     /** Never carries values. */
     result: { profile?: ProfileView; error?: string };
@@ -531,7 +569,8 @@ export interface MessageMap
   };
   'dev.profiles.delete': { args: { id: string }; result: { deleted: boolean } };
   'dev.environments.save': {
-    args: { id?: string; label: string; origin: string };
+    /** `site`: the one it is another address of. Left out: what is stored stays. */
+    args: { id?: string; label: string; origin: string; site?: string };
     result: { environment?: Environment; error?: string };
   };
   'dev.environments.delete': { args: { id: string }; result: { deleted: boolean } };
@@ -594,9 +633,11 @@ export interface MessageMap
     args: { tabId: number };
     result: { summary: string; result: ShelveOneResult };
   };
+  /** "Keep open": the Shelf leaves the tab alone until it closes, over restarts too. */
+  'shelf.keep': { args: { tabId: number; on: boolean }; result: { kept: boolean } };
   'shelf.undo': {
-    /** Omit `id` to undo the most recent shelved tab. */
-    args: { id?: string };
+    /** `ids`: everything one close took, from its `undoIds`. Neither: the most recent one. */
+    args: { id?: string; ids?: string[] };
     result: { summary: string; result: UndoResult };
   };
   'shelf.settings.set': {
@@ -611,11 +652,13 @@ export interface MessageMap
   };
   'settings.get': {
     args: Record<string, never>;
-    result: { tags: TagsSettings; search: SearchSettings };
+    result: Sections;
   };
   'settings.set': {
-    args: { section: SettingsSection; patch: Partial<TagsSettings> | Partial<SearchSettings> };
-    result: { tags: TagsSettings; search: SearchSettings; titles?: { rewritten: number } };
+    args:
+      | { section: SettingsSection; patch: Partial<TagsSettings> | Partial<SearchSettings> }
+      | { section: 'look'; patch: LookPatch };
+    result: Sections & { titles?: { rewritten: number } };
   };
   'retrieval.stats': {
     args: Record<string, never>;
@@ -767,7 +810,7 @@ export interface MessageDeps {
   github?: GithubService;
   api: ChromeApi;
   db: TaggedDb;
-  mru: Pick<MruTracker, 'order' | 'previousTab' | 'activations' | 'flush'>;
+  mru: Pick<MruTracker, 'order' | 'previousTab' | 'activations' | 'flush' | 'kept' | 'keep'>;
   /** Production supplies Web Locks; isolated router tests get an equivalent in-memory manager. */
   locks?: LockManager;
   now: () => number;
@@ -1048,6 +1091,26 @@ async function resolveActiveGroupContext(
  * private now: a narrower rule with `private: false` still wins, and the caller must say so
  * instead of reporting success.
  */
+/** Undo puts `before` back; without one, the rule was new and Undo removes it. */
+const recordPrivateRule = (deps: FullDeps, afterRule: SiteRule, before: SiteRule | undefined) =>
+  recordHistorySafe(deps.db, {
+    kind: 'sites.private',
+    label: 'Updated a private site rule',
+    place: 'page',
+    at: deps.now(),
+    parts: [
+      {
+        id: 'sp-0',
+        payload: {
+          ruleId: afterRule.id,
+          created: before === undefined,
+          ...(before ? { beforeRule: before } : {}),
+          afterRule,
+        },
+      },
+    ],
+  });
+
 async function markHostPrivate(
   deps: FullDeps,
   url: string
@@ -1651,7 +1714,7 @@ async function runStaticCommand(
     case 'copy-url': {
       const url = resolved.targetTab?.url;
       if (!url?.trim()) return { summary: 'No URL to copy.' };
-      return { summary: 'Copied URL', clipboardText: url };
+      return { summary: 'Copied URL', clipboardText: copiedUrl(url) };
     }
     case 'copy-markdown': {
       const tab = resolved.targetTab;
@@ -1800,7 +1863,10 @@ const isOptionalId = (id: unknown) =>
   id === undefined || (isString(id) && id.length > 0 && id.length <= 200);
 
 /** A profile without its values: all a reply may carry. */
-export type ProfileView = Pick<AuthProfile, 'id' | 'name' | 'pattern' | 'port'> & {
+export type ProfileView = Pick<
+  AuthProfile,
+  'id' | 'name' | 'pattern' | 'port' | 'about' | 'auto'
+> & {
   localStorage: string[];
   cookies: Array<Omit<ProfileCookie, 'value'>>;
 };
@@ -1811,6 +1877,8 @@ function profileView(p: AuthProfile): ProfileView {
     name: p.name,
     pattern: p.pattern,
     ...(p.port === undefined ? {} : { port: p.port }),
+    ...(p.about ? { about: p.about } : {}),
+    ...(p.auto ? { auto: true } : {}),
     localStorage: Object.keys(p.localStorage ?? {}),
     cookies: (p.cookies ?? []).map((c) => {
       const { value: _value, ...rest } = pickCookieFields(c);
@@ -1825,9 +1893,9 @@ async function runProfile(
   profile: AuthProfile,
   tab: Tab
 ): Promise<MessageMap['dev.run']['result']> {
-  let applied: Awaited<ReturnType<typeof applyProfile>>;
+  let applied: Awaited<ReturnType<typeof applyChosen>>;
   try {
-    applied = await applyProfile(deps.api, profile, tab, deps.now());
+    applied = await applyChosen(deps, profile, tab);
   } catch (e) {
     if (e instanceof DevInputError) return { summary: e.message, outcome: 'refused' };
     throw e;
@@ -2020,13 +2088,23 @@ export async function runPaletteQuery(
 ) {
   await deps.sites.ready();
   const work = await workOptions(deps.api);
-  const [{ tags }, tabs, mruOrder, warnings, environments] = await Promise.all([
-    syncArchive(deps),
-    deps.api.tabs.query({}),
-    deps.mru.order(),
-    shelfWarnings(deps),
-    listEnvironments(deps.db),
-  ]);
+  const [{ tags }, tabs, mruOrder, warnings, environments, workspaces, presenting] =
+    await Promise.all([
+      syncArchive(deps),
+      deps.api.tabs.query({}),
+      deps.mru.order(),
+      shelfWarnings(deps),
+      listEnvironments(deps.db),
+      listWorkspaces(deps.db),
+      readPresentingState(deps.api),
+    ]);
+  const activeTab = tabs.find((t) => t.active && t.incognito !== true);
+  const visibility = createVisibilityFilter({
+    isPrivate: deps.isPrivate,
+    presenting,
+    workspaces,
+    activeTabId: activeTab?.id,
+  });
   const dups = await flaggedDuplicateIds(deps.api, tabs);
   const flagged = await flaggedTabIds(deps.api, tabs);
   const query = parse(input, {
@@ -2037,29 +2115,28 @@ export async function runPaletteQuery(
   const thread = work && threadFor(deps, query, tabs, mruOrder, work);
   const github = await githubLookup(deps, work);
   const byId = new Map(tabs.map((t) => [t.id, t]));
+  const openTabsForRank = visibility.filterTabs(tabs).map((t) => ({
+    id: t.id,
+    windowId: t.windowId,
+    index: t.index,
+    url: t.url ?? '',
+    title: t.title ?? '',
+    pinned: t.pinned,
+    suspended: t.discarded === true || t.status === 'unloaded',
+    lastAccessed: t.lastAccessed,
+    favIconUrl: t.favIconUrl,
+    ...openedFromOf(t, byId, deps.isPrivate),
+    ...(splitIdOf(t) === undefined ? {} : { split: true }),
+    ...(warnings.has(t.id) ? { shelvesAt: warnings.get(t.id) } : {}),
+    ...(dups.has(t.id) ? { duplicate: true } : {}),
+    ...(flagged.has(t.id) ? { flagged: true } : {}),
+  }));
   const results = rank({
     query: anyWords ? { ...query, terms: [] } : query,
-    openTabs: tabs
-      .filter((t) => !deps.isPrivate(t.url || t.pendingUrl || ''))
-      .map((t) => ({
-        id: t.id,
-        windowId: t.windowId,
-        index: t.index,
-        url: t.url ?? '',
-        title: t.title ?? '',
-        pinned: t.pinned,
-        suspended: t.discarded === true || t.status === 'unloaded',
-        lastAccessed: t.lastAccessed,
-        favIconUrl: t.favIconUrl,
-        ...openedFromOf(t, byId, deps.isPrivate),
-        ...(splitIdOf(t) === undefined ? {} : { split: true }),
-        ...(warnings.has(t.id) ? { shelvesAt: warnings.get(t.id) } : {}),
-        ...(dups.has(t.id) ? { duplicate: true } : {}),
-        ...(flagged.has(t.id) ? { flagged: true } : {}),
-      })),
+    openTabs: openTabsForRank,
     mruOrder,
     archive: deps.archive,
-    workspaces: (await listWorkspaces(deps.db)).map((w) => ({
+    workspaces: workspaces.map((w) => ({
       id: w.id,
       name: w.name,
       tags: w.include,
@@ -2071,7 +2148,26 @@ export async function runPaletteQuery(
     ...(work ? { work, thread } : {}),
     ...(github ? { ticketsOf: github.ticketsOf } : {}),
   });
-  const chipped = work ? withChips(results, work) : results;
+  const visibleResults = visibility.isPresenting
+    ? results.filter((r) => {
+        if (r.kind === 'workspace') {
+          return presenting.mode === 'only'
+            ? r.workspace.id === presenting.keepId
+            : !presenting.hideIds.includes(r.workspace.id);
+        }
+        const page = r.kind === 'tab' ? r.tab : r.page;
+        const tagNames =
+          r.kind === 'archive'
+            ? r.tagNames
+            : (deps.archive.findForUrl(page.url, work)?.input.tagNames ?? []);
+        return visibility.isPageVisible({
+          url: page.url,
+          tabId: r.kind === 'tab' ? r.tab.id : undefined,
+          tagNames,
+        });
+      })
+    : results;
+  const chipped = work ? withChips(visibleResults, work) : visibleResults;
   return { tags, tabs, query, results: github ? github.chips(chipped) : chipped };
 }
 
@@ -2143,6 +2239,47 @@ const tagHandlers = createTagHandlers<HandlerContext>({
   },
 });
 
+const pathsHandlers = createPathsHandlers<HandlerContext, FullDeps>({
+  bad: () => new BadRequest(),
+  requirePage: requireShelfPage,
+  notPrivately: async (deps, ctx) => {
+    if (await inPrivateWindow(deps, ctx)) throw new PrivateWindow();
+  },
+  runProfile: (deps, profile, tab) => runProfile(deps, profile, tab),
+  tagPage: async (deps, ctx, url, title, tags) => {
+    const { key } = await handlers['tags.tagPage']({ url, tags }, deps, ctx);
+    // A page saved before keeps the name it has.
+    await deps.db.pages
+      .where('key')
+      .equals(key)
+      .modify((page) => {
+        if (page.title === page.url) page.title = title;
+      });
+  },
+});
+
+const usersHandlers = createUsersHandlers<HandlerContext, FullDeps>({
+  bad: () => new BadRequest(),
+  missing: () => new NotFound(),
+  requirePage: requireShelfPage,
+  notPrivately: async (deps, ctx) => {
+    if (await inPrivateWindow(deps, ctx)) throw new PrivateWindow();
+  },
+  view: profileView,
+  runProfile: (deps, profile, tab) => runProfile(deps, profile, tab),
+  front: async (deps, ctx) => (await resolveCommandTarget(deps, ctx)).targetTab,
+});
+
+const tabsHandlers = createTabsHandlers<HandlerContext>({
+  bad: () => new BadRequest(),
+  requirePage: requireShelfPage,
+});
+
+const tabsEditHandlers = createTabsEditHandlers<HandlerContext>({
+  bad: () => new BadRequest(),
+  requirePage: requireShelfPage,
+});
+
 const githubHandlers = createGithubHandlers<HandlerContext>({
   bad: () => new BadRequest(),
   requireFullTab: requireShelfPage,
@@ -2200,10 +2337,29 @@ const readingHandlers = createReadingHandlers<HandlerContext, FullDeps>({
   },
 });
 
+interface Sections {
+  tags: TagsSettings;
+  search: SearchSettings;
+  look: LookSettings;
+}
+
+async function readSections(api: ChromeApi): Promise<Sections> {
+  const [tags, search, look] = await Promise.all([
+    readSection(api, 'tags'),
+    readSection(api, 'search'),
+    readLookSettings(api),
+  ]);
+  return { tags, search, look };
+}
+
 const handlers: Handlers = {
   ...(importerHandlers as unknown as Pick<Handlers, keyof ImporterMessages>),
   ...(onboardingHandlers as unknown as Pick<Handlers, keyof OnboardingMessages>),
   ...(readingHandlers as unknown as Pick<Handlers, keyof ReadingMessages>),
+  ...(pathsHandlers as unknown as Pick<Handlers, keyof PathsMessages>),
+  ...(usersHandlers as unknown as Pick<Handlers, keyof UsersMessages>),
+  ...(tabsHandlers as unknown as Pick<Handlers, keyof TabsMessages>),
+  ...(tabsEditHandlers as unknown as Pick<Handlers, keyof TabsEditMessages>),
   ...(tagHandlers as unknown as Pick<Handlers, keyof TagMessages>),
   ...(calmHandlers as unknown as Pick<Handlers, keyof CalmMessages>),
   ...(githubHandlers as unknown as Pick<Handlers, keyof GithubMessages>),
@@ -2324,12 +2480,13 @@ const handlers: Handlers = {
     };
   },
 
-  async 'stash.tabs'(raw, deps) {
-    const args = raw as { tabIds?: unknown } | null;
+  async 'stash.tabs'(raw, deps, ctx) {
+    const args = raw as { tabIds?: unknown; exact?: unknown } | null;
     if (
       !Array.isArray(args?.tabIds) ||
+      (args.exact !== undefined && typeof args.exact !== 'boolean') ||
       args.tabIds.length === 0 ||
-      args.tabIds.length > 100 ||
+      args.tabIds.length > 5000 ||
       !args.tabIds.every(isTabId) ||
       new Set(args.tabIds).size !== args.tabIds.length
     ) {
@@ -2343,8 +2500,65 @@ const handlers: Handlers = {
       else missingBeforeLock += 1;
     }
     if (tabs.some((t) => t.incognito)) return { summary: PRIVATE_WINDOW_MESSAGE, stashed: 0 };
-    const result = await stashTabs(deps.api, deps.db, await withPartners(deps.api, tabs), deps);
+    const unit = args.exact === true ? tabs : await withPartners(deps.api, tabs);
+    const sharedForStash = await sharedGroupIdsOrUnknown(deps.api);
+    const eligibleIds = new Set(
+      unit
+        .filter((t) => {
+          const u = t.url || t.pendingUrl || '';
+          return (
+            !t.pinned &&
+            !t.incognito &&
+            isHttpUrl(u) &&
+            !deps.isPrivate(u) &&
+            (sharedForStash === undefined
+              ? t.groupId === undefined || t.groupId === TAB_GROUP_ID_NONE
+              : !inSharedGroup(t, sharedForStash))
+          );
+        })
+        .map((t) => t.id)
+    );
+    const before = await Promise.all(unit.map((t) => describeClosed(deps.api, t, t.index)));
+    const fallbackIds = await ensureLastWindowTab(deps.api, eligibleIds);
+    const result = await stashTabs(deps.api, deps.db, unit, deps);
+    if (result.stashed === 0 && fallbackIds.length > 0) {
+      for (const fid of fallbackIds) await removeTab(deps.api, fid).catch(() => undefined);
+    }
     const combined = { ...result, alreadyClosed: result.alreadyClosed + missingBeforeLock };
+    if (combined.stashed > 0) {
+      // Only the tabs that closed. A private page is never one of them.
+      const remaining = [...(result.stashedPages ?? [])];
+      const closed = before.flatMap((t) => {
+        if (!t.url || !isHttpUrl(t.url) || deps.isPrivate(t.url)) return [];
+        const key = normalisedKey(t.url);
+        const at = remaining.findIndex((p) => p.key === key);
+        if (at < 0) return [];
+        const [stashedPage] = remaining.splice(at, 1);
+        return [{ tab: t, key, bookmarkId: stashedPage?.bookmarkId }];
+      });
+      if (closed.length > 0) {
+        const sessionId = await getOrCreateSessionId(deps.api);
+        await recordHistorySafe(deps.db, {
+          kind: 'stash.save',
+          label: `Saved and closed ${combined.stashed} ${combined.stashed === 1 ? 'tab' : 'tabs'}`,
+          place: ctx?.place ?? 'dialog',
+          at: deps.now(),
+          urls: closed.map((c) => c.tab.url),
+          isPrivate: deps.isPrivate,
+          parts: closed.map(({ tab: t, key, bookmarkId }, i) => ({
+            id: `s-${i}`,
+            payload: {
+              ...t,
+              title: t.title || t.url,
+              sessionId,
+              key,
+              ...(bookmarkId !== undefined ? { bookmarkId } : {}),
+              createdPage: false,
+            },
+          })),
+        });
+      }
+    }
     return { summary: summariseStash(combined), stashed: combined.stashed };
   },
 
@@ -2366,14 +2580,42 @@ const handlers: Handlers = {
     }
     await refusePrivate(deps, ctx, args.url);
     try {
+      const work = await workCollapseOptions(deps.api);
+      let had: readonly string[] = [];
       const page = await tagPage(deps.db, { url: args.url, title: args.title }, args.tags, {
         now: deps.now,
         typed: true,
+        work,
+        onExisting: (was) => {
+          had = was.tagIds;
+        },
       });
       // `#tags` in titles (a no-op unless that setting is on). A failure here must not undo the tagging.
       await syncTitlesForPages(deps, [page.key]).catch(() => undefined);
       const tags = await deps.db.tags.bulkGet(page.tagIds);
-      return { key: page.key, tags: tags.flatMap((t) => (t ? [t.name] : [])) };
+      const tagNames = tags.flatMap((t) => (t ? [t.name] : []));
+      const added = tags.flatMap((t) => (t && !had.includes(t.id) ? [t] : []));
+      if (added.length > 0) {
+        await recordHistorySafe(deps.db, {
+          kind: 'tags.change',
+          label: `Tagged with ${added.map((t) => `#${t.name}`).join(' ')}`,
+          place: ctx?.place ?? 'dialog',
+          at: deps.now(),
+          urls: [page.url],
+          isPrivate: deps.isPrivate,
+          parts: added.map((t, i) => ({
+            id: `tg-${i}`,
+            payload: {
+              pageKey: page.key,
+              url: page.url,
+              tagId: t.id,
+              tagName: t.name,
+              action: 'add' as const,
+            },
+          })),
+        });
+      }
+      return { key: page.key, tags: tagNames };
     } catch (e) {
       if (e instanceof Error && e.name === 'InvalidTagNameError') throw new BadRequest();
       throw e;
@@ -2384,7 +2626,7 @@ const handlers: Handlers = {
     const args = raw as Partial<MessageMap['tags.suggest']['args']> | null;
     if (!isString(args?.prefix) || args.prefix.length > MAX_TAG_LENGTH) throw new BadRequest();
     const limit = args.limit ?? 8;
-    if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new BadRequest();
+    if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new BadRequest();
     await deps.sites.ready();
     const found = await suggestTags(deps.db, args.prefix, limit, deps.isPrivate);
     const colors = effectiveColors(await deps.db.tags.toArray());
@@ -2407,9 +2649,14 @@ const handlers: Handlers = {
     // PR whose base page carries the tags, and either record may hold tags the other lacks
     // (review R2) — all of them count as the page's own, none come back as suggestions.
     const collapse = await workCollapseOptions(deps.api);
-    const ownPages = (
-      await Promise.all(pageIdentityKeys(args.url, collapse).map((k) => deps.db.pages.get(k)))
-    ).filter((p) => p !== undefined);
+    const matchKey = matchKeyOf(args.url, collapse);
+    const [byIdentity, byMatch] = await Promise.all([
+      Promise.all(pageIdentityKeys(args.url, collapse).map((k) => deps.db.pages.get(k))),
+      matchKey !== undefined
+        ? deps.db.pages.where('matchKey').equals(matchKey).toArray()
+        : Promise.resolve([]),
+    ]);
+    const ownPages = [...byIdentity.filter((p) => p !== undefined), ...byMatch];
     const ownTagIds = [...new Set(ownPages.flatMap((p) => p.tagIds))];
     const suggested = await suggestTagsForUrl(deps.db, args.url, ownTagIds, limit, deps.isPrivate);
     const colors = effectiveColors(await deps.db.tags.toArray());
@@ -2432,6 +2679,7 @@ const handlers: Handlers = {
   },
 
   async 'history.list'(raw, deps, ctx) {
+    requireShelfPage(ctx);
     if (!isPlainObject(raw)) throw new BadRequest();
     const limit =
       raw.limit === undefined
@@ -2443,41 +2691,56 @@ const handlers: Handlers = {
           ? raw.limit
           : undefined;
     if (limit === undefined) throw new BadRequest();
-    const place = ctx?.place ?? 'page';
-    return { entries: await listHistory(deps.db, place, deps.now(), limit) };
+    await deps.sites.ready();
+    return {
+      entries: (await listHistory(deps.db, ctx!.place!, deps.now(), limit, deps.isPrivate)).map(
+        shownRow
+      ),
+    };
   },
 
+  async 'history.clear'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (!isPlainEmptyObject(raw)) throw new BadRequest();
+    return { cleared: await clearHistory(deps.db, deps.locks, ctx!.place!) };
+  },
   async 'history.undo'(raw, deps, ctx) {
+    requireShelfPage(ctx);
     if (!isPlainObject(raw) || !isString(raw.id) || raw.id.length === 0 || raw.id.length > 200) {
       throw new BadRequest();
     }
-    const place = ctx?.place ?? 'page';
+    await deps.sites.ready();
+    if (await inPrivateWindow(deps, ctx)) throw new PrivateWindow();
     return undoHistoryStep(
       {
         db: deps.db,
         locks: deps.locks,
         now: deps.now,
-        adapters: { 'tags.change': tagHistoryAdapter },
+        adapters: createHistoryAdapters(deps),
+        isPrivate: deps.isPrivate,
       },
       raw.id,
-      place
+      ctx!.place!
     );
   },
 
   async 'history.redo'(raw, deps, ctx) {
+    requireShelfPage(ctx);
     if (!isPlainObject(raw) || !isString(raw.id) || raw.id.length === 0 || raw.id.length > 200) {
       throw new BadRequest();
     }
-    const place = ctx?.place ?? 'page';
+    await deps.sites.ready();
+    if (await inPrivateWindow(deps, ctx)) throw new PrivateWindow();
     return redoHistoryStep(
       {
         db: deps.db,
         locks: deps.locks,
         now: deps.now,
-        adapters: { 'tags.change': tagHistoryAdapter },
+        adapters: createHistoryAdapters(deps),
+        isPrivate: deps.isPrivate,
       },
       raw.id,
-      place
+      ctx!.place!
     );
   },
 
@@ -2517,18 +2780,20 @@ const handlers: Handlers = {
       throw new BadRequest();
     }
     await deps.sites.ready();
+    if (await inPrivateWindow(deps, ctx)) throw new PrivateWindow();
     if (ctx?.place === 'dialog') {
       const incoming = raw.rule as Record<string, unknown> | null | undefined;
-      if (incoming && typeof incoming === 'object' && incoming.private === true) {
+      if (incoming && typeof incoming === 'object' && incoming.private !== undefined) {
         throw new BadRequest();
       }
       if (
         raw.id !== undefined &&
-        deps.sites.rules().some((r) => r.id === raw.id && r.private === true)
+        deps.sites.rules().some((r) => r.id === raw.id && r.private !== undefined)
       ) {
         throw new BadRequest();
       }
     }
+    const beforeRule = deps.sites.rules().find((r) => r.id === raw.id);
     let saved: ({ rule: SiteRule } & { synced: boolean; error?: string }) | undefined;
     try {
       saved = await (raw.id === undefined
@@ -2542,6 +2807,9 @@ const handlers: Handlers = {
     }
     if (!saved) throw new BadRequest();
     if (raw.description !== undefined) await deps.sites.setNote(saved.rule.id, raw.description);
+    if (saved.rule.private !== undefined || beforeRule?.private !== undefined) {
+      await recordPrivateRule(deps, saved.rule, beforeRule);
+    }
     return {
       rule: saved.rule,
       synced: saved.synced,
@@ -2560,13 +2828,48 @@ const handlers: Handlers = {
       throw new BadRequest();
     }
     await deps.sites.ready();
+    if (await inPrivateWindow(deps, ctx)) throw new PrivateWindow();
     if (
       ctx?.place === 'dialog' &&
-      deps.sites.rules().some((r) => r.id === raw.id && r.private === true)
+      deps.sites.rules().some((r) => r.id === raw.id && r.private !== undefined)
     ) {
       throw new BadRequest();
     }
-    return { deleted: await deps.sites.remove(raw.id) };
+    const existingRule = deps.sites.rules().find((r) => r.id === raw.id);
+    const existingNote = existingRule ? await deps.sites.getNote(raw.id) : '';
+    const deleted = await deps.sites.remove(raw.id);
+    if (deleted && existingRule) {
+      const isPrivateRule = existingRule.private !== undefined;
+      await recordHistorySafe(deps.db, {
+        kind: isPrivateRule ? 'sites.private' : 'sites.delete',
+        label: isPrivateRule
+          ? 'Updated a private site rule'
+          : `Deleted site rule ${existingRule.pattern}`,
+        place: isPrivateRule ? 'page' : (ctx?.place ?? 'dialog'),
+        at: deps.now(),
+        parts: [
+          isPrivateRule
+            ? {
+                id: 'sr-0',
+                payload: {
+                  ruleId: existingRule.id,
+                  deleted: true,
+                  beforeRule: existingRule,
+                  afterRule: existingRule,
+                  description: existingNote,
+                },
+              }
+            : {
+                id: 'sr-0',
+                payload: {
+                  rule: existingRule,
+                  description: existingNote,
+                },
+              },
+        ],
+      });
+    }
+    return { deleted };
   },
 
   async 'sites.resolve'(raw, deps, ctx) {
@@ -2576,21 +2879,21 @@ const handlers: Handlers = {
     }
     await deps.sites.ready();
     const { settings } = await readDuplicateSettings(deps.api);
-    const r = deps.sites.resolve(raw.url, { duplicates: settings });
     if (ctx?.place === 'dialog') {
+      const visibleRules = deps.sites.rules().filter((rule) => rule.private !== true);
+      const r = resolveSiteRules(raw.url, visibleRules, { duplicates: settings });
       return {
         fields: { ...r.fields, private: false },
         sources: { ...r.sources, private: null },
-        matched: r.matched
-          .filter((m) => m.private !== true)
-          .map((m) => ({
-            id: m.id,
-            pattern: m.pattern,
-            ...(m.name === undefined ? {} : { name: m.name }),
-          })),
+        matched: r.matched.map((m) => ({
+          id: m.id,
+          pattern: m.pattern,
+          ...(m.name === undefined ? {} : { name: m.name }),
+        })),
         private: false,
       };
     }
+    const r = deps.sites.resolve(raw.url, { duplicates: settings });
     return {
       fields: r.fields,
       sources: r.sources,
@@ -2613,13 +2916,19 @@ const handlers: Handlers = {
     ) {
       throw new BadRequest();
     }
+    await deps.sites.ready();
     const check = validateSitePattern(raw.pattern);
     if (!check.ok) return { ok: false, error: check.error, count: 0 };
     const matcher = compileSitePattern(raw.pattern);
     const tabs = await deps.api.tabs.query({});
     return {
       ok: true,
-      count: tabs.filter((t) => t.url !== undefined && matcher.test(t.url)).length,
+      count: tabs.filter(
+        (t) =>
+          t.url !== undefined &&
+          !(ctx?.place === 'dialog' && deps.isPrivate(t.url)) &&
+          matcher.test(t.url)
+      ).length,
     };
   },
 
@@ -2632,8 +2941,12 @@ const handlers: Handlers = {
     if (Object.keys(raw).length !== 1) throw new BadRequest();
     // The rule would keep the host's name.
     await refusePrivate(deps, ctx, raw.url);
+    await deps.sites.ready();
+    const rulesBefore = deps.sites.rules();
     const saved = await markHostPrivate(deps, raw.url);
     if (!saved) throw new BadRequest();
+    const beforeRule = rulesBefore.find((r) => r.id === saved.rule.id);
+    await recordPrivateRule(deps, saved.rule, beforeRule);
     return saved;
   },
 
@@ -2833,6 +3146,10 @@ const handlers: Handlers = {
       // The in-page popover sits on a web page: it gets no profiles.
       ctx?.popover ? [] : listProfiles(deps.db),
     ]);
+    // Like saved paths: the dialog sits on a web page, so it never names a private site.
+    const shownAddresses = ctx?.popover
+      ? environments.filter((e) => !deps.isPrivate(e.origin))
+      : environments;
     // Once addresses have sites, those of the page in front come first (all stay listed).
     const page = environments.some((e) => e.site !== undefined)
       ? (await resolveCommandTarget(deps, ctx)).targetTab
@@ -2840,7 +3157,7 @@ const handlers: Handlers = {
     // Kind order (environment, preset, profile), creation order inside each kind. A typed
     // filter ranks a name prefix above a substring match, like `commands.list` does.
     const items = [
-      ...byRelevance(environments, page?.pendingUrl || page?.url || '').map((e) => ({
+      ...byRelevance(shownAddresses, page?.pendingUrl || page?.url || '').map((e) => ({
         kind: 'environment' as const,
         id: e.id,
         name: e.label,
@@ -3001,7 +3318,8 @@ const handlers: Handlers = {
     if (
       !isPlainObject(raw) ||
       Object.keys(raw).some(
-        (k) => !['id', 'name', 'pattern', 'port', 'localStorage', 'cookies'].includes(k)
+        (k) =>
+          !['id', 'name', 'pattern', 'port', 'localStorage', 'cookies', 'about', 'auto'].includes(k)
       ) ||
       !isString(raw.name) ||
       raw.name.length === 0 ||
@@ -3012,11 +3330,14 @@ const handlers: Handlers = {
       (raw.id !== undefined && (!isString(raw.id) || raw.id.length === 0 || raw.id.length > 200)) ||
       (raw.localStorage !== undefined &&
         (!isPlainObject(raw.localStorage) || Array.isArray(raw.localStorage))) ||
-      (raw.cookies !== undefined && !Array.isArray(raw.cookies))
+      (raw.cookies !== undefined && !Array.isArray(raw.cookies)) ||
+      (raw.about !== undefined && !isString(raw.about)) ||
+      (raw.auto !== undefined && typeof raw.auto !== 'boolean')
     ) {
       throw new BadRequest();
     }
     try {
+      const before = raw.id === undefined ? undefined : await deps.db.authProfiles.get(raw.id);
       const profile = await saveProfile(
         deps.db,
         {
@@ -3028,9 +3349,18 @@ const handlers: Handlers = {
             ? {}
             : { localStorage: raw.localStorage as Record<string, string | null> }),
           ...(raw.cookies === undefined ? {} : { cookies: raw.cookies as CookieInput[] }),
+          ...(raw.about === undefined ? {} : { about: raw.about as string }),
+          ...(raw.auto === undefined ? {} : { auto: raw.auto as boolean }),
         },
         deps.now
       );
+      await recordHistorySafe(deps.db, {
+        kind: 'dev.profile',
+        label: before ? `Updated test user "${profile.name}"` : `Added test user "${profile.name}"`,
+        place: 'popup',
+        at: deps.now(),
+        parts: [{ id: 'dp-0', payload: { ...(before ? { before } : {}), after: profile } }],
+      });
       return { profile: profileView(profile) };
     } catch (e) {
       if (e instanceof DevInputError) return { error: e.message };
@@ -3071,14 +3401,27 @@ const handlers: Handlers = {
 
   async 'dev.profiles.delete'(raw, deps, ctx) {
     requireShelfPage(ctx);
-    return { deleted: await deleteProfile(deps.db, parseDevId(raw)) };
+    const id = parseDevId(raw);
+    const before = await deps.db.authProfiles.get(id);
+    const deleted = await deleteProfile(deps.db, id);
+    if (deleted && before) {
+      await recordHistorySafe(deps.db, {
+        kind: 'dev.profile',
+        label: `Deleted test user "${before.name}"`,
+        place: 'popup',
+        at: deps.now(),
+        parts: [{ id: 'dp-0', payload: { before } }],
+      });
+    }
+    return { deleted };
   },
 
   async 'dev.environments.save'(raw, deps, ctx) {
     requireShelfPage(ctx);
     if (
       !isPlainObject(raw) ||
-      Object.keys(raw).some((k) => k !== 'id' && k !== 'label' && k !== 'origin') ||
+      Object.keys(raw).some((k) => !['id', 'label', 'origin', 'site'].includes(k)) ||
+      (raw.site !== undefined && (!isString(raw.site) || raw.site.length > 300)) ||
       !isOptionalId(raw.id) ||
       !isString(raw.label) ||
       raw.label.length > 200 ||
@@ -3088,7 +3431,12 @@ const handlers: Handlers = {
       throw new BadRequest();
     }
     try {
-      const input = { id: raw.id as string | undefined, label: raw.label, origin: raw.origin };
+      const input = {
+        id: raw.id as string | undefined,
+        label: raw.label,
+        origin: raw.origin,
+        ...(raw.site === undefined ? {} : { site: raw.site as string }),
+      };
       return { environment: await saveEnvironment(deps.db, input, deps.now) };
     } catch (e) {
       if (e instanceof DevInputError) return { error: e.message };
@@ -3162,6 +3510,7 @@ const handlers: Handlers = {
     if (typeof wakeAt !== 'number' || !validWakeAt(wakeAt, deps.now())) throw new BadRequest();
     if ((tabIds === undefined) === (scope === undefined)) throw new BadRequest();
     let request: SnoozeRequest;
+    let snoozeFallbacks: number[] = [];
     if (tabIds !== undefined) {
       if (
         !Array.isArray(tabIds) ||
@@ -3177,6 +3526,23 @@ const handlers: Handlers = {
       if (named.some((t) => t?.incognito)) {
         return snoozeReply({ status: 'refused', error: PRIVATE_WINDOW_MESSAGE });
       }
+      const sharedForSnooze = await sharedGroupIdsOrUnknown(deps.api);
+      const snoozeEligibleIds = new Set(
+        named
+          .filter((t): t is Tab => {
+            if (!t || t.pinned || t.incognito) return false;
+            const u = t.url || t.pendingUrl || '';
+            return (
+              isHttpUrl(u) &&
+              !deps.isPrivate(u) &&
+              (sharedForSnooze === undefined
+                ? t.groupId === undefined || t.groupId === TAB_GROUP_ID_NONE
+                : !inSharedGroup(t, sharedForSnooze))
+            );
+          })
+          .map((t) => t.id)
+      );
+      snoozeFallbacks = await ensureLastWindowTab(deps.api, snoozeEligibleIds);
       request = { tabIds, wakeAt };
     } else {
       if (scope !== 'tab' && scope !== 'group') throw new BadRequest();
@@ -3191,22 +3557,65 @@ const handlers: Handlers = {
         return snoozeReply({ status: 'refused', error: 'This tab is not in a tab group.' });
       } else request = { groupId: tab.groupId, wakeAt };
     }
-    return snoozeReply(await createSnooze(deps, request));
+    const created = await createSnooze(deps, request);
+    if (created.status !== 'snoozed' && snoozeFallbacks.length > 0) {
+      for (const fid of snoozeFallbacks) await removeTab(deps.api, fid).catch(() => undefined);
+    }
+    if (created.status === 'snoozed') {
+      const row = await deps.db.snoozes.get(created.id).catch(() => undefined);
+      if (row) {
+        await recordHistorySafe(deps.db, {
+          id: row.id,
+          kind: 'snooze.create',
+          label: `Snoozed ${row.items.length} ${row.items.length === 1 ? 'tab' : 'tabs'}`,
+          place: ctx?.place ?? 'dialog',
+          at: row.createdAt,
+          urls: row.items.map((i) => i.url),
+          isPrivate: deps.isPrivate,
+          parts: row.items.map((item, i) => ({
+            id: `sn-${i}`,
+            payload: {
+              snoozeId: row.id,
+              url: item.url,
+              title: item.title,
+              windowId: row.windowId ?? 0,
+              index: item.index,
+              wakeAt: row.wakeAt,
+              sessionId: row.sessionId,
+              ...(item.pinned ? { pinned: true } : {}),
+              ...(row.group && 'groupId' in request
+                ? { groupId: request.groupId, group: { ...row.group, collapsed: false } }
+                : {}),
+            },
+          })),
+        });
+      }
+    }
+    return snoozeReply(created);
   },
 
   async 'snooze.list'(raw, deps, ctx) {
     requireShelfPage(ctx);
     if (!isPlainEmptyObject(raw)) throw new BadRequest();
+    await deps.sites.ready();
     const rows = await listSnoozes(deps.db);
     return {
-      snoozes: rows.map((r) => ({
-        id: r.id,
-        wakeAt: r.wakeAt,
-        createdAt: r.createdAt,
-        ...(r.group ? { group: r.group } : {}),
-        ...(r.status === 'failed' ? { failed: true } : {}),
-        items: r.items.map((i) => ({ url: i.url, title: i.title })),
-      })),
+      snoozes: rows.flatMap((r) => {
+        const items = r.items
+          .filter((i) => !deps.isPrivate(i.url))
+          .map((i) => ({ url: i.url, title: i.title }));
+        if (items.length === 0) return [];
+        return [
+          {
+            id: r.id,
+            wakeAt: r.wakeAt,
+            createdAt: r.createdAt,
+            ...(r.group ? { group: r.group } : {}),
+            ...(r.status === 'failed' ? { failed: true } : {}),
+            items,
+          },
+        ];
+      }),
     };
   },
 
@@ -3256,7 +3665,7 @@ const handlers: Handlers = {
     return { settings };
   },
 
-  async 'tabs.bulkUndo'(raw, deps) {
+  async 'tabs.bulkUndo'(raw, deps, ctx) {
     if (
       !isPlainObject(raw) ||
       Object.keys(raw).length !== 1 ||
@@ -3283,9 +3692,18 @@ const handlers: Handlers = {
       const r = await runReadingUndo(deps, raw.id.slice(READING_UNDO_PREFIX.length));
       return { summary: r.summary, restored: 0 };
     }
-    const reply = await runBulkUndo(snapshotDeps(deps), raw.id);
-    const tidied = await undoTidyStash(deps, raw.id);
-    return tidied ? { ...reply, summary: `${reply.summary} · ${tidied}` } : reply;
+    const bridged = await bridgeLegacyUndo(deps, raw.id, ctx?.place ?? 'dialog', async () => {
+      const reply = await runBulkUndo(snapshotDeps(deps), raw.id as string);
+      const tidied = await undoTidyStash(deps, raw.id as string);
+      const summary = tidied.said ? `${reply.summary} · ${tidied.said}` : reply.summary;
+      return {
+        expired: reply.summary.startsWith('Undo is no longer available'),
+        summary,
+        restored: reply.restored,
+        left: reply.failed + tidied.left,
+      };
+    });
+    return { summary: bridged.summary, restored: bridged.restored };
   },
 
   async 'snapshots.list'(raw, deps, ctx) {
@@ -3440,6 +3858,22 @@ const handlers: Handlers = {
     return { summary: summariseSweep(result), result };
   },
 
+  async 'shelf.keep'(raw, deps, ctx) {
+    requireShelfPage(ctx);
+    if (
+      !isPlainObject(raw) ||
+      Object.keys(raw).length !== 2 ||
+      !isTabId(raw.tabId) ||
+      typeof raw.on !== 'boolean'
+    ) {
+      throw new BadRequest();
+    }
+    const tab = await deps.api.tabs.get(raw.tabId as number).catch(() => undefined);
+    if (!tab || tab.incognito) return { kept: false };
+    await deps.mru.keep(tab, raw.on);
+    return { kept: raw.on };
+  },
+
   async 'shelf.shelve'(raw, deps, ctx) {
     requireShelfPage(ctx);
     const args = raw as { tabId?: unknown } | null;
@@ -3451,14 +3885,29 @@ const handlers: Handlers = {
   async 'shelf.undo'(raw, deps, ctx) {
     requireShelfPage(ctx);
     if (!isPlainObject(raw)) throw new BadRequest();
-    const id = raw.id;
+    const { id, ids } = raw;
     if (id !== undefined && (!isString(id) || id.length === 0 || id.length > 200)) {
       throw new BadRequest();
+    }
+    if (ids !== undefined) {
+      if (id !== undefined || !Array.isArray(ids) || ids.length === 0 || ids.length > 2) {
+        throw new BadRequest();
+      }
+      const each = [];
+      for (const one of ids) each.push(await handlers['shelf.undo']({ id: one }, deps, ctx));
+      return {
+        summary: each.map((r) => r.summary).join(' '),
+        // What went wrong counts for the whole.
+        result: (each.find((r) => r.result.status !== 'undone') ?? each[0])?.result as UndoResult,
+      };
     }
     const result = await undoShelf(deps.api, deps.db, id === undefined ? { last: true } : { id }, {
       ...deps,
       active: false,
     });
+    if (result.status === 'undone' && id !== undefined) {
+      await markHistoryUndoneById(deps.db, deps.locks, id, deps.now());
+    }
     return { summary: summariseUndo(result), result };
   },
 
@@ -3504,11 +3953,7 @@ const handlers: Handlers = {
   async 'settings.get'(raw, deps, ctx) {
     requireShelfPage(ctx);
     if (!isPlainEmptyObject(raw)) throw new BadRequest();
-    const [tags, search] = await Promise.all([
-      readSection(deps.api, 'tags'),
-      readSection(deps.api, 'search'),
-    ]);
-    return { tags, search };
+    return readSections(deps.api);
   },
 
   async 'settings.set'(raw, deps, ctx) {
@@ -3516,12 +3961,25 @@ const handlers: Handlers = {
     if (
       !isPlainObject(raw) ||
       !Object.hasOwn(raw, 'patch') ||
-      (raw.section !== 'tags' && raw.section !== 'search') ||
+      (raw.section !== 'tags' && raw.section !== 'search' && raw.section !== 'look') ||
       Object.keys(raw).length !== 2
     ) {
       throw new BadRequest();
     }
     const section = raw.section;
+    if (section === 'look') {
+      let look: LookPatch;
+      try {
+        look = validateLookPatch(raw.patch);
+      } catch (e) {
+        if (e instanceof InvalidSettingsError) throw new BadRequest();
+        throw e;
+      }
+      return deps.locks.request('tagged-settings', async () => {
+        await updateLookSettings(deps.api, look);
+        return readSections(deps.api);
+      });
+    }
     let patch: Partial<TagsSettings> | Partial<SearchSettings>;
     try {
       patch = validateSectionPatch(section, raw.patch);
@@ -3532,11 +3990,7 @@ const handlers: Handlers = {
     const before = section === 'tags' ? (await readSection(deps.api, 'tags')).titleTags : undefined;
     const reply = await deps.locks.request('tagged-settings', async () => {
       await updateSection(deps.api, section, patch as never);
-      const [tags, search] = await Promise.all([
-        readSection(deps.api, 'tags'),
-        readSection(deps.api, 'search'),
-      ]);
-      return { tags, search };
+      return readSections(deps.api);
     });
     // Turning `#tags` in titles on or off rewrites the Tagged-tree titles (only those).
     if (section === 'tags' && before !== undefined && reply.tags.titleTags !== before) {
@@ -3625,7 +4079,38 @@ const handlers: Handlers = {
     ) {
       throw new BadRequest();
     }
-    return importExport(deps, raw.json, { includeSettings: raw.includeSettings });
+    let made: ImportMade | undefined;
+    const outcome = await importExport(deps, raw.json, {
+      includeSettings: raw.includeSettings,
+      onMade: (rows) => {
+        made = rows;
+      },
+    });
+    const rows = made as ImportMade | undefined;
+    if (
+      outcome.ok &&
+      rows &&
+      rows.pages.length + rows.tags.length + rows.workspaces.length + rows.groups.length > 0
+    ) {
+      const changedMore =
+        outcome.pagesMerged +
+          outcome.sitesAdded +
+          outcome.settingsApplied.length +
+          (outcome.environmentsAdded ?? 0) +
+          (outcome.presetsAdded ?? 0) +
+          (outcome.savedPathsAdded ?? 0) +
+          (outcome.refusalsAdded ?? 0) >
+          0 || (outcome.readingAdded ?? 0) > rows.reading.length;
+      const payload = importRunPayload(rows, deps.isPrivate, changedMore);
+      await recordHistorySafe(deps.db, {
+        kind: 'import.run',
+        label: 'Imported backup',
+        place: 'page',
+        at: deps.now(),
+        parts: [{ id: 'imp-0', payload }],
+      });
+    }
+    return outcome;
   },
 
   async 'data.reset'(raw, deps, ctx) {
@@ -3766,6 +4251,7 @@ export function createMessageRouter(deps: MessageDeps, policy: SenderPolicy): Me
     },
     async warm() {
       try {
+        await full.sites.ready();
         await syncArchive(full);
       } catch (e) {
         console.error('[tagged] archive warm-up failed', e);
@@ -3820,14 +4306,17 @@ export function createMessageRouter(deps: MessageDeps, policy: SenderPolicy): Me
         const access = accessOf(op);
         if (!access) return { ok: false, error: 'unknown-op' };
         const grade = access[place];
-        const uiNext =
-          grade === 'next' || (place === 'dialog' && access.changes)
-            ? await readUiNext(full.api.storage.local)
-            : false;
+        const uiNext = grade === 'next' ? await readUiNext(full.api.storage.local) : false;
         if (!isAllowed(grade, uiNext)) {
           return { ok: false, error: 'bad-request' };
         }
-        if (place === 'dialog' && access.changes && uiNext) {
+        const dialogCommandId =
+          op === 'commands.run' && isPlainObject(request.args)
+            ? (request.args as { id?: unknown }).id
+            : undefined;
+        const dialogReadOnlyCommand =
+          dialogCommandId === 'copy-url' || dialogCommandId === 'copy-markdown';
+        if (place === 'dialog' && access.changes && !dialogReadOnlyCommand) {
           if (sTabId === undefined) return { ok: false, error: 'bad-request' };
           const tab = await full.api.tabs.get(sTabId).catch(() => undefined);
           if (!tab?.active) return { ok: false, error: 'bad-request' };

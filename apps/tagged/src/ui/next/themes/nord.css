@@ -1,0 +1,9 @@
+/* Theme: Nord (light) — loaded lazily when chosen (tags-d0t7). */
+.tagged-next[data-theme-id="nord"] {
+  --b1: oklch(95.127% 0.007 260.731);
+  --b2: oklch(93.299% 0.01 261.788);
+  --b3: oklch(89.925% 0.016 262.749);
+  --ink: oklch(32.437% 0.022 264.182);
+  --go: oklch(59.435% 0.077 254.027);
+  --go-ink: oklch(11.887% 0.015 254.027);
+}

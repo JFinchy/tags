@@ -21,6 +21,8 @@ export interface Driver {
    * the full page. The dialog is as wide as the window up to 720, and 680 high.
    */
   open(page: Page, env: Env): Promise<void>;
+  /** How long nothing may change before the screen counts as still, in ms. Default 200. */
+  quietFor?: number;
   /** A reason this side can no longer be trusted as it stands, if any. */
   stale?(): string | undefined;
 }

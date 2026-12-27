@@ -217,7 +217,9 @@ describe('applyProfile against the fake browser', () => {
     expect(calls().every((c) => c.func === applyLocalStorage)).toBe(true);
     expect(calls().at(-1)?.args).toEqual([ORIGIN, { theme: 'dark' }]);
     expect(pages.storage(ORIGIN)).toEqual({ theme: 'dark' });
-    expect(e.api.fake.cookies.all()).toEqual([{ url: URL_LOCAL, name: 'session', value: 'abc' }]);
+    expect(e.api.fake.cookies.all()).toMatchObject([
+      { url: URL_LOCAL, name: 'session', value: 'abc' },
+    ]);
   });
 
   it('targets the document whose origin was checked', async () => {

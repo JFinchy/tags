@@ -8,7 +8,7 @@ import {
   type ShelfSettings,
   workCollapseOptions,
 } from '../settings';
-import { normalisedKey, pageIdentityKeys } from '../url-key';
+import { pageIdentityKeys } from '../url-key';
 import { type LastSweep, readLastSweep } from './activity';
 import { evaluateTabs } from './evaluate';
 import { listShelfLog, SHELF_LOG_MAX_AGE_MS } from './log';
@@ -45,6 +45,8 @@ export interface ShelfPreview {
   /** When the next sweep fires, if an alarm is scheduled. */
   nextSweepAt?: number;
   upcoming: UpcomingTab[];
+  /** Tabs the person said to keep open. */
+  kept: Array<{ tabId: number; url: string; title: string }>;
   /** The last sweep's time and, if it closed nothing on purpose, why. */
   lastSweep?: LastSweep;
   /** The undo list, newest first, last 7 days. */
@@ -89,7 +91,7 @@ export async function shelfPreview(deps: Omit<ShelfDeps, 'locks'>): Promise<Shel
       : {}),
     ...(lastSweep ? { lastSweep } : {}),
   };
-  if (!settings.enabled) return { ...base, upcoming: [] };
+  if (!settings.enabled) return { ...base, upcoming: [], kept: [] };
   const sessionId = await getOrCreateSessionId(api);
   const collapse = await workCollapseOptions(api);
   const evaluation = await evaluateTabs(
@@ -148,7 +150,11 @@ export async function shelfPreview(deps: Omit<ShelfDeps, 'locks'>): Promise<Shel
       })
     )
     .sort((a, b) => a.shelvesAt - b.shelvesAt);
-  return { ...base, upcoming };
+  const marked = await deps.mru.kept?.();
+  const kept = evaluation.tabs
+    .filter((t) => marked?.has(t.tab.id) && !deps.sites.isPrivateUrl(t.tab.url ?? ''))
+    .map(({ tab }) => ({ tabId: tab.id, url: tab.url ?? '', title: tab.title || tab.url || '' }));
+  return { ...base, upcoming, kept };
 }
 
 /** tab id to `shelvesAt`, for tabs inside the warning window (palette badges). Never throws. */

@@ -377,7 +377,7 @@ test('low power: >low power turns the manual switch on until it is turned off', 
   await harness.perfCheck('manual');
   expect((await harness.perfState()).lowPower.on).toBe(false);
   const on = await harness.request('commands.run', { id: 'low-power' });
-  expect(on.summary).toMatch(/Low power on/i);
+  expect(on.summary).toMatch(/Low power is on/);
   expect((await harness.perfState()).lowPower.on).toBe(true);
   expect((await harness.perfState()).lowPower.manual).toBe(true);
   // Policy: the manual switch lasts until it is turned off (no 1-hour expiry).

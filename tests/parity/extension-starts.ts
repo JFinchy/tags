@@ -1,0 +1,94 @@
+import type { Page } from '@playwright/test';
+import type { Scenario, Size } from './scenario';
+
+/**
+ * Where the new interface has to be before a scenario's own steps, reached as a person gets there.
+ * The prototype jumps there by the scenario's `given`.
+ */
+const settings = (row?: string) => async (page: Page) => {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  if (row) await page.locator('[data-part="setting"]').filter({ hasText: row }).click();
+};
+const site = (tab?: string) => async (page: Page) => {
+  await page.locator('[data-part="nav-tab"]').filter({ hasText: 'Site' }).click();
+  if (tab) await page.locator('[data-part="segment"]').filter({ hasText: tab }).click();
+};
+export const STARTS: Record<string, (page: Page) => Promise<void>> = {
+  gear: settings(),
+  settings: settings(),
+  idle: settings('Closing idle tabs'),
+  power: settings('Memory and low power'),
+  ai: settings('Suggests tags and what to keep'),
+  look: settings('Colors'),
+  data: settings('Back up, import and reset'),
+  keep: settings('What’s worth keeping?'),
+  setup: settings('setup'),
+  history: (page) => page.keyboard.press('Alt+KeyH'),
+  rules: site(),
+  site: site(),
+  paths: site('Paths'),
+  profiles: site('Test users'),
+  suggest: async (page) => {
+    await page.locator('[data-part="row"]').first().waitFor();
+    await page.keyboard.press('Alt+KeyL');
+    const input = page.getByRole('combobox', { name: 'Tags' });
+    await input.waitFor();
+    await input.click();
+    await page.keyboard.type('re');
+  },
+};
+
+/** Screens the dialog only points to (agreed with the user): checked in the full page. */
+const FULL_PAGE = [
+  'settings-ai',
+  'settings-github',
+  'settings-health',
+  'settings-learned',
+  'settings-search',
+  'setup',
+  'try-ai',
+  'try-data',
+  'try-keep',
+  'try-setup',
+  'worth-keeping',
+];
+export const sizesOf = (s: Scenario): Size[] => (FULL_PAGE.includes(s.name) ? ['page'] : s.sizes);
+
+/** Where the extension says something else than the prototype on purpose. */
+export const INSTEAD: Record<string, { why: string; expect: Scenario['expect'] }> = {
+  'settings-health': {
+    why: 'It also never visits addresses on your own network, and says so.',
+    expect: { words: ['Join them', 'Private sites and addresses on your own network are never'] },
+  },
+  'site-compare': {
+    why: 'Side by side needs Chrome’s split view; the made-up Chrome has none and uses two windows.',
+    expect: { message: /in two windows, on the same page/ },
+  },
+  'settings-search': {
+    why: 'Search by meaning needs a model, which the test page does not load.',
+    expect: { words: ['Bookmarks to search', 'All bookmarks'] },
+  },
+  'site-paths': {
+    why: 'Addresses are added in the full page: the dialog has a size limit.',
+    expect: { words: ['Add path', 'Dashboard'] },
+  },
+  'site-users': {
+    why: 'The test page has no Chrome that could have given access.',
+    expect: { words: ['New test user', 'When you choose', 'Allow access'] },
+  },
+  'try-users': {
+    why: 'The test page has no Chrome that could have given access.',
+    expect: { words: ['New test user', 'When you choose', 'Allow access'] },
+  },
+};
+
+/**
+ * Scenarios that need something nobody has built yet, with its ticket. One that starts to pass
+ * fails here until its line is taken out.
+ */
+export const WAITING: Record<string, string> = {
+  'site-pages': 'tags-mhr6',
+  'try-keep': 'tags-5vwx',
+  'worth-keeping': 'tags-5vwx',
+  'suggest-tab-groups': 'tags-zrwy',
+};

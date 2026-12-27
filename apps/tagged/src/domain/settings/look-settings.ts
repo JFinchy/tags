@@ -46,27 +46,42 @@ export function parseLookSettings(stored: unknown): LookSettings {
   return { ...DEFAULT_LOOK_SETTINGS, ...Object.fromEntries(good) };
 }
 
-export function validateLookPatch(patch: unknown): Partial<LookSettings> {
+/** `theme: null` forgets the chosen theme: back to following the system. */
+export type LookPatch = Omit<Partial<LookSettings>, 'theme'> & { theme?: string | null };
+
+export function validateLookPatch(patch: unknown): LookPatch {
   if (!isRecord(patch) || Object.getPrototypeOf(patch) !== Object.prototype) {
     throw new InvalidSettingsError('settings patch must be a plain object');
   }
   for (const [key, value] of Object.entries(patch)) {
+    if (key === 'theme' && value === null) continue;
     if (!Object.hasOwn(VALID, key) || !VALID[key as keyof LookSettings](value)) {
       throw new InvalidSettingsError(`invalid look setting: ${key}`);
     }
   }
-  return patch as Partial<LookSettings>;
+  return patch as LookPatch;
+}
+
+/** Never rejects: a storage failure reads as the defaults. */
+export async function readLookSettings(api: ChromeApi): Promise<LookSettings> {
+  try {
+    return parseLookSettings((await api.storage.sync.get(SETTINGS_KEY))[SETTINGS_KEY]);
+  } catch {
+    return { ...DEFAULT_LOOK_SETTINGS };
+  }
 }
 
 /** Writes this section only, keeping every other section and unknown key. */
-export async function updateLookSettings(
-  api: ChromeApi,
-  patch: Partial<LookSettings>
-): Promise<LookSettings> {
+export async function updateLookSettings(api: ChromeApi, patch: LookPatch): Promise<LookSettings> {
   const stored = (await api.storage.sync.get(SETTINGS_KEY))[SETTINGS_KEY];
   const root = isRecord(stored) ? stored : {};
-  const raw = isRecord(root.look) ? root.look : {};
-  const next = { ...parseLookSettings(stored), ...validateLookPatch(patch) };
+  const raw = { ...(isRecord(root.look) ? root.look : {}) };
+  const { theme, ...rest } = validateLookPatch(patch);
+  const next: LookSettings = { ...parseLookSettings(stored), ...rest };
+  if (theme === null) {
+    delete raw.theme;
+    delete next.theme;
+  } else if (theme !== undefined) next.theme = theme;
   await api.storage.sync.set({ [SETTINGS_KEY]: { ...root, look: { ...raw, ...next } } });
   return next;
 }

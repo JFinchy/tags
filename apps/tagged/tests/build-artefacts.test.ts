@@ -68,7 +68,9 @@ describe('production build has none of the shared tests (tests/parity)', () => {
     for (const file of filesIn(PROD)) {
       const text = readFileSync(join(PROD, file), 'utf8');
       expect(file).not.toMatch(/parity|prototype|2026-12-ui/i);
-      expect(text, file).not.toMatch(/tests\/parity|2026-12-ui-v2|PART_NAMES|prototypeDriver/);
+      expect(text, file).not.toMatch(
+        /tests\/parity|2026-12-ui-v2|PART_NAMES|prototypeDriver|__TAGGED_PARITY_HOST_ONLY__|parity-test-extension/
+      );
     }
   });
 });
@@ -81,6 +83,7 @@ describe('e2e build', () => {
       .join('\n');
     // The sentinel is referenced at runtime by both the worker hooks and the harness page.
     expect(all).toContain(TEST_HOOKS_SENTINEL);
+    expect(all).toContain('__TAGGED_PARITY_HOST_ONLY__');
     expect(all).toContain('__taggedTest');
     expect(all).toContain('tagged-test');
   });

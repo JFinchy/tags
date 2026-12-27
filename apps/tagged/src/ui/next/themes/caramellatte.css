@@ -1,0 +1,9 @@
+/* Theme: Caramel latte (light) — loaded lazily when chosen (tags-d0t7). */
+.tagged-next[data-theme-id="caramellatte"] {
+  --b1: oklch(98% 0.016 73.684);
+  --b2: oklch(95% 0.038 75.164);
+  --b3: oklch(90% 0.076 70.697);
+  --ink: oklch(40% 0.123 38.172);
+  --go: oklch(0% 0 0);
+  --go-ink: oklch(100% 0 0);
+}

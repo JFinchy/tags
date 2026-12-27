@@ -64,6 +64,8 @@ export interface TagPageOptions extends Clock {
   typed?: boolean;
   /** Developer work-object recognition options: when set, sub-pages share one record via `matchKey`. */
   work?: RecogniseOptions;
+  /** Hears the page as it was, inside the same transaction, when there was one. */
+  onExisting?: (was: PageMeta) => void;
 }
 
 /** A typed name for a new tag: no empty segments, no leading or trailing slash, at most 3 levels. */
@@ -162,6 +164,7 @@ export async function tagPage(
         if (existing) break;
       }
     }
+    if (existing) clock.onExisting?.(existing);
     const tagIds = [...new Set([...(existing?.tagIds ?? []), ...tags.map((t) => t.id)])];
     const next: PageMeta = existing
       ? {
@@ -226,12 +229,26 @@ export async function untagPage(
   db: TaggedDb,
   url: string,
   tagName: string,
-  clock: Clock
+  clock: Clock & { work?: RecogniseOptions }
 ): Promise<boolean> {
   return db.transaction('rw', db.tags, db.pages, async () => {
     const tag = await tagByName(db, tagName);
-    const page = await db.pages.get(normalisedKey(url));
-    if (!tag || !page?.tagIds.includes(tag.id)) return false;
+    if (!tag) return false;
+    const cleanUrl = stripCredentials(url);
+    const key = normalisedKey(cleanUrl);
+    const matchKey = matchKeyOf(cleanUrl, clock.work);
+    let page = await db.pages.get(key);
+    if (!page && matchKey !== undefined) {
+      page = await db.pages.where('matchKey').equals(matchKey).first();
+    }
+    if (!page && clock.work !== undefined) {
+      for (const altKey of pageIdentityKeys(cleanUrl, clock.work)) {
+        if (altKey === key) continue;
+        page = await db.pages.get(altKey);
+        if (page) break;
+      }
+    }
+    if (!page?.tagIds.includes(tag.id)) return false;
     await db.pages.put({
       ...page,
       tagIds: page.tagIds.filter((id) => id !== tag.id),

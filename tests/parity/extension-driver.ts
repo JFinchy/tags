@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import path from 'node:path';
 import type { ExtensionDriver } from './driver';
@@ -18,41 +18,72 @@ const MIME: Record<string, string> = {
   '.wasm': 'application/wasm',
 };
 
-let serverPromise: Promise<string> | undefined;
-let serverInstance: Server | undefined;
+const servers = new Map<string, { promise: Promise<string>; server?: Server }>();
 
 function ensureServer(rootDir: string): Promise<string> {
-  if (serverPromise) return serverPromise;
-  serverPromise = new Promise((resolve, reject) => {
+  const resolvedRoot = path.resolve(rootDir);
+  const existing = servers.get(resolvedRoot);
+  if (existing) return existing.promise;
+
+  const entry: { promise: Promise<string>; server?: Server } = {
+    promise: undefined as unknown as Promise<string>,
+  };
+  entry.promise = new Promise<string>((resolve, reject) => {
     const server = createServer((req, res) => {
       const reqPath = (req.url ?? '/').split('?')[0] ?? '/';
       const rel = reqPath === '/' ? 'parity.html' : reqPath.replace(/^\/+/, '');
-      const full = path.resolve(rootDir, rel);
-      if (!full.startsWith(rootDir) || !existsSync(full)) {
+      const full = path.resolve(resolvedRoot, rel);
+      const relCheck = path.relative(resolvedRoot, full);
+      if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
         res.statusCode = 404;
         res.end('Not found');
         return;
       }
-      const ext = path.extname(full).toLowerCase();
-      res.setHeader('Content-Type', MIME[ext] ?? 'application/octet-stream');
-      res.end(readFileSync(full));
+      try {
+        if (!statSync(full).isFile()) {
+          res.statusCode = 404;
+          res.end('Not found');
+          return;
+        }
+        const ext = path.extname(full).toLowerCase();
+        res.setHeader('Content-Type', MIME[ext] ?? 'application/octet-stream');
+        res.end(readFileSync(full));
+      } catch {
+        res.statusCode = 404;
+        res.end('Not found');
+      }
     });
-    server.on('error', reject);
+    entry.server = server;
+    server.on('error', (err) => {
+      servers.delete(resolvedRoot);
+      try {
+        server.close();
+      } catch {
+        // Already closed.
+      }
+      reject(err);
+    });
     server.listen(0, '127.0.0.1', () => {
       server.unref();
-      serverInstance = server;
       const addr = server.address();
-      if (addr && typeof addr === 'object') resolve(`http://127.0.0.1:${addr.port}`);
-      else reject(new Error('Could not bind parity static server'));
+      if (addr && typeof addr === 'object') {
+        resolve(`http://127.0.0.1:${addr.port}`);
+      } else {
+        servers.delete(resolvedRoot);
+        server.close();
+        reject(new Error('Could not bind parity static server'));
+      }
     });
   });
-  return serverPromise;
+  servers.set(resolvedRoot, entry);
+  return entry.promise;
 }
 
 export function closeParityServer(): void {
-  serverInstance?.close();
-  serverInstance = undefined;
-  serverPromise = undefined;
+  for (const entry of servers.values()) {
+    entry.server?.close();
+  }
+  servers.clear();
 }
 
 export interface ExtensionDriverOptions {
@@ -73,6 +104,8 @@ export function createExtensionDriver(options: ExtensionDriverOptions = {}): Ext
   const html = path.join(dir, 'parity.html');
   return {
     name: 'extension',
+    // React holds a screen that loaded late back for up to 300 ms.
+    quietFor: 400,
     stale() {
       if (!existsSync(html)) {
         return `Missing parity host page (${html}). Run "pnpm --filter @tag-manager/tagged build:e2e" first.`;
