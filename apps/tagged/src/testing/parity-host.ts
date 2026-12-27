@@ -1,8 +1,11 @@
 import { createMessageRouter, MESSAGE_TYPE } from '../background/messages';
 import { mintPopoverUrl } from '../background/popover';
 import { createAiService } from '../domain/ai/service';
+import { CRASH_SESSION_KEY, checkAfterStart } from '../domain/context/crash';
+import { writeTagOffers } from '../domain/context/group-watch';
 import { recordCorrection } from '../domain/context/learned';
 import { TaggedDb } from '../domain/db';
+import { GITHUB_ORIGIN } from '../domain/github/client';
 import { createGithubService } from '../domain/github/service';
 import { recordHistoryInTx } from '../domain/history/store';
 import { createMruTracker } from '../domain/mru';
@@ -10,19 +13,28 @@ import { updateShelfSettings } from '../domain/settings';
 import { UI_NEXT_KEY } from '../domain/settings/ui-next';
 import { saveActivity } from '../domain/shelf/activity';
 import { createSiteRegistry } from '../domain/sites';
+import { takeSnapshot } from '../domain/snapshots';
 import { tagPage } from '../domain/tags/tags';
+import { handleGroupUpdated, linkGroup } from '../domain/workspaces/links';
 import { saveWorkspace } from '../domain/workspaces/store';
 import { createFakeChromeApi } from '../platform/chrome-api.fake';
 import { createInMemoryLockManager } from '../platform/locks';
 import { getOrCreateSessionId } from '../platform/session';
+import { fakeGithub } from '../test-support/github-fake';
 import type { PaletteTransport } from '../ui/runtime-client';
 
 /** The prototype's fixed "today": 2026-12-24T14:00:00Z. */
 export const PARITY_NOW = Date.UTC(2026, 11, 24, 14);
 /** Runtime sentinel asserted absent from production builds (`tests/build-artefacts.test.ts`). */
 export const PARITY_HOST_SENTINEL = '__TAGGED_PARITY_HOST_ONLY__';
+const PR = 'https://github.com/acme/tags/pull/482';
 const EXT_ID = 'parity-test-extension';
 const ORIGIN = `chrome-extension://${EXT_ID}`;
+
+/** A state only the prototype's App map leads to. */
+function mapState(name: string) {
+  return `map:${name}`;
+}
 
 export interface ParityHostOptions {
   surface?: 'popover' | 'full-tab';
@@ -58,7 +70,7 @@ export async function createParityHost(options: ParityHostOptions = {}): Promise
   const onLocal = ['paths', 'profiles', 'site'].includes(options.given ?? '');
   const webTab = api.fake.addTab({
     windowId: win.id,
-    url: onLocal ? 'http://localhost:3000/dashboard' : 'https://github.com/acme/tags/pull/482',
+    url: onLocal ? 'http://localhost:3000/dashboard' : PR,
     title: onLocal ? 'Acme, local' : 'Fix login redirect loop, pull request 482',
     active: surface === 'popover',
   });
@@ -151,7 +163,17 @@ export async function createParityHost(options: ParityHostOptions = {}): Promise
   // Neither may reach the network: an answer would differ from day to day.
   const noFetch = () => Promise.reject(new Error('The test page asks nobody.'));
   const ai = createAiService({ api, db, sites, now, fetch: noFetch, builtin: {} });
-  const github = createGithubService({ api, db, locks, now, sites, fetch: noFetch });
+  const merged =
+    options.given === 'offers' || options.given === mapState('A pull request was merged');
+  const gh = fakeGithub();
+  const github = createGithubService({
+    api,
+    db,
+    locks,
+    now,
+    sites,
+    fetch: merged ? gh.fetch : noFetch,
+  });
 
   const router = createMessageRouter(
     { api, db, mru, locks, now, sites, ai, github },
@@ -177,6 +199,33 @@ export async function createParityHost(options: ParityHostOptions = {}): Promise
     },
   };
 
+  const asPage = { id: EXT_ID, url: `${ORIGIN}/tagged.html`, frameId: 0, tab: pageTab };
+  const ask = async (op: string, args: unknown) => {
+    const r = await router.handle({ type: MESSAGE_TYPE, op, args }, asPage);
+    return r?.ok ? (r.value as { item?: { id: string; kind: string } | null }) : {};
+  };
+  if (merged) {
+    await api.permissions.request({ origins: [GITHUB_ORIGIN] });
+    gh.set('acme/tags#482', { state: 'MERGED', mergedAt: new Date(PARITY_NOW).toISOString() });
+    // Not the page the dialog is over: that one is in use.
+    const other = api.fake.addTab({
+      windowId: win.id,
+      url: PR,
+      title: 'Pull request 482',
+      active: false,
+    });
+    api.fake.setLastAccessed(other.id, PARITY_NOW - 3_600_000);
+    await ask('github.connect', { token: `github_pat_${'x'.repeat(40)}` });
+  }
+  const news = NEWS[options.given ?? ''];
+  await news?.set?.({ api, db, locks, sites, now });
+  // The samples hold things to say: each state shows the one it is about, the others none.
+  for (let i = 0; i < 10; i += 1) {
+    const { item } = await ask('news.get', {});
+    if (!item || item.kind === news?.kind) break;
+    await ask('news.later', { id: item.id });
+  }
+
   return {
     sentinel: PARITY_HOST_SENTINEL,
     transport,
@@ -186,6 +235,75 @@ export async function createParityHost(options: ParityHostOptions = {}): Promise
     },
   };
 }
+
+type Api = ReturnType<typeof createFakeChromeApi>;
+interface NewsState {
+  kind: string;
+  set?: (deps: {
+    api: Api;
+    db: TaggedDb;
+    locks: ReturnType<typeof createInMemoryLockManager>;
+    sites: ReturnType<typeof createSiteRegistry>;
+    now: () => number;
+  }) => Promise<void>;
+}
+/** The prototype's states about the line for news. */
+const NEWS: Record<string, NewsState> = {
+  offers: { kind: 'merged' },
+  [mapState('A pull request was merged')]: { kind: 'merged' },
+  [mapState('A habit it noticed')]: { kind: 'learned' },
+  [mapState('You renamed a tab group')]: {
+    kind: 'renamed',
+    async set(deps) {
+      const [w] = await deps.db.workspaces.toArray();
+      const tabId = deps.api.fake.addTab({ url: 'https://one.example/', active: false }).id;
+      const id = await deps.api.tabs.group({ tabIds: [tabId] });
+      await linkGroup(deps, w?.id as string, id);
+      await handleGroupUpdated(deps, await deps.api.tabGroups.update(id, { title: 'Client' }));
+    },
+  },
+  [mapState('Tabs that belong to a workspace')]: {
+    kind: 'group-tags',
+    async set({ api }) {
+      const tabs = [1, 2].map((n) =>
+        api.fake.addTab({ url: `https://trip.example/${n}`, title: `Trip ${n}`, active: false })
+      );
+      await writeTagOffers(
+        api,
+        tabs.map((t) => ({
+          tabId: t.id,
+          url: t.url as string,
+          title: t.title as string,
+          workspace: 'Trip',
+          tags: ['travel'],
+        }))
+      );
+    },
+  },
+  [mapState('After a crash')]: {
+    kind: 'crash',
+    async set(given) {
+      const { api, sites } = given;
+      // Only a snapshot from before this start counts, and only when most of the tabs are gone.
+      let at = PARITY_NOW - 3_600_000;
+      const deps = { ...given, now: () => at++ };
+      const ids = Array.from({ length: 30 }, (_, n) => n).map(
+        (n) => api.fake.addTab({ url: `https://lost.example/${n}`, active: false }).id
+      );
+      await takeSnapshot(
+        { ...deps, isPrivate: (u) => sites.isPrivateUrl(u), ready: () => sites.ready() },
+        'manual'
+      );
+      // Chrome brought the tabs back at the last start, and not at this one.
+      await checkAfterStart(deps);
+      await api.storage.session.remove(CRASH_SESSION_KEY);
+      await checkAfterStart(deps);
+      await api.storage.session.remove(CRASH_SESSION_KEY);
+      await api.tabs.remove(ids);
+      await checkAfterStart(deps);
+    },
+  },
+};
 
 /** One of everything the finished screens list, as in the prototype. */
 async function addSamples(api: ReturnType<typeof createFakeChromeApi>, db: TaggedDb) {

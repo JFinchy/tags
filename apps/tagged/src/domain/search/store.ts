@@ -4,8 +4,9 @@
  */
 
 import Dexie from 'dexie';
-import type { LockManager } from '../../platform/locks';
+import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { MERGE_UNDO_KEY } from '../context/merge-undo-key';
+import { DATA_LOCK } from '../data/import';
 import type { TaggedDb } from '../db';
 import { HISTORY_LOCK } from '../history/store';
 import { READING_UNDO_KEY } from '../reading/types';
@@ -108,8 +109,8 @@ async function dropUndoText(db: TaggedDb) {
   }
 }
 
-/** The copies in History. Not for a caller that holds its lock. */
-export function dropHistoryText(db: TaggedDb, locks: LockManager): Promise<void> {
+/** The copies in History. */
+function dropHistoryText(db: TaggedDb, locks: LockManager): Promise<void> {
   return locks.request(HISTORY_LOCK, async () => {
     await db.history
       .filter((row) => row.kind === 'archive.merge' || row.kind === 'reading.change')
@@ -124,12 +125,20 @@ export function dropHistoryText(db: TaggedDb, locks: LockManager): Promise<void>
   });
 }
 
-/** Deletes the text of every page, and the vectors made from it, wherever a copy is. */
+/**
+ * Deletes the text of every page, and the vectors made from it, wherever a copy is. Takes the
+ * stash, data and History locks: not for a caller that holds one.
+ */
 export async function deleteAllText(db: TaggedDb, locks: LockManager): Promise<void> {
-  await bumpGeneration(db);
-  await deleteDerived(db, (await db.excerpts.toCollection().primaryKeys()) as string[]);
-  await db.transaction('rw', db.meta, () => dropUndoText(db));
-  await dropHistoryText(db, locks);
+  // A merge, an Undo or a removal on its way holds text it has read: it is waited for.
+  await locks.request(STASH_LOCK, () =>
+    locks.request(DATA_LOCK, async () => {
+      await bumpGeneration(db);
+      await deleteDerived(db, (await db.excerpts.toCollection().primaryKeys()) as string[]);
+      await db.transaction('rw', db.meta, () => dropUndoText(db));
+      await dropHistoryText(db, locks);
+    })
+  );
 }
 
 /** Every way a page record goes (delete, bulkDelete, clear) takes its derived rows with it. */

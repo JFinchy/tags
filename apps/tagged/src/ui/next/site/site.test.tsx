@@ -248,6 +248,24 @@ describe('changing rules', () => {
     expect(t.stored()).toHaveLength(1);
   });
 
+  it.each([
+    'Remove these rules',
+    'Delete the rule for github.com',
+  ])('a double click on “%s” deletes one of two rules for one address', async (name) => {
+    const t = open({
+      rules: [rule('a', 'github.com'), rule('b', 'github.com', { private: true })],
+    });
+    fireEvent.click((await screen.findAllByRole('button', { name }))[0] as Element, { detail: 1 });
+    await waitFor(() => expect(t.stored().map((r) => r.id)).toEqual(['b']));
+    const next = screen.getAllByRole('button', { name })[0] as Element;
+    fireEvent.click(next, { detail: 2 });
+    expect(fireEvent.keyDown(next, { key: 'Enter', repeat: true })).toBe(false);
+    await new Promise((done) => setTimeout(done, 20));
+    expect(t.stored().map((r) => r.id)).toEqual(['b']);
+    fireEvent.click(next, { detail: 1 });
+    await waitFor(() => expect(t.stored()).toEqual([]));
+  });
+
   describe('two rules for one address, as two computers can make', () => {
     const twins = () => [
       rule('a', 'github.com', { shelf: 'fast' }),

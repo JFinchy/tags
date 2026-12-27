@@ -98,6 +98,7 @@ describe('History adapters, audit, migration, and place rules (tags-2c32)', () =
       'shelf.shelve': 'dialog',
       'archive.merge': 'popup',
       'workspaces.delete': 'dialog',
+      'workspaces.switch': 'dialog',
       'sites.delete': 'dialog',
       'sites.private': 'page',
       'import.run': 'page',

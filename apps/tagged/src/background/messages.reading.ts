@@ -4,6 +4,7 @@
  */
 import type { AiService } from '../domain/ai/service';
 import { syncTitlesForPages } from '../domain/bookmarks';
+import { describeClosed } from '../domain/bulk/close';
 import { DATA_LOCK } from '../domain/data/import';
 import type { TagColor, TaggedDb } from '../domain/db';
 import {
@@ -39,6 +40,8 @@ import { siteOf } from '../domain/tags/site';
 import { isHttpUrl, normalisedKey } from '../domain/url-key';
 import type { ChromeApi, Tab } from '../platform/chrome-api';
 import type { LockManager } from '../platform/locks';
+import type { Place } from './access';
+import { markPartUndone, recordReading } from './closed-steps';
 import { markHistoryUndoneById, recordHistorySafe } from './history-wire';
 
 export interface ReadingItem {
@@ -295,7 +298,8 @@ export async function addTabsAndKeys(
   deps: ReadingHandlerDeps,
   tabIds: readonly number[],
   keys: readonly string[],
-  close: boolean
+  close: boolean,
+  place?: Place
 ): Promise<AddReply> {
   await deps.sites.ready();
   const settled = await Promise.allSettled(tabIds.map((id) => deps.api.tabs.get(id)));
@@ -329,12 +333,15 @@ export async function addTabsAndKeys(
   const done = await add(deps, incoming, privateCount, { measures, stashing: close });
 
   let closed = '';
+  let shutting: Parameters<typeof recordReading>[3];
   if (close) {
     try {
       const queued = new Set([...done.added, ...done.already]);
       const shut = tabs.filter((t) => queued.has(normalisedKey((t.url || t.pendingUrl) as string)));
       if (shut.length > 0) {
+        const before = await Promise.all(shut.map((t) => describeClosed(deps.api, t, t.index)));
         const result = await stashTabs(deps.api, deps.db, shut, deps);
+        shutting = { before, result };
         const kept = shut.length - result.stashed - result.alreadyClosed;
         closed = [
           result.stashed > 0
@@ -347,6 +354,7 @@ export async function addTabsAndKeys(
       await seal(deps, done.undo);
     }
   }
+  await recordReading(deps, place, done.undo, shutting).catch(() => undefined);
   const summary = addSummary({
     added: done.added.length,
     already: done.already.length,
@@ -363,7 +371,12 @@ export async function addTabsAndKeys(
 export async function runReadingUndo(deps: ReadingHandlerDeps, id: string) {
   await deps.sites.ready();
   const done = await deps.locks.request(DATA_LOCK, () => undoReading(deps, id));
-  if (done.undone) await markHistoryUndoneById(deps.db, deps.locks, id, deps.now());
+  if (done.undone) {
+    // Tabs an add closed are parts of their own: this Undo leaves them closed, ⌘Z opens them.
+    const row = await deps.db.history.get(id).catch(() => undefined);
+    if (row?.parts.some((p) => p.id === id)) await markPartUndone(deps, id);
+    else await markHistoryUndoneById(deps.db, deps.locks, id, deps.now());
+  }
   if (!done.undone) return { summary: 'There is nothing left to undo.' };
   await syncTitlesForPages(deps, done.keys).catch(() => undefined);
   if (done.kept === 0) {
@@ -416,10 +429,11 @@ async function measureOpen(deps: ReadingHandlerDeps): Promise<boolean> {
 export function createReadingHandlers<Ctx, D extends ReadingHandlerDeps>(guards: {
   bad: () => Error;
   requireFullTab: (ctx: Ctx | undefined) => void;
+  placeOf: (ctx: Ctx | undefined) => Place | undefined;
   fromPrivate: (deps: D, ctx: Ctx | undefined) => Promise<boolean>;
   open: (deps: D, key: string) => Promise<{ tabId: number } | undefined>;
 }) {
-  const { bad, requireFullTab, fromPrivate, open } = guards;
+  const { bad, requireFullTab, fromPrivate, open, placeOf } = guards;
   const object = (raw: unknown, allowed: readonly string[]): Record<string, unknown> => {
     if (
       typeof raw !== 'object' ||
@@ -457,7 +471,7 @@ export function createReadingHandlers<Ctx, D extends ReadingHandlerDeps>(guards:
       if (tabIds.length + keys.length === 0) throw bad();
       if (args.close !== undefined && typeof args.close !== 'boolean') throw bad();
       if (await fromPrivate(deps, ctx)) return { summary: PRIVATE_NOTE, added: 0 };
-      return addTabsAndKeys(deps, [...new Set(tabIds)], keys, args.close === true);
+      return addTabsAndKeys(deps, [...new Set(tabIds)], keys, args.close === true, placeOf(ctx));
     },
 
     async 'reading.addLinks'(raw: unknown, deps: D, ctx?: Ctx) {
@@ -509,6 +523,7 @@ export function createReadingHandlers<Ctx, D extends ReadingHandlerDeps>(guards:
         return { counts, summary: '', added: 0 };
       }
       const done = await add(deps, fresh, 0);
+      await recordReading(deps, placeOf(ctx), done.undo).catch(() => undefined);
       const summary = addSummary({
         added: done.added.length,
         already: counts.already + done.already.length,
@@ -650,37 +665,41 @@ export function createReadingHandlers<Ctx, D extends ReadingHandlerDeps>(guards:
       if (typeof args.deletePages !== 'boolean') throw bad();
       const keys = keysOf(args.keys);
       const deletePages = args.deletePages;
-      const beforeRows = await deps.db.reading.bulkGet(keys);
-      const [beforePages, excerpts, summaries] = deletePages
-        ? await Promise.all([
-            deps.db.pages.bulkGet(keys),
-            deps.db.excerpts.bulkGet(keys),
-            deps.db.summaries.bulkGet(keys),
-          ])
-        : [[], [], []];
-      const done = await locked(deps, () => removeFromReading(deps, keys, deletePages));
-      if (done.undoId) {
-        await recordHistorySafe(deps.db, {
-          id: done.undoId,
-          kind: 'reading.change',
-          label: `Removed ${plural(done.removed, 'article')} from Reading`,
-          place: 'dialog',
-          at: deps.now(),
-          urls: keys,
-          isPrivate: deps.isPrivate,
-          parts: keys.map((k, i) => ({
-            id: `rd-${i}`,
-            payload: {
-              key: k,
-              url: k,
-              ...(beforeRows[i] ? { beforeReading: beforeRows[i] } : {}),
-              ...(beforePages[i] ? { beforePage: beforePages[i] } : {}),
-              ...(excerpts[i] ? { excerpt: excerpts[i] } : {}),
-              ...(summaries[i] ? { summary: summaries[i] } : {}),
-            },
-          })),
-        });
-      }
+      // The text is read, deleted and kept for Undo in one go: "Delete saved text" waits for it.
+      const done = await locked(deps, async () => {
+        const beforeRows = await deps.db.reading.bulkGet(keys);
+        const [beforePages, excerpts, summaries] = deletePages
+          ? await Promise.all([
+              deps.db.pages.bulkGet(keys),
+              deps.db.excerpts.bulkGet(keys),
+              deps.db.summaries.bulkGet(keys),
+            ])
+          : [[], [], []];
+        const removed = await removeFromReading(deps, keys, deletePages);
+        if (removed.undoId) {
+          await recordHistorySafe(deps.db, {
+            id: removed.undoId,
+            kind: 'reading.change',
+            label: `Removed ${plural(removed.removed, 'article')} from Reading`,
+            place: 'dialog',
+            at: deps.now(),
+            urls: keys,
+            isPrivate: deps.isPrivate,
+            parts: keys.map((k, i) => ({
+              id: `rd-${i}`,
+              payload: {
+                key: k,
+                url: k,
+                ...(beforeRows[i] ? { beforeReading: beforeRows[i] } : {}),
+                ...(beforePages[i] ? { beforePage: beforePages[i] } : {}),
+                ...(excerpts[i] ? { excerpt: excerpts[i] } : {}),
+                ...(summaries[i] ? { summary: summaries[i] } : {}),
+              },
+            })),
+          });
+        }
+        return removed;
+      });
       return {
         summary: deletePages
           ? `Removed ${plural(done.removed, 'article')} and deleted the saved page with its tags and note. Any bookmark stays, so the page can come back without them.`
@@ -715,6 +734,7 @@ export function createReadingHandlers<Ctx, D extends ReadingHandlerDeps>(guards:
         if (!done) return { summary: 'That tag was renamed or deleted. Nothing was added.' };
         await syncTitlesForPages(deps, done.pages).catch(() => undefined);
         await seal(deps, done.undoId);
+        await recordReading(deps, placeOf(ctx), done.undoId).catch(() => undefined);
         return {
           summary: done.pages.length > 0 ? `Added ${names.map((n) => `#${n}`).join(' ')}.` : '',
           ...(done.undoId ? { undo: done.undoId } : {}),

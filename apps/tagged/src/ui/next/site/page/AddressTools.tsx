@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { PaletteTransport } from '../../../runtime-client';
-import { Button, LinkButton } from '../../parts';
+import { Button, LinkButton, pressOnce } from '../../parts';
 import { hostOf, Line } from '../../Screen';
 import { type Said, useLoad } from '../../use-rpc';
 import { originFrom, type SiteTools } from '../rule';
@@ -63,7 +63,7 @@ export const AddressTools: SiteTools['AddressTools'] = ({
           onChange={(e) => setOther(e.target.value)}
         />
         <Button type="submit">Add address</Button>
-        {at?.id ? <LinkButton onClick={() => drop(at)}>Remove {at.label}</LinkButton> : null}
+        {at?.id ? <LinkButton {...pressOnce(() => drop(at))}>Remove {at.label}</LinkButton> : null}
       </form>
       <Presets transport={transport} act={act} onOpened={onOpened} />
     </>
@@ -125,14 +125,14 @@ function Presets({
           </LinkButton>
           <LinkButton
             aria-label={`Delete ${p.name}`}
-            onClick={() =>
+            {...pressOnce(() =>
               act(async () => {
                 await transport.send('dev.presets.delete', { id: p.id });
                 if (id === p.id) start();
                 await load();
                 return `Deleted “${p.name}”.`;
               })
-            }
+            )}
           >
             Delete
           </LinkButton>

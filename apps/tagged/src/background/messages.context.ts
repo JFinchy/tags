@@ -26,6 +26,7 @@ import { isHttpUrl, normalisedKey } from '../domain/url-key';
 import { relink } from '../domain/workspaces/links';
 import type { ChromeApi } from '../platform/chrome-api';
 import type { LockManager } from '../platform/locks';
+import { recordTagged } from './closed-steps';
 import { markHistoryUndoneById, recordHistorySafe } from './history-wire';
 import { runSnapshotRestore } from './snapshots';
 
@@ -162,10 +163,21 @@ export function createContextHandlers<Ctx>(wire: {
           throw wire.bad();
         }
         const work = await workCollapseOptions(deps.api);
-        await tagPage(deps.db, { url: offer.url, title: offer.title }, [tag], {
+        let had: readonly string[] = [];
+        const page = await tagPage(deps.db, { url: offer.url, title: offer.title }, [tag], {
           now: deps.now,
           work,
+          onExisting: (was) => {
+            had = was.tagIds;
+          },
         });
+        const now = await deps.db.tags.bulkGet(page.tagIds.filter((id) => !had.includes(id)));
+        await recordTagged(
+          deps,
+          'dialog',
+          page,
+          now.flatMap((t) => (t ? [t] : []))
+        );
         summary = `Tagged #${tag}`;
       }
       const left =

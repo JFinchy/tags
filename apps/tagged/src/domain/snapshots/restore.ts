@@ -96,12 +96,18 @@ const emptyCounts = (): RestoreCounts => ({
 
 /** The strict keys of every page open in a normal (non-private) window right now. */
 export async function openKeys(api: ChromeApi): Promise<Set<string>> {
-  const keys = new Set<string>();
+  return new Set((await openCounts(api)).keys());
+}
+
+/** The same, with how many tabs each page is open in. */
+export async function openCounts(api: ChromeApi): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
   for (const tab of await api.tabs.query({})) {
     if (tab.incognito === true) continue;
-    for (const url of [tab.url, tab.pendingUrl]) if (url) keys.add(normalisedKey(url));
+    const urls = [tab.url, tab.pendingUrl].flatMap((u) => (u ? [normalisedKey(u)] : []));
+    for (const key of new Set(urls)) counts.set(key, (counts.get(key) ?? 0) + 1);
   }
-  return keys;
+  return counts;
 }
 
 /** How many tabs of the snapshot (or the chosen windows) a restore would open right now. */

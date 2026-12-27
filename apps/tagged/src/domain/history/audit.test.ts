@@ -5,10 +5,13 @@ import { HISTORY_CHANGE_AUDIT } from './audit';
 
 it('something in the worker records every kind the audit promises', () => {
   const dir = fileURLToPath(new URL('../../background', import.meta.url));
-  const source = readdirSync(dir)
-    .filter((f) => f.endsWith('.ts') && !f.includes('.test.'))
-    .map((f) => readFileSync(`${dir}/${f}`, 'utf8'))
-    .join('\n');
+  const extraFiles = [fileURLToPath(new URL('../workspaces/switch.ts', import.meta.url))];
+  const source = [
+    ...readdirSync(dir)
+      .filter((f) => f.endsWith('.ts') && !f.includes('.test.'))
+      .map((f) => readFileSync(`${dir}/${f}`, 'utf8')),
+    ...extraFiles.map((f) => readFileSync(f, 'utf8')),
+  ].join('\n');
   const promised = Object.values(HISTORY_CHANGE_AUDIT).flatMap((entry) =>
     'historyKind' in entry ? [entry.historyKind] : []
   );

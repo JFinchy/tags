@@ -17,6 +17,8 @@ import { type ShelfDeps, shelveOneTab } from '../domain/shelf';
 import { workOptions } from '../domain/work/options';
 import { urlOf } from '../domain/work/tabs';
 import type { Tab } from '../platform/chrome-api';
+import type { Place } from './access';
+import { recordShelved } from './closed-steps';
 
 /** The `github.*` messages (full tab only) and what the connected account adds to the palette. */
 export interface GithubMessages {
@@ -62,6 +64,7 @@ interface Deps extends ShelfDeps {
 export function createGithubHandlers<Ctx>(wire: {
   bad: () => Error;
   requireFullTab: (ctx: Ctx | undefined) => void;
+  placeOf: (ctx: Ctx | undefined) => Place | undefined;
 }) {
   const only = (raw: unknown, keys: string): Record<string, unknown> => {
     if (
@@ -137,10 +140,9 @@ export function createGithubHandlers<Ctx>(wire: {
       };
       if (!Array.isArray(tabs) || tabs.length > MAX_BATCH || !tabs.every(valid)) throw wire.bad();
       await deps.sites.ready();
-      return shelveFinished(
-        deps,
-        await workOptions(deps.api),
-        tabs as Array<{ tabId: number; url: string }>
+      const work = await workOptions(deps.api);
+      return recordShelved(deps, wire.placeOf(ctx), 'tab', (onShelved) =>
+        shelveFinished({ ...deps, onShelved }, work, tabs as Array<{ tabId: number; url: string }>)
       );
     },
   };

@@ -1,6 +1,7 @@
 /** Undo gives back what its own step changed: no less, and nothing changed since. */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mergeDuplicates } from '../domain/context/duplicates';
+import { DATA_LOCK } from '../domain/data/import';
 import { saveEnvironment, saveProfile } from '../domain/dev/store';
 import { splitIdOf } from '../domain/layouts/panes';
 import { UI_NEXT_KEY } from '../domain/settings/ui-next';
@@ -374,6 +375,41 @@ describe('a deleted rule', () => {
     expect(e.sites.rules().filter((r) => r.pattern === 'a.example')).toHaveLength(1);
   });
 
+  describe('with another rule for the same address there already', () => {
+    const twins = async (gone: object, stays: object) => {
+      const kept = await save({ pattern: 'a.example', ...stays });
+      const rule = await save({ pattern: 'a.example', ...gone });
+      await value('sites.delete', { id: rule.id });
+      return kept.id as string;
+    };
+    const rules = () => e.sites.rules().filter((r) => r.pattern === 'a.example');
+    const redo = async (kind: string) => value('history.redo', { id: (await latest(kind)).id });
+
+    it.each([
+      ['sites.delete', { shelf: 'slow' }],
+      ['sites.delete', { shelf: 'never' }],
+      ['sites.private', { private: true }],
+    ])('%s of %o: Undo makes it again, and doing it again takes only that one', async (kind, gone) => {
+      const kept = await twins(gone, { shelf: 'never' });
+      expect(await undo(kind)).toMatchObject({ ok: true, notes: [] });
+      expect(rules()).toHaveLength(2);
+      expect(rules().find((r) => r.id !== kept)).toMatchObject(gone);
+      expect(e.sites.isPrivateUrl(A)).toBe(kind === 'sites.private');
+      await redo(kind);
+      expect(rules()).toMatchObject([{ id: kept, shelf: 'never' }]);
+    });
+
+    it('Undo of making one never deletes the other', async () => {
+      await save({ pattern: 'a.example', private: true });
+      const made = await save({ pattern: 'a.example', private: true });
+      const step = (await steps())[0];
+      await e.sites.remove(made.id);
+      await value('history.undo', { id: step?.id });
+      expect(rules()).toHaveLength(1);
+      expect(e.sites.isPrivateUrl(A)).toBe(true);
+    });
+  });
+
   it('deleted again never takes a newer rule for that site', async () => {
     const rule = await save({ pattern: 'a.example', shelf: 'never' });
     await value('sites.delete', { id: rule.id });
@@ -587,7 +623,7 @@ describe('an import', () => {
     await Promise.all([e.db.pages.clear(), e.db.tags.clear()]);
     let free = () => undefined as void;
     const busy = e.locks.request(
-      'tagged:data',
+      DATA_LOCK,
       () =>
         new Promise<void>((done) => {
           free = done;
@@ -789,3 +825,92 @@ it('the dialog’s list of addresses leaves out private sites', async () => {
   expect(await labels(await dialog())).toEqual(['Shown']);
   expect(await labels()).toEqual(['Shown', 'Secret']);
 });
+
+describe('deleting the saved text waits for a step on its way', () => {
+  const HTTP = 'http://dup.example/a';
+  const HTTPS = 'https://dup.example/a';
+  const everything = async () =>
+    JSON.stringify([
+      await e.db.meta.toArray(),
+      await e.db.history.toArray(),
+      await e.db.excerpts.toArray(),
+    ]);
+  const hold = (name: string) => {
+    let free = () => undefined as void;
+    const held = e.locks.request(
+      name,
+      () =>
+        new Promise<void>((done) => {
+          free = done;
+        })
+    );
+    return async () => {
+      free();
+      await held;
+    };
+  };
+  const pause = () => new Promise((done) => setTimeout(done, 30));
+
+  it('an article being removed', async () => {
+    await tag(A, ['x']);
+    await e.db.excerpts.put({ key: A, text: 'secret words', capturedAt: 1 });
+    await value('reading.add', { keys: [A] });
+    const free = hold(DATA_LOCK);
+    const removing = value('reading.remove', { keys: [A], deletePages: true });
+    await pause();
+    const { deleteAllText } = await import('../domain/search/store');
+    const deleting = deleteAllText(e.db, e.locks);
+    await pause();
+    await free();
+    await Promise.all([removing, deleting]);
+    expect(await everything()).not.toContain('secret words');
+  });
+
+  it('another merge being undone', async () => {
+    await e.api.storage.sync.set({ 'tagged.settings': { tags: { titleTags: true } } });
+    for (const n of ['1', '2']) {
+      for (const url of [HTTP + n, HTTPS + n]) await tag(url, ['x']);
+      await e.db.excerpts.put({ key: HTTP + n, text: 'secret words', capturedAt: 1 });
+      await value('health.merge', { keys: [HTTP + n, HTTPS + n] });
+    }
+    const free = hold('tagged-titles');
+    const undoing = undo('archive.merge');
+    await pause();
+    const { deleteAllText } = await import('../domain/search/store');
+    const deleting = deleteAllText(e.db, e.locks);
+    await pause();
+    await free();
+    await Promise.all([undoing, deleting]);
+    expect(await everything()).not.toContain('secret words');
+  });
+});
+
+it('a page that never answers does not stop a test user being chosen elsewhere', async () => {
+  const { registerAutoUsers, purgePrivateAutoUsers } = await import('../domain/dev/auto-user');
+  const pages = fakePages(e);
+  const user = { pattern: 'http://localhost/*', port: 3000, localStorage: { who: 'x' } };
+  await saveProfile(e.db, { name: 'Auto', ...user, auto: true }, e.now);
+  const chosen = await saveProfile(e.db, { name: 'Chosen', ...user, port: 4000 }, e.now);
+  e.api.fake.setPermissionAnswer(true);
+  await e.api.permissions.request({ origins: ['http://localhost/*'] });
+  const hung = await e.api.tabs.create({ url: 'http://localhost:3000/', active: false });
+  const run = e.api.scripting.executeScript;
+  e.api.scripting.executeScript = ((x: { target: { tabId: number } }) =>
+    x.target.tabId === hung.id ? new Promise(() => undefined) : run(x as never)) as never;
+  const stop = registerAutoUsers(e);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    e.api.fake.completeLoad(hung.id);
+    const tab = await e.api.tabs.create({ url: 'http://localhost:4000/', active: true });
+    e.api.fake.completeLoad(tab.id);
+    const using = value('users.use', { id: chosen.id });
+    const purging = purgePrivateAutoUsers(e, () => true);
+    for (let i = 0; i < 20; i += 1) await vi.advanceTimersByTimeAsync(500);
+    expect(await using).toMatchObject({ used: true });
+    await purging;
+    expect(pages.storage('http://localhost:4000')).toEqual({ who: 'x' });
+  } finally {
+    vi.useRealTimers();
+    stop();
+  }
+}, 4_000);

@@ -45,6 +45,8 @@ export interface ClosedTab {
   groupId?: number;
   group?: { title: string; color: TagColor; collapsed: boolean };
   pinned?: boolean;
+  /** Copies of the page left open: an extra one was closed, so an open one is no reason to skip it. */
+  left?: number;
 }
 
 export interface UndoRecord {
@@ -313,6 +315,7 @@ export async function describeClosed(api: ChromeApi, tab: Tab, index: number): P
     title: tab.title ?? '',
     windowId: tab.windowId,
     index,
+    ...(tab.pinned ? { pinned: true } : {}),
   };
   if (gid === undefined) return record;
   record.groupId = gid;

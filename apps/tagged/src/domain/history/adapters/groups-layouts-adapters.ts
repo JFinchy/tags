@@ -9,6 +9,8 @@ import { inSharedGroup, sharedGroupIdsOrUnknown } from '../../groups/shared';
 import { type MergeRecord, unmerge } from '../../layouts/merge';
 import { splitIdOf } from '../../layouts/panes';
 import { restorePlaces, type WindowPlace } from '../../layouts/tile';
+import { removeTab } from '../../stash/remove';
+import { normalisedKey } from '../../url-key';
 import type { HistoryAdapter, PartOutcome } from '../store';
 import type { HistoryPart } from '../types';
 import { type HistoryAdapterDeps, reopenAll } from './tabs-adapters';
@@ -96,10 +98,12 @@ export function createGroupsChangeAdapter(deps: HistoryAdapterDeps): HistoryAdap
 
 export interface LayoutsChangePayload {
   sessionId: string;
-  kind: 'tile' | 'merge' | 'split';
+  kind: 'tile' | 'merge' | 'split' | 'opened';
   places?: WindowPlace[];
   merge?: MergeRecord;
   splitViewId?: number;
+  /** A saved page opened for this: Undo closes that tab, if it still shows the page. */
+  opened?: { tabId: number; url: string };
   /** The tab that was put beside another, and where it was. Undo never closes it. */
   moved?: { tabId: number; windowId: number; index: number; grouped: boolean };
 }
@@ -122,6 +126,17 @@ export function createLayoutsChangeAdapter(deps: HistoryAdapterDeps): HistoryAda
       if (p.kind === 'merge' && p.merge) {
         await unmerge(deps.api, p.merge);
         return { status: 'ok' };
+      }
+      if (p.kind === 'opened' && p.opened) {
+        const { tabId, url } = p.opened;
+        const tab = await deps.api.tabs.get(tabId).catch(() => undefined);
+        if (!tab) return { status: 'skipped', note: 'That tab was closed since.' };
+        if (normalisedKey(tab.url || tab.pendingUrl || '') !== normalisedKey(url)) {
+          return { status: 'skipped', note: 'Left open: it shows another page now.' };
+        }
+        return (await removeTab(deps.api, tabId)) === 'closed'
+          ? { status: 'ok' }
+          : { status: 'failed', note: 'Tab could not be closed yet.' };
       }
       if (p.kind === 'split' && p.moved) {
         const { tabId, windowId, index, grouped } = p.moved;

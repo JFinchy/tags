@@ -48,3 +48,6 @@
 .tagged-next .tabs-textarea{width:100%;min-height:140px;padding:10px;border:0;border-radius:9px;background:var(--well);color:var(--ink);font:inherit;box-shadow:inset 0 0 0 1px var(--line)}
 @media(max-width:760px){.tagged-next .tabs-cols,.tagged-next .tabs-cols.with-peek{grid-template-columns:1fr}.tagged-next .facets{position:static;flex-direction:row;flex-wrap:wrap}.tagged-next .keys-row{flex-wrap:nowrap;overflow-x:auto}}
 @media(max-width:480px){.tagged-next .tools-right{margin-left:0}.tagged-next .row .tags{display:none}}
+@media(max-width:360px){.tagged-next .ask input{min-width:0;width:100%}.tagged-next .filters,.tagged-next .list-head,.tagged-next .bulk{min-width:0}.tagged-next .pill,.tagged-next .quiet,.tagged-next .key{min-height:26px;height:auto;padding-block:3px}}
+@media(forced-colors:active){.tagged-next .row.drag-before::before,.tagged-next .row.drag-after::after{background:Highlight}.tagged-next .win.drop-over,.tagged-next .key.drop-over,.tagged-next .pill[aria-pressed="true"],.tagged-next .facet[aria-pressed="true"],.tagged-next .key[aria-pressed="true"]{outline:2px solid Highlight;outline-offset:-1px}}
+@media(prefers-reduced-motion:reduce){.tagged-next .tabs-shell *{animation:none!important;transition:none!important}}

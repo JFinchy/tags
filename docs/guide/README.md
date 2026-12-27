@@ -3,6 +3,11 @@
 One page for each part. The new interface is behind the `ui.next` switch and is still being built.
 
 - [Tabs](tabs.md)
+- [Tags](tags.md)
+- [Workspaces](workspaces.md)
+- [Say what you want done](own-words.md)
+- [Search from the address bar](address-bar.md)
+- [One line for news](news.md)
 - [First-time setup](setup.md)
 - [History](history.md)
 - [Tag suggestions](tag-suggestions.md)

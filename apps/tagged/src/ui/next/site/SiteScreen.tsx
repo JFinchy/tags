@@ -4,7 +4,7 @@ import { siteOf } from '../../../domain/tags/site';
 import type { PaletteTransport } from '../../runtime-client';
 import type { PaletteSurface } from '../../TaggedApp';
 import { FullPageGate } from '../FullPageGate';
-import { LinkButton } from '../parts';
+import { LinkButton, Small } from '../parts';
 import { chromePerms } from '../perms';
 import { hostOf, Line, many, SaidBar, Waiting } from '../Screen';
 import { type Loaded, useLoad } from '../use-rpc';
@@ -265,7 +265,7 @@ function PagesPart({
         </Line>
       ))}
       {pages.value.hasMoreSaved ? (
-        <p className="soft small">Only the newest {PAGES} saved pages are looked through.</p>
+        <Small>Only the newest {PAGES} saved pages are looked through.</Small>
       ) : null}
     </>
   );

@@ -5,6 +5,7 @@ import { defineConfig } from 'wxt';
 // (which adds the `react` config key below) is picked up by tsc.
 import '@wxt-dev/module-react';
 import { chunkFor } from './src/bundling/chunks';
+import { nestScope } from './src/bundling/nest-css';
 
 // WXT's manifest types predate `use_dynamic_url`; a variable (not a literal) skips the excess
 // property check while the shape stays Chrome's.
@@ -38,12 +39,24 @@ const noRemoteRuntime = {
   },
 };
 
+const smallerStyles = {
+  name: 'tagged-smaller-styles',
+  enforce: 'post' as const,
+  generateBundle(_options: unknown, bundle: Record<string, { type: string; source?: unknown }>) {
+    for (const [name, file] of Object.entries(bundle)) {
+      if (name.endsWith('.css') && file.type === 'asset' && typeof file.source === 'string') {
+        file.source = nestScope(file.source);
+      }
+    }
+  },
+};
+
 export default defineConfig({
   vite: () => ({
     resolve: {
       alias: { 'onnxruntime-web/webgpu': path.join(ORT_DIST, 'ort.wasm.min.mjs') },
     },
-    plugins: [noRemoteRuntime],
+    plugins: [noRemoteRuntime, smallerStyles],
   }),
   modules: ['@wxt-dev/module-react'],
   react: {

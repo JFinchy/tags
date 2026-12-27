@@ -265,6 +265,35 @@ describe('merged means done', () => {
     await connect();
   };
 
+  it('is the line for news once: with what it would close, and “Not now” until it changes', async () => {
+    const line = async () => (await value('news.get', {}, fullTab)).item;
+    expect(await line()).toBeNull();
+    idle(PR);
+    await merge();
+    const item = await line();
+    expect(item).toMatchObject({
+      kind: 'merged',
+      text: 'Pull request 1 was merged. You have 1 tab about it.',
+      yes: 'Save and close it',
+    });
+    await value('news.later', { id: item.id }, fullTab);
+    expect(await line()).toBeNull();
+    idle(PR);
+    const both = await line();
+    expect(both.text).toBe('Pull request 1 was merged. You have 2 tabs about it.');
+    expect((await value('news.do', { id: both.id }, fullTab)).summary).toBe(
+      'Saved and closed 2 tabs.'
+    );
+    expect((await urls()).filter((u) => u?.includes('/pull/'))).toEqual([]);
+    const [step, ...more] = await e.db.history.toArray();
+    expect(more).toEqual([]);
+    expect(step?.label).toBe('Saved and closed 2 tabs');
+    expect(await line()).toBeNull();
+    await value('github.settings', { patch: { offerShelve: false } }, fullTab);
+    idle(PR);
+    expect(await line()).toBeNull();
+  });
+
   it('never closes a tab by itself: the command only opens the list', async () => {
     idle(PR);
     await merge();

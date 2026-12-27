@@ -55,7 +55,7 @@ const emptyUndo = (kind: ReadingUndo['kind']): ReadingUndo => ({
   newTags: [],
 });
 
-const writeTx = <T>(db: TaggedDb, work: () => Promise<T>) =>
+export const writeTx = <T>(db: TaggedDb, work: () => Promise<T>) =>
   db.transaction('rw', [db.tags, db.pages, db.reading, db.meta, db.excerpts, db.summaries], work);
 
 export async function readReadingUndo(db: TaggedDb): Promise<ReadingUndo | undefined> {
@@ -66,7 +66,7 @@ const keepUndo = (db: TaggedDb, undo: ReadingUndo) =>
   db.meta.put({ key: READING_UNDO_KEY, value: undo });
 
 /** Everything about an article that reading it or editing it moves. Suggestions are not part. */
-const stateOf = (page: PageMeta | undefined, row?: ReadingRow) =>
+export const stateOf = (page: PageMeta | undefined, row?: ReadingRow) =>
   JSON.stringify([
     row && [row.words, row.progress, ...(row.keptAt === undefined ? [] : [row.keptAt])],
     page && [
@@ -323,10 +323,17 @@ export interface Undone {
 
 /** Takes back the change with this id, once. Private pages are never brought back. */
 export function undoReading(deps: ReadingDeps, id: string): Promise<Undone> {
+  return writeTx(deps.db, async () => {
+    const undo = await readReadingUndo(deps.db);
+    if (!undo || undo.id !== id) return { undone: false, keys: [], kept: 0, changed: false };
+    return takeBack(deps, undo);
+  });
+}
+
+/** The same for a record History kept, however many changes came after it. */
+export function takeBack(deps: ReadingDeps, undo: ReadingUndo): Promise<Undone> {
   const { db } = deps;
   return writeTx(db, async () => {
-    const undo = await readReadingUndo(db);
-    if (!undo || undo.id !== id) return { undone: false, keys: [], kept: 0, changed: false };
     let changed = false;
     const keys = new Set<string>();
     const kept = new Set<string>();
@@ -408,7 +415,7 @@ export function undoReading(deps: ReadingDeps, id: string): Promise<Undone> {
       changed = true;
       await db.pages.delete(key);
     }
-    await db.meta.delete(READING_UNDO_KEY);
+    if ((await readReadingUndo(db))?.id === undo.id) await db.meta.delete(READING_UNDO_KEY);
     return { undone: true, keys: [...keys], kept: kept.size, changed };
   });
 }

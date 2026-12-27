@@ -18,6 +18,7 @@ import {
   syncTitlesForPages,
 } from '../domain/bookmarks';
 import { describeClosed } from '../domain/bulk/close';
+import { tabUrl } from '../domain/bulk/plan';
 import { releaseAllSites } from '../domain/calm/access';
 import {
   type ActiveGroupContext,
@@ -86,6 +87,7 @@ import { groupUngroupedTabs, summariseGrouping, undoGrouping } from '../domain/g
 import { inSharedGroup, sharedGroupIdsOrUnknown } from '../domain/groups/shared';
 import { createHistoryAdapters } from '../domain/history/adapters';
 import { importRunPayload } from '../domain/history/adapters/saved-adapters';
+import { withCopiesLeft } from '../domain/history/adapters/tabs-adapters';
 import { clearHistory } from '../domain/history/clear';
 import {
   type HistoryStepResult,
@@ -99,6 +101,7 @@ import { withPartners } from '../domain/layouts/pairs';
 import { canSwap, splitIdOf } from '../domain/layouts/panes';
 import { copiedUrl, formatMarkdownLink, formatMarkdownLinks } from '../domain/markdown';
 import { focusTab, type MruTracker } from '../domain/mru';
+import { searchLikeDialog } from '../domain/omnibox/tab-list';
 import {
   ArchiveIndex,
   type ParsedQuery,
@@ -214,6 +217,7 @@ import {
   summariseSuspend,
   suspendTabs,
 } from '../domain/suspend';
+import { buildTabList } from '../domain/tabs/list';
 import { siteOf, suggestTags, suggestTagsForUrl, tagPage } from '../domain/tags';
 import { ancestorNames, effectiveColors, sameTag } from '../domain/tags/match';
 import { colorForName, fold } from '../domain/tags/names';
@@ -245,20 +249,17 @@ import { accessOf, isAllowed, type Place } from './access';
 import {
   BULK_CLOSE_COMMANDS,
   type BulkCommandReply,
+  recordBulkClose,
   runBulkClose,
   runBulkUndo,
   runBulkUndoLast,
   runMoveSite,
   runSort,
 } from './bulk';
+import { markPartUndone, recordShelved, recordStash, recordTagged } from './closed-steps';
 import { describeAsking, jumpToPreviousTab, stashSummaryDetails, summariseStash } from './commands';
 import { type FullSpot, fullHash, isFullSpot } from './full-spots';
-import {
-  bridgeLegacyUndo,
-  markHistoryUndoneById,
-  recordHistorySafe,
-  shownRow,
-} from './history-wire';
+import { bridgeLegacyUndo, recordHistorySafe, shownRow, stepLeftBy } from './history-wire';
 import { meaningRows } from './meaning';
 import { type AiMessages, createAiHandlers } from './messages.ai';
 import { type CalmMessages, createCalmHandlers } from './messages.calm';
@@ -273,6 +274,7 @@ import {
 } from './messages.github';
 import { createImporterHandlers, type ImporterMessages } from './messages.importers';
 import { createLayoutHandlers, type LayoutMessages } from './messages.layouts';
+import { createNewsHandlers, type NewsMessages } from './messages.news';
 import { createOnboardingHandlers, type OnboardingMessages } from './messages.onboarding';
 import { createPathsHandlers, type PathsMessages } from './messages.paths';
 import {
@@ -302,6 +304,7 @@ import {
   revokePopoverCapability,
   revokePopoverCapabilityIfHashMatches,
 } from './popover';
+import { MESSAGE_TYPE, sendMessage } from './send';
 import {
   deleteSnapshot,
   listSnapshotSummaries,
@@ -321,7 +324,7 @@ import {
  * call additionally proves the per-tab, per-injection capability minted by `open-palette`.
  * Errors are short codes, never exception messages or capability-bearing URLs.
  */
-export const MESSAGE_TYPE = 'tagged';
+export { MESSAGE_TYPE, sendMessage };
 
 export type ResultTarget = { kind: 'tab'; tabId: number } | { kind: 'archive'; key: string };
 
@@ -348,6 +351,7 @@ export interface MessageMap
     WorkspaceMessages,
     AiMessages,
     ContextMessages,
+    NewsMessages,
     GithubMessages,
     LayoutMessages,
     RequestMessages,
@@ -627,7 +631,8 @@ export interface MessageMap
   'shelf.groupsNotice.dismiss': { args: Record<string, never>; result: { dismissed: true } };
   'shelf.sweep': {
     args: Record<string, never>;
-    result: { summary: string; result: ShelfSweepResult };
+    /** `step`: what to undo it by, when it closed something. */
+    result: { summary: string; result: ShelfSweepResult; step?: string };
   };
   'shelf.shelve': {
     args: { tabId: number };
@@ -1092,6 +1097,13 @@ async function resolveActiveGroupContext(
  * instead of reporting success.
  */
 /** Undo puts `before` back; without one, the rule was new and Undo removes it. */
+/** Two computers can each make a rule for one address: a step is about one, never the others. */
+const otherRules = (deps: FullDeps, rule: SiteRule): string[] =>
+  deps.sites
+    .rules()
+    .filter((r) => r.pattern === rule.pattern && r.id !== rule.id)
+    .map((r) => r.id);
+
 const recordPrivateRule = (deps: FullDeps, afterRule: SiteRule, before: SiteRule | undefined) =>
   recordHistorySafe(deps.db, {
     kind: 'sites.private',
@@ -1106,6 +1118,7 @@ const recordPrivateRule = (deps: FullDeps, afterRule: SiteRule, before: SiteRule
           created: before === undefined,
           ...(before ? { beforeRule: before } : {}),
           afterRule,
+          others: otherRules(deps, afterRule),
         },
       },
     ],
@@ -1332,12 +1345,27 @@ async function runRestoreGroupCommand(
 
 async function runStashGroupCommand(
   deps: FullDeps,
-  tab: Tab | undefined
+  tab: Tab | undefined,
+  ctx: HandlerContext | undefined
 ): Promise<MessageMap['commands.run']['result']> {
   if (!tab || tab.groupId === undefined || tab.groupId === TAB_GROUP_ID_NONE) {
     return { summary: 'Active tab is not in a tab group.' };
   }
+  const { groupId, windowId } = tab;
+  const members = await deps.api.tabs.query({ groupId });
+  const group = (await deps.api.tabGroups.query({ windowId })).find((g) => g.id === groupId);
+  const before = members.map((t) => ({
+    url: urlOf(t),
+    title: t.title ?? '',
+    windowId,
+    index: t.index,
+    groupId,
+    ...(group
+      ? { group: { title: group.title ?? '', color: group.color, collapsed: group.collapsed } }
+      : {}),
+  }));
   const result = await stashGroup(deps.api, deps.db, tab.groupId, deps);
+  if ('stash' in result) await recordStash(deps, ctx?.place, before, result.stash);
   if (result.status === 'not-found') throw new NotFound();
   if (result.status === 'skipped-shared') {
     return { summary: `Left shared group "${groupLabel(result.title)}" open` };
@@ -1589,6 +1617,10 @@ async function childTabs(deps: FullDeps, root: Tab): Promise<Tab[]> {
   return descendantsOf(await deps.api.tabs.query({}), root.id, deps.isPrivate);
 }
 
+/** The person asked for this sweep. What the alarm closes stays out of ⌘Z: the idle list has it. */
+const sweepRecorded = (deps: FullDeps, ctx: HandlerContext | undefined) =>
+  recordShelved(deps, ctx?.place, 'idle tab', (onShelved) => runShelfSweep({ ...deps, onShelved }));
+
 async function runStaticCommand(
   id: PaletteCommandId,
   deps: FullDeps,
@@ -1607,14 +1639,14 @@ async function runStaticCommand(
     case 'stash-tab': {
       if (!resolved.targetTab) return { summary: 'No active tab to stash.' };
       const unit = await withPartners(deps.api, [resolved.targetTab]);
-      const result = await stashTabs(deps.api, deps.db, unit, deps);
+      const result = await stashRecorded(deps, ctx, unit);
       return { summary: summariseStash(result) };
     }
     case 'add-reading':
     case 'add-reading-close': {
       const tab = resolved.targetTab;
       if (!tab) return { summary: 'No tab to add to Reading.' };
-      const r = await addTabsAndKeys(deps, [tab.id], [], id === 'add-reading-close');
+      const r = await addTabsAndKeys(deps, [tab.id], [], id === 'add-reading-close', ctx?.place);
       return {
         summary: r.summary,
         ...(r.undo ? { undo: { id: `${READING_UNDO_PREFIX}${r.undo}` } } : {}),
@@ -1624,7 +1656,10 @@ async function runStaticCommand(
       return runOpenTaggedTabCommand(deps, ctx?.policyOrigin, '#reading');
     case 'stash-window': {
       if (resolved.windowId === undefined) return { summary: 'No active window to stash.' };
+      const open = await deps.api.tabs.query({ windowId: resolved.windowId });
+      const before = await Promise.all(open.map((t) => describeClosed(deps.api, t, t.index)));
       const result = await stashWindow(deps.api, deps.db, resolved.windowId, deps);
+      await recordStash(deps, ctx?.place, before, result);
       return { summary: summariseStash(result) };
     }
     case 'stash-tree': {
@@ -1633,10 +1668,7 @@ async function runStaticCommand(
       const children = await childTabs(deps, root);
       if (children.length === 0) return { summary: 'This tab opened no tabs.' };
       // `stashTabs` itself leaves tabs in shared groups open (§7.11).
-      const result = await stashTabs(deps.api, deps.db, [root, ...children], {
-        ...deps,
-        skipPinned: true,
-      });
+      const result = await stashRecorded(deps, ctx, [root, ...children], { skipPinned: true });
       return { summary: summariseStash(result) };
     }
     case 'group-tree': {
@@ -1652,7 +1684,7 @@ async function runStaticCommand(
     case 'other-devices':
       return runOpenTaggedTabCommand(deps, ctx?.policyOrigin, '#settings');
     case 'stash-group':
-      return runStashGroupCommand(deps, resolved.targetTab);
+      return runStashGroupCommand(deps, resolved.targetTab, ctx);
     case 'copy-chat':
       return runCopyForChat(deps, resolved.targetTab);
     case 'review-pr':
@@ -1768,11 +1800,11 @@ async function runStaticCommand(
       };
     }
     case 'shelf-now': {
-      const result = await runShelfSweep(deps);
-      return { summary: summariseSweep(result) };
+      return { summary: summariseSweep(await sweepRecorded(deps, ctx)) };
     }
     case 'undo-shelf': {
       const result = await undoShelf(deps.api, deps.db, { last: true }, { ...deps, active: true });
+      if (result.status === 'undone') await markPartUndone(deps, result.id);
       return { summary: summariseUndo(result) };
     }
     default:
@@ -2281,6 +2313,7 @@ const tabsEditHandlers = createTabsEditHandlers<HandlerContext>({
 });
 
 const githubHandlers = createGithubHandlers<HandlerContext>({
+  placeOf: (ctx) => ctx?.place,
   bad: () => new BadRequest(),
   requireFullTab: requireShelfPage,
 });
@@ -2288,10 +2321,78 @@ const githubHandlers = createGithubHandlers<HandlerContext>({
 /** "This window" is the one a request was made in, not wherever the last web tab is. */
 const inOwnWindow = (ctx: HandlerContext | undefined) => ctx && { ...ctx, ownWindow: true };
 
+/** Saves and closes tabs, and records the ones that closed. */
+async function stashRecorded(
+  deps: FullDeps,
+  ctx: HandlerContext | undefined,
+  tabs: Tab[],
+  options: Partial<Parameters<typeof stashTabs>[3]> = {}
+) {
+  const before = await Promise.all(tabs.map((t) => describeClosed(deps.api, t, t.index)));
+  const result = await stashTabs(deps.api, deps.db, tabs, { ...deps, ...options });
+  await recordStash(deps, ctx?.place, before, result);
+  return result;
+}
+
+async function recordSnooze(
+  deps: FullDeps,
+  ctx: HandlerContext | undefined,
+  created: SnoozeResult,
+  groupId: number | undefined
+): Promise<void> {
+  if (created.status === 'snoozed') {
+    const row = await deps.db.snoozes.get(created.id).catch(() => undefined);
+    if (row) {
+      const items = await withCopiesLeft(deps.api, row.items);
+      await recordHistorySafe(deps.db, {
+        id: row.id,
+        kind: 'snooze.create',
+        label: `Snoozed ${row.items.length} ${row.items.length === 1 ? 'tab' : 'tabs'}`,
+        place: ctx?.place ?? 'dialog',
+        at: row.createdAt,
+        urls: row.items.map((i) => i.url),
+        isPrivate: deps.isPrivate,
+        parts: items.map((item, i) => ({
+          id: `sn-${i}`,
+          payload: {
+            ...(item.left ? { left: item.left } : {}),
+            snoozeId: row.id,
+            url: item.url,
+            title: item.title,
+            windowId: row.windowId ?? 0,
+            index: item.index,
+            wakeAt: row.wakeAt,
+            sessionId: row.sessionId,
+            ...(item.pinned ? { pinned: true } : {}),
+            ...(row.group && groupId !== undefined
+              ? { groupId, group: { ...row.group, collapsed: false } }
+              : {}),
+          },
+        })),
+      });
+    }
+  }
+}
+
+const newsHandlers = createNewsHandlers<FullDeps, HandlerContext>({
+  bad: () => new BadRequest(),
+  call:
+    (deps, { popover: _over, ...ctx }) =>
+    (op, args) =>
+      (handlers[op] as (a: unknown, d: FullDeps, c: HandlerContext) => Promise<never>)(args, deps, {
+        ...ctx,
+        place: 'page',
+      }),
+});
+
 const requestHandlers = createRequestHandlers<HandlerContext, FullDeps>({
   bad: () => new BadRequest(),
   inPrivateWindow,
-  resolveDeps: (deps) => ({ ...arrangeDeps(deps), bulk: snapshotDeps(deps) }),
+  resolveDeps: (deps) => ({
+    ...arrangeDeps(deps),
+    bulk: snapshotDeps(deps),
+    openTabs: async () => (await buildTabList(deps, { includeSaved: false })).open,
+  }),
   place: async (deps, ctx) => {
     const resolved = await resolveCommandTarget(deps, inOwnWindow(ctx));
     return {
@@ -2309,8 +2410,36 @@ const requestHandlers = createRequestHandlers<HandlerContext, FullDeps>({
   commands: async (deps, ctx) =>
     (await handlers['commands.list']({ filter: '' }, deps, ctx)).commands,
   onReplaced: rekeyShelf,
-  summariseStash,
-  summariseSnooze,
+  stash: async (deps, ctx, tabs, options) => {
+    return summariseStash(await stashRecorded(deps, ctx, tabs, options));
+  },
+  snoozed: async (deps, ctx, result, groupId) => {
+    await recordSnooze(deps, ctx, result, groupId);
+    return summariseSnooze(result);
+  },
+  closed: (deps, result) => recordBulkClose(snapshotDeps(deps), result),
+  mark: async (deps, ctx, what, tabs, name) => {
+    const tabIds = tabs.map((t) => t.id);
+    const count = `${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'}`;
+    if (what === 'group-as') {
+      return {
+        summary: (await handlers['tabs.group']({ tabIds, title: name }, deps, ctx)).summary,
+      };
+    }
+    if (what === 'read-later') {
+      return { summary: (await handlers['reading.add']({ tabIds }, deps, ctx)).summary };
+    }
+    if (what === 'mute') {
+      const done = await Promise.allSettled(
+        tabIds.map((id) => deps.api.tabs.update(id, { muted: true }))
+      );
+      const failed = done.filter((d) => d.status === 'rejected').length;
+      return { summary: failed ? `Muted ${tabs.length - failed} of ${count}` : `Muted ${count}` };
+    }
+    const pages = tabs.map((t) => ({ url: tabUrl(t), title: (t.title ?? '').slice(0, 2000) }));
+    await handlers['tabs.toggleTag']({ pages, tag: name, remove: false }, deps, ctx);
+    return { summary: `Added #${name} to ${count}` };
+  },
 });
 
 const onboardingHandlers = createOnboardingHandlers<HandlerContext, FullDeps>({
@@ -2328,6 +2457,7 @@ const importerHandlers = createImporterHandlers<HandlerContext>({
 const READING_UNDO_PREFIX = 'reading:';
 
 const readingHandlers = createReadingHandlers<HandlerContext, FullDeps>({
+  placeOf: (ctx) => ctx?.place,
   bad: () => new BadRequest(),
   requireFullTab: requireShelfPage,
   fromPrivate: inPrivateWindow,
@@ -2365,6 +2495,7 @@ const handlers: Handlers = {
   ...(githubHandlers as unknown as Pick<Handlers, keyof GithubMessages>),
   ...(requestHandlers as unknown as Pick<Handlers, keyof RequestMessages>),
   ...(aiHandlers as unknown as Pick<Handlers, keyof AiMessages>),
+  ...newsHandlers,
   ...(contextHandlers as unknown as Pick<Handlers, keyof ContextMessages>),
   ...(workspaceHandlers as unknown as Pick<Handlers, keyof WorkspaceMessages>),
   ...(layoutHandlers as unknown as Pick<Handlers, keyof LayoutMessages>),
@@ -2525,40 +2656,7 @@ const handlers: Handlers = {
       for (const fid of fallbackIds) await removeTab(deps.api, fid).catch(() => undefined);
     }
     const combined = { ...result, alreadyClosed: result.alreadyClosed + missingBeforeLock };
-    if (combined.stashed > 0) {
-      // Only the tabs that closed. A private page is never one of them.
-      const remaining = [...(result.stashedPages ?? [])];
-      const closed = before.flatMap((t) => {
-        if (!t.url || !isHttpUrl(t.url) || deps.isPrivate(t.url)) return [];
-        const key = normalisedKey(t.url);
-        const at = remaining.findIndex((p) => p.key === key);
-        if (at < 0) return [];
-        const [stashedPage] = remaining.splice(at, 1);
-        return [{ tab: t, key, bookmarkId: stashedPage?.bookmarkId }];
-      });
-      if (closed.length > 0) {
-        const sessionId = await getOrCreateSessionId(deps.api);
-        await recordHistorySafe(deps.db, {
-          kind: 'stash.save',
-          label: `Saved and closed ${combined.stashed} ${combined.stashed === 1 ? 'tab' : 'tabs'}`,
-          place: ctx?.place ?? 'dialog',
-          at: deps.now(),
-          urls: closed.map((c) => c.tab.url),
-          isPrivate: deps.isPrivate,
-          parts: closed.map(({ tab: t, key, bookmarkId }, i) => ({
-            id: `s-${i}`,
-            payload: {
-              ...t,
-              title: t.title || t.url,
-              sessionId,
-              key,
-              ...(bookmarkId !== undefined ? { bookmarkId } : {}),
-              createdPage: false,
-            },
-          })),
-        });
-      }
-    }
+    await recordStash(deps, ctx?.place, before, combined);
     return { summary: summariseStash(combined), stashed: combined.stashed };
   },
 
@@ -2595,26 +2693,7 @@ const handlers: Handlers = {
       const tags = await deps.db.tags.bulkGet(page.tagIds);
       const tagNames = tags.flatMap((t) => (t ? [t.name] : []));
       const added = tags.flatMap((t) => (t && !had.includes(t.id) ? [t] : []));
-      if (added.length > 0) {
-        await recordHistorySafe(deps.db, {
-          kind: 'tags.change',
-          label: `Tagged with ${added.map((t) => `#${t.name}`).join(' ')}`,
-          place: ctx?.place ?? 'dialog',
-          at: deps.now(),
-          urls: [page.url],
-          isPrivate: deps.isPrivate,
-          parts: added.map((t, i) => ({
-            id: `tg-${i}`,
-            payload: {
-              pageKey: page.key,
-              url: page.url,
-              tagId: t.id,
-              tagName: t.name,
-              action: 'add' as const,
-            },
-          })),
-        });
-      }
+      await recordTagged(deps, ctx?.place, page, added);
       return { key: page.key, tags: tagNames };
     } catch (e) {
       if (e instanceof Error && e.name === 'InvalidTagNameError') throw new BadRequest();
@@ -2857,6 +2936,7 @@ const handlers: Handlers = {
                   beforeRule: existingRule,
                   afterRule: existingRule,
                   description: existingNote,
+                  others: otherRules(deps, existingRule),
                 },
               }
             : {
@@ -2864,6 +2944,7 @@ const handlers: Handlers = {
                 payload: {
                   rule: existingRule,
                   description: existingNote,
+                  others: otherRules(deps, existingRule),
                 },
               },
         ],
@@ -3561,36 +3642,7 @@ const handlers: Handlers = {
     if (created.status !== 'snoozed' && snoozeFallbacks.length > 0) {
       for (const fid of snoozeFallbacks) await removeTab(deps.api, fid).catch(() => undefined);
     }
-    if (created.status === 'snoozed') {
-      const row = await deps.db.snoozes.get(created.id).catch(() => undefined);
-      if (row) {
-        await recordHistorySafe(deps.db, {
-          id: row.id,
-          kind: 'snooze.create',
-          label: `Snoozed ${row.items.length} ${row.items.length === 1 ? 'tab' : 'tabs'}`,
-          place: ctx?.place ?? 'dialog',
-          at: row.createdAt,
-          urls: row.items.map((i) => i.url),
-          isPrivate: deps.isPrivate,
-          parts: row.items.map((item, i) => ({
-            id: `sn-${i}`,
-            payload: {
-              snoozeId: row.id,
-              url: item.url,
-              title: item.title,
-              windowId: row.windowId ?? 0,
-              index: item.index,
-              wakeAt: row.wakeAt,
-              sessionId: row.sessionId,
-              ...(item.pinned ? { pinned: true } : {}),
-              ...(row.group && 'groupId' in request
-                ? { groupId: request.groupId, group: { ...row.group, collapsed: false } }
-                : {}),
-            },
-          })),
-        });
-      }
-    }
+    await recordSnooze(deps, ctx, created, 'groupId' in request ? request.groupId : undefined);
     return snoozeReply(created);
   },
 
@@ -3822,7 +3874,9 @@ const handlers: Handlers = {
     ) {
       throw new BadRequest();
     }
-    return deps.performance.flagAction(raw.action as FlagAction);
+    return recordShelved(deps, ctx?.place, 'idle tab', (onShelved) =>
+      deps.performance.flagAction(raw.action as FlagAction, onShelved)
+    );
   },
 
   async 'performance.lowPower'(raw, deps, ctx) {
@@ -3854,8 +3908,8 @@ const handlers: Handlers = {
   async 'shelf.sweep'(raw, deps, ctx) {
     requireShelfPage(ctx);
     if (!isPlainEmptyObject(raw)) throw new BadRequest();
-    const result = await runShelfSweep(deps);
-    return { summary: summariseSweep(result), result };
+    const { value: result, step } = await stepLeftBy(deps, () => sweepRecorded(deps, ctx));
+    return { summary: summariseSweep(result), result, ...(step ? { step } : {}) };
   },
 
   async 'shelf.keep'(raw, deps, ctx) {
@@ -3878,7 +3932,10 @@ const handlers: Handlers = {
     requireShelfPage(ctx);
     const args = raw as { tabId?: unknown } | null;
     if (!args || !isTabId(args.tabId) || Object.keys(args).length !== 1) throw new BadRequest();
-    const result = await shelveOneTab(deps, args.tabId);
+    const tabId = args.tabId;
+    const result = await recordShelved(deps, ctx?.place, 'tab', (onShelved) =>
+      shelveOneTab({ ...deps, onShelved }, tabId)
+    );
     return { summary: summariseShelveOne(result), result };
   },
 
@@ -3905,9 +3962,7 @@ const handlers: Handlers = {
       ...deps,
       active: false,
     });
-    if (result.status === 'undone' && id !== undefined) {
-      await markHistoryUndoneById(deps.db, deps.locks, id, deps.now());
-    }
+    if (result.status === 'undone') await markPartUndone(deps, result.id);
     return { summary: summariseUndo(result), result };
   },
 
@@ -4144,7 +4199,7 @@ const handlers: Handlers = {
 
 export interface MessageRouter {
   warm(): Promise<void>;
-  /** The palette's ranked results for `input` (open tabs in MRU order, then the archive). For the omnibox. */
+  /** For the address bar: what the interface that is on lists for `input`, in its order. */
   search(input: string): Promise<RankedResult[]>;
   handle(message: unknown, sender: SenderLike | undefined): Promise<MessageResponse> | undefined;
 }
@@ -4247,6 +4302,7 @@ export function createMessageRouter(deps: MessageDeps, policy: SenderPolicy): Me
   return {
     async search(input) {
       await sites.ready();
+      if (await readUiNext(full.api.storage.local)) return searchLikeDialog(full, input);
       return (await runPaletteQuery(full, input)).results;
     },
     async warm() {
@@ -4365,19 +4421,4 @@ export function createMessageRouter(deps: MessageDeps, policy: SenderPolicy): Me
       });
     },
   };
-}
-
-export async function sendMessage<K extends MessageOp>(
-  send: (message: unknown) => Promise<unknown>,
-  op: K,
-  args: MessageMap[K]['args']
-): Promise<MessageMap[K]['result']> {
-  const reply = (await send({ type: MESSAGE_TYPE, op, args } satisfies MessageRequest<K>)) as
-    | MessageResponse<K>
-    | undefined;
-  if (reply && !reply.ok && reply.error === 'private-window') {
-    throw new Error(PRIVATE_WINDOW_MESSAGE);
-  }
-  if (!reply?.ok) throw new Error(`Tagged message ${op} failed: ${reply?.error ?? 'no reply'}`);
-  return reply.value;
 }

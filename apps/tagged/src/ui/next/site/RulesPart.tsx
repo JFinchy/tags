@@ -11,7 +11,7 @@ import {
 } from '../../../domain/sites/types';
 import type { PaletteTransport } from '../../runtime-client';
 import type { PaletteSurface } from '../../TaggedApp';
-import { Button, LinkButton, TagSuggest } from '../parts';
+import { Button, LinkButton, pressOnce, Small, TagSuggest } from '../parts';
 import { type Choice, Line, many, Part, Pick, Tick, Waiting } from '../Screen';
 import { SAME } from '../same-page';
 import { useTagOptions } from '../tag-source';
@@ -387,7 +387,7 @@ function Editor({
       </details>
       <div className="line">
         {own && !locked && !isBuiltinSiteRule(own.id) ? (
-          <Button variant="bad" onClick={() => store.remove(own)}>
+          <Button variant="bad" {...pressOnce(() => store.remove(own))}>
             Remove these rules
           </Button>
         ) : null}
@@ -534,10 +534,10 @@ export function RulesPart({
               {builtin || (!isFull && surface === 'popover' && r.private !== undefined) ? null : (
                 <LinkButton
                   aria-label={`Delete the rule for ${r.pattern}`}
-                  onClick={() => {
+                  {...pressOnce(() => {
                     store.remove(r);
                     if (picked?.id === r.id) setPicked(undefined);
-                  }}
+                  })}
                 >
                   Delete
                 </LinkButton>
@@ -546,12 +546,12 @@ export function RulesPart({
           );
         })}
         {surface === 'popover' ? (
-          <p className="soft small">
+          <Small>
             Private sites are not named here.{' '}
             <LinkButton onClick={() => void onOpenFull('private-sites').catch(() => undefined)}>
               See them in the full page
             </LinkButton>
-          </p>
+          </Small>
         ) : null}
         <form
           className="line"

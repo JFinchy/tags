@@ -1,5 +1,6 @@
 import { browser } from 'wxt/browser';
-import { type MessageMap, type MessageOp, sendMessage } from '@/src/background/messages';
+import type { MessageMap, MessageOp } from '@/src/background/messages';
+import { sendMessage } from '@/src/background/send';
 import type { OmniboxDisposition } from '@/src/platform/chrome-api';
 import {
   type ContractSites,

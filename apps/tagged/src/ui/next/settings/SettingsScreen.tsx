@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FullSpot } from '../../../background/full-spots';
 import { FullPageGate } from '../FullPageGate';
+import { Button } from '../parts';
 import { chromePerms, type Perms } from '../perms';
 import { Screen, Waiting } from '../Screen';
 import { resolveThemeId, THEMES } from '../themes/catalog';
@@ -302,9 +303,7 @@ function List({
           onClick={go('setup')}
         />
         <div className="line old">
-          <button type="button" className="btn" data-part="button" onClick={onUseOld}>
-            Use the old interface
-          </button>
+          <Button onClick={onUseOld}>Use the old interface</Button>
         </div>
       </div>
     </Screen>

@@ -51,6 +51,8 @@ async function mount() {
   // while one is still on its way.
   await Promise.all([
     import('@/src/ui/next/tabs/TabsScreen'),
+    import('@/src/ui/next/tags/TagsScreen'),
+    import('@/src/ui/next/workspaces/WorkspacesScreen'),
     import('@/src/ui/next/history/HistoryScreen'),
     import('@/src/ui/next/settings/SettingsScreen'),
     import('@/src/ui/next/site/SiteScreen'),

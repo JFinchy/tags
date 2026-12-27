@@ -6,7 +6,11 @@
 
 **Keys:** ⌥H opens it. ⌘Z undoes the latest step, ⌘⇧Z puts back the one undone last (Ctrl on Windows and Linux). In a field with text in it, ⌘Z undoes your typing instead.
 
+**What is in it:** closing tabs in any way you ask for, saving and closing (from a screen, the command box or the keyboard), snoozing, grouping and moving tabs, tags, To read, workspaces you delete, site rules, and imports.
+
 **Limits**
+- Tabs that Tagged closes by itself while you are away are not steps, so ⌘Z never brings back something you did not just do. Find them under Settings, Closing idle tabs.
+- An import from another tool can be undone until you start another one.
 - Steps are kept for 7 days, on this computer. The latest 200 are listed.
 - If something was changed since, that part is left alone and the message says why.
 - **Clear History** cannot be undone. It takes two presses.

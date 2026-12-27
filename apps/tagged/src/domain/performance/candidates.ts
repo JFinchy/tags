@@ -4,6 +4,7 @@ import { getOrCreateSessionId } from '../../platform/session';
 import type { TaggedDb } from '../db';
 import type { MruTracker } from '../mru';
 import { workCollapseOptions } from '../settings';
+import type { ShelfDeps } from '../shelf';
 import { idleBaseline } from '../shelf/decide';
 import { isTaggedUrl } from '../shelf/evaluate';
 import type { SiteLookup } from '../sites/registry';
@@ -19,6 +20,8 @@ import {
 
 /** What the performance code needs from the worker. Everything is injected, so tests use the fakes. */
 export interface PerformanceDeps {
+  /** Told of each tab it closes, for History. */
+  onShelved?: ShelfDeps['onShelved'];
   api: ChromeApi;
   db: TaggedDb;
   mru: Pick<MruTracker, 'activations' | 'flush'> & Partial<Pick<MruTracker, 'kept'>>;

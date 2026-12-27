@@ -30,6 +30,7 @@ import {
   readProtection,
   suspendSkipReason,
 } from '../suspend';
+import type { TabListItem } from '../tabs/list';
 import { ONLY_PREFIX, parseTerm, showTerm, tagCovers, termName } from '../tags/match';
 import { fold } from '../tags/names';
 import { getTag } from '../tags/tags';
@@ -38,9 +39,12 @@ import { matchWorkspace } from '../workspaces/match';
 import { collectPages } from '../workspaces/pages';
 import { listWorkspaces } from '../workspaces/store';
 import type { Choice, When } from './intent';
+import { describeMatch, matchTabs } from './match';
 
 export interface ResolveDeps extends ArrangeDeps {
   bulk: BulkDeps;
+  /** The open tabs as the Tabs screen lists them. */
+  openTabs: () => Promise<TabListItem[]>;
 }
 
 export interface RequestPlace {
@@ -59,6 +63,8 @@ export interface RequestItem {
   kept?: boolean;
   /** Open in another window than the one asked from. */
   elsewhere?: boolean;
+  /** The tab, when it can be left out on its own. */
+  tabId?: number;
 }
 
 export type Execution =
@@ -69,7 +75,9 @@ export type Execution =
   | { kind: 'snooze'; tabIds?: number[]; groupId?: number; wakeAt: number }
   | { kind: 'close'; action: CloseAction; host: Tab; only: ReadonlySet<number> }
   | { kind: 'move'; host: Tab }
-  | { kind: 'workspace'; id: string };
+  | { kind: 'workspace'; id: string }
+  | { kind: 'mark'; what: MarkCommand; tabs: Tab[]; name: string };
+export type MarkCommand = 'tag' | 'group-as' | 'read-later' | 'mute';
 
 export interface Resolved {
   /** The choice made specific, so that resolving it again finds this and only this. */
@@ -85,6 +93,30 @@ export interface Resolution {
   found: Resolved[];
   /** Why nothing was found. */
   note: string;
+}
+
+/** The request without the tabs the person left out. Undefined when nothing is left to do. */
+export function leaveOut(found: Resolved, skip: ReadonlySet<number>): Execution | undefined {
+  const { run } = found;
+  if (skip.size === 0) return run;
+  const stays = (t: Tab) => !skip.has(t.id);
+  const ids = found.items.flatMap((i) =>
+    i.kept || i.tabId === undefined || skip.has(i.tabId) ? [] : [i.tabId]
+  );
+  if (ids.length === 0) return undefined;
+  switch (run.kind) {
+    case 'suspend':
+      return { ...run, tabIds: run.tabIds.filter((id) => !skip.has(id)) };
+    case 'stash':
+    case 'mark':
+      return { ...run, tabs: run.tabs.filter(stays) };
+    case 'snooze':
+      return { kind: 'snooze', wakeAt: run.wakeAt, tabIds: ids };
+    case 'close':
+      return { ...run, only: new Set(ids) };
+    default:
+      return undefined;
+  }
 }
 
 const none = (note: string): Resolution => ({ found: [], note });
@@ -120,6 +152,7 @@ function hostName(url: string): string {
 const itemOf = (t: Tab, windowId?: number): RequestItem => ({
   title: t.title || tabUrl(t),
   detail: hostName(tabUrl(t)),
+  tabId: t.id,
   ...(windowId !== undefined && t.windowId !== windowId ? { elsewhere: true } : {}),
 });
 const stateOf = (tabs: readonly Tab[]) =>
@@ -416,6 +449,12 @@ async function resolveTabAction(
   // Each branch below leaves pinned tabs out.
   const scope = all.filter(fits);
   const inWindows = everywhere ? ' in all windows' : ' in this window';
+  if (choice.match) {
+    const ids = await matched(deps, place, choice);
+    const tabs = scope.filter((t) => !t.pinned && ids.has(t.id));
+    if (tabs.length === 0) return none(NOTHING_MATCHES);
+    return build(choice, tabs, `${describeMatch(choice.match)}${inWindows}`);
+  }
   if (choice.exclude) {
     const except = await keeper(deps, choice.exclude);
     if ('missing' in except) return unknownName(except.missing as string);
@@ -510,6 +549,7 @@ async function resolveClose(
       choice.target === 'others' ? ` other than ${around}` : ` to the right of ${around}`;
     return close(choice, action, host, await preview(action, host), where);
   }
+  if (choice.match) return closeMatched(deps, place, choice, preview, close);
   if (choice.exclude) return closeExcept(deps, place, choice, preview);
   const action = choice.allWindows ? 'close-site-all' : 'close-site';
   const inWindows = choice.allWindows ? ' in all windows' : ' in this window';
@@ -529,6 +569,86 @@ async function resolveClose(
   return found.length > 0
     ? { found, note: '' }
     : none(`No tabs to close from "${choice.value}"${inWindows}.`);
+}
+
+const NOTHING_MATCHES =
+  'Nothing open matches that, so nothing would happen. Pinned tabs and the page you are on are always left alone.';
+
+/** The tabs the words pick out, in the window asked from unless every window was said. */
+async function matched(
+  deps: ResolveDeps,
+  place: RequestPlace,
+  choice: Choice
+): Promise<ReadonlySet<number>> {
+  if (!choice.match) return new Set();
+  const items = await deps.openTabs();
+  const ids = matchTabs(items, choice.match, place.host?.id);
+  return new Set(
+    items.flatMap((t) =>
+      t.tabId !== undefined &&
+      ids.has(t.tabId) &&
+      !place.protectedIds.has(t.tabId) &&
+      (choice.allWindows || t.windowId === place.windowId)
+        ? [t.tabId]
+        : []
+    )
+  );
+}
+
+async function closeMatched(
+  deps: ResolveDeps,
+  place: RequestPlace,
+  choice: Choice,
+  preview: (action: CloseAction, around: Tab, among: ReadonlySet<number>) => Promise<Tab[]>,
+  close: (c: Choice, a: CloseAction, around: Tab, tabs: Tab[], where: string) => Resolution
+): Promise<Resolution> {
+  const { windowId } = place;
+  const inWindows = choice.allWindows ? ' in all windows' : ' in this window';
+  const [around] = await deps.api.tabs.query(choice.allWindows ? {} : { windowId });
+  const ids = await matched(deps, place, choice);
+  const tabs = around && ids.size > 0 ? await preview('close-listed', around, ids) : [];
+  if (!around || !choice.match || tabs.length === 0) return none(NOTHING_MATCHES);
+  return close(choice, 'close-listed', around, tabs, `${describeMatch(choice.match)}${inWindows}`);
+}
+
+const MARKS: Record<MarkCommand, string> = {
+  tag: 'Tag',
+  'group-as': 'Group',
+  'read-later': 'Read later:',
+  mute: 'Mute',
+};
+
+/** Tag, group, read later and mute: nothing closes. */
+async function resolveMark(
+  deps: ResolveDeps,
+  place: RequestPlace,
+  choice: Choice,
+  what: MarkCommand
+): Promise<Resolution> {
+  const { windowId } = place;
+  if (windowId === undefined || !choice.match) return none('No window to act on.');
+  const ids = await matched(deps, place, choice);
+  const shared = what === 'group-as' ? await sharedGroupIdsOrUnknown(deps.api) : new Set<number>();
+  const tabs = (await deps.api.tabs.query(choice.allWindows ? {} : { windowId })).filter((t) => {
+    const g = groupOf(t);
+    return (
+      ids.has(t.id) &&
+      usable(deps, t) &&
+      isHttpUrl(tabUrl(t)) &&
+      (what !== 'mute' || (t.audible === true && t.muted !== true)) &&
+      (what !== 'group-as' || g === undefined || (shared !== undefined && !shared.has(g)))
+    );
+  });
+  if (tabs.length === 0) return none(NOTHING_MATCHES);
+  const as = choice.value ? ` as “${choice.value}”` : '';
+  const inWindows = choice.allWindows ? ' in all windows' : ' in this window';
+  return one(
+    choice,
+    `${MARKS[what]} ${tabsText(tabs.length)}${as}${describeMatch(choice.match)}${inWindows}`,
+    tabs.map((t) => itemOf(t, windowId)),
+    { kind: 'mark', what, tabs, name: choice.value },
+    stateOf(tabs)
+  );
 }
 
 async function closeExcept(
@@ -705,6 +825,11 @@ async function resolveChoiceNow(
   const simple = (id: PaletteCommandId, summary: string) =>
     one(choice, summary, [], { kind: 'command', id }, place.host?.id ?? null);
   switch (choice.command) {
+    case 'tag':
+    case 'group-as':
+    case 'read-later':
+    case 'mute':
+      return resolveMark(deps, place, choice, choice.command);
     case 'suspend':
     case 'stash':
     case 'snooze':

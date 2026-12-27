@@ -3,6 +3,7 @@ import {
   formatActionKey,
   shortcutListActions,
 } from '../../domain/commands/catalog';
+import { Button } from './parts';
 
 function detectPlatform(): 'mac' | 'other' {
   if (typeof navigator === 'undefined') return 'mac';
@@ -27,9 +28,7 @@ export function ShortcutsScreen({ platform = detectPlatform(), onBack }: Shortcu
     <section className="panel" data-part="panel" aria-label="Shortcuts">
       <div className="panel-head" data-part="panel-head">
         <h2 data-part="panel-title">Shortcuts</h2>
-        <button type="button" className="btn" data-part="button" onClick={onBack}>
-          Back
-        </button>
+        <Button onClick={onBack}>Back</Button>
       </div>
       <p className="soft small">
         Every key works the same in the dialog and on the full page. To change the global shortcut

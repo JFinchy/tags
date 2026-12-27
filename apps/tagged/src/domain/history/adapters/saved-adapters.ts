@@ -2,21 +2,35 @@ import { STASH_LOCK } from '../../../platform/locks';
 import { getOrCreateSessionId } from '../../../platform/session';
 import { same } from '../../ai/tidy-undo';
 import { syncTitlesForPages } from '../../bookmarks/title-sync';
+import type { ClosedTab } from '../../bulk/close';
 import { type MergeUndo, undoMergeRecord } from '../../context/duplicates';
 import { DATA_LOCK, type ImportMade } from '../../data/import';
-import type { PageMeta, Tag, TagColor } from '../../db';
+import type { PageMeta, ShelfLogEntry, Tag, TagColor } from '../../db';
 import type { AuthProfile } from '../../dev/profiles';
+import { undoImportLocked } from '../../import/job';
+import { doAgain, type ReadingStep } from '../../reading/again';
+import { takeBack } from '../../reading/store';
 import type { ReadingRow } from '../../reading/types';
 import type { ExcerptRow, SummaryRow } from '../../search/store';
+import { settleUndone, shelfMode } from '../../shelf';
+import { undoGroupEntry } from '../../shelf/group-undo';
 import type { SiteRule } from '../../sites/types';
 import { cyrb53 } from '../../snapshots/capture';
 import { openKeys } from '../../snapshots/restore';
+import { ensureShelfFolder } from '../../stash/folder';
+import { loadFolderState, stashOne } from '../../stash/stash';
 import { fold } from '../../tags/names';
 import { normalisedKey } from '../../url-key';
 import type { Workspace } from '../../workspaces/types';
 import type { HistoryAdapter, PartOutcome } from '../store';
 import { tagHistoryAdapter } from '../tags-adapter';
-import { createBulkCloseAdapter, type HistoryAdapterDeps } from './tabs-adapters';
+import type { HistoryPart } from '../types';
+import {
+  closable,
+  createStashSaveAdapter,
+  type HistoryAdapterDeps,
+  reopenAll,
+} from './tabs-adapters';
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
@@ -39,34 +53,63 @@ export function createTagsChangeAdapter(deps: HistoryAdapterDeps): HistoryAdapte
 }
 
 const colorOf = ({ color, colorSet, inherits }: Tag) => ({ color, colorSet, inherits });
+const metaOf = ({ color, colorSet, inherits, about, emoji }: Tag) => ({
+  color,
+  colorSet,
+  inherits,
+  about,
+  emoji,
+});
 
 export interface TagsSubtreePayload {
-  op: 'setColor';
+  op: 'setColor' | 'saveMeta';
   tagId: string;
   before: Tag;
   after: Tag;
 }
 
-/** Changes only the colour, and only while it is still the one the step left. */
+/** Changes colour (or colour/about/emoji for `saveMeta`), only while unchanged since the step. */
 export function createTagsSubtreeAdapter(): HistoryAdapter {
   const apply = async (
     raw: unknown,
     db: Parameters<HistoryAdapter['undoPart']>[1],
     dir: 'undo' | 'redo'
   ): Promise<PartOutcome> => {
-    if (!isObj(raw) || raw.op !== 'setColor' || !isObj(raw.before) || !isObj(raw.after)) {
+    if (
+      !isObj(raw) ||
+      (raw.op !== 'setColor' && raw.op !== 'saveMeta') ||
+      !isObj(raw.before) ||
+      !isObj(raw.after)
+    ) {
       return { status: 'failed', note: 'This tag change cannot be undone from History.' };
     }
     const p = raw as unknown as TagsSubtreePayload;
     const [from, to] = dir === 'undo' ? [p.after, p.before] : [p.before, p.after];
+    const isMeta = p.op === 'saveMeta';
     return db.transaction('rw', db.tags, async (): Promise<PartOutcome> => {
       const now = await db.tags.get(p.tagId);
       if (!now) return { status: 'skipped', note: `Left alone: #${p.after.name} was deleted.` };
-      if (!same(colorOf(now), colorOf(from))) {
-        return { status: 'skipped', note: `Left alone: #${now.name} got another color since.` };
+      if (!same(isMeta ? metaOf(now) : colorOf(now), isMeta ? metaOf(from) : colorOf(from))) {
+        return {
+          status: 'skipped',
+          note: `Left alone: #${now.name} was changed since.`,
+        };
       }
-      const { color: _c, colorSet: _s, inherits: _i, ...rest } = now;
-      await db.tags.put({ ...rest, ...colorOf(to) } as Tag);
+      if (isMeta) {
+        const { color: _c, colorSet: _s, inherits: _i, about: _a, emoji: _e, ...rest } = now;
+        const target = metaOf(to);
+        await db.tags.put({
+          ...rest,
+          color: target.color,
+          ...(target.colorSet !== undefined ? { colorSet: target.colorSet } : {}),
+          ...(target.inherits !== undefined ? { inherits: target.inherits } : {}),
+          ...(target.about !== undefined ? { about: target.about } : {}),
+          ...(target.emoji !== undefined ? { emoji: target.emoji } : {}),
+        } as Tag);
+      } else {
+        const { color: _c, colorSet: _s, inherits: _i, ...rest } = now;
+        await db.tags.put({ ...rest, ...colorOf(to) } as Tag);
+      }
       return { status: 'ok' };
     });
   };
@@ -91,12 +134,37 @@ const CHANGED: PartOutcome = { status: 'skipped', note: 'Left alone: changed sin
 
 /** A step either changed an article's status or took it out of Reading. Later changes stay. */
 export function createReadingChangeAdapter(deps: HistoryAdapterDeps): HistoryAdapter {
+  const stash = createStashSaveAdapter(deps);
+  /** An add or a tagging: what it left is taken back, or put there again, as one. */
+  const step = async (
+    raw: ReadingStep,
+    dir: 'undo' | 'redo',
+    isPrivate?: (url: string) => boolean
+  ): Promise<PartOutcome> => {
+    const own = {
+      db: deps.db,
+      now: deps.now,
+      isPrivate: (url: string) => isPrivate?.(url) === true || deps.isPrivate(url),
+    };
+    const { keys, left, any } =
+      dir === 'undo'
+        ? await takeBack(own, raw.undo).then((r) => ({ ...r, left: r.kept, any: r.changed }))
+        : await doAgain(own, raw).then((r) => ({ ...r, any: r.keys.length > 0 }));
+    await syncTitlesForPages(deps, keys).catch(() => undefined);
+    if (!any) return CHANGED;
+    return left > 0
+      ? { status: 'skipped', note: `Left alone: ${left} opened or changed since.` }
+      : { status: 'ok' };
+  };
   const run = async (
     raw: unknown,
     db: Parameters<HistoryAdapter['undoPart']>[1],
     dir: 'undo' | 'redo',
     isPrivate?: (url: string) => boolean
   ): Promise<PartOutcome> => {
+    if (isObj(raw) && isObj(raw.undo) && isObj(raw.after)) {
+      return step(raw as unknown as ReadingStep, dir, isPrivate);
+    }
     if (!isObj(raw) || typeof raw.key !== 'string' || typeof raw.url !== 'string') {
       return { status: 'failed', note: 'This reading change cannot be undone from History.' };
     }
@@ -158,50 +226,144 @@ export function createReadingChangeAdapter(deps: HistoryAdapterDeps): HistoryAda
       }
     );
   };
+  const isTab = (part: HistoryPart) => isObj(part.payload) && part.payload.closed === true;
+  const undoTogether: NonNullable<HistoryAdapter['undoTogether']> = async (
+    parts,
+    db,
+    now,
+    isPrivate
+  ) => {
+    // The article first: once its bookmark is gone, it would look changed since.
+    const out = new Map<HistoryPart, PartOutcome>();
+    for (const part of parts) {
+      if (!isTab(part)) out.set(part, await run(part.payload, db, 'undo', isPrivate));
+    }
+    const tabs = parts.filter(isTab);
+    const back = (await stash.undoTogether?.(tabs, db, now, isPrivate)) ?? [];
+    for (const [i, part] of tabs.entries()) out.set(part, back[i] ?? CHANGED);
+    return parts.map((part) => out.get(part) ?? CHANGED);
+  };
   return {
-    undoPart: (part, db, _now, isPrivate) => run(part.payload, db, 'undo', isPrivate),
-    redoPart: (part, db, _now, isPrivate) => run(part.payload, db, 'redo', isPrivate),
+    locks: [STASH_LOCK, DATA_LOCK],
+    undoTogether,
+    undoPart: async (part, db, now, isPrivate) =>
+      (await undoTogether([part], db, now, isPrivate))[0] ?? CHANGED,
+    redoPart: (part, db, now, isPrivate) =>
+      isTab(part)
+        ? stash.redoPart(part, db, now, isPrivate)
+        : run(part.payload, db, 'redo', isPrivate),
   };
 }
 
 export interface ShelfShelvePayload {
-  entryId: string;
   url: string;
   title: string;
-  windowId: number;
-  index: number;
-  sessionId?: string;
-  groupTitle?: string;
-  groupColor?: TagColor;
+  /** What the part closed: one tab, or all those of a group. */
+  tabs: Array<ClosedTab & { sessionId?: string }>;
+  group?: true;
 }
 
+const shelved = (payload: unknown): ShelfShelvePayload | undefined => {
+  if (!isObj(payload) || !Array.isArray(payload.tabs) || payload.tabs.length === 0) return;
+  const good = payload.tabs.every((t) => isObj(t) && typeof t.url === 'string');
+  return good ? (payload as unknown as ShelfShelvePayload) : undefined;
+};
+
+/**
+ * Idle tabs that were saved and closed. A part's id is its entry in the idle list, which has an
+ * Undo of its own: whichever is used, the other knows. Bookmarks go only once the tab is back.
+ */
 export function createShelfShelveAdapter(deps: HistoryAdapterDeps): HistoryAdapter {
-  const bulk = createBulkCloseAdapter(deps);
-  return {
-    async undoPart(part, db, now, isPrivate): Promise<PartOutcome> {
-      if (
-        !isObj(part.payload) ||
-        typeof part.payload.url !== 'string' ||
-        typeof part.payload.entryId !== 'string'
-      ) {
-        return { status: 'failed', note: 'Malformed Shelf history entry.' };
+  const BAD: PartOutcome = { status: 'failed', note: 'Malformed idle tabs entry.' };
+  const undoTogether: NonNullable<HistoryAdapter['undoTogether']> = async (
+    parts,
+    db,
+    now,
+    isPrivate
+  ) => {
+    const out: Array<PartOutcome | undefined> = parts.map(() => undefined);
+    const lone: Array<{ at: number; tabs: ShelfShelvePayload['tabs']; entry?: ShelfLogEntry }> = [];
+    for (const [at, part] of parts.entries()) {
+      const p = shelved(part.payload);
+      if (!p) {
+        out[at] = BAD;
+        continue;
       }
-      const p = part.payload as unknown as ShelfShelvePayload;
+      const entry = await db.shelfLog.get(part.id);
+      if (p.tabs.some((t) => isPrivate?.(t.url) || deps.isPrivate(t.url))) {
+        out[at] = { status: 'skipped', note: 'Left alone: site is private.' };
+      } else if (entry?.undoneAt !== undefined) {
+        out[at] = { status: 'skipped', note: 'Already brought back.' };
+      } else if (p.group && entry) {
+        const r = await undoGroupEntry(deps.api, db, entry, { now: () => now });
+        out[at] = r.status === 'undone' ? { status: 'ok' } : { status: 'failed', note: r.error };
+      } else {
+        lone.push({ at, tabs: p.tabs, ...(entry ? { entry } : {}) });
+      }
+    }
+    const back = await reopenAll(
+      deps,
+      lone.flatMap((l) => l.tabs),
+      isPrivate
+    );
+    let from = 0;
+    for (const { at, tabs, entry } of lone) {
+      const mine = back.slice(from, from + tabs.length);
+      from += tabs.length;
+      out[at] = mine.find((o) => o.status === 'failed') ?? mine[0] ?? BAD;
+      if (entry && out[at]?.status !== 'failed') await settleUndone(deps.api, db, entry, now);
+    }
+    return out.map((o) => o ?? BAD);
+  };
+  return {
+    // Closing and saving are what the idle screen and a stash do, under the same lock.
+    locks: [STASH_LOCK],
+    undoTogether,
+    undoPart: async (part, db, now, isPrivate) =>
+      (await undoTogether([part], db, now, isPrivate))[0] ?? BAD,
+    async redoPart(part, db, now, isPrivate): Promise<PartOutcome> {
+      const p = shelved(part.payload);
+      const [closed] = p?.tabs ?? [];
+      if (!p || !closed) return BAD;
+      if (p.group) {
+        return { status: 'failed', note: 'Close the group again from Closing idle tabs.' };
+      }
       if (isPrivate?.(p.url) || deps.isPrivate(p.url)) {
         return { status: 'skipped', note: 'Left alone: site is private.' };
       }
-      // Avoid STASH_LOCK inside HISTORY_LOCK (lock order: STASH -> DATA -> HISTORY).
-      const outcome = await bulk.undoPart({ ...part, payload: p }, db, now, isPrivate);
-      if (outcome.status === 'ok' || outcome.status === 'skipped') {
-        const log = await db.shelfLog.get(p.entryId);
-        if (log && log.undoneAt === undefined) {
-          await db.shelfLog.update(p.entryId, { undoneAt: now });
+      const tab = await closable(deps, closed);
+      if (!tab?.url) return { status: 'skipped', note: 'Tab is not open.' };
+      if (tab.active) return { status: 'skipped', note: 'Left open: it is the tab you are on.' };
+      // Undo removed the bookmark, so the page is saved again first, like the first time.
+      const mode = shelfMode(deps.api, db, () => now, 'tab');
+      const outcome = await stashOne(
+        deps.api,
+        db,
+        tab,
+        tab.url,
+        () => now,
+        () => getOrCreateSessionId(deps.api),
+        () => loadFolderState(deps.api, db, ensureShelfFolder),
+        {
+          ...mode,
+          // The entry keeps its id, so both ways to undo still mean the same tab.
+          onClosed: async ({ row, bookmarkId, tab: gone }) => {
+            await db.shelfLog.put({
+              id: part.id,
+              sessionId: row.sessionId,
+              url: row.url,
+              title: row.title,
+              bookmarkId,
+              windowId: gone.windowId,
+              index: gone.index,
+              shelvedAt: now,
+            });
+          },
         }
-      }
-      return outcome;
-    },
-    async redoPart(part, db, now, isPrivate): Promise<PartOutcome> {
-      return bulk.redoPart(part, db, now, isPrivate);
+      );
+      if (outcome.kind === 'stashed') return { status: 'ok' };
+      if (outcome.kind === 'alreadyClosed') return { status: 'skipped', note: 'Tab is not open.' };
+      return { status: 'skipped', note: 'Tab could not be closed yet.' };
     },
   };
 }
@@ -265,7 +427,13 @@ export function createWorkspaceDeleteAdapter(): HistoryAdapter {
 export interface SiteRuleDeletePayload {
   rule: SiteRule;
   description: string;
+  /** Rules for the same address that were there already. */
+  others?: string[];
 }
+
+/** The rule of a step, or the one made in its place since: never one that was there already. */
+const standIn = (rules: readonly SiteRule[], pattern: string, others: readonly string[] = []) =>
+  rules.find((r) => r.pattern === pattern && !others.includes(r.id));
 
 export function createSiteRuleDeleteAdapter(deps: HistoryAdapterDeps): HistoryAdapter {
   return {
@@ -276,7 +444,7 @@ export function createSiteRuleDeleteAdapter(deps: HistoryAdapterDeps): HistoryAd
       const p = part.payload as unknown as SiteRuleDeletePayload;
       await deps.sites.ready();
       // The screen's own Undo, or the person, made one since: a second would be a duplicate.
-      const now = deps.sites.rules().find((r) => r.pattern === p.rule.pattern);
+      const now = standIn(deps.sites.rules(), p.rule.pattern, p.others);
       if (now) return sameRule(now, p.rule) ? { status: 'ok' } : RULE_CHANGED;
       const saved = await deps.sites.create(p.rule);
       if (saved && p.description) await deps.sites.setNote(saved.rule.id, p.description);
@@ -290,7 +458,7 @@ export function createSiteRuleDeleteAdapter(deps: HistoryAdapterDeps): HistoryAd
       await deps.sites.ready();
       const target =
         deps.sites.rules().find((r) => r.id === p.rule.id) ??
-        deps.sites.rules().find((r) => r.pattern === p.rule.pattern);
+        standIn(deps.sites.rules(), p.rule.pattern, p.others);
       if (!target) return { status: 'skipped', note: 'Site rule is already gone.' };
       if (!sameRule(target, p.rule)) return RULE_CHANGED;
       await deps.sites.remove(target.id);
@@ -307,6 +475,8 @@ export interface SitePrivatePayload {
   beforeRule?: SiteRule;
   afterRule: SiteRule;
   description?: string;
+  /** Rules for the same address that were there already. */
+  others?: string[];
 }
 
 const settingsOf = ({ id: _i, createdAt: _c, updatedAt: _u, ...rest }: SiteRule) => rest;
@@ -324,7 +494,7 @@ export function createSitePrivateAdapter(deps: HistoryAdapterDeps): HistoryAdapt
     await deps.sites.ready();
     const rules = deps.sites.rules();
     const now =
-      rules.find((r) => r.id === p.ruleId) ?? rules.find((r) => r.pattern === p.afterRule.pattern);
+      rules.find((r) => r.id === p.ruleId) ?? standIn(rules, p.afterRule.pattern, p.others);
     return { p, now };
   };
   const done = (ok: unknown): PartOutcome =>
@@ -403,10 +573,16 @@ export function importRunPayload(
   };
 }
 
-export function createImportRunAdapter(): HistoryAdapter {
+export function createImportRunAdapter(deps: HistoryAdapterDeps): HistoryAdapter {
   return {
     locks: [STASH_LOCK, DATA_LOCK],
     async undoPart(part, db): Promise<PartOutcome> {
+      if (isObj(part.payload) && part.payload.kind === 'job') {
+        const r = await undoImportLocked(deps, String(part.payload.job));
+        return r.status === 'undone'
+          ? { status: 'ok' }
+          : { status: 'failed', note: 'Too late: another import was started since.' };
+      }
       const p = part.payload as Partial<ImportRunPayload> | null;
       if (
         !isObj(p) ||

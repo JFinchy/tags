@@ -11,6 +11,7 @@ import {
   undoBulkClose,
 } from '../domain/bulk';
 import type { StaticCommandId } from '../domain/commands';
+import { withCopiesLeft } from '../domain/history/adapters/tabs-adapters';
 import { RESTORE_LOCK } from '../domain/snapshots';
 import type { Tab } from '../platform/chrome-api';
 import { STASH_LOCK } from '../platform/locks';
@@ -81,9 +82,15 @@ export async function runBulkClose(
     protectedIds,
     ...(confirm === undefined ? {} : { confirm }),
   });
+  await recordBulkClose(deps, result);
+  return summariseBulkClose(result);
+}
+
+export async function recordBulkClose(deps: BulkDeps, result: BulkCloseResult): Promise<void> {
   if (result.status === 'closed' && result.closed > 0) {
     const undo = await readUndo(deps.db).catch(() => undefined);
     if (undo && undo.id === result.undoId) {
+      const tabs = await withCopiesLeft(deps.api, undo.tabs);
       await recordHistorySafe(deps.db, {
         id: result.undoId,
         kind: 'bulk.close',
@@ -92,14 +99,13 @@ export async function runBulkClose(
         at: undo.closedAt,
         urls: undo.tabs.map((t) => t.url),
         isPrivate: deps.isPrivate,
-        parts: undo.tabs.map((t, i) => ({
+        parts: tabs.map((t, i) => ({
           id: `t-${i}`,
           payload: { ...t, ...(undo.sessionId ? { sessionId: undo.sessionId } : {}) },
         })),
       });
     }
   }
-  return summariseBulkClose(result);
 }
 
 export async function runSort(deps: BulkDeps, windowId: number): Promise<BulkCommandReply> {

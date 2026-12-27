@@ -28,6 +28,14 @@ export const STARTS: Record<string, (page: Page) => Promise<void>> = {
   site: site(),
   paths: site('Paths'),
   profiles: site('Test users'),
+  ask: async (page) => {
+    await page.locator('[data-part="row"]').first().waitFor();
+    await page.keyboard.type('>own words');
+    await page.locator('[data-part="row"]').filter({ hasText: 'your own words' }).click();
+    await page.getByRole('textbox', { name: 'What do you want done?' }).waitFor();
+    await page.keyboard.type('suspend everything except github');
+    await page.getByRole('button', { name: 'Do it' }).waitFor();
+  },
   suggest: async (page) => {
     await page.locator('[data-part="row"]').first().waitFor();
     await page.keyboard.press('Alt+KeyL');
@@ -80,6 +88,15 @@ export const INSTEAD: Record<string, { why: string; expect: Scenario['expect'] }
     why: 'The test page has no Chrome that could have given access.',
     expect: { words: ['New test user', 'When you choose', 'Allow access'] },
   },
+};
+
+/**
+ * What Chrome draws itself, where the test page has nothing to show. Each names the test that holds
+ * the words and the order to the dialog's.
+ */
+export const CHROME_DRAWS: Record<string, string> = {
+  'address-bar': 'tests/tagged-ui5-address-bar.spec.ts',
+  'try-address-bar': 'tests/tagged-ui5-address-bar.spec.ts',
 };
 
 /**

@@ -1,6 +1,6 @@
 import { type FormEvent, useState } from 'react';
 import type { LearnedRow } from '../../../../domain/context/learned';
-import { Button, LinkButton, TagSuggest } from '../../parts';
+import { Button, LinkButton, pressOnce, TagSuggest } from '../../parts';
 import { Line, SaidBar, Screen, Waiting } from '../../Screen';
 import { useTagOptions } from '../../tag-source';
 import { useLoad, useRun } from '../../use-rpc';
@@ -133,12 +133,12 @@ export function LearnedScreen({ transport, onBack }: ScreenProps) {
             <LinkButton
               disabled={state.busy}
               aria-label={`Forget: ${what}`}
-              onClick={() =>
+              {...pressOnce(() =>
                 act(
                   async () => (await transport.send('learned.delete', { id: r.id })).done,
                   'Forgotten.'
                 )
-              }
+              )}
             >
               Forget
             </LinkButton>

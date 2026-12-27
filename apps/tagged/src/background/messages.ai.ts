@@ -87,6 +87,26 @@ function undoSummary(r: GroupUndoResult): string {
     : `Ungrouped ${r.ungrouped} ${r.ungrouped === 1 ? 'tab' : 'tabs'}`;
 }
 
+/** A Tidy that made groups, in one window or in all of them. */
+async function recordGrouped(
+  deps: { api: Deps['api']; db: Deps['db']; now: () => number },
+  id: string
+): Promise<void> {
+  const groupUndo = (await deps.db.meta.get(GROUP_UNDO_META_KEY))?.value as
+    | GroupUndoRecord
+    | undefined;
+  if (groupUndo?.id !== id) return;
+  const sessionId = await getOrCreateSessionId(deps.api);
+  await recordHistorySafe(deps.db, {
+    id,
+    kind: 'tidy.apply',
+    label: 'Tidied tabs',
+    place: 'popup',
+    at: deps.now(),
+    parts: [{ id: 'td-0', payload: { mode: 'group', sessionId, groupUndo } }],
+  });
+}
+
 export function createAiHandlers<C, D extends Deps>(helpers: AiHandlerHelpers<C, D>) {
   const { bad } = helpers;
 
@@ -211,22 +231,9 @@ export function createAiHandlers<C, D extends Deps>(helpers: AiHandlerHelpers<C,
         choices(args.groups)
       );
       if ('undo' in result && result.undo) {
-        const sessionId = await getOrCreateSessionId(deps.api);
-        if (args.mode === 'group') {
-          const groupUndo = (await deps.db.meta.get(GROUP_UNDO_META_KEY))?.value as
-            | GroupUndoRecord
-            | undefined;
-          if (groupUndo) {
-            await recordHistorySafe(deps.db, {
-              id: result.undo.id,
-              kind: 'tidy.apply',
-              label: 'Tidied tabs',
-              place: 'popup',
-              at: deps.now(),
-              parts: [{ id: 'td-0', payload: { mode: 'group', sessionId, groupUndo } }],
-            });
-          }
-        } else {
+        if (args.mode === 'group') await recordGrouped(deps, result.undo.id);
+        else {
+          const sessionId = await getOrCreateSessionId(deps.api);
           const bulkUndo = (await deps.db.meta.get(UNDO_META_KEY))?.value as UndoRecord | undefined;
           const tidyMade = (await deps.db.meta.get(TIDY_UNDO_KEY))?.value as TidyMade | undefined;
           if (bulkUndo || tidyMade) {
@@ -277,7 +284,9 @@ export function createAiHandlers<C, D extends Deps>(helpers: AiHandlerHelpers<C,
         if (!Number.isSafeInteger(windowId)) throw bad();
         return { windowId: windowId as number, groups: choices(groups) };
       });
-      return applyTidyWindows(deps, windows);
+      const result = await applyTidyWindows(deps, windows);
+      if (result.undo) await recordGrouped(deps, result.undo.id).catch(() => undefined);
+      return result;
     },
 
     async 'tidy.undo'(raw: unknown, deps: D, ctx?: C) {

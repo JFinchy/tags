@@ -197,6 +197,16 @@ export async function documentAt(
 
 export const portOf = (url: URL) => Number(url.port || (url.protocol === 'https:' ? 443 : 80));
 
+const ANSWER_MS = 5_000;
+
+function inTime<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('the page did not answer')), ANSWER_MS);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
 /** One injection. `undefined` when it threw or gave no report: the caller counts that a failure. */
 async function inject(
   api: ChromeApi,
@@ -205,11 +215,13 @@ async function inject(
   values: Record<string, string>
 ): Promise<{ report: InjectionReport; documentId?: string } | undefined> {
   try {
-    const [frame] = await api.scripting.executeScript({
+    const work = api.scripting.executeScript({
       target,
       func: applyLocalStorage,
       args: [origin, values],
     });
+    // The first look writes nothing, so a page that hangs (a dialog, a debugger) can be left.
+    const [frame] = Object.keys(values).length === 0 ? await inTime(work) : await work;
     const report = frame?.result;
     if (!report) return undefined;
     return { report, documentId: frame.documentId };

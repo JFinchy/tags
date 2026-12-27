@@ -1,6 +1,6 @@
 import type { PaletteTransport } from '../../runtime-client';
 import { ConfirmButton } from '../ConfirmButton';
-import { Button } from '../parts';
+import { Button, Small } from '../parts';
 import { many, SaidBar, Screen, Waiting } from '../Screen';
 import { useLoad, useRun } from '../use-rpc';
 import { flipStep, type Step } from './latest';
@@ -116,11 +116,11 @@ export function HistoryScreen({
               })}
             </section>
           ))}
-          <p className="soft small">
+          <Small>
             Kept for 7 days on this computer. ⌘Z undoes the latest, ⌘⇧Z puts it back. While you are
             typing, ⌘Z undoes your typing first.
             {entries.length === MOST ? ` The latest ${MOST} are listed.` : ''}
-          </p>
+          </Small>
           <div className="line">
             <ConfirmButton
               label="Clear History"

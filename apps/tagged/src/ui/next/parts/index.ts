@@ -9,7 +9,9 @@ export {
   type MenuItem,
   type MenuRect,
   MessageBar,
+  pressOnce,
   Select,
+  Small,
   Switch,
   Tooltip,
 } from './Controls';

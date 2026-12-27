@@ -3,6 +3,7 @@
 ## Critical
 
 - [ ] Tagged UI-1 & UI-2 Tabs view: tab list, filters, layouts, search/commands, Peek, full page, To read, bulk actions, tag rack, Snooze/sessions, drag reorder, group/workspace, pin/rename/note, side by side (compare with Tabs screens) - see `tagged-ui1-tabs.md`
+- [ ] Tagged UI-3 Tags & Workspaces: nested tags, drag-drop, rename/merge/delete preview, emoji picker, suggested tags, inline workspace rules, safe switch with warning & mood bar, `@` and `⌥⇧1–9` (compare with Tags & Workspaces screens) - see `tagged-ui3-tags-workspaces.md`
 - [ ] Tagged UI-5 back up, import, reset and check saved pages (use a test profile; compare with Settings: Back up, import and reset) - see `tagged-ui5-data.md`
 - [ ] Tagged UI-0 History adapters & migration: 18 History kinds, place refusal matrix, cross-interface Undo idempotency, 7-day bulk close surviving restart, transactional legacy migration (compare with App map → History) - see `tagged-ui0-history-adapters.md`
 - [ ] Tagged UI-0 worker tab list, visibility filter and live signal: enriched `tabs.list`, Presenting/private/incognito filter audit, coalesced `tagged:changed` signal (compare with App map → Tabs & Presenting) - see `tagged-ui0-tabs-list.md`
@@ -68,6 +69,9 @@
 - [ ] Tagged M4 merged behaviour: private windows, learned rules in Tidy, shared localhost access - see `tagged-m4-merge.md`
 - [ ] Tagged Open in, Home URL, lighter pages, paused extensions, clear site data - see `tagged-m4b-calm.md`
 - [ ] Settings that ask Chrome for access, from the toolbar popup - see `popup-permission-question.md`
+- [ ] Tagged UI-5 say what you want done (compare with What to try: Say what you want done) - see `tagged-ui5-ask.md`
+- [ ] Tagged UI-5 one line for news (compare with What to try: One quiet line for news) - see `tagged-ui5-news.md`
+- [ ] Tagged UI-5 address bar (compare with What to try: Search from the address bar) - see `tagged-ui5-address-bar.md`
 
 ## Minor
 

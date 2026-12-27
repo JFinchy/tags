@@ -8,10 +8,11 @@ import { Button, LinkButton, Tag } from '../../parts';
 import { hostOf, Line, many, SaidBar, Screen, Tick, Waiting } from '../../Screen';
 import { THEMES, type ThemeId } from '../../themes/catalog';
 import { useLoad, useRun } from '../../use-rpc';
-import { latestStep, type Run, type ScreenProps, undoStep } from '../kit';
+import { type Run, type ScreenProps, undoStep } from '../kit';
 import { Bookmarks, type Pending } from './Bookmarks';
 import { ImportPart } from './ImportPart';
 import { forgetDrafts } from './kept';
+import { latestStep } from './steps';
 import { TidyPart } from './TidyScreen';
 
 type State = MessageMap['setup.state']['result'];

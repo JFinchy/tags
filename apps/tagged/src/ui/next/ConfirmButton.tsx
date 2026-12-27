@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button } from './parts';
+import { Button, pressOnce } from './parts';
 
 /**
  * The first press asks, the second does it. Moving away takes the question back. The rest of a
@@ -22,14 +22,10 @@ export function ConfirmButton({
       variant={asking ? 'bad' : 'default'}
       disabled={disabled}
       onBlur={() => setAsking(false)}
-      onKeyDown={(e) => {
-        if (e.repeat) e.preventDefault();
-      }}
-      onClick={(e) => {
-        if (e.detail > 1) return;
+      {...pressOnce(() => {
         setAsking(!asking);
         if (asking) onConfirm();
-      }}
+      })}
     >
       {asking ? sure : label}
     </Button>

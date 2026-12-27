@@ -15,6 +15,7 @@ import {
   stopImport,
   undoImport,
 } from '../domain/import/job';
+import { markHistoryUndoneById, recordHistorySafe } from './history-wire';
 
 type TextArgs = { text: string; format?: ImportFormat; mapping: Mapping };
 
@@ -25,6 +26,23 @@ export interface ImporterMessages {
   'importers.step': { args: { id: string }; result: { state: ImportState | null } };
   'importers.stop': { args: { id: string }; result: { state: ImportState | null } };
   'importers.undo': { args: { id: string }; result: Awaited<ReturnType<typeof undoImport>> };
+}
+
+/** An import that has ended, however far it got, is one step. It names no address. */
+async function ended(deps: ImporterDeps, state: ImportState | null): Promise<ImportState | null> {
+  if (!state || (state.status !== 'done' && state.status !== 'stopped')) return state;
+  const count = state.counts.added + state.counts.updated;
+  // Asked again about one that was written down already: it may have been undone since.
+  if (count === 0 || (await deps.db.history.get(state.id).catch(() => undefined))) return state;
+  await recordHistorySafe(deps.db, {
+    id: state.id,
+    kind: 'import.run',
+    label: `Imported ${count} ${count === 1 ? 'page' : 'pages'}`,
+    place: 'page',
+    at: deps.now(),
+    parts: [{ id: 'imp-0', payload: { kind: 'job', job: state.id } }],
+  });
+  return state;
 }
 
 export function createImporterHandlers<Ctx>(wire: {
@@ -74,8 +92,18 @@ export function createImporterHandlers<Ctx>(wire: {
     ),
     'importers.preview': handler(request, (args, deps) => previewImport(deps, args)),
     'importers.start': handler(request, (args, deps) => startImport(deps, args)),
-    'importers.step': handler(id, async (args, deps) => ({ state: await stepImport(deps, args) })),
-    'importers.stop': handler(id, async (args, deps) => ({ state: await stopImport(deps, args) })),
-    'importers.undo': handler(id, (args, deps) => undoImport(deps, args)),
+    'importers.step': handler(id, async (args, deps) => ({
+      state: await ended(deps, await stepImport(deps, args)),
+    })),
+    'importers.stop': handler(id, async (args, deps) => ({
+      state: await ended(deps, await stopImport(deps, args)),
+    })),
+    'importers.undo': handler(id, async (args, deps) => {
+      const r = await undoImport(deps, args);
+      if (r.status === 'undone') {
+        await markHistoryUndoneById(deps.db, deps.locks, args, deps.now());
+      }
+      return r;
+    }),
   };
 }

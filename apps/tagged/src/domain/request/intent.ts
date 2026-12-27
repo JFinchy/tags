@@ -7,6 +7,7 @@
  * every choice against live state, and only a click on its preview runs it.
  */
 import type { AiTask } from '../ai/tasks';
+import type { Match } from './match';
 
 export const REQUEST_COMMANDS = [
   'suspend',
@@ -24,7 +25,14 @@ export const REQUEST_COMMANDS = [
   'undo-close',
   'open',
 ] as const;
-export type RequestCommand = (typeof REQUEST_COMMANDS)[number];
+/** The last four only with a `match`: no model may answer with them. */
+export type RequestCommand =
+  | (typeof REQUEST_COMMANDS)[number]
+  | 'tag'
+  | 'group-as'
+  | 'read-later'
+  | 'mute';
+const isListed = (c: RequestCommand) => (REQUEST_COMMANDS as readonly string[]).includes(c);
 
 const TARGETS = ['', 'this-tab', 'this-group', 'window', 'others', 'right', 'site', 'tag'] as const;
 export type Target = (typeof TARGETS)[number];
@@ -46,6 +54,8 @@ export interface Choice {
   at?: number;
   /** Typed words that nothing here used, shown with the preview. Never taken from a model. */
   ignored?: string;
+  /** Tabs picked out by their words (`match.ts`). Never taken from a model. */
+  match?: Match;
 }
 
 export const MAX_REQUEST = 300;
@@ -93,7 +103,7 @@ export function canonicalChoice(raw: unknown): Choice | undefined {
   const keys = ['command', 'target', 'value', 'when', 'allWindows', 'exclude', 'at', 'ignored'];
   if (Object.keys(r).some((k) => !keys.includes(k))) return undefined;
   const command = r.command as RequestCommand;
-  if (!REQUEST_COMMANDS.includes(command)) return undefined;
+  if (!isListed(command)) return undefined;
   const target = (r.target ?? '') as Target;
   const when = (r.when ?? '') as When;
   const value = r.value ?? '';
@@ -318,7 +328,7 @@ function read(request: string): Reading {
   return maybe ? { kind: 'half', choice: maybe } : { kind: 'nothing' };
 }
 
-function whenOf(text: string): When {
+export function whenOf(text: string): When {
   if (/\btomorrow\b/.test(text)) return 'tomorrow';
   if (/\bweekend\b/.test(text)) return 'this-weekend';
   if (/\bnext week\b/.test(text)) return 'next-week';
@@ -451,6 +461,10 @@ const VERBS: Record<RequestCommand, string> = {
   snapshot: 'snapshot back up backup save copy session now right',
   'undo-close': 'undo reopen bring back close closed bulk last that',
   open: 'open show go take',
+  tag: '',
+  'group-as': '',
+  'read-later': '',
+  mute: '',
 };
 const TARGET_WORDS: Record<Target, string> = {
   '': '',

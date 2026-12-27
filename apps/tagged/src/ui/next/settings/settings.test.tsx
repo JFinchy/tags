@@ -236,6 +236,16 @@ describe('closing idle tabs', () => {
     await press('Undo');
     await waitFor(() => expect(s.argsOf('shelf.undo')).toEqual([{ ids: ['a', 'b'] }]));
   });
+  it('Undo of “now” takes the whole sweep back, however many it closed', async () => {
+    const s = open('idle', {
+      'shelf.state': shelf({ upcoming: [tab(1, { shelvesAt: 0 }), tab(2, { shelvesAt: 0 })] }),
+      'shelf.sweep': { summary: 'Shelved 2', result: { status: 'ok' }, step: 'h1' },
+      'history.undo': { ok: true, status: 'undone', notes: [] },
+    });
+    await press('Save and close now');
+    await press('Undo');
+    await waitFor(() => expect(s.argsOf('history.undo')).toEqual([{ id: 'h1' }]));
+  });
   it('does not claim to keep a tab that is gone', async () => {
     open('idle', {
       'shelf.state': shelf({ upcoming: [tab(1)] }),

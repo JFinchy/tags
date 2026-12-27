@@ -62,6 +62,8 @@ export type BookmarkOutcome =
 export type UndoResult =
   | {
       status: 'undone';
+      /** Its entry in the undo list. */
+      id: string;
       tabId: number;
       bookmark: BookmarkOutcome;
       title: string;
@@ -126,6 +128,7 @@ export function undoShelf(
       if (r.status === 'failed') return r;
       return {
         status: 'undone',
+        id: entry.id,
         tabId: r.tabId,
         bookmark: r.bookmark === 'removed' ? 'removed' : 'moved',
         title: r.title,
@@ -143,18 +146,30 @@ export function undoShelf(
     }
 
     await resplit(api, db, [tabId]);
-    const bookmark = await removeShelfBookmark(api, db, entry);
+    let bookmark: BookmarkOutcome;
     try {
-      await db.shelfLog.update(entry.id, { undoneAt: options.now() });
-      const page = await db.pages.get(normalisedKey(entry.url));
-      if (page?.bookmarkId === entry.bookmarkId && bookmark === 'removed') {
-        await db.pages.update(page.key, { bookmarkId: undefined });
-      }
+      bookmark = await settleUndone(api, db, entry, options.now());
     } catch (e) {
       return { status: 'failed', error: `reopened, but could not record the undo: ${message(e)}` };
     }
-    return { status: 'undone', tabId, bookmark, title: entry.title, url: entry.url };
+    return { status: 'undone', id: entry.id, tabId, bookmark, title: entry.title, url: entry.url };
   });
+}
+
+/** Steps 3 and 4, once the tab is really open again. The caller holds the stash lock. */
+export async function settleUndone(
+  api: ChromeApi,
+  db: TaggedDb,
+  entry: ShelfLogEntry,
+  now: number
+): Promise<BookmarkOutcome> {
+  const bookmark = await removeShelfBookmark(api, db, entry);
+  await db.shelfLog.update(entry.id, { undoneAt: now });
+  const page = await db.pages.get(normalisedKey(entry.url));
+  if (page?.bookmarkId === entry.bookmarkId && bookmark === 'removed') {
+    await db.pages.update(page.key, { bookmarkId: undefined });
+  }
+  return bookmark;
 }
 
 async function removeShelfBookmark(

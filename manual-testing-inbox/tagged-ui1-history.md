@@ -16,6 +16,14 @@ Turn the new interface on (`ui.next`) first.
 - [ ] Open History in two windows and undo the same step in both: nothing happens twice.
 - [ ] **Clear History** needs two presses; clicking elsewhere after the first takes it back.
 
+### Added with `tags-h9st` (steps that were missing)
+- [ ] Settings, **Closing idle tabs**, **Save and close now** with two or more tabs due: the message has **Undo**, and it brings all of them back in their places. A group comes back as a group.
+- [ ] Do it again, then press ⌘Z instead of **Undo**. Then press **Undo** in the list of closed tabs: no tab opens twice.
+- [ ] Add two open tabs to To read and close them. ⌘Z brings the tabs back and takes the articles off the list.
+- [ ] Save and close a tab from the command box, and one with its keyboard shortcut. Each is a step in History.
+- [ ] Save and close a page whose bookmark is in the Tagged folder already, then undo: the older bookmark is still there.
+- [ ] Import a list of links, then undo it from History.
+
 ## Pass criteria
 
 Each step is undone alone, and every refusal says why.

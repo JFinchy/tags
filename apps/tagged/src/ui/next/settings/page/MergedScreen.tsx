@@ -3,7 +3,8 @@ import type { FinishedTab } from '../../../../background/messages.github';
 import { Button, LinkButton } from '../../parts';
 import { many, SaidBar, Screen, Tick, Waiting } from '../../Screen';
 import { useRun } from '../../use-rpc';
-import { latestStep, type ScreenProps, undoStep } from '../kit';
+import { type ScreenProps, undoStep } from '../kit';
+import { latestStep } from './steps';
 
 /** Tabs of pull requests that are merged or closed, and which to put away. */
 export function MergedScreen({ transport, onBack, onScreen }: ScreenProps) {

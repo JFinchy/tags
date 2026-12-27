@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ProfileView } from '../../../../background/messages';
 import { whereText } from '../../../../domain/dev/where';
-import { Button, LinkButton } from '../../parts';
+import { Button, LinkButton, pressOnce } from '../../parts';
 import { many, Waiting } from '../../Screen';
 import { useLoad } from '../../use-rpc';
 import type { SiteTools } from '../rule';
@@ -203,7 +203,7 @@ export const Users: SiteTools['Users'] = ({
           <LinkButton aria-label={`Edit ${u.name}`} onClick={() => setForm({ user: u, where: '' })}>
             Edit
           </LinkButton>
-          <LinkButton danger aria-label={`Delete ${u.name}`} onClick={() => drop(u)}>
+          <LinkButton danger aria-label={`Delete ${u.name}`} {...pressOnce(() => drop(u))}>
             Delete
           </LinkButton>
         </header>

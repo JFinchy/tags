@@ -37,15 +37,34 @@ export const shownRow = (row: HistoryRow): HistoryRow => ({
   }),
 });
 
+/** Does `work`, and names the step it left in History, if it left one. */
+export async function stepLeftBy<T>(
+  deps: { db: TaggedDb; now: () => number },
+  work: () => Promise<T>
+): Promise<{ value: T; step?: string }> {
+  const since = deps.now();
+  const steps = () =>
+    deps.db.history
+      .where('at')
+      .aboveOrEqual(since)
+      .primaryKeys()
+      .catch(() => [] as string[]);
+  const before = await steps();
+  const value = await work();
+  const step = (await steps()).find((id) => !before.includes(id));
+  return step ? { value, step } : { value };
+}
+
 /** Best-effort History recording for mutating handlers (never fails the primary action). */
 export async function recordHistorySafe(
   db: TaggedDb,
   input: Omit<NewHistoryInput, 'kind'> & { kind: HistoryKind }
-): Promise<void> {
+): Promise<HistoryRow | undefined> {
   try {
-    await recordHistoryInTx(db, input);
+    return await recordHistoryInTx(db, input);
   } catch {
     // History recording must not block or corrupt the user's primary action.
+    return undefined;
   }
 }
 

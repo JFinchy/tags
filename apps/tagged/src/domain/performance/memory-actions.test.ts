@@ -402,8 +402,15 @@ describe('shelve-untagged: the existing Shelf close path', () => {
     } else {
       await run(flagMemory);
       expect(await flaggedUrls()).toContain('https://held.test/x');
-      const r = await applyFlagAction(deps(), 'shelve-untagged');
+      const told: string[] = [];
+      const r = await applyFlagAction(
+        { ...deps(), onShelved: (s) => told.push(...s.tabs.map((t) => t.url)) },
+        'shelve-untagged'
+      );
       expect(r.shelved).toBe(2);
+      // For History: each tab it closed, and no other.
+      expect(told).toHaveLength(2);
+      expect(told).not.toContain('https://held.test/x');
     }
     expect(await tabExists(e.api, kept.id)).toBe(true);
     expect(await flaggedUrls()).toEqual(['https://held.test/x']);

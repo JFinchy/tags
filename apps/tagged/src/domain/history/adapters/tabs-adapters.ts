@@ -1,4 +1,4 @@
-import type { ChromeApi, Tab } from '../../../platform/chrome-api';
+import { type ChromeApi, TAB_GROUP_ID_NONE, type Tab } from '../../../platform/chrome-api';
 import type { LockManager } from '../../../platform/locks';
 import { getOrCreateSessionId } from '../../../platform/session';
 import type { ClosedTab } from '../../bulk/close';
@@ -6,10 +6,11 @@ import { reopenTabs } from '../../bulk/undo';
 import type { PageMeta, SnoozeItem, TaggedDb } from '../../db';
 import { inSharedGroup, sharedGroupIdsOrUnknown } from '../../groups/shared';
 import type { SiteRule } from '../../sites/types';
-import { openKeys } from '../../snapshots/restore';
+import { openCounts } from '../../snapshots/restore';
 import { SNOOZE_LOCK, syncSnoozeAlarm } from '../../snooze/snooze';
 import { removeTab } from '../../stash/remove';
 import { normalisedKey } from '../../url-key';
+import { ACTIVE_WORKSPACE_KEY, type ActiveWorkspaceState } from '../../workspaces/switch';
 import type { HistoryAdapter, PartOutcome } from '../store';
 import type { HistoryPart } from '../types';
 
@@ -43,18 +44,30 @@ const safeKey = (url: string): string => {
 type Closed = ClosedTab & { sessionId?: string };
 const PRIVATE: PartOutcome = { status: 'skipped', note: 'Left alone: site is private.' };
 
+/** Notes on tabs that just closed how many copies of each page are still open. */
+export async function withCopiesLeft<T extends { url: string }>(
+  api: ChromeApi,
+  closed: readonly T[]
+): Promise<Array<T & { left?: number }>> {
+  const open = await openCounts(api).catch(() => new Map<string, number>());
+  return closed.map((t) => {
+    const left = open.get(safeKey(t.url)) ?? 0;
+    return left > 0 ? { ...t, left } : t;
+  });
+}
+
 /** Opens the tabs of one step again, together. One outcome for each, in the same order. */
 export async function reopenAll(
   deps: HistoryAdapterDeps,
   tabs: readonly Closed[],
   isPrivate?: (url: string) => boolean
 ): Promise<PartOutcome[]> {
-  const open = await openKeys(deps.api);
+  const open = await openCounts(deps.api);
   const session = await getOrCreateSessionId(deps.api);
   const out: PartOutcome[] = tabs.map((t) =>
     isPrivate?.(t.url) || deps.isPrivate(t.url)
       ? PRIVATE
-      : open.has(safeKey(t.url))
+      : (open.get(safeKey(t.url)) ?? 0) > (t.left ?? 0)
         ? { status: 'skipped', note: 'Already open.' }
         : { status: 'ok' }
   );
@@ -72,13 +85,19 @@ export async function reopenAll(
 }
 
 /** The tab a redo may close: never a pinned, playing, private or shared one. */
-async function closable(deps: HistoryAdapterDeps, url: string): Promise<Tab | undefined> {
+export async function closable(
+  deps: HistoryAdapterDeps,
+  { url, left = 0 }: Pick<ClosedTab, 'url' | 'left'>
+): Promise<Tab | undefined> {
   const [tabs, shared] = await Promise.all([
     deps.api.tabs.query({}),
     sharedGroupIdsOrUnknown(deps.api),
   ]);
   const key = safeKey(url);
-  return tabs.find(
+  // The copies that were left open the first time stay, the one in use before any other.
+  if (left > 0 && ((await openCounts(deps.api)).get(key) ?? 0) <= left) return undefined;
+  const order = left > 0 ? [...tabs].sort((a, b) => Number(a.active) - Number(b.active)) : tabs;
+  return order.find(
     (t) =>
       !t.pinned &&
       !t.audible &&
@@ -132,7 +151,7 @@ export function createBulkCloseAdapter(deps: HistoryAdapterDeps): HistoryAdapter
       }
       const p = part.payload;
       if (isPrivate?.(p.url) || deps.isPrivate(p.url)) return PRIVATE;
-      const match = await closable(deps, p.url);
+      const match = await closable(deps, p);
       if (!match) return { status: 'skipped', note: 'Tab is not open.' };
       const outcome = await removeTab(deps.api, match.id);
       return outcome === 'closed'
@@ -182,7 +201,7 @@ export function createStashSaveAdapter(deps: HistoryAdapterDeps): HistoryAdapter
       if (isPrivate?.(p.url) || deps.isPrivate(p.url)) {
         return { status: 'skipped', note: 'Left alone: site is private.' };
       }
-      const match = await closable(deps, p.url);
+      const match = await closable(deps, p);
       if (!match) return { status: 'skipped', note: 'Tab is not open.' };
       // Avoid STASH_LOCK inside HISTORY_LOCK (lock order: STASH -> DATA -> HISTORY).
       const existingPage = await db.pages.get(p.key);
@@ -244,7 +263,7 @@ export function createSnoozeAdapter(deps: HistoryAdapterDeps): HistoryAdapter {
         return { status: 'skipped', note: 'Left alone: site is private.' };
       }
       if (p.wakeAt <= now) return { status: 'skipped', note: 'Wake time has already passed.' };
-      const match = await closable(deps, p.url);
+      const match = await closable(deps, p);
       if (!match) return { status: 'skipped', note: 'Tab is not open.' };
       const shared = await sharedGroupIdsOrUnknown(deps.api);
       if (shared === undefined || inSharedGroup(match, shared)) {
@@ -371,5 +390,153 @@ export function createTabsMetaAdapter(deps: HistoryAdapterDeps): HistoryAdapter 
   return {
     undoPart: (part, db, _now, isPrivate) => apply(part, db, 'undo', isPrivate),
     redoPart: (part, db, _now, isPrivate) => apply(part, db, 'redo', isPrivate),
+  };
+}
+
+const isActiveWorkspaceState = (v: unknown): v is ActiveWorkspaceState =>
+  isObj(v) && typeof v.id === 'string' && typeof v.name === 'string' && typeof v.color === 'string';
+
+const isProtectedTab = (t: Tab, shared: ReadonlySet<number> | undefined): boolean =>
+  Boolean(t.pinned) ||
+  Boolean(t.audible) ||
+  Boolean(t.incognito) ||
+  (shared === undefined
+    ? t.groupId !== undefined && t.groupId !== TAB_GROUP_ID_NONE
+    : inSharedGroup(t, shared));
+
+/** Undo/Redo adapter for `workspaces.switch` (`tags-yft3`). */
+export function createWorkspaceSwitchAdapter(deps: HistoryAdapterDeps): HistoryAdapter {
+  const undoOne = async (
+    part: HistoryPart,
+    isPrivate?: (url: string) => boolean
+  ): Promise<PartOutcome> => {
+    const p = isObj(part.payload) ? part.payload : undefined;
+    if (!p || typeof p.action !== 'string') {
+      return { status: 'failed', note: 'Malformed workspace switch entry.' };
+    }
+    if (p.action === 'state') {
+      if (p.before === undefined || p.before === null) {
+        await deps.api.storage.session.remove(ACTIVE_WORKSPACE_KEY);
+        return { status: 'ok' };
+      }
+      if (!isActiveWorkspaceState(p.before)) {
+        return { status: 'failed', note: 'Malformed workspace state.' };
+      }
+      await deps.api.storage.session.set({
+        [ACTIVE_WORKSPACE_KEY]: p.before,
+      });
+      return { status: 'ok' };
+    }
+    const url = typeof p.url === 'string' ? p.url : '';
+    if (!url || isPrivate?.(url) || deps.isPrivate(url)) return PRIVATE;
+    const currentSession = await getOrCreateSessionId(deps.api);
+    const sameSession = p.sessionId === currentSession;
+    if (p.action === 'stash') {
+      const [out] = await reopenAll(
+        deps,
+        [
+          {
+            url,
+            title: typeof p.title === 'string' ? p.title : url,
+            windowId: typeof p.windowId === 'number' ? p.windowId : 0,
+            index: typeof p.index === 'number' ? p.index : 0,
+            pinned: false,
+            sessionId: typeof p.sessionId === 'string' ? p.sessionId : undefined,
+          },
+        ],
+        isPrivate
+      );
+      return out ?? { status: 'failed', note: 'Could not reopen tab.' };
+    }
+    if (p.action === 'move' && sameSession && typeof p.tabId === 'number') {
+      const winId = typeof p.fromWindowId === 'number' ? p.fromWindowId : undefined;
+      const idx = typeof p.fromIndex === 'number' ? p.fromIndex : -1;
+      if (winId === undefined) return { status: 'skipped', note: 'Original window missing.' };
+      const shared = await sharedGroupIdsOrUnknown(deps.api);
+      const live = await deps.api.tabs.get(p.tabId).catch(() => undefined);
+      if (!live) return { status: 'skipped', note: 'Tab is no longer open.' };
+      const liveUrl = live.url || live.pendingUrl || '';
+      if (liveUrl && (isPrivate?.(liveUrl) || deps.isPrivate(liveUrl))) return PRIVATE;
+      if (isProtectedTab(live, shared)) {
+        return { status: 'skipped', note: 'Left alone: tab is protected.' };
+      }
+      try {
+        await deps.api.tabs.move(p.tabId, { windowId: winId, index: idx });
+        return { status: 'ok' };
+      } catch {
+        return { status: 'skipped', note: 'Tab could not be moved back.' };
+      }
+    }
+    if (p.action === 'open' && sameSession) {
+      const tabs = await deps.api.tabs.query({}).catch(() => [] as Tab[]);
+      const shared = await sharedGroupIdsOrUnknown(deps.api);
+      const match =
+        typeof p.tabId === 'number'
+          ? tabs.find((t) => t.id === p.tabId)
+          : tabs.find(
+              (t) =>
+                (typeof p.windowId !== 'number' || t.windowId === p.windowId) &&
+                safeKey(t.url || t.pendingUrl || '') === safeKey(url)
+            );
+      if (!match) return { status: 'skipped', note: 'Tab is no longer open.' };
+      const liveUrl = match.url || match.pendingUrl || '';
+      if (liveUrl && (isPrivate?.(liveUrl) || deps.isPrivate(liveUrl))) return PRIVATE;
+      if (isProtectedTab(match, shared)) {
+        return { status: 'skipped', note: 'Left alone: tab is protected.' };
+      }
+      const out = await removeTab(deps.api, match.id);
+      return out === 'closed'
+        ? { status: 'ok' }
+        : { status: 'skipped', note: 'Tab could not be closed yet.' };
+    }
+    return { status: 'skipped', note: 'Browser session changed.' };
+  };
+
+  return {
+    undoPart: (part, _db, _now, isPrivate) => undoOne(part, isPrivate),
+    async redoPart(part, _db, _now, isPrivate): Promise<PartOutcome> {
+      const p = isObj(part.payload) ? part.payload : undefined;
+      if (!p || typeof p.action !== 'string') {
+        return { status: 'failed', note: 'Malformed workspace switch entry.' };
+      }
+      if (p.action === 'state') {
+        if (!isActiveWorkspaceState(p.after)) {
+          return { status: 'failed', note: 'Malformed workspace state.' };
+        }
+        await deps.api.storage.session.set({
+          [ACTIVE_WORKSPACE_KEY]: p.after,
+        });
+        return { status: 'ok' };
+      }
+      const url = typeof p.url === 'string' ? p.url : '';
+      if (!url || isPrivate?.(url) || deps.isPrivate(url)) return PRIVATE;
+      const currentSession = await getOrCreateSessionId(deps.api);
+      const sameSession = p.sessionId === currentSession;
+      if (
+        p.action === 'move' &&
+        sameSession &&
+        typeof p.tabId === 'number' &&
+        typeof p.toWindowId === 'number'
+      ) {
+        const shared = await sharedGroupIdsOrUnknown(deps.api);
+        const live = await deps.api.tabs.get(p.tabId).catch(() => undefined);
+        if (!live) return { status: 'skipped', note: 'Tab is no longer open.' };
+        const liveUrl = live.url || live.pendingUrl || '';
+        if (liveUrl && (isPrivate?.(liveUrl) || deps.isPrivate(liveUrl))) return PRIVATE;
+        if (isProtectedTab(live, shared)) {
+          return { status: 'skipped', note: 'Left alone: tab is protected.' };
+        }
+        try {
+          await deps.api.tabs.move(p.tabId, {
+            windowId: p.toWindowId,
+            index: -1,
+          });
+          return { status: 'ok' };
+        } catch {
+          return { status: 'skipped', note: 'Tab could not be moved.' };
+        }
+      }
+      return { status: 'skipped', note: 'Switch again from Workspaces to reapply.' };
+    },
   };
 }

@@ -892,26 +892,46 @@ export async function undoImport(
   deps: ImporterDeps,
   id: string
 ): Promise<{ status: 'expired' } | { status: 'undoing' | 'undone'; counts: ImportCounts }> {
-  const { result, keys } = await exclusively(deps, async () => {
-    const { db } = deps;
-    const job = await read<Job>(db, IMPORT_JOB_KEY);
-    if (job?.id !== id) return { result: { status: 'expired' as const }, keys: [] };
-    const settled = await settle(deps, job);
-    if (job.status !== 'undoing') {
-      job.status = 'undoing';
-      await db.transaction('rw', db.meta, async () => {
-        await db.meta.delete(IMPORT_ITEMS_KEY);
-        await saveJob(db, job);
-      });
-    }
-    const keys = job.batches > 0 ? [...settled, ...(await undoBatch(deps, job))] : settled;
-    if (job.batches > 0)
-      return { result: { status: 'undoing' as const, counts: job.counts }, keys };
-    await removeExtras(deps, job);
-    return { result: { status: 'undone' as const, counts: job.counts }, keys };
-  });
+  const { result, keys } = await exclusively(deps, () => undoSome(deps, id));
   await syncTitlesForPages(deps, keys);
   return result;
+}
+
+/** All of it at once, for a caller that holds the stash and data locks. */
+export async function undoImportLocked(
+  deps: ImporterDeps,
+  id: string
+): Promise<{ status: 'expired' } | { status: 'undone'; counts: ImportCounts }> {
+  for (;;) {
+    const { result, keys } = await undoSome(deps, id);
+    await syncTitlesForPages(deps, keys);
+    if (result.status === 'expired') return result;
+    if (result.status === 'undone') return { status: 'undone', counts: result.counts };
+  }
+}
+
+async function undoSome(
+  deps: ImporterDeps,
+  id: string
+): Promise<{
+  result: { status: 'expired' } | { status: 'undoing' | 'undone'; counts: ImportCounts };
+  keys: string[];
+}> {
+  const { db } = deps;
+  const job = await read<Job>(db, IMPORT_JOB_KEY);
+  if (job?.id !== id) return { result: { status: 'expired' as const }, keys: [] };
+  const settled = await settle(deps, job);
+  if (job.status !== 'undoing') {
+    job.status = 'undoing';
+    await db.transaction('rw', db.meta, async () => {
+      await db.meta.delete(IMPORT_ITEMS_KEY);
+      await saveJob(db, job);
+    });
+  }
+  const keys = job.batches > 0 ? [...settled, ...(await undoBatch(deps, job))] : settled;
+  if (job.batches > 0) return { result: { status: 'undoing' as const, counts: job.counts }, keys };
+  await removeExtras(deps, job);
+  return { result: { status: 'undone' as const, counts: job.counts }, keys };
 }
 
 // ---- housekeeping -----------------------------------------------------------------------------

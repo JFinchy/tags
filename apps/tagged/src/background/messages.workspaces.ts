@@ -31,8 +31,16 @@ import {
   type WorkspaceInput,
   type WorkspacePage,
 } from '../domain/workspaces';
+import {
+  type ActiveWorkspaceState,
+  clearActiveWorkspace,
+  readActiveWorkspace,
+  type SwitchWorkspaceResult,
+  switchWorkspace,
+} from '../domain/workspaces/switch';
 import type { ChromeApi } from '../platform/chrome-api';
 import type { LockManager } from '../platform/locks';
+import type { Place } from './access';
 import { recordHistorySafe } from './history-wire';
 
 /** The `workspaces.*` runtime messages. Editing is full-tab only; opening is for the palette too. */
@@ -78,7 +86,7 @@ export interface WorkspaceMessages {
   'workspaces.save': { args: { id?: string } & WorkspaceInput; result: { id: string } };
   'workspaces.delete': {
     args: { id: string };
-    result: { deleted: boolean; groupIds: number[] };
+    result: { deleted: boolean; groupIds: number[]; historyId?: string };
   };
   'workspaces.open': {
     args: { id: string; where?: 'group' | 'window'; confirm?: string; add?: boolean };
@@ -88,6 +96,18 @@ export interface WorkspaceMessages {
   'workspaces.renameResolve': {
     args: { groupId: number; action: 'rename' | 'unlink' };
     result: { resolved: true };
+  };
+  'workspaces.switch': {
+    args: { id: string; acknowledge?: boolean };
+    result: SwitchWorkspaceResult;
+  };
+  'workspaces.active': {
+    args: Record<string, never>;
+    result: { active?: ActiveWorkspaceState };
+  };
+  'workspaces.leave': {
+    args: Record<string, never>;
+    result: { active: undefined };
   };
 }
 
@@ -125,7 +145,7 @@ function previewOf(
 
 const isId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 100;
 
-export function createWorkspaceHandlers<C extends { senderTabId?: number }>(guards: {
+export function createWorkspaceHandlers<C extends { senderTabId?: number; place?: Place }>(guards: {
   bad: () => Error;
   requireFullTab: (ctx: C | undefined) => void;
   /** The window the request came from. */
@@ -213,13 +233,14 @@ export function createWorkspaceHandlers<C extends { senderTabId?: number }>(guar
       const before = await deps.db.workspaces.get(id);
       const res = await deleteWorkspace(deps, id);
       if (res.deleted && before) {
-        await recordHistorySafe(deps.db, {
+        const history = await recordHistorySafe(deps.db, {
           kind: 'workspaces.delete',
           label: `Deleted workspace "${before.name}"`,
-          place: 'dialog',
+          place: ctx?.place ?? 'page',
           at: deps.now(),
           parts: [{ id: 'ws-0', payload: { workspace: before } }],
         });
+        return history ? { ...res, historyId: history.id } : res;
       }
       return res;
     },
@@ -254,6 +275,35 @@ export function createWorkspaceHandlers<C extends { senderTabId?: number }>(guar
         return invalid(e);
       }
       return { resolved: true as const };
+    },
+    async 'workspaces.switch'(raw: unknown, deps: WorkspaceHandlerDeps, ctx?: C) {
+      const { id, acknowledge } = object(raw);
+      if (!isId(id)) throw bad();
+      if (acknowledge !== undefined && typeof acknowledge !== 'boolean') throw bad();
+      return switchWorkspace(
+        {
+          api: deps.api,
+          db: deps.db,
+          locks: deps.locks,
+          now: deps.now,
+          sites: deps.sites,
+          isPrivate: (u) => deps.sites.isPrivateUrl(u),
+        },
+        id,
+        {
+          windowId: await windowOf(deps, ctx),
+          acknowledge: acknowledge === true,
+          place: ctx?.place ?? 'page',
+        }
+      );
+    },
+    async 'workspaces.active'(_raw: unknown, deps: WorkspaceHandlerDeps) {
+      const active = await readActiveWorkspace(deps.api);
+      return active ? { active } : {};
+    },
+    async 'workspaces.leave'(_raw: unknown, deps: WorkspaceHandlerDeps) {
+      await clearActiveWorkspace(deps.api);
+      return { active: undefined };
     },
   };
 }

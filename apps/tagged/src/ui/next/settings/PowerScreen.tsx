@@ -15,7 +15,7 @@ import {
 } from '../../../domain/settings/performance-settings';
 import type { Protection } from '../../../domain/suspend/protect';
 import { formatAge } from '../../shelf-format';
-import { Button, LinkButton } from '../parts';
+import { Button, LinkButton, Small } from '../parts';
 import { hostOf, Line, many, Part, Pick, SaidBar, Screen, Waiting } from '../Screen';
 import { type Said, useLoad, useRun } from '../use-rpc';
 import type { PageScreens, Result, ScreenProps } from './kit';
@@ -196,7 +196,7 @@ export function PowerScreen({
       />
 
       <Part title="Making Chrome slower right now">
-        <p className="soft small">{measured(v)}</p>
+        <Small>{measured(v)}</Small>
         {v.overBudget.map((w) => (
           <Line
             key={w.windowId}
@@ -246,23 +246,19 @@ export function PowerScreen({
             </Button>
           </Line>
         ) : null}
-        {quiet ? <p className="soft small">Nothing stands out.</p> : null}
-        {v.duplicates > 0 ? (
-          <p className="soft small">{many(v.duplicates, 'tab')} open more than once.</p>
-        ) : null}
-        {kept.length ? (
-          <p className="soft small">Left alone when memory is low: {kept.join(', ')}.</p>
-        ) : null}
+        {quiet ? <Small>Nothing stands out.</Small> : null}
+        {v.duplicates > 0 ? <Small>{many(v.duplicates, 'tab')} open more than once.</Small> : null}
+        {kept.length ? <Small>Left alone when memory is low: {kept.join(', ')}.</Small> : null}
         {v.memoryStalled ? (
           <p className="small">
             Suspending for memory has stopped, because the last tabs freed nothing. It starts again
             when memory recovers.
           </p>
         ) : null}
-        <p className="soft small">
+        <Small>
           Chrome does not tell extensions how much memory each tab uses. Its own Task Manager does:
           Window menu, Task Manager. On Windows and Linux, press Shift+Esc.
-        </p>
+        </Small>
       </Part>
       {pages ? (
         <pages.CalmPart
@@ -283,10 +279,10 @@ export function PowerScreen({
             </Button>
           }
         >
-          <p className="soft small">
+          <Small>
             Lightening pages and pausing extensions need Chrome’s permission, so those switches are
             in the full page.
-          </p>
+          </Small>
         </Part>
       )}
       <SaidBar state={state} />

@@ -1,0 +1,13 @@
+.tagged-next .offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: 0 12px 10px;
+  padding: 9px 9px 9px 14px;
+  border-radius: 10px;
+  background: var(--well);
+}
+.tagged-next .offer span {
+  flex: 1 1 240px;
+}

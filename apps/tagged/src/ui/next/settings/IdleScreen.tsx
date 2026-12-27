@@ -5,7 +5,7 @@ import {
   type ShelfSettings,
 } from '../../../domain/settings/shelf-settings';
 import { choiceLabel, formatAge, formatShelvesIn } from '../../shelf-format';
-import { Button, LinkButton } from '../parts';
+import { Button, LinkButton, Small } from '../parts';
 import {
   type Choice,
   hostOf,
@@ -19,7 +19,7 @@ import {
   Waiting,
 } from '../Screen';
 import { type Said, useLoad, useRun } from '../use-rpc';
-import type { Result, ScreenProps } from './kit';
+import { type Result, type ScreenProps, undoStep } from './kit';
 
 type State = Result<'shelf.state'>;
 type Upcoming = State['upcoming'][number];
@@ -206,11 +206,7 @@ export function IdleScreen({ transport, onBack }: ScreenProps) {
               onClick={() =>
                 act(async () => {
                   const r = await transport.send('shelf.sweep', {});
-                  const ids = r.result.status === 'ok' ? r.result.undoIds : [];
-                  return {
-                    text: r.summary,
-                    undo: ids.length === 1 ? () => undo(ids) : undefined,
-                  };
+                  return { text: r.summary, undo: undoStep(transport, r.step) };
                 })
               }
             >
@@ -220,9 +216,9 @@ export function IdleScreen({ transport, onBack }: ScreenProps) {
         }
       >
         {rows.length === 0 ? (
-          <p className="soft small">
+          <Small>
             {settings.enabled ? 'No tab is close to its time.' : 'Nothing: this is off.'}
-          </p>
+          </Small>
         ) : null}
         {rows.map(({ first: t, size }) => {
           const name = t.group ? t.group.title.trim() || 'Group without a name' : t.title;
@@ -292,9 +288,7 @@ export function IdleScreen({ transport, onBack }: ScreenProps) {
 
       <Part title="Closed for you lately">
         {s.recent.length === 0 ? (
-          <p className="soft small">
-            Nothing yet. Tabs closed this way stay listed here for a week.
-          </p>
+          <Small>Nothing yet. Tabs closed this way stay listed here for a week.</Small>
         ) : null}
         {s.recent.map((e) => {
           const group = e.groupStashId !== undefined;

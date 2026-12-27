@@ -1,16 +1,18 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { type FullSpot, spotOf, withoutSpot } from '../../background/full-spots';
+import { lazy, type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import type { FullSpot } from '../../background/full-spots';
 import { matchActionKey } from '../../domain/commands/catalog';
+import type { ActiveWorkspaceState } from '../../domain/workspaces/switch';
 import { getDefaultExtensionTransport, type PaletteTransport } from '../runtime-client';
 import type { PaletteSurface } from '../TaggedApp';
 import { useClickGuard } from '../useClickGuard';
 import { useFocusGuard } from '../useFocusGuard';
 import { flipLatest } from './history/latest';
 import { Icon } from './icons';
-import { MessageBar } from './parts';
+import { NewsLine } from './news/NewsLine';
+import { Button, MessageBar } from './parts';
 import { useKeyboardFocusRing } from './parts/use-keyboard-focus';
 import { ShortcutsScreen } from './ShortcutsScreen';
-import type { PageScreens, ScreenId } from './settings/kit';
+import { type PageScreens, type ScreenId, undoStep } from './settings/kit';
 import type { SiteTab } from './site/SiteScreen';
 import type { ThemeId } from './themes/catalog';
 import { useLook } from './themes/use-look';
@@ -37,46 +39,28 @@ const HistoryScreen = lazy(() =>
 const SettingsScreen = lazy(() =>
   import('./settings/SettingsScreen').then((m) => ({ default: m.SettingsScreen }))
 );
+const AskScreen = lazy(() => import('./ask/AskScreen').then((m) => ({ default: m.AskScreen })));
 const SiteScreen = lazy(() => import('./site/SiteScreen').then((m) => ({ default: m.SiteScreen })));
 const TabsScreen = lazy(() => import('./tabs/TabsScreen').then((m) => ({ default: m.TabsScreen })));
-
-/** The settings screen a full-page address names (`#settings?spot=github`). */
-const SPOT_SCREEN: Partial<Record<FullSpot, ScreenId>> = {
-  ai: 'ai',
-  backup: 'data',
-  bookmarks: 'find',
-  counts: 'find',
-  developer: 'developer',
-  export: 'data',
-  extensions: 'power',
-  github: 'github',
-  habits: 'habits',
-  import: 'data',
-  learned: 'learned',
-  reset: 'data',
-  'saved-pages': 'health',
-  setup: 'setup',
-  'search-model': 'find',
-  'tag-titles': 'tags',
-  tidy: 'tidy',
-};
+const TagsScreen = lazy(() => import('./tags/TagsScreen').then((m) => ({ default: m.TagsScreen })));
+const WorkspacesScreen = lazy(() =>
+  import('./workspaces/WorkspacesScreen').then((m) => ({ default: m.WorkspacesScreen }))
+);
 
 type SubScreen =
   | { kind: 'none' }
   | { kind: 'shortcuts' | 'history'; inSettings?: boolean }
+  | { kind: 'ask'; text: string }
   | { kind: 'settings'; screen?: ScreenId };
 
-/** Full-page addresses that are about one website. */
-const SITE_SPOTS: Partial<Record<FullSpot, SiteTab>> = {
-  addresses: 'paths',
-  'private-sites': 'rules',
-  'stored-data': 'rules',
-  'test-users': 'users',
-};
-const siteTabAt = (hash: string): SiteTab | undefined => {
-  const spot = spotOf(hash);
-  return spot && SITE_SPOTS[spot];
-};
+/** Where an address of the full page leads (`places.ts`). */
+export interface Place {
+  view?: NextView;
+  site?: SiteTab;
+  sub?: SubScreen;
+  /** The address of the list it stands for. */
+  hash?: string;
+}
 
 /** Where Back and Escape lead: what was opened from Settings goes back there. */
 const outOf = (sub: SubScreen): SubScreen =>
@@ -84,11 +68,31 @@ const outOf = (sub: SubScreen): SubScreen =>
     ? { kind: 'settings' }
     : { kind: 'none' };
 
-function screenAt(hash: string): SubScreen {
-  const spot = spotOf(hash);
-  // A new install opens the full page at `#setup`.
-  const screen = hash === '#setup' ? 'setup' : spot && SPOT_SCREEN[spot];
-  return screen ? { kind: 'settings', screen } : { kind: 'none' };
+function BarButton({
+  label,
+  title = label,
+  low,
+  open,
+  ...rest
+}: {
+  label: string;
+  title?: string;
+  low?: boolean;
+  open?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      className={low ? 'icon low' : 'icon'}
+      data-part="icon-button"
+      aria-label={label}
+      title={title}
+      aria-expanded={open}
+      {...rest}
+    />
+  );
 }
 
 const RELOAD_PATTERN =
@@ -108,6 +112,8 @@ interface NextAppProps {
   theme?: string;
   /** Settings the dialog may not load: passed by the full page and the popup only. */
   pageScreens?: () => Promise<PageScreens>;
+  /** What an address means: passed by the full page, the only place that has one. */
+  placeAt?: ((hash: string) => Place | undefined) | undefined;
 }
 
 /** Four-tab frame for the new interface (`tags-wj8e`). */
@@ -117,19 +123,34 @@ export function NextApp({
   transport = getDefaultExtensionTransport(),
   theme,
   pageScreens,
+  placeAt,
 }: NextAppProps) {
   const [look, setLook] = useLook(transport);
   const lowPower = useLoad(transport, 'performance.status', ['settings']).value?.lowPower?.on;
+  const activeWsLoaded = useLoad(transport, 'workspaces.active', ['tabs', 'saved', 'history'], {});
+  const [activeWsOverride, setActiveWsOverride] = useState<ActiveWorkspaceState | null | undefined>(
+    undefined
+  );
+  // Reset any optimistic override whenever the worker's active workspace reloads (e.g. after ⌘Z Undo).
+  useEffect(() => {
+    if (activeWsLoaded.value !== undefined) setActiveWsOverride(undefined);
+  }, [activeWsLoaded.value]);
+  const activeWs: ActiveWorkspaceState | undefined =
+    activeWsOverride === null
+      ? undefined
+      : (activeWsOverride ?? activeWsLoaded.value?.active ?? undefined);
+  const wsListLoaded = useLoad(transport, 'workspaces.list', ['saved', 'history'], {});
+  const [switchWarn, setSwitchWarn] = useState<{ id: string; name: string; summary: string }>();
   const [preview, setPreview] = useState<ThemeId>();
   const activeTheme = useNextTheme(preview ?? theme ?? look?.theme);
-  const [siteTab, setSiteTab] = useState(() =>
-    surface === 'full-tab' ? siteTabAt(window.location.hash) : undefined
-  );
-  const [view, setView] = useState<NextView>(siteTab ? 'site' : 'tabs');
-  const [subScreen, setSubScreen] = useState<SubScreen>(() =>
-    surface === 'full-tab' ? screenAt(window.location.hash) : { kind: 'none' }
-  );
-  const [said, setSaid] = useState('');
+  /** A search from the address bar starts the list anew. */
+  const [visit, setVisit] = useState(0);
+  const [first] = useState(() => placeAt?.(window.location.hash));
+  const [siteTab, setSiteTab] = useState(first?.site);
+  const [view, setView] = useState<NextView>(first?.view ?? (siteTab ? 'site' : 'tabs'));
+  const [subScreen, setSubScreen] = useState<SubScreen>(first?.sub ?? { kind: 'none' });
+  const [said, say] = useState<{ text: string; step?: string | undefined }>({ text: '' });
+  const setSaid = useCallback((text: string) => say({ text }), []);
   const [problem, setProblem] = useState('');
   const back = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLElement>(null);
@@ -197,31 +218,71 @@ export function NextApp({
     );
   });
 
+  const goPlace = useCallback((place: Place) => {
+    if (place.site) setSiteTab(place.site);
+    if (place.site || place.view) setView(place.view ?? 'site');
+    if (place.hash) {
+      setView('tabs');
+      setVisit((n) => n + 1);
+    }
+    setSubScreen(place.sub ?? { kind: 'none' });
+    setProblem('');
+  }, []);
+
   // The full page is sent to a new place while it is already open.
   useEffect(() => {
-    if (surface !== 'full-tab') return;
+    if (!placeAt) return;
     const onHash = () => {
-      const { hash } = window.location;
-      const next = screenAt(hash);
-      const tab = siteTabAt(hash);
-      if (tab) {
-        setSiteTab(tab);
-        setView('site');
-      } else if (next.kind === 'none') return;
-      setSubScreen(next);
+      const place = placeAt(window.location.hash);
+      if (!place) return;
       // Used up: being sent to the same place again must count as a change.
-      window.history.replaceState(null, '', withoutSpot(hash) || '#');
+      window.history.replaceState(null, '', place.hash ?? '#');
+      goPlace(place);
     };
     onHash();
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
-  }, [surface]);
+  }, [goPlace, placeAt]);
+
+  /** Where the line for news leads. The dialog has none of these places itself. */
+  const goNews = (where: FullSpot | 'tags') => {
+    const place = where === 'tags' ? { view: where } : placeAt?.(`#?spot=${where}`);
+    if (place) goPlace(place);
+    else void openFullSpot(where as FullSpot).catch(() => undefined);
+  };
+
+  const takeBack = (id: string) => {
+    setSaid('');
+    void undoStep(transport, id)?.().then(
+      (text) => setSaid(String(text)),
+      () => setProblem('That did not work.')
+    );
+  };
+
+  const handleSwitchWorkspace = useCallback(
+    async (wsId: string, wsName: string) => {
+      try {
+        const res = await transport.send('workspaces.switch', { id: wsId });
+        if (res.status === 'warn') {
+          setSwitchWarn({ id: wsId, name: wsName, summary: res.summary });
+        } else {
+          setSwitchWarn(undefined);
+          if (res.status === 'switched') setActiveWsOverride(res.active);
+          setSaid(res.summary);
+          void activeWsLoaded.load();
+        }
+      } catch {
+        setProblem('Could not switch workspace.');
+      }
+    },
+    [activeWsLoaded, setSaid, transport]
+  );
 
   const flip = useCallback(
     (back: boolean) => {
       flipLatest(transport, back).then(setSaid, () => setProblem('That did not work.'));
     },
-    [transport]
+    [setSaid, transport]
   );
 
   // Escape order: one settings screen -> all settings -> closed -> dialog. Outside click closes the dialog.
@@ -267,6 +328,29 @@ export function NextApp({
       // In a field with text, ⌘Z undoes the typing.
       const fieldEmpty = fieldFocused && (target as HTMLInputElement).value === '';
       const action = matchActionKey(event, { platform, fieldFocused, fieldEmpty });
+      if (event.altKey && event.shiftKey && !event.metaKey && !event.ctrlKey && !fieldFocused) {
+        const digitMatch = /^Digit([1-9])$/.exec(event.code);
+        if (digitMatch) {
+          const targetWs = wsListLoaded.value?.workspaces?.[Number(digitMatch[1]) - 1];
+          if (targetWs) {
+            event.preventDefault();
+            void handleSwitchWorkspace(targetWs.id, targetWs.name);
+            return;
+          }
+        }
+      }
+      if (event.altKey && !event.shiftKey && !event.metaKey && !event.ctrlKey && !fieldFocused) {
+        if (event.code === 'BracketLeft' || event.code === 'BracketRight') {
+          event.preventDefault();
+          const curIdx = VIEWS.findIndex(([id]) => id === view);
+          const step = event.code === 'BracketRight' ? 1 : -1;
+          const nextView = VIEWS[(curIdx + step + VIEWS.length) % VIEWS.length]![0];
+          setView(nextView);
+          setSubScreen({ kind: 'none' });
+          setProblem('');
+          return;
+        }
+      }
       if (action?.id === 'open-palette') {
         event.preventDefault();
         goTabs();
@@ -293,7 +377,19 @@ export function NextApp({
       window.removeEventListener('keydown', onKeyDown);
       if (isDialog) window.removeEventListener('click', onClick, true);
     };
-  }, [closeDialog, flip, goTabs, isDialog, openFullSpot, platform, subScreen, surface]);
+  }, [
+    closeDialog,
+    flip,
+    goTabs,
+    handleSwitchWorkspace,
+    isDialog,
+    openFullSpot,
+    platform,
+    subScreen,
+    surface,
+    view,
+    wsListLoaded.value?.workspaces,
+  ]);
 
   const handleUseOld = () => {
     onUseOld().catch(() => setProblem('Could not switch back. Try again.'));
@@ -308,6 +404,7 @@ export function NextApp({
       className={`tagged-next tagged-next-${surface}`}
       data-theme={activeTheme.scheme}
       data-theme-id={activeTheme.themeId}
+      data-ws-color={activeWs && look?.tint !== false ? activeWs.color : undefined}
     >
       <nav className="full-nav" data-part="nav" aria-label="Tagged views">
         {VIEWS.map(([id, label]) => (
@@ -331,25 +428,43 @@ export function NextApp({
           </button>
         ))}
         <span className="right" />
+        {activeWs ? (
+          <span className={`ws-mood c-${activeWs.color}`} data-part="ws-mood">
+            {activeWs.emoji ? <span aria-hidden="true">{activeWs.emoji}</span> : null}
+            <span>{activeWs.name}</span>
+            <button
+              type="button"
+              className="ws-mood-x"
+              aria-label="Leave this workspace"
+              title="Leave this workspace"
+              onClick={() =>
+                void transport
+                  .send('workspaces.leave', {})
+                  .then(() => {
+                    setActiveWsOverride(null);
+                    setSaid(`Left ${activeWs.name}.`);
+                    void activeWsLoaded.load();
+                  })
+                  .catch(() => setProblem('Could not leave workspace.'))
+              }
+            >
+              <Icon name="x" />
+            </button>
+          </span>
+        ) : null}
         {lowPower ? (
-          <button
-            type="button"
-            className="icon low"
-            data-part="icon-button"
-            aria-label="Low power is on"
-            title="Low power is on"
+          <BarButton
+            low
+            label="Low power is on"
             onClick={() => setSubScreen({ kind: 'settings', screen: 'power' })}
           >
             <Icon name="leaf" />
-          </button>
+          </BarButton>
         ) : null}
-        <button
-          type="button"
-          className="icon"
-          data-part="icon-button"
-          aria-label="Shortcuts"
+        <BarButton
+          label="Shortcuts"
           title="Shortcuts (?)"
-          aria-expanded={subScreen.kind === 'shortcuts'}
+          open={subScreen.kind === 'shortcuts'}
           onClick={() =>
             setSubScreen((prev) =>
               prev.kind === 'shortcuts' ? { kind: 'none' } : { kind: 'shortcuts' }
@@ -357,26 +472,18 @@ export function NextApp({
           }
         >
           ?
-        </button>
+        </BarButton>
         {surface !== 'full-tab' ? (
-          <button
-            type="button"
-            className="icon"
-            data-part="icon-button"
-            aria-label="Open as a full page"
-            title="Open as a full page"
+          <BarButton
+            label="Open as a full page"
             onClick={() => void openFullSpot('news').catch(() => undefined)}
           >
             <Icon name="grow" />
-          </button>
+          </BarButton>
         ) : null}
-        <button
-          type="button"
-          className="icon"
-          data-part="icon-button"
-          aria-label="Settings"
-          title="Settings"
-          aria-expanded={subScreen.kind === 'settings'}
+        <BarButton
+          label="Settings"
+          open={subScreen.kind === 'settings'}
           onClick={() =>
             setSubScreen((prev) =>
               prev.kind === 'settings' ? { kind: 'none' } : { kind: 'settings' }
@@ -384,18 +491,11 @@ export function NextApp({
           }
         >
           <Icon name="gear" />
-        </button>
+        </BarButton>
         {isDialog ? (
-          <button
-            type="button"
-            className="icon"
-            data-part="icon-button"
-            aria-label="Close"
-            title="Close (Esc)"
-            onClick={() => void closeDialog(false)}
-          >
+          <BarButton label="Close" title="Close (Esc)" onClick={() => void closeDialog(false)}>
             <Icon name="x" />
-          </button>
+          </BarButton>
         ) : null}
       </nav>
 
@@ -405,6 +505,22 @@ export function NextApp({
         ) : subScreen.kind === 'history' ? (
           <Suspense>
             <HistoryScreen transport={transport} onBack={() => setSubScreen(outOf(subScreen))} />
+          </Suspense>
+        ) : subScreen.kind === 'ask' ? (
+          <Suspense>
+            <AskScreen
+              transport={transport}
+              start={subScreen.text}
+              onBack={() => setSubScreen({ kind: 'none' })}
+              onDone={({ text, step, close }) => {
+                if (close && isDialog) {
+                  void closeDialog(false);
+                  return;
+                }
+                goTabs();
+                say({ text, step });
+              }}
+            />
           </Suspense>
         ) : subScreen.kind === 'settings' ? (
           <Suspense>
@@ -447,9 +563,33 @@ export function NextApp({
               }}
             />
           </Suspense>
+        ) : view === 'tags' ? (
+          <Suspense>
+            <TagsScreen
+              transport={transport}
+              onGoWorkspaces={() => {
+                setView('spaces');
+                setSubScreen({ kind: 'none' });
+                setProblem('');
+              }}
+              onSaid={setSaid}
+              onProblem={setProblem}
+            />
+          </Suspense>
+        ) : view === 'spaces' ? (
+          <Suspense>
+            <WorkspacesScreen
+              transport={transport}
+              activeWorkspace={activeWs}
+              onActiveChange={(ws) => setActiveWsOverride(ws ?? null)}
+              onSaid={setSaid}
+              onProblem={setProblem}
+            />
+          </Suspense>
         ) : view === 'tabs' ? (
           <Suspense>
             <TabsScreen
+              key={visit}
               surface={surface}
               transport={transport}
               look={look}
@@ -461,9 +601,18 @@ export function NextApp({
                 setSubScreen({ kind: 'none' });
               }}
               loadPages={pageScreens}
+              news={
+                <NewsLine
+                  transport={transport}
+                  onGo={goNews}
+                  onSaid={(text, step) => say({ text, step })}
+                />
+              }
+              onAsk={(text) => setSubScreen({ kind: 'ask', text })}
               onOpenShortcuts={() => setSubScreen({ kind: 'shortcuts' })}
               onOpenSettings={() => setSubScreen({ kind: 'settings' })}
               onCloseDialog={() => closeDialog(false)}
+              onSwitchWorkspace={handleSwitchWorkspace}
               onSaid={setSaid}
               onProblem={setProblem}
             />
@@ -475,17 +624,46 @@ export function NextApp({
             </div>
             <p className="soft">This view arrives in a later UI milestone.</p>
             <div className="panel-actions">
-              <button type="button" className="btn" data-part="button" onClick={handleUseOld}>
-                Use the old interface
-              </button>
+              <Button onClick={handleUseOld}>Use the old interface</Button>
             </div>
           </section>
         )}
       </div>
 
-      {said ? (
+      {switchWarn ? (
+        <div
+          className="said"
+          data-part="message"
+          role="alertdialog"
+          aria-label="Switch workspace warning"
+        >
+          <span>{switchWarn.summary}</span>
+          <Button
+            variant="go"
+            onClick={() =>
+              void transport
+                .send('workspaces.switch', { id: switchWarn.id, acknowledge: true })
+                .then((res) => {
+                  setSwitchWarn(undefined);
+                  if (res.status === 'switched') setActiveWsOverride(res.active);
+                  setSaid(res.summary);
+                  void activeWsLoaded.load();
+                })
+                .catch(() => setProblem('Could not switch workspace.'))
+            }
+          >
+            Switch to {switchWarn.name}
+          </Button>
+          <Button onClick={() => setSwitchWarn(undefined)}>Cancel</Button>
+        </div>
+      ) : null}
+      {said.text ? (
         <div className="said-bar">
-          <MessageBar message={said} onDismiss={() => setSaid('')} />
+          <MessageBar
+            message={said.text}
+            onUndo={said.step ? () => takeBack(said.step as string) : undefined}
+            onDismiss={() => setSaid('')}
+          />
         </div>
       ) : null}
       {problem ? (

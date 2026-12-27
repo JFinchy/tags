@@ -229,6 +229,58 @@
   color: var(--bad);
 }
 
+.tagged-next .ws-mood {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 6px 0 8px;
+  margin-right: 4px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--ink);
+  background: color-mix(in oklab, var(--ws-tint, var(--ink)) 16%, transparent);
+  white-space: nowrap;
+}
+
+.tagged-next .ws-mood-x {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--soft);
+  cursor: pointer;
+}
+
+.tagged-next .ws-mood-x:hover {
+  background: var(--press);
+  color: var(--ink);
+}
+
+.tagged-next .ws-mood-x .ic {
+  width: 12px;
+  height: 12px;
+}
+
+.tagged-next[data-ws-color="blue"] { --ws-tint: var(--blue); }
+.tagged-next[data-ws-color="purple"] { --ws-tint: var(--purple); }
+.tagged-next[data-ws-color="green"] { --ws-tint: var(--green); }
+.tagged-next[data-ws-color="orange"] { --ws-tint: var(--orange); }
+.tagged-next[data-ws-color="pink"] { --ws-tint: var(--pink); }
+.tagged-next[data-ws-color="cyan"] { --ws-tint: var(--cyan); }
+.tagged-next[data-ws-color="red"] { --ws-tint: var(--red); }
+.tagged-next[data-ws-color="yellow"] { --ws-tint: var(--yellow); }
+.tagged-next[data-ws-color="grey"] { --ws-tint: var(--grey); }
+
+.tagged-next[data-ws-color] .full-nav {
+  background: color-mix(in oklab, var(--ws-tint) 6%, var(--b1));
+}
+
 @media (max-width: 760px) {
   .tagged-next-popover {
     width: calc(100% - 16px);

@@ -11,6 +11,7 @@ import {
   type GroupSettings,
   WORKSPACE_OPEN_CHOICES,
 } from '../../../domain/settings/group-settings';
+import { Small } from '../parts';
 import { Pick, SaidBar, Screen, Tick, Waiting } from '../Screen';
 import { SAME } from '../same-page';
 import { useLoad, useRun } from '../use-rpc';
@@ -116,11 +117,11 @@ export function HabitsScreen({ transport, perms, onBack }: ScreenProps) {
         disabled={state.busy}
         onChange={(match) => saveDup({ match })}
       />
-      <p className="soft small">
+      <Small>
         {handled
           ? 'No Twins is handling duplicates now, so Tagged leaves them to it.'
           : 'If No Twins is installed and handling duplicates, Tagged leaves them to it.'}
-      </p>
+      </Small>
       <Pick
         label="Open a workspace as"
         value={g.workspaceOpen}

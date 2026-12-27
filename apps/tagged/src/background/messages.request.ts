@@ -7,24 +7,25 @@
 import type { AiProblem } from '../domain/ai/local';
 import { firstAnswer } from '../domain/ai/provider';
 import type { AiService } from '../domain/ai/service';
-import { bulkClose } from '../domain/bulk';
+import { type BulkCloseResult, bulkClose } from '../domain/bulk';
 import { BULK_CONFIRM_ABOVE } from '../domain/bulk/plan';
 import type { PaletteCommandId, PaletteCommandItem } from '../domain/commands';
 import { confirmTokenValid, issueConfirmToken } from '../domain/confirm-token';
 import { sharedGroupIdsOrUnknown } from '../domain/groups/shared';
 import {
   type Choice,
-  canonicalChoice,
   type Decision,
   decide,
   isForbidden,
   MAX_REQUEST,
   needsModel,
-  REQUEST_COMMANDS,
   requestTask,
   unusedWords,
 } from '../domain/request/intent';
+import { askedFor, choiceArg as readChoice } from '../domain/request/match';
 import {
+  leaveOut,
+  type MarkCommand,
   type RequestItem,
   type RequestPlace,
   type ResolveDeps,
@@ -33,14 +34,16 @@ import {
 } from '../domain/request/resolve';
 import { cyrb53 } from '../domain/snapshots/capture';
 import { createSnooze, type SnoozeResult } from '../domain/snooze';
-import { stashTabs } from '../domain/stash';
+import type { stashTabs } from '../domain/stash';
 import { keptByRule, summariseSuspend, suspendTabs } from '../domain/suspend';
 import { ancestorNames } from '../domain/tags/match';
 import { fold } from '../domain/tags/names';
 import { isHttpUrl } from '../domain/url-key';
 import { openWorkspace } from '../domain/workspaces/open';
 import { listWorkspaces } from '../domain/workspaces/store';
+import type { Tab } from '../platform/chrome-api';
 import { runMoveSite, summariseBulkClose } from './bulk';
+import { stepLeftBy } from './history-wire';
 
 export interface RequestPreview {
   choice: Choice;
@@ -68,18 +71,39 @@ export type RequestReply =
 
 export type RequestRunReply =
   | RequestReply
-  | { status: 'done'; summary: string; undo?: { id: string }; closeSurface?: boolean }
+  | {
+      status: 'done';
+      summary: string;
+      undo?: { id: string };
+      closeSurface?: boolean;
+      /** The step it left in History, when it can be taken back there. */
+      step?: string;
+    }
   /** The command has its own confirmation (above 10 tabs to close). */
   | { status: 'confirm'; summary: string; preview: RequestPreview; commandConfirm: string };
 
 export interface RequestMessages {
   'request.plan': {
     /** The typed text, or the choice picked from a follow-up question. Exactly one. */
-    args: { text?: string; choice?: Choice; requestId?: string };
+    args: {
+      text?: string;
+      choice?: Choice;
+      requestId?: string;
+      /** The new screen: also what `domain/request/match.ts` understands. */
+      more?: boolean;
+      /** While typing: with rules only, so no model is asked at every key. */
+      typing?: boolean;
+    };
     result: RequestReply;
   };
   'request.run': {
-    args: { choice: Choice; token: string; commandConfirm?: string };
+    args: {
+      choice: Choice;
+      token: string;
+      commandConfirm?: string;
+      /** Tabs of the preview the person left out. */
+      skip?: number[];
+    };
     result: RequestRunReply;
   };
 }
@@ -106,8 +130,22 @@ export interface RequestHandlerHelpers<C, D> {
   ) => Promise<CommandReply>;
   commands: (deps: D, ctx?: C) => Promise<PaletteCommandItem[]>;
   onReplaced: (deps: D) => (oldId: number, newId: number) => Promise<void>;
-  summariseStash: (r: Awaited<ReturnType<typeof stashTabs>>) => string;
-  summariseSnooze: (r: SnoozeResult) => string;
+  /** Saves and closes, with a step in History. */
+  stash: (
+    deps: D,
+    ctx: C | undefined,
+    tabs: Tab[],
+    options: { skipGroupIds: ReadonlySet<number>; skipPinned: boolean }
+  ) => Promise<string>;
+  snoozed: (deps: D, ctx: C | undefined, r: SnoozeResult, groupId?: number) => Promise<string>;
+  closed: (deps: D, r: BulkCloseResult) => Promise<void>;
+  mark: (
+    deps: D,
+    ctx: C | undefined,
+    what: MarkCommand,
+    tabs: Tab[],
+    name: string
+  ) => Promise<CommandReply>;
 }
 
 type Deps = Parameters<typeof openWorkspace>[0] &
@@ -121,6 +159,7 @@ const PRIVATE_REFUSAL = 'This does not work from a private window.';
 const NEVER = 'This box cannot do that. Nothing was changed.';
 const MAX_OPTIONS = 5;
 const MAX_TAG_NAMES = 100;
+const MAX_SKIP = 5_000;
 
 export function createRequestHandlers<C, D extends Deps>(helpers: RequestHandlerHelpers<C, D>) {
   const { bad } = helpers;
@@ -135,7 +174,7 @@ export function createRequestHandlers<C, D extends Deps>(helpers: RequestHandler
     return v;
   };
   const choiceArg = (v: unknown): Choice => {
-    const c = canonicalChoice(v);
+    const c = readChoice(v);
     if (!c) throw bad();
     return c;
   };
@@ -221,7 +260,6 @@ export function createRequestHandlers<C, D extends Deps>(helpers: RequestHandler
     const found: Resolved[] = [];
     let note = '';
     for (const c of choices) {
-      if (!REQUEST_COMMANDS.includes(c.command)) continue;
       const r = await resolveChoice(helpers.resolveDeps(deps), place, c);
       note ||= r.note;
       for (const f of r.found) {
@@ -235,10 +273,16 @@ export function createRequestHandlers<C, D extends Deps>(helpers: RequestHandler
     deps: D,
     ctx: C | undefined,
     typed: string,
-    requestId: string | undefined
+    requestId: string | undefined,
+    { more, typing }: { more: boolean; typing: boolean }
   ): Promise<RequestReply> {
-    if (isForbidden(typed)) return { status: 'refused', message: NEVER };
-    const { choices, problem } = await askModel(deps, typed, requestId);
+    const asked = more ? askedFor(typed) : undefined;
+    // A tag or group may be called anything: only the words around its name are looked at.
+    const name = asked?.sure ? asked.choice.value : '';
+    const around = name ? typed.slice(0, Math.max(0, typed.lastIndexOf(name))) : typed;
+    if (isForbidden(around)) return { status: 'refused', message: NEVER };
+    if (asked?.sure) return planAsked(deps, ctx, asked.choice);
+    const { choices, problem } = typing ? {} : await askModel(deps, typed, requestId);
     if (problem === 'cancelled') return { status: 'refused', message: 'Cancelled.' };
     const decision: Decision = decide(typed, choices);
     const flag = decision.kind !== 'none' && decision.withoutAi ? { withoutAi: true } : {};
@@ -251,6 +295,8 @@ export function createRequestHandlers<C, D extends Deps>(helpers: RequestHandler
     );
     const [first] = found;
     if (!first) {
+      const second = asked && (await planAsked(deps, ctx, asked.choice));
+      if (second && second.status !== 'closest') return second;
       return { ...(await closest(deps, ctx, typed, note || 'Not sure what you meant.')), ...flag };
     }
     if (decision.kind === 'ask') {
@@ -274,6 +320,19 @@ export function createRequestHandlers<C, D extends Deps>(helpers: RequestHandler
     };
   }
 
+  /** What the words of the tabs themselves pick out. A snooze still asks when. */
+  async function planAsked(deps: D, ctx: C | undefined, choice: Choice): Promise<RequestReply> {
+    const { found, note } = await resolveAll(deps, ctx, [choice]);
+    const [first] = found;
+    if (!first) return { status: 'closest', message: note, commands: [] };
+    if (found.length === 1) return { status: 'preview', preview: preview(deps, first) };
+    return {
+      status: 'ask',
+      question: 'When should they come back?',
+      options: found.map((o) => ({ label: o.summary, choice: o.choice })),
+    };
+  }
+
   /** The preview of one specific choice. Never asks a second question. */
   async function planChoice(deps: D, ctx: C | undefined, choice: Choice): Promise<RequestReply> {
     const { found, note } = await resolveAll(deps, ctx, [choice]);
@@ -286,7 +345,8 @@ export function createRequestHandlers<C, D extends Deps>(helpers: RequestHandler
     deps: D,
     ctx: C | undefined,
     found: Resolved,
-    confirm: string | undefined
+    confirm: string | undefined,
+    skip: ReadonlySet<number>
   ): Promise<RequestRunReply> {
     const resolveDeps = helpers.resolveDeps(deps);
     const place = await helpers.place(deps, ctx);
@@ -304,7 +364,8 @@ export function createRequestHandlers<C, D extends Deps>(helpers: RequestHandler
             ...(r.undo ? { undo: r.undo } : {}),
             ...(r.closeSurface ? { closeSurface: true } : {}),
           };
-    const { run } = found;
+    const run = leaveOut(found, skip);
+    if (!run) throw bad();
     switch (run.kind) {
       case 'command':
         return done(await helpers.command(run.id, confirm, deps, ctx));
@@ -323,19 +384,18 @@ export function createRequestHandlers<C, D extends Deps>(helpers: RequestHandler
         const shared = await sharedGroupIdsOrUnknown(deps.api);
         if (!shared)
           return done({ summary: 'Could not read the tab groups. Nothing was stashed.' });
-        const result = await stashTabs(deps.api, deps.db, run.tabs, {
-          ...deps,
-          skipGroupIds: shared,
-          skipPinned: run.skipPinned,
+        const { skipPinned } = run;
+        return done({
+          summary: await helpers.stash(deps, ctx, run.tabs, { skipGroupIds: shared, skipPinned }),
         });
-        return done({ summary: helpers.summariseStash(result) });
       }
       case 'snooze': {
         const request =
           run.groupId === undefined
             ? { tabIds: run.tabIds ?? [], wakeAt: run.wakeAt }
             : { groupId: run.groupId, wakeAt: run.wakeAt };
-        return done({ summary: helpers.summariseSnooze(await createSnooze(deps, request)) });
+        const result = await createSnooze(deps, request);
+        return done({ summary: await helpers.snoozed(deps, ctx, result, run.groupId) });
       }
       case 'close': {
         // With words left over, a small close asks twice too. Above ten it already does.
@@ -355,8 +415,11 @@ export function createRequestHandlers<C, D extends Deps>(helpers: RequestHandler
           only: run.only,
           ...(confirm === undefined ? {} : { confirm }),
         });
+        await helpers.closed(deps, result);
         return done(summariseBulkClose(result));
       }
+      case 'mark':
+        return done(await helpers.mark(deps, ctx, run.what, run.tabs, run.name));
       case 'move':
         return done(await runMoveSite(resolveDeps.bulk, run.host));
       case 'workspace': {
@@ -375,7 +438,10 @@ export function createRequestHandlers<C, D extends Deps>(helpers: RequestHandler
 
   return {
     async 'request.plan'(raw: unknown, deps: D, ctx?: C): Promise<RequestReply> {
-      const args = object(raw, ['text', 'choice', 'requestId']);
+      const args = object(raw, ['text', 'choice', 'requestId', 'more', 'typing']);
+      for (const flag of [args.more, args.typing]) {
+        if (flag !== undefined && typeof flag !== 'boolean') throw bad();
+      }
       if ((args.text === undefined) === (args.choice === undefined)) throw bad();
       const requestId = args.requestId === undefined ? undefined : text(args.requestId, 100);
       const typed = args.text === undefined ? undefined : text(args.text, MAX_REQUEST).trim();
@@ -384,11 +450,19 @@ export function createRequestHandlers<C, D extends Deps>(helpers: RequestHandler
         return { status: 'refused', message: PRIVATE_REFUSAL };
       }
       await deps.sites.ready();
-      return choice ? planChoice(deps, ctx, choice) : planText(deps, ctx, typed ?? '', requestId);
+      if (choice) return planChoice(deps, ctx, choice);
+      return planText(deps, ctx, typed ?? '', requestId, {
+        more: args.more === true,
+        typing: args.typing === true,
+      });
     },
 
     async 'request.run'(raw: unknown, deps: D, ctx?: C): Promise<RequestRunReply> {
-      const args = object(raw, ['choice', 'token', 'commandConfirm']);
+      const args = object(raw, ['choice', 'token', 'commandConfirm', 'skip']);
+      const skip = args.skip ?? [];
+      if (!Array.isArray(skip) || skip.length > MAX_SKIP || !skip.every(Number.isSafeInteger)) {
+        throw bad();
+      }
       const choice = choiceArg(args.choice);
       const token = text(args.token, 200);
       const confirm =
@@ -403,7 +477,12 @@ export function createRequestHandlers<C, D extends Deps>(helpers: RequestHandler
         const again = await planChoice(deps, ctx, choice);
         return again.status === 'preview' ? { ...again, changed: true } : again;
       }
-      return execute(deps, ctx, now, confirm);
+      const listed = new Set(now.items.flatMap((i) => (i.kept ? [] : [i.tabId])));
+      if (!skip.every((id) => listed.has(id))) throw bad();
+      const { value: reply, step } = await stepLeftBy(deps, () =>
+        execute(deps, ctx, now, confirm, new Set(skip))
+      );
+      return step && reply.status === 'done' ? { ...reply, step } : reply;
     },
   };
 }

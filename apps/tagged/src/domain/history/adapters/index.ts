@@ -23,6 +23,7 @@ import {
   createStashSaveAdapter,
   createTabsArrangeAdapter,
   createTabsMetaAdapter,
+  createWorkspaceSwitchAdapter,
   type HistoryAdapterDeps,
 } from './tabs-adapters';
 
@@ -41,6 +42,7 @@ export const HISTORY_KINDS = [
   'shelf.shelve',
   'archive.merge',
   'workspaces.delete',
+  'workspaces.switch',
   'sites.delete',
   'sites.private',
   'import.run',
@@ -70,9 +72,10 @@ export function createHistoryAdapters(
     'shelf.shelve': createShelfShelveAdapter(deps),
     'archive.merge': createArchiveMergeAdapter(deps),
     'workspaces.delete': createWorkspaceDeleteAdapter(),
+    'workspaces.switch': createWorkspaceSwitchAdapter(deps),
     'sites.delete': createSiteRuleDeleteAdapter(deps),
     'sites.private': createSitePrivateAdapter(deps),
-    'import.run': createImportRunAdapter(),
+    'import.run': createImportRunAdapter(deps),
     'dev.profile': createDevProfileAdapter(),
     'site.storage': createSiteStorageAdapter(),
   };

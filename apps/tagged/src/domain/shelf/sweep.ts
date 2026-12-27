@@ -2,6 +2,7 @@ import type { RecogniseOptions } from '@tag-manager/url';
 import { type ChromeApi, TAB_GROUP_ID_NONE, type Tab } from '../../platform/chrome-api';
 import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
+import { type ClosedTab, describeClosed } from '../bulk/close';
 import type { TaggedDb } from '../db';
 import { partnerOf, splitIdOf } from '../layouts/panes';
 import type { MruTracker } from '../mru';
@@ -47,7 +48,19 @@ import { pruneShelfLog, recordShelfLog, shelfLogId } from './log';
 export const SHELF_BATCH_LIMIT = 50;
 export const SHELF_ALARM = 'shelf-sweep';
 
+/** What one entry of the undo list closed: a tab, or a whole group. */
+export interface ShelvedTabs {
+  /** The entry's id. */
+  id: string;
+  tabs: ClosedTab[];
+  title?: string;
+  /** The tabs went as one group. */
+  group?: true;
+}
+
 export interface ShelfDeps {
+  /** Told of each tab or group as it closes, for History. */
+  onShelved?: (closed: ShelvedTabs) => void;
   api: ChromeApi;
   db: TaggedDb;
   mru: Pick<MruTracker, 'activations' | 'flush'> & Partial<Pick<MruTracker, 'kept'>>;
@@ -127,9 +140,11 @@ export function shelfMode(
   db: TaggedDb,
   now: () => number,
   groups: ShelfSettings['groups'],
-  /** Gets the log id of each tab closed. */
-  logged: (id: string) => void = () => undefined
+  /** Gets the log id of each tab closed, and where the tab was. */
+  logged: (id: string, closed: ShelvedTabs) => void = () => undefined
 ): StashMode {
+  // Read before the tab closes: its group may go with it.
+  const places = new Map<number, ClosedTab>();
   return {
     reason: 'shelf',
     guards: () => ({
@@ -142,7 +157,10 @@ export function shelfMode(
       ...(groups === 'tab' ? {} : { requireUngrouped: true }),
     }),
     // `tab` mode: the tab's group may have become shared since the decision.
-    ...(groups === 'tab' ? { canClose: (tab: Tab) => notShared(api, tab) } : {}),
+    canClose: async (tab) => {
+      places.set(tab.id, await describeClosed(api, tab, tab.index));
+      return groups !== 'tab' || notShared(api, tab);
+    },
     ensureFolder: ensureShelfFolder,
     onClosed: async ({ row, bookmarkId, tab }) => {
       const id = shelfLogId(row.key, row.createdAt);
@@ -156,7 +174,7 @@ export function shelfMode(
         index: tab.index,
         shelvedAt: now(),
       });
-      logged(id);
+      logged(id, { id, tabs: [places.get(tab.id) ?? (await describeClosed(api, tab, tab.index))] });
     },
   };
 }
@@ -281,7 +299,10 @@ async function sweepLocked(deps: ShelfDeps): Promise<ShelfSweepResult> {
     if (!safety.ok) console.error('[tagged] shelf: no snapshot before the sweep', safety.error);
   }
 
-  const mode = shelfMode(api, db, now, settings.groups, (id) => result.undoIds.push(id));
+  const mode = shelfMode(api, db, now, settings.groups, (id, closed) => {
+    result.undoIds.push(id);
+    deps.onShelved?.(closed);
+  });
 
   let folder: Promise<FolderState> | undefined;
   const getSession = async () => sessionId;
@@ -307,7 +328,9 @@ async function sweepLocked(deps: ShelfDeps): Promise<ShelfSweepResult> {
       );
       if (r.status === 'shelved') {
         result.shelved += r.closed;
-        result.undoIds.push(groupShelfLogId(r.groupStashId));
+        const id = groupShelfLogId(r.groupStashId);
+        result.undoIds.push(id);
+        if (deps.onShelved) await tellGroup(deps, id, r.groupStashId);
       } else if (r.status === 'left-open') result.leftOpen += unit.tabs.length;
       else {
         result.failed += unit.tabs.length;
@@ -376,6 +399,25 @@ async function sweepLocked(deps: ShelfDeps): Promise<ShelfSweepResult> {
   }
   await persist();
   return result;
+}
+
+async function tellGroup(deps: ShelfDeps, id: string, stashId: string): Promise<void> {
+  const row = await deps.db.stashedGroups.get(stashId).catch(() => undefined);
+  const shelf = row?.shelf;
+  if (!row || !shelf) return;
+  const group = { title: row.title, color: row.color, collapsed: false };
+  deps.onShelved?.({
+    id,
+    group: true,
+    ...(row.title ? { title: row.title } : {}),
+    tabs: shelf.tabs.map(({ url, title, index }) => ({
+      url,
+      title,
+      index,
+      windowId: shelf.windowId,
+      group,
+    })),
+  });
 }
 
 /** One thing the sweep shelves: a lone tab, or every tab of one group together. */
@@ -560,9 +602,10 @@ export function shelveOneTab(
           now,
           async () => sessionId,
           () => loadFolderState(api, db, ensureShelfFolder),
-          shelfMode(api, db, now, settings.groups === 'tab' ? 'tab' : 'never', (id) =>
-            undoIds.push(id)
-          )
+          shelfMode(api, db, now, settings.groups === 'tab' ? 'tab' : 'never', (id, closed) => {
+            undoIds.push(id);
+            deps.onShelved?.(closed);
+          })
         );
       const outcome = await shelve(tab);
       // A pane that stays (it is on screen, or changed) is simply an ordinary tab again.

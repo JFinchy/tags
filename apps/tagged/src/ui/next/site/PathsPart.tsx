@@ -3,7 +3,7 @@ import type { FullSpot } from '../../../background/full-spots';
 import { linkOf } from '../../../domain/sites/path-links';
 import type { PaletteTransport } from '../../runtime-client';
 import type { PaletteSurface } from '../../TaggedApp';
-import { Button, LinkButton } from '../parts';
+import { Button, LinkButton, pressOnce } from '../parts';
 import { hostOf, Line, many, Waiting } from '../Screen';
 import { type Said, useLoad, type useRun } from '../use-rpc';
 import { PathForm, type PathInput, type SavedPath } from './PathForm';
@@ -242,7 +242,7 @@ export function PathsPart({
               <LinkButton aria-label={`Edit ${p.name}`} onClick={() => setForm({ path: p })}>
                 Edit
               </LinkButton>
-              <LinkButton aria-label={`Delete ${p.name}`} onClick={() => drop(p)}>
+              <LinkButton aria-label={`Delete ${p.name}`} {...pressOnce(() => drop(p))}>
                 Delete
               </LinkButton>
             </Line>

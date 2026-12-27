@@ -244,7 +244,7 @@ export async function shelveUntagged(
     if (!safety.ok) console.error('[tagged] memory: no snapshot before shelving', safety.error);
 
     const sessionId = await getOrCreateSessionId(api);
-    const mode = shelfMode(api, db, now, 'never');
+    const mode = shelfMode(api, db, now, 'never', (_id, closed) => deps.onShelved?.(closed));
     let folder: Promise<FolderState> | undefined;
     const getFolder = () => {
       folder ??= loadFolderState(api, db, ensureShelfFolder);

@@ -73,6 +73,8 @@ export interface StashedPage {
   url: string;
   title: string;
   bookmarkId: string;
+  /** The bookmark was there already: undoing this must not remove it. */
+  reused?: true;
 }
 
 export interface StashResult {
@@ -583,7 +585,13 @@ export async function finishStash(
   return {
     kind: 'stashed',
     reused,
-    page: { key: normalisedUrl, url: cleanUrl, title, bookmarkId: bookmark.id },
+    page: {
+      key: normalisedUrl,
+      url: cleanUrl,
+      title,
+      bookmarkId: bookmark.id,
+      ...(reused ? { reused } : {}),
+    },
   };
 }
 

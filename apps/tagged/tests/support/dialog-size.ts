@@ -8,8 +8,12 @@ import { join, posix } from 'node:path';
  * new interface adds. Raise one only on purpose.
  */
 export const OLD_BYTES_LIMIT = 780_000;
-/** Raised from 100,000 to 140,000 and then 200,000 on 2026-12-26 (user approved), so that the Tabs view fits beside Settings and History. */
-export const NEW_BYTES_LIMIT = 200_000;
+/**
+ * Raised from 100,000 to 140,000 and 200,000 on 2026-12-26, and to 250,000 on 2026-12-27 (user approved)
+ * so UI-3 Tags & Workspaces load inside the dialog alongside Tabs, Settings, and History.
+ * Follow-up optimization backlog item tracks bringing this back down.
+ */
+export const NEW_BYTES_LIMIT = 250_000;
 
 /** `page`, and everything it loads before any code runs: tags, static imports, CSS files. */
 export function loadedAtStart(output: string, page: string): string[] {

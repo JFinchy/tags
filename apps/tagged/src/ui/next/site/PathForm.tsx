@@ -3,7 +3,7 @@ import type { MessageMap } from '../../../background/messages';
 import { linkOf, readPath } from '../../../domain/sites/path-links';
 import { MAX_NAME } from '../../../domain/sites/types';
 import type { PaletteTransport } from '../../runtime-client';
-import { Button, LinkButton, TagSuggest } from '../parts';
+import { Button, LinkButton, Small, TagSuggest } from '../parts';
 import { Screen } from '../Screen';
 import { useTagOptions } from '../tag-source';
 import type { SiteTools } from './rule';
@@ -163,9 +163,9 @@ export function PathForm({
         </div>
         {UserPick ? <UserPick users={users} value={user} onChange={setUser} /> : null}
         {read ? (
-          <p className="soft small">
+          <Small>
             Opens <code dir="ltr">{linkOf({ path: read.path, params, origin }, base)}</code>
-          </p>
+          </Small>
         ) : null}
         {problem ? <p role="alert">{problem}</p> : null}
         <div className="line">

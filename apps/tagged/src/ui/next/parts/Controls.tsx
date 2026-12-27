@@ -19,6 +19,19 @@ export function Button({
   return <button type="button" className={cls} data-part="button" {...props} />;
 }
 
+/**
+ * For a button that deletes, or asks to. When it did, the button may be about something else: the
+ * rest of a double click, or of holding Enter, must not press that too.
+ */
+export const pressOnce = (work: () => void) => ({
+  onKeyDown: (e: { repeat: boolean; preventDefault(): void }) => {
+    if (e.repeat) e.preventDefault();
+  },
+  onClick: (e: { detail: number }) => {
+    if (e.detail <= 1) work();
+  },
+});
+
 export function LinkButton({
   danger = false,
   className,
@@ -306,11 +319,7 @@ export function MessageBar({
     <output className="said" data-part="message">
       <span>{message}</span>
       <span className="right" />
-      {onUndo ? (
-        <button type="button" className="btn" data-part="button" onClick={onUndo}>
-          {undoLabel}
-        </button>
-      ) : null}
+      {onUndo ? <Button onClick={onUndo}>{undoLabel}</Button> : null}
       {onDismiss ? (
         <button
           type="button"
@@ -339,11 +348,12 @@ export function EmptyState({
     <div className="empty" data-part="empty">
       <Icon name="empty" />
       <p>{message}</p>
-      {actionLabel && onAction ? (
-        <button type="button" className="btn" data-part="button" onClick={onAction}>
-          {actionLabel}
-        </button>
-      ) : null}
+      {actionLabel && onAction ? <Button onClick={onAction}>{actionLabel}</Button> : null}
     </div>
   );
 }
+
+/** A quiet line under something else. */
+export const Small = ({ children }: { children: ReactNode }) => (
+  <p className="soft small">{children}</p>
+);

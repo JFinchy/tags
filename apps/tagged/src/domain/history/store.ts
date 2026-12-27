@@ -101,7 +101,8 @@ export async function finishHistoryStep(
   id: string,
   completedPartIds: readonly string[],
   label?: string,
-  locks?: LockManager
+  locks?: LockManager,
+  payloadPatches?: Readonly<Record<string, Record<string, unknown>>>
 ): Promise<HistoryRow | undefined> {
   const run = async (): Promise<HistoryRow | undefined> => {
     const existing = await db.history.get(id);
@@ -110,7 +111,14 @@ export async function finishHistoryStep(
     const doneSet = new Set(completedPartIds);
     const parts = existing.parts
       .filter((p) => doneSet.has(p.id))
-      .map((p) => ({ ...p, done: true, undone: false }));
+      .map((p) => {
+        const patch = payloadPatches?.[p.id];
+        const payload =
+          patch && typeof p.payload === 'object' && p.payload !== null
+            ? { ...(p.payload as Record<string, unknown>), ...patch }
+            : p.payload;
+        return { ...p, done: true, undone: false, payload };
+      });
     if (parts.length === 0) {
       await db.history.delete(id);
       return undefined;

@@ -1,6 +1,7 @@
 import {
   lazy,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
   Suspense,
   useCallback,
   useEffect,
@@ -12,6 +13,7 @@ import type { FullSpot } from '../../../background/full-spots';
 import type { PaletteCommandItem } from '../../../domain/commands';
 import type { TagColor } from '../../../domain/db';
 import type { RankedResult } from '../../../domain/palette';
+import { startsAsRequest } from '../../../domain/request/verbs';
 import type { LookSettings } from '../../../domain/settings/look-settings';
 import type {
   TabListFilter,
@@ -60,6 +62,9 @@ const TabsModalHost = lazy(() => import('./modals'));
 const SAVED_PAGE_SIZE = 50;
 const LAYOUT_KEYS: readonly TabsLayout[] = ['big', 'short', 'grid'];
 
+const openTabIds = (list: readonly TabListItem[]) =>
+  list.filter((t) => t.open && t.tabId !== undefined).map((t) => t.tabId as number);
+
 export interface TabsScreenProps {
   surface: PaletteSurface;
   transport: PaletteTransport;
@@ -68,9 +73,13 @@ export interface TabsScreenProps {
   onOpenFull?: (spot: FullSpot) => Promise<void>;
   onSite?: (tab?: SiteTab) => void;
   loadPages?: () => Promise<PageScreens>;
+  onAsk?: (text: string) => void;
+  /** The one line for news, above the list. */
+  news?: ReactNode;
   onOpenShortcuts: () => void;
   onOpenSettings: () => void;
   onCloseDialog: () => Promise<void>;
+  onSwitchWorkspace?: (wsId: string, wsName: string) => Promise<void>;
   onSaid: (message: string) => void;
   onProblem: (message: string) => void;
 }
@@ -96,8 +105,11 @@ export function TabsScreen({
   onOpenFull,
   onSite,
   loadPages,
+  onAsk,
+  news,
   onOpenShortcuts,
   onCloseDialog,
+  onSwitchWorkspace,
   onSaid,
   onProblem,
 }: TabsScreenProps) {
@@ -147,6 +159,11 @@ export function TabsScreen({
     token: string;
     message: string;
   } | null>(null);
+  const [switchWarn, setSwitchWarn] = useState<{
+    id: string;
+    name: string;
+    summary: string;
+  } | null>(null);
 
   const [prefixRows, setPrefixRows] = useState<PrefixRow[]>([]);
   const [meaningRows, setMeaningRows] = useState<TabListItem[]>([]);
@@ -155,6 +172,9 @@ export function TabsScreen({
   >([]);
 
   const searchRef = useRef<HTMLInputElement>(null);
+  const focusSearch = useCallback(() => {
+    queueMicrotask(() => searchRef.current?.focus());
+  }, []);
   const listWrapRef = useRef<HTMLDivElement>(null);
   const motionRef = useRef<MotionController>(new MotionController());
   const seqRef = useRef(0);
@@ -292,6 +312,15 @@ export function TabsScreen({
         (res) => {
           if (seq !== seqRef.current) return;
           const local: PrefixRow[] = [
+            ...(onAsk
+              ? [
+                  {
+                    id: 'local:ask',
+                    title: 'Do something in your own words',
+                    run: async () => onAsk(''),
+                  },
+                ]
+              : []),
             {
               id: 'local:reading',
               title: 'Show to read',
@@ -350,8 +379,20 @@ export function TabsScreen({
             title: `Switch to ${w.name}`,
             detail: `${w.count} pages`,
             run: async () => {
-              const res = await transport.send('workspaces.open', { id: w.id });
-              onSaid(res.summary ?? `Opened ${w.name}.`);
+              if (onSwitchWorkspace) {
+                await onSwitchWorkspace(w.id, w.name);
+                setQuery('');
+                await reload();
+                return;
+              }
+              const res = await transport.send('workspaces.switch', { id: w.id });
+              if (res.status === 'warn') {
+                setSwitchWarn({ id: w.id, name: w.name, summary: res.summary });
+                setQuery('');
+                return;
+              }
+              setSwitchWarn(null);
+              onSaid(res.summary ?? `Switched to ${w.name}.`);
               setQuery('');
               await reload();
             },
@@ -430,7 +471,9 @@ export function TabsScreen({
     isFull,
     onCloseDialog,
     onOpenFull,
+    onAsk,
     onSaid,
+    onSwitchWorkspace,
     query,
     reload,
     transport,
@@ -462,9 +505,10 @@ export function TabsScreen({
     });
   }, [data, openItems, savedItems]);
 
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const visibleSelected = useMemo(
-    () => items.filter((it) => selectedIds.includes(it.id)),
-    [items, selectedIds]
+    () => items.filter((it) => selectedSet.has(it.id)),
+    [items, selectedSet]
   );
   const unseenCount = selectedIds.length - visibleSelected.length;
 
@@ -485,6 +529,14 @@ export function TabsScreen({
     const label = raw.replace(/^#+/, '');
     const names = tagNamesFromInput(raw);
     const offers: Array<{ id: string; title: string; sub: string; run: () => Promise<void> }> = [];
+    if (onAsk && startsAsRequest(raw)) {
+      offers.push({
+        id: 'make:ask',
+        title: `Do this: “${raw}”`,
+        sub: 'Shows what would change first',
+        run: async () => onAsk(raw),
+      });
+    }
     const who =
       targets.length === 0
         ? 'your pages'
@@ -531,7 +583,7 @@ export function TabsScreen({
       });
     }
     return offers;
-  }, [canCreate, onSaid, query, reload, targets, transport]);
+  }, [canCreate, onAsk, onSaid, query, reload, targets, transport]);
 
   const openItem = useCallback(
     async (item: TabListItem) => {
@@ -604,9 +656,7 @@ export function TabsScreen({
       failMsg: string,
       opts?: { skipActive?: boolean; confirmToken?: string }
     ) => {
-      const tabIds = list
-        .filter((t) => t.open && (!opts?.skipActive || !t.active) && t.tabId !== undefined)
-        .map((t) => t.tabId as number);
+      const tabIds = openTabIds(opts?.skipActive ? list.filter((t) => !t.active) : list);
       if (tabIds.length === 0) {
         if (op === 'stash.tabs') onSaid('Only open tabs can be saved and closed.');
         return;
@@ -647,6 +697,8 @@ export function TabsScreen({
     [onProblem, onSaid, reload]
   );
 
+  const closeSub = () => setSub({ kind: 'none' });
+
   const saveAndClose = useCallback(
     (list: readonly TabListItem[]) =>
       runTabOp(list, 'stash.tabs', 'Could not save and close those tabs.'),
@@ -676,9 +728,7 @@ export function TabsScreen({
           onSaid(res.summary);
         } else {
           const res = await transport.send('reading.add', {
-            tabIds: list
-              .filter((t) => t.open && t.tabId !== undefined)
-              .map((t) => t.tabId as number),
+            tabIds: openTabIds(list),
             keys: list.filter((t) => !t.open).map((t) => t.key),
           });
           onSaid(res.summary);
@@ -749,10 +799,12 @@ export function TabsScreen({
           e.preventDefault();
           e.stopPropagation();
           setRowMenu(null);
+          focusSearch();
         } else if (peekOpen) {
           e.preventDefault();
           e.stopPropagation();
           setPeekOpen(false);
+          focusSearch();
         } else if (selectedIds.length > 0) {
           e.preventDefault();
           e.stopPropagation();
@@ -898,6 +950,7 @@ export function TabsScreen({
     toggleSleep,
     toggleTagOnTargets,
     transport,
+    focusSearch,
   ]);
 
   const words = useMemo(() => searchWordsForHighlight(query), [query]);
@@ -920,7 +973,7 @@ export function TabsScreen({
 
   const renderRow = (item: TabListItem, idx: number) => {
     const highlighted = idx === safeActiveIndex;
-    const selected = selectedIds.includes(item.id);
+    const selected = selectedSet.has(item.id);
     const dimmed = hoverTag !== undefined && !item.tags.includes(hoverTag);
     const mins = readingMinutes(item);
     const titleParts = renderHighlighted(item.title, words);
@@ -1155,9 +1208,8 @@ export function TabsScreen({
     );
   }
   if (sub.kind !== 'none') {
-    const back = () => setSub({ kind: 'none' });
     const done = (msg: string, clear = false) => {
-      setSub({ kind: 'none' });
+      closeSub();
       if (clear) setSelectedIds([]);
       onSaid(msg);
       void reload();
@@ -1167,14 +1219,15 @@ export function TabsScreen({
         <TabsModalHost
           sub={sub}
           transport={transport}
-          onBack={back}
+          onBack={closeSub}
           onDone={done}
           onGroupOrSpace={async (mode, name, color, list) => {
             if (mode === 'group') {
-              const tabIds = list
-                .filter((t) => t.open && t.tabId !== undefined)
-                .map((t) => t.tabId as number);
-              const res = await transport.send('tabs.group', { tabIds, title: name, color });
+              const res = await transport.send('tabs.group', {
+                tabIds: openTabIds(list),
+                title: name,
+                color,
+              });
               done(res.summary, true);
             } else {
               const tagName = tagNamesFromInput(name)[0] ?? name.toLowerCase();
@@ -1287,6 +1340,17 @@ export function TabsScreen({
   const listActionLabel =
     filter === 'saved' ? 'Earlier sessions' : filter === 'reading' ? 'Add links' : undefined;
 
+  const selectAllBox = (
+    <input
+      type="checkbox"
+      className="cb"
+      data-part="checkbox"
+      aria-label="Select all"
+      checked={items.length > 0 && visibleSelected.length === items.length}
+      onChange={(e) => setSelectedIds(e.target.checked ? items.map((it) => it.id) : [])}
+    />
+  );
+
   const sortLayoutControls = (
     <span className="tools-right">
       <select
@@ -1325,7 +1389,10 @@ export function TabsScreen({
         key={activeItem.key}
         transport={transport}
         item={activeItem}
-        onClose={() => setPeekOpen(false)}
+        onClose={() => {
+          setPeekOpen(false);
+          focusSearch();
+        }}
         onOpenRelated={(url, key) => {
           void transport.send('results.open', { target: { kind: 'archive', key } }).catch(() => {
             window.open(url, '_blank', 'noopener');
@@ -1334,8 +1401,10 @@ export function TabsScreen({
       />
     ) : null;
 
+  const newsNode = query ? null : news;
   const mainColumn = (
     <div className="tabs-main">
+      {isFull ? newsNode : null}
       <div className="ask" data-part="search">
         <Icon name="search" />
         <div className="chips">
@@ -1376,17 +1445,46 @@ export function TabsScreen({
           onKeyDown={handleKeyPress}
         />
       </div>
+      {isFull ? null : newsNode}
+
+      {switchWarn ? (
+        <div
+          className="said"
+          data-part="message"
+          role="alertdialog"
+          aria-label="Switch workspace warning"
+        >
+          <span>{switchWarn.summary}</span>
+          <Button
+            variant="go"
+            onClick={() =>
+              void transport
+                .send('workspaces.switch', { id: switchWarn.id, acknowledge: true })
+                .then((res) => {
+                  setSwitchWarn(null);
+                  onSaid(res.summary);
+                  void reload();
+                  focusSearch();
+                })
+                .catch(() => onProblem('Could not switch workspace.'))
+            }
+          >
+            Switch to {switchWarn.name}
+          </Button>
+          <Button
+            onClick={() => {
+              setSwitchWarn(null);
+              focusSearch();
+            }}
+          >
+            Cancel
+          </Button>
+        </div>
+      ) : null}
 
       {!isPrefix && !isFull ? (
         <div className="filters" data-part="filters">
-          <input
-            type="checkbox"
-            className="cb"
-            data-part="checkbox"
-            aria-label="Select all"
-            checked={items.length > 0 && visibleSelected.length === items.length}
-            onChange={(e) => setSelectedIds(e.target.checked ? items.map((it) => it.id) : [])}
-          />
+          {selectAllBox}
           <fieldset className="pills" aria-label="Filters">
             {DIALOG_FILTER_KEYS.filter(
               (k) => k === filter || k !== 'snoozed' || counts.snoozed > 0
@@ -1413,14 +1511,7 @@ export function TabsScreen({
 
       {isFull && !isPrefix ? (
         <div className="list-head" data-part="list-head">
-          <input
-            type="checkbox"
-            className="cb"
-            data-part="checkbox"
-            aria-label="Select all"
-            checked={items.length > 0 && visibleSelected.length === items.length}
-            onChange={(e) => setSelectedIds(e.target.checked ? items.map((it) => it.id) : [])}
-          />
+          {selectAllBox}
           <strong>
             {items.length} {items.length === 1 ? 'page' : 'pages'}
           </strong>
@@ -1446,13 +1537,21 @@ export function TabsScreen({
                 () => {
                   setConfirmClose(null);
                   setSelectedIds([]);
+                  focusSearch();
                 }
               );
             }}
           >
             Close {confirmClose.tabIds.length} tabs
           </Button>
-          <Button onClick={() => setConfirmClose(null)}>Cancel</Button>
+          <Button
+            onClick={() => {
+              setConfirmClose(null);
+              focusSearch();
+            }}
+          >
+            Cancel
+          </Button>
         </div>
       ) : null}
 
@@ -1578,7 +1677,7 @@ export function TabsScreen({
                     <li
                       key={offer.id}
                       className={`row make-row${idx === activeIndex ? ' on' : ''}`}
-                      data-part="offer"
+                      data-part="row"
                       onClick={() => void offer.run()}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') void offer.run();
@@ -1588,7 +1687,7 @@ export function TabsScreen({
                         <Icon name="plus" />
                       </span>
                       <span className="what">
-                        <b>{offer.title}</b>
+                        <b data-part="row-title">{offer.title}</b>
                         <small>{offer.sub}</small>
                       </span>
                     </li>
@@ -1628,9 +1727,7 @@ export function TabsScreen({
         onCopyLinks={() => void copyLinks(visibleSelected, false)}
         onCopyMarkdown={() => void copyLinks(visibleSelected, true)}
         onMoveToWindow={(target) => {
-          const tabIds = visibleSelected
-            .filter((t) => t.open && t.tabId !== undefined)
-            .map((t) => t.tabId as number);
+          const tabIds = openTabIds(visibleSelected);
           if (tabIds.length === 0) return;
           runRpc(
             transport.send(
@@ -1671,7 +1768,10 @@ export function TabsScreen({
         open={rowMenu !== null}
         anchorRect={rowMenu ? { left: rowMenu.x, top: rowMenu.y, width: 1, height: 1 } : undefined}
         items={rowMenuItems}
-        onClose={() => setRowMenu(null)}
+        onClose={() => {
+          setRowMenu(null);
+          focusSearch();
+        }}
       />
     </div>
   );

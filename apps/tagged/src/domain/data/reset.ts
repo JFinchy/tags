@@ -12,6 +12,7 @@ import { CRASH_KEY } from '../context/crash';
 import { LINK_HOLDS_KEY } from '../context/dead-links';
 import { MERGE_UNDO_KEY } from '../context/duplicates';
 import { TAG_OFFERS_KEY } from '../context/group-watch';
+import { LATER_KEY } from '../context/news-later';
 import type { TaggedDb } from '../db';
 import { AUTO_USERS_KEY } from '../dev/auto-user';
 import { PRESET_MEMORY_PREFIX } from '../dev/presets';
@@ -40,6 +41,7 @@ import { PENDING_KEY, UNDO_KEY } from '../tags/subtree';
 import { isHttpUrl, normalisedKey, stripCredentials } from '../url-key';
 import { PRESENTING_STATE_KEY } from '../visibility/filter';
 import { LINKS_KEY, RECORDS_KEY, RENAMES_KEY, UNGROUPED_KEY } from '../workspaces/links';
+import { ACTIVE_WORKSPACE_KEY, SWITCH_WARNED_KEY } from '../workspaces/switch';
 import { DATA_LOCK } from './import';
 
 /**
@@ -182,6 +184,7 @@ export function resetData(deps: ResetDeps): Promise<ResetResult> {
             NOTE_KEY,
             READING_UNDO_KEY,
             SETUP_KEY,
+            LATER_KEY,
           ]);
           await db.meta.where('key').startsWith(GROUP_TRIM_PREFIX).delete();
           // A page still asking "Leave site?" would bring its tags and its group back once it
@@ -212,6 +215,7 @@ export function resetData(deps: ResetDeps): Promise<ResetResult> {
           AUTO_USERS_KEY,
           DUPLICATE_CLOSED_KEY,
           LINK_HOLDS_KEY,
+          ACTIVE_WORKSPACE_KEY,
         ]);
         await api.storage.local.remove(CRASH_KEY);
         await api.storage.local.remove([
@@ -225,6 +229,7 @@ export function resetData(deps: ResetDeps): Promise<ResetResult> {
           UI_NEXT_KEY,
           LAST_SWEEP_KEY,
           LOW_POWER_LOG_KEY,
+          SWITCH_WARNED_KEY,
         ]);
         // Also bumps the index generation, so a late embed cannot write into the emptied tables.
         await clearDerived(db);

@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PaletteTransport } from '../runtime-client';
-import { isReloadError, NextApp } from './next';
+import { NextApp as Frame, isReloadError } from './next';
+import { placeAt } from './places';
 
 afterEach(() => {
   cleanup();
@@ -17,6 +19,11 @@ function makeTransport(impl?: (op: string, args: unknown) => Promise<unknown>): 
     ) as unknown as PaletteTransport['send'],
   };
 }
+
+/** As the entries start it: only the full page has addresses. */
+const NextApp = (props: ComponentProps<typeof Frame>) => (
+  <Frame {...props} placeAt={props.surface === 'full-tab' ? placeAt : undefined} />
+);
 
 describe('four-tab NextApp frame (tags-wj8e)', () => {
   it.each([
@@ -35,7 +42,7 @@ describe('four-tab NextApp frame (tags-wj8e)', () => {
     expect(screen.queryByRole('button', { name: /home/i })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Tags' }));
-    expect(screen.getByRole('heading', { name: 'Tags' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'New tag' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     expect(await screen.findByRole('heading', { name: 'Settings' })).toBeTruthy();
@@ -236,6 +243,20 @@ describe('settings and History in the frame', () => {
     await there();
   });
 
+  it('an address of the old interface opens its new place, once', async () => {
+    window.location.hash = '#settings';
+    show('full-tab');
+    expect(await screen.findByRole('heading', { name: 'Settings' })).toBeTruthy();
+    expect(window.location.hash).toBe('');
+    await act(async () => {
+      window.location.hash = '#workspaces';
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    expect(screen.queryByRole('heading', { name: 'Settings' })).toBeNull();
+    const tab = screen.getByRole('button', { name: 'Workspaces' });
+    expect(tab.getAttribute('aria-current')).toBe('page');
+  });
+
   it('the leaf shows only in low power, and leads to its settings', async () => {
     show('popover');
     await act(async () => undefined);
@@ -271,5 +292,21 @@ describe('sent to a website’s rules from the dialog', () => {
     expect(await screen.findByText('Loading…')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Site' }).getAttribute('aria-current')).toBe('page');
     expect(spot && window.location.hash).not.toContain('spot');
+  });
+
+  it('shows the address bar’s search, also when the full page was already open', async () => {
+    const transport = makeTransport();
+    window.location.hash = '#search?q=a%20%26%20b';
+    render(<NextApp surface="full-tab" transport={transport} onUseOld={async () => undefined} />);
+    const box = async () =>
+      (await screen.findByRole('textbox', { name: 'Search tabs' })) as HTMLInputElement;
+    await waitFor(async () => expect((await box()).value).toBe('a & b'));
+    fireEvent.click(screen.getByRole('button', { name: 'Site' }));
+    await act(async () => {
+      window.location.hash = '#search?q=second';
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    await waitFor(async () => expect((await box()).value).toBe('second'));
+    window.location.hash = '';
   });
 });

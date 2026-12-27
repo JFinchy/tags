@@ -27,7 +27,12 @@ export function prototypeDriver({ html = PROTOTYPE, list = LIST } = {}): Driver 
       // Demo states live behind the side panel's buttons, which still work unseen.
       if (env.given) {
         const found = await page.evaluate((id) => {
-          const button = document.querySelector<HTMLElement>(`[data-show="${id}"]`);
+          // `map:After a crash`: a screen that only the App map leads to.
+          const button = id.startsWith('map:')
+            ? [...document.querySelectorAll<HTMLElement>('#map [data-do^="go:"]')].find(
+                (b) => b.textContent === id.slice(4)
+              )
+            : document.querySelector<HTMLElement>(`[data-show="${id}"]`);
           button?.click();
           return !!button;
         }, env.given);

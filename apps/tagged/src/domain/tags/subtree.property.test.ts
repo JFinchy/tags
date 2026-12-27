@@ -52,6 +52,8 @@ interface Last {
   before: Array<Set<string>>;
   untagged: Set<string>;
   added: Set<string>;
+  /** Taken off one copy of a page and put on its duplicate: there under its new or old name. */
+  moved: Set<string>;
   leftovers: Set<string>;
 }
 
@@ -134,7 +136,9 @@ async function run(commands: Command[]): Promise<void> {
         const key = `${c.page} ${fold(c.name)}`;
         leftovers.delete(key);
         last?.leftovers.delete(key);
-        if (last && !last.untagged.delete(key) && !before[c.page]?.has(fold(c.name))) {
+        if (last?.untagged.has(key) && c.dup) {
+          last.moved.add(key);
+        } else if (last && !last.untagged.delete(key) && !before[c.page]?.has(fold(c.name))) {
           last.added.add(key);
         }
       } else if (c.do === 'merge') {
@@ -160,6 +164,7 @@ async function run(commands: Command[]): Promise<void> {
       } else if (c.do === 'untag') {
         const done = await untagPage(db, url(c.page), c.name, clock);
         const key = `${c.page} ${fold(c.name)}`;
+        if (done) last?.moved.delete(key);
         if (done && last && !last.added.delete(key)) last.untagged.add(key);
       } else if (c.do === 'workspace') {
         if (!(await names()).some((n) => sameTag(n, c.name))) continue;
@@ -195,6 +200,16 @@ async function run(commands: Command[]): Promise<void> {
             expected.add(back);
           }
           for (const n of expected) expect([...(after[p] as Set<string>)]).toContain(n);
+          for (const key of (last as Last).moved) {
+            const [at, n] = key.split(' ') as [string, string];
+            if (Number(at) !== p) continue;
+            const old =
+              change.op === 'rename' ? fold(movedName(n, change.to, change.name) ?? n) : n;
+            expect(
+              [n, old].some((x) => after[p]?.has(x)),
+              `${n} or ${old}`
+            ).toBe(true);
+          }
           for (const n of after[p] as Set<string>) {
             if (!expected.has(n)) leftovers.add(`${p} ${n}`);
           }
@@ -226,7 +241,14 @@ async function run(commands: Command[]): Promise<void> {
           expect([...(after[p] as Set<string>)].sort()).toEqual([...new Set(expected)].sort());
         }
         if (done && done.moved.length > 0) {
-          last = { change, before, untagged: new Set(), added: new Set(), leftovers };
+          last = {
+            change,
+            before,
+            untagged: new Set(),
+            added: new Set(),
+            moved: new Set(),
+            leftovers,
+          };
           // A leftover follows its tag, unless the page had the new name in its own right.
           const own = (p: string, n: string) =>
             before[Number(p)]?.has(n) && !leftovers.has(`${p} ${n}`);
@@ -274,6 +296,15 @@ describe('tag changes under random sequences', () => {
       { do: 'merge', page: 1 },
       { do: 'undo' },
       { do: 'unmerge' },
+    ]);
+  });
+
+  it('a tag taken off a page and put on its duplicate survives Undo there', async () => {
+    await run([
+      { do: 'rename', name: 'a/b', to: 'a' },
+      { do: 'untag', page: 0, name: 'a' },
+      { do: 'tag', page: 0, name: 'a', dup: true },
+      { do: 'undo' },
     ]);
   });
 

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { report } from './compare';
 import { createExtensionDriver, PARITY_HTML } from './extension-driver';
-import { INSTEAD, STARTS, sizesOf, WAITING } from './extension-starts';
+import { CHROME_DRAWS, INSTEAD, STARTS, sizesOf, WAITING } from './extension-starts';
 import { runScenario } from './runner';
 import type { Scenario } from './scenario';
 
@@ -21,7 +21,12 @@ test.skip(!existsSync(PARITY_HTML), 'requires build:e2e parity.html');
 
 test('the screens still to be built are real scenarios', () => {
   const names = scenarios.map((s) => s.name);
-  for (const name of Object.keys({ ...WAITING, ...INSTEAD })) expect(names).toContain(name);
+  for (const name of Object.keys({ ...WAITING, ...INSTEAD, ...CHROME_DRAWS })) {
+    expect(names).toContain(name);
+  }
+  for (const file of Object.values(CHROME_DRAWS)) {
+    expect(existsSync(path.join(__dirname, '../..', file)), file).toBe(true);
+  }
 });
 
 const driver = createExtensionDriver();
@@ -33,7 +38,7 @@ const started: typeof driver = {
   },
 };
 
-for (const scenario of scenarios) {
+for (const scenario of scenarios.filter((s) => !(s.name in CHROME_DRAWS))) {
   for (const size of sizesOf(scenario)) {
     const theme = scenario.themes[0] ?? 'dark';
     const here: Scenario = {

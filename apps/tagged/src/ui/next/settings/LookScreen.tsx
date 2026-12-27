@@ -1,5 +1,6 @@
 import { type KeyboardEvent, useEffect } from 'react';
 import type { LookPatch, LookSettings } from '../../../domain/settings/look-settings';
+import { Small } from '../parts';
 import { SaidBar, Screen, Tick } from '../Screen';
 import { THEME_IDS, THEMES, type ThemeId } from '../themes/catalog';
 import { useRun } from '../use-rpc';
@@ -96,9 +97,7 @@ export function LookScreen({
         disabled={!look || state.busy}
         onChange={(tint) => save({ tint }, tint ? 'Tint is on.' : 'Tint is off.')}
       />
-      <p className="soft small">
-        Move over a theme, or use the arrow keys, to try it. Enter keeps it.
-      </p>
+      <Small>Move over a theme, or use the arrow keys, to try it. Enter keeps it.</Small>
       <SaidBar state={state} />
     </Screen>
   );

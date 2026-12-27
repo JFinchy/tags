@@ -51,19 +51,12 @@ export interface PageScreens extends SiteTools, Partial<TabsPageTools> {
   >;
 }
 
-/** The step a change made since `since` left in History, when it can be taken back. */
-export async function latestStep(transport: PaletteTransport, since: number) {
-  const { entries } = await transport.send('history.list', { limit: 1 });
-  const step = entries[0];
-  return step && step.at >= since && step.status === 'done' ? step.id : undefined;
-}
-
+/** Takes one step back, and says how that went. */
 export function undoStep(transport: PaletteTransport, id: string | undefined): Said['undo'] {
   if (!id) return undefined;
   return async () => {
     const r = await transport.send('history.undo', { id });
-    const why = r.notes.join(' ');
-    return r.ok ? `Undone.${why ? ` ${why}` : ''}` : `Not all of it could be undone. ${why}`;
+    return [r.ok ? 'Undone.' : 'Not all of it could be undone.', ...new Set(r.notes)].join(' ');
   };
 }
 

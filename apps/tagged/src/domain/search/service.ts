@@ -24,7 +24,6 @@ import {
   bumpGeneration,
   clearDerived,
   deleteAllText,
-  dropHistoryText,
   givenUp,
   purgePrivateDerived,
   readFailures,
@@ -256,7 +255,7 @@ export function createMeaningService(deps: MeaningDeps) {
     /** Turns the feature off and deletes the model, the vectors and the captured text. */
     async remove(): Promise<MeaningStatus> {
       await wipe();
-      await dropHistoryText(db, deps.locks);
+      await deleteAllText(db, deps.locks); // the copies kept for Undo
       return status();
     },
 
@@ -266,7 +265,7 @@ export function createMeaningService(deps: MeaningDeps) {
       const stored = await api.storage.local.get([MEANING_KEY, MODEL_STATUS_KEY]);
       if (Object.keys(stored).length === 0) return;
       try {
-        await wipe(); // the reset holds the lock of History, and empties it itself
+        await wipe(); // not `remove`: the reset holds its locks, and empties History itself
       } catch (e) {
         console.error('[tagged] could not remove the model', e);
         await stop();

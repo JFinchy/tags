@@ -115,6 +115,7 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   },
   'meta:tags.pending': { exempt: 'Tag names, site-rule ids and hashes of page keys.' },
   'meta:tags.nestedNote': none,
+  'meta:news.later': { exempt: 'Ids and hashes of what was put off: no URL, title or note.' },
   'meta:notice': { exempt: 'Fixed sentences with counts: no URL, title or note.' },
   'meta:taggedFolderId': none,
   'meta:shelfFolderId': none,
@@ -142,6 +143,10 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   'local:tagged.sites.localOnly': own,
   'local:taggedWorkspaceLinkRecords': {
     exempt: 'Titles and colours of workspace and thread groups, named by the person.',
+  },
+  'local:workspace.switchWarned': none,
+  'session:tagged.activeWorkspace': {
+    exempt: 'Active workspace id, name, colour, emoji and window id only: no page data.',
   },
 
   'session:tagged.tagOffers': { purge: (c) => purgePrivateTagOffers(c.api, c.isPrivate) },

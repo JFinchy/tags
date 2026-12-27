@@ -70,8 +70,8 @@ export function createLayoutHandlers<Ctx, D extends LayoutHandlerDeps>(options: 
         done: r.status === 'done' || r.status === 'windows',
         summary: r.summary,
       });
-      if (byTab) {
-        const was = await deps.api.tabs.get(args.tabId as number);
+      const besideTab = async (tabId: number) => {
+        const was = await deps.api.tabs.get(tabId);
         const res = await beside({ tabId: was.id });
         if ((res.status === 'done' || res.status === 'windows') && res.tabId !== undefined) {
           const sessionId = await getOrCreateSessionId(deps.api);
@@ -101,11 +101,13 @@ export function createLayoutHandlers<Ctx, D extends LayoutHandlerDeps>(options: 
           });
         }
         return reply(res);
-      }
+      };
+      if (byTab) return besideTab(args.tabId as number);
 
       // A saved page: the URL comes from our own records, as when it is opened any other way.
       const outcome: { r?: LayoutResult } = {};
-      const title = (await deps.db.pages.get(args.key as string))?.title;
+      const page = await deps.db.pages.get(args.key as string);
+      const title = page?.title;
       const opened = await openArchivePage(
         { api: deps.api, db: deps.db, now: deps.now, isPrivate: deps.isPrivate },
         args.key as string,
@@ -122,8 +124,31 @@ export function createLayoutHandlers<Ctx, D extends LayoutHandlerDeps>(options: 
         if (e instanceof NotOpened) return undefined;
         throw e;
       });
-      if (outcome.r) return reply(outcome.r);
-      if (opened?.status === 'jumped') return reply(await beside({ tabId: opened.tabId }));
+      if (outcome.r) {
+        const { tabId } = outcome.r;
+        if (tabId !== undefined && page && !deps.isPrivate(page.url)) {
+          await recordHistorySafe(deps.db, {
+            kind: 'layouts.change',
+            label: 'Opened a saved page beside a tab',
+            place: 'dialog',
+            at: deps.now(),
+            urls: [page.url],
+            isPrivate: deps.isPrivate,
+            parts: [
+              {
+                id: 'ly-0',
+                payload: {
+                  sessionId: await getOrCreateSessionId(deps.api),
+                  kind: 'opened',
+                  opened: { tabId, url: page.url },
+                },
+              },
+            ],
+          });
+        }
+        return reply(outcome.r);
+      }
+      if (opened?.status === 'jumped') return besideTab(opened.tabId);
       return { done: false, summary: 'That page could not be opened.' };
     },
   };

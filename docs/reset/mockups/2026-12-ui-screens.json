@@ -31,7 +31,7 @@
       "ticket": [
         "tags-qqed"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/address-bar.ts"
     },
     {
       "screen": "Ways in: First-time setup",
@@ -214,7 +214,7 @@
       "ticket": [
         "tags-c06m"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/say-what-you-want.ts"
     },
     {
       "screen": "Tabs: What’s worth keeping?",
@@ -228,14 +228,14 @@
       "ticket": [
         "tags-p7xl"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/tags-view.ts"
     },
     {
       "screen": "Tags: Tags inside tags",
       "ticket": [
         "tags-p7xl"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/tags-nested.ts"
     },
     {
       "screen": "Tags: Number keys",
@@ -249,28 +249,28 @@
       "ticket": [
         "tags-54nb"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/tags-emoji.ts"
     },
     {
       "screen": "Tags: Suggested tags",
       "ticket": [
         "tags-8jfy"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/tags-suggested.ts"
     },
     {
       "screen": "Workspaces: Tags in, tags left out",
       "ticket": [
         "tags-4f94"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/workspaces-view.ts"
     },
     {
       "screen": "Workspaces: Switch to one, put the rest away",
       "ticket": [
         "tags-yft3"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/workspaces-switch.ts"
     },
     {
       "screen": "Workspaces: A project, sorted by kind",
@@ -306,7 +306,7 @@
         "tags-yft3",
         "tags-zrwy"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/workspaces-at.ts"
     },
     {
       "screen": "Site: Rules",
@@ -468,35 +468,35 @@
       "ticket": [
         "tags-c1qp"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/news-crash.ts"
     },
     {
       "screen": "When something happens: A pull request was merged",
       "ticket": [
         "tags-c1qp"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/news-merged.ts"
     },
     {
       "screen": "When something happens: A habit it noticed",
       "ticket": [
         "tags-c1qp"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/news-habit.ts"
     },
     {
       "screen": "When something happens: You renamed a tab group",
       "ticket": [
         "tags-c1qp"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/news-renamed.ts"
     },
     {
       "screen": "When something happens: Tabs that belong to a workspace",
       "ticket": [
         "tags-c1qp"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/news-group-tags.ts"
     },
     {
       "screen": "When something happens: A page you saved before",
@@ -793,7 +793,7 @@
       "ticket": [
         "tags-c06m"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-ask.ts"
     },
     {
       "screen": "What to try: Side by side",
@@ -809,7 +809,7 @@
       "ticket": [
         "tags-c1qp"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-news.ts"
     },
     {
       "screen": "What to try: Tags inside tags",
@@ -841,7 +841,7 @@
       "ticket": [
         "tags-qqed"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-address-bar.ts"
     },
     {
       "screen": "What to try: Backup, import and checks",

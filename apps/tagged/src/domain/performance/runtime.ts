@@ -125,7 +125,10 @@ export interface PerformanceRuntime {
   sync(): Promise<CheckResult>;
   view(): Promise<PerformanceView>;
   status(): Promise<PerformanceStatus>;
-  flagAction(action: FlagAction): Promise<FlagActionResult>;
+  flagAction(
+    action: FlagAction,
+    onShelved?: PerformanceDeps['onShelved']
+  ): Promise<FlagActionResult>;
   /** `>low power`: the session-only manual switch. */
   setManual(on: boolean): Promise<{ summary: string; state: LowPowerState }>;
   toggleManual(): Promise<{ summary: string; state: LowPowerState }>;
@@ -376,8 +379,10 @@ export function createPerformanceRuntime(
       cached = state;
       return { lowPower: { on: state.on, reasons: state.reasons }, flagged: flagged.size };
     },
-    flagAction: (action) =>
-      deps.locks.request(PERFORMANCE_LOCK, () => applyFlagAction(wiredDeps, action)),
+    flagAction: (action, onShelved) =>
+      deps.locks.request(PERFORMANCE_LOCK, () =>
+        applyFlagAction(onShelved ? { ...wiredDeps, onShelved } : wiredDeps, action)
+      ),
     setManual,
     toggleManual: async () => setManual(!(await readLowPowerState(api)).manual),
     recordBattery: async (r) => {

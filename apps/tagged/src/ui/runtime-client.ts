@@ -1,5 +1,6 @@
 import { browser } from 'wxt/browser';
-import { type MessageMap, type MessageOp, sendMessage } from '../background/messages';
+import type { MessageMap, MessageOp } from '../background/messages';
+import { sendMessage } from '../background/send';
 
 /** The extension-page transport. This is deliberately distinct from the web app's HTTP client. */
 export interface PaletteTransport {

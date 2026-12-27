@@ -46,14 +46,19 @@ export function VirtualList<T>({
       if (scroller.clientHeight > 0) setViewHeight(scroller.clientHeight);
     };
     syncHeight();
+    let rafId = 0;
     const onScroll = () => {
-      setScrollTop(scroller.scrollTop);
       if (
         onNearEndRef.current &&
         scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 200
       ) {
         onNearEndRef.current();
       }
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        setScrollTop(scroller.scrollTop);
+      });
     };
     scroller.addEventListener('scroll', onScroll, { passive: true });
     let ro: ResizeObserver | undefined;
@@ -62,6 +67,7 @@ export function VirtualList<T>({
       ro.observe(scroller);
     }
     return () => {
+      if (rafId) cancelAnimationFrame(rafId);
       scroller.removeEventListener('scroll', onScroll);
       ro?.disconnect();
     };

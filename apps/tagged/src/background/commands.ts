@@ -1,3 +1,4 @@
+import { describeClosed } from '../domain/bulk/close';
 import type { TaggedDb } from '../domain/db';
 import { LAYOUT_SHORTCUTS, runLayout } from '../domain/layouts/commands';
 import { withPartners } from '../domain/layouts/pairs';
@@ -7,6 +8,7 @@ import { siteStashOptions } from '../domain/sites/stash-options';
 import { type StashResult, stashTabs } from '../domain/stash';
 import { type ChromeApi, PRIVATE_WINDOW_MESSAGE } from '../platform/chrome-api';
 import type { LockManager } from '../platform/locks';
+import { recordStash } from './closed-steps';
 import {
   canInjectPopover,
   mintPopoverUrl,
@@ -201,11 +203,19 @@ async function stashShortcut(deps: BackgroundDeps): Promise<CommandResult> {
     return { status: 'failed', error: PRIVATE_WINDOW_MESSAGE };
   }
   await deps.sites.ready();
-  const result = await stashTabs(deps.api, deps.db, await withPartners(deps.api, [current]), {
+  const tabs = await withPartners(deps.api, [current]);
+  const before = await Promise.all(tabs.map((t) => describeClosed(deps.api, t, t.index)));
+  const result = await stashTabs(deps.api, deps.db, tabs, {
     now: deps.now,
     locks: deps.locks,
     ...siteStashOptions(deps.sites, deps.api),
   });
+  await recordStash(
+    { ...deps, isPrivate: (url) => deps.sites.isPrivateUrl(url) },
+    'dialog',
+    before,
+    result
+  ).catch(() => undefined);
   const summary = summariseStash(result);
   deps.report?.(summary);
   // `✓` only when the tab really went; anything left open (private, shared, failed) is `!`.

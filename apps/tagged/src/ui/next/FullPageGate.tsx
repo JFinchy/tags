@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { FullSpot } from '../../background/full-spots';
+import { Button } from './parts';
 
 export interface FullPageGateProps {
   spot: FullSpot;
@@ -31,21 +32,13 @@ export function FullPageGate({ spot, title, reason, onOpenFull, onBack }: FullPa
     <section className="panel" data-part="panel" aria-label={title}>
       <div className="panel-head" data-part="panel-head">
         <h2 data-part="panel-title">{title}</h2>
-        <button type="button" className="btn" data-part="button" onClick={onBack}>
-          Back
-        </button>
+        <Button onClick={onBack}>Back</Button>
       </div>
       <p className="soft">{reason}</p>
       <div className="panel-actions">
-        <button
-          type="button"
-          className="btn go"
-          data-part="button"
-          disabled={opening}
-          onClick={() => void open()}
-        >
+        <Button variant="go" disabled={opening} onClick={() => void open()}>
           Open the full page
-        </button>
+        </Button>
       </div>
     </section>
   );

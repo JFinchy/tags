@@ -3,7 +3,8 @@ import { formatAge } from '../../../shelf-format';
 import { Button } from '../../parts';
 import { Line, many, SaidBar, Screen, Waiting } from '../../Screen';
 import { useLoad, useRun } from '../../use-rpc';
-import { latestStep, type Result, type ScreenProps, undoStep } from '../kit';
+import { type Result, type ScreenProps, undoStep } from '../kit';
+import { latestStep } from './steps';
 
 type Item = Result<'tabs.list'>['open'][number];
 export type Pile = 'save' | 'keep';

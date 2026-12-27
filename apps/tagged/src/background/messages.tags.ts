@@ -16,6 +16,7 @@ import {
   tagTree,
 } from '../domain/tags/match';
 import { fold, naturalCompare } from '../domain/tags/names';
+import { siteOf } from '../domain/tags/site';
 import {
   applyChange,
   moveTarget,
@@ -28,6 +29,11 @@ import {
   TagMoveError,
   undoChange,
 } from '../domain/tags/subtree';
+import { newTag } from '../domain/tags/tags';
+import { emojiOf, MAX_ABOUT, textOf } from '../domain/text-fields';
+import { isHttpUrl, normalisedKey } from '../domain/url-key';
+import type { ChromeApi } from '../platform/chrome-api';
+import type { Place } from './access';
 import { recordHistorySafe } from './history-wire';
 
 export interface TagRow {
@@ -42,6 +48,17 @@ export interface TagRow {
   colorSet: boolean;
   /** No colour of its own: it follows a parent. */
   inherits: boolean;
+  emoji?: string;
+  about?: string;
+}
+
+export interface TagSuggestionItem {
+  key: string;
+  url: string;
+  title: string;
+  site: string;
+  tag: string;
+  reason: string;
 }
 
 export interface TagPreview {
@@ -62,13 +79,31 @@ export interface TagMessages {
     result: { rows: TagRow[]; undo?: string; finishing?: true };
   };
   'tags.preview': { args: TagChange; result: { preview?: TagPreview; error?: string } };
-  'tags.apply': { args: TagChange; result: { summary: string; done: boolean } };
+  'tags.apply': { args: TagChange; result: { summary: string; done: boolean; to?: string } };
   'tags.undo': { args: Record<string, never>; result: { summary: string } };
   'tags.setColor': { args: { name: string; color: TagColor | null }; result: { done: boolean } };
+  'tags.saveMeta': {
+    args: {
+      name: string;
+      about?: string | null;
+      emoji?: string | null;
+      color?: TagColor | null;
+    };
+    result: { summary: string; done: boolean; name: string };
+  };
+  'tags.suggestions': {
+    args: Record<string, never>;
+    result: { items: TagSuggestionItem[] };
+  };
+  'tags.refuseSuggestion': {
+    args: { key: string; url: string };
+    result: { done: boolean };
+  };
   'tags.dismissNote': { args: Record<string, never>; result: { done: boolean } };
 }
 
 type TagDeps = FinishDeps & {
+  api: ChromeApi;
   db: TaggedDb;
   now: () => number;
   isPrivate: (url: string) => boolean;
@@ -105,7 +140,7 @@ async function countPages(deps: TagDeps): Promise<Map<string, number>> {
   return counts;
 }
 
-export function createTagHandlers<Ctx>(guards: {
+export function createTagHandlers<Ctx extends { place?: Place }>(guards: {
   bad: () => Error;
   requireFullTab: (ctx: Ctx | undefined) => void;
   refusePopover: (ctx: Ctx | undefined) => void;
@@ -157,6 +192,8 @@ export function createTagHandlers<Ctx>(guards: {
           ...(node.item ? { color: colors[node.item.name] } : {}),
           colorSet: node.item?.colorSet === true,
           inherits: node.item?.inherits === true && node.item.colorSet !== true,
+          ...(node.item?.emoji ? { emoji: node.item.emoji } : {}),
+          ...(node.item?.about ? { about: node.item.about } : {}),
         });
         node.children.forEach(walk);
       };
@@ -229,7 +266,11 @@ export function createTagHandlers<Ctx>(guards: {
           await finishTagChange(deps);
           const summary = (await readUndoRecord(deps.db))?.summary ?? 'Done';
           const rest = (await unfinished(deps)) ? `. ${FINISHING}` : '';
-          return { summary: `${summary}${rest}`, done: true };
+          return {
+            summary: `${summary}${rest}`,
+            done: true,
+            ...(checked.op === 'rename' ? { to: checked.to } : {}),
+          };
         } catch (e) {
           if (e instanceof TagMoveError) return { summary: e.message, done: false };
           throw e;
@@ -258,23 +299,198 @@ export function createTagHandlers<Ctx>(guards: {
       const wanted = name(args.name);
       const color = args.color;
       if (color !== null && !(TAG_COLORS as readonly unknown[]).includes(color)) throw bad();
-      const tag = await deps.db.tags.where('key').equals(fold(wanted)).first();
-      if (!tag || !sameTag(tag.name, wanted)) return { done: false };
-      const { colorSet: _was, ...rest } = tag;
-      const next =
-        color === null
-          ? { ...rest, inherits: true }
-          : { ...rest, color: color as TagColor, colorSet: true };
-      await deps.db.tags.put(next);
-      await recordHistorySafe(deps.db, {
-        kind: 'tags.subtree',
-        label: `Changed color of #${tag.name}`,
-        place: 'dialog',
-        at: deps.now(),
-        parts: [
-          { id: 'tc-0', payload: { op: 'setColor', tagId: tag.id, before: tag, after: next } },
-        ],
+      return deps.locks.request(DATA_LOCK, async () => {
+        const tag = await deps.db.tags.where('key').equals(fold(wanted)).first();
+        if (!tag || !sameTag(tag.name, wanted)) return { done: false };
+        const { colorSet: _was, ...rest } = tag;
+        const next =
+          color === null
+            ? { ...rest, inherits: true }
+            : { ...rest, color: color as TagColor, colorSet: true };
+        await deps.db.tags.put(next);
+        await recordHistorySafe(deps.db, {
+          kind: 'tags.subtree',
+          label: `Changed color of #${tag.name}`,
+          place: ctx?.place ?? 'page',
+          at: deps.now(),
+          parts: [
+            { id: 'tc-0', payload: { op: 'setColor', tagId: tag.id, before: tag, after: next } },
+          ],
+        });
+        return { done: true };
       });
+    },
+
+    async 'tags.saveMeta'(raw: unknown, deps: TagDeps, ctx?: Ctx) {
+      requireFullTab(ctx);
+      const args = object(raw, ['name', 'about', 'emoji', 'color']);
+      const wanted = name(args.name).trim();
+      if (!wanted) throw bad();
+      if (
+        args.color !== undefined &&
+        args.color !== null &&
+        !(TAG_COLORS as readonly unknown[]).includes(args.color)
+      ) {
+        throw bad();
+      }
+      if (
+        args.about !== undefined &&
+        args.about !== null &&
+        (typeof args.about !== 'string' || args.about.length > MAX_ABOUT)
+      ) {
+        throw bad();
+      }
+      if (args.emoji !== undefined && args.emoji !== null && args.emoji !== '') {
+        if (!emojiOf(args.emoji)) throw bad();
+      }
+      const now = deps.now();
+      return deps.locks.request(DATA_LOCK, async () => {
+        const before = await deps.db.tags.where('key').equals(fold(wanted)).first();
+        const tag = before ?? newTag(wanted, now);
+        const { colorSet: _cs, about: _ab, emoji: _em, inherits: _inh, ...base } = tag;
+        const nextAbout =
+          args.about === undefined
+            ? tag.about
+            : args.about === null
+              ? undefined
+              : textOf(args.about, MAX_ABOUT);
+        const nextEmoji =
+          args.emoji === undefined
+            ? tag.emoji
+            : args.emoji === null || args.emoji === ''
+              ? undefined
+              : emojiOf(args.emoji);
+        const nextColor =
+          args.color === undefined
+            ? tag.color
+            : args.color === null
+              ? tag.color
+              : (args.color as TagColor);
+        const nextColorSet =
+          args.color === undefined ? tag.colorSet : args.color === null ? undefined : true;
+        const nextInherits =
+          args.color === undefined ? tag.inherits : args.color === null ? true : undefined;
+        const next = {
+          ...base,
+          color: nextColor,
+          ...(nextColorSet ? { colorSet: true } : {}),
+          ...(nextInherits ? { inherits: true } : {}),
+          ...(nextAbout !== undefined ? { about: nextAbout } : {}),
+          ...(nextEmoji !== undefined ? { emoji: nextEmoji } : {}),
+        };
+        await deps.db.tags.put(next);
+        if (before) {
+          await recordHistorySafe(deps.db, {
+            kind: 'tags.subtree',
+            label: `Updated #${next.name}`,
+            place: ctx?.place ?? 'page',
+            at: now,
+            parts: [
+              { id: 'tm-0', payload: { op: 'saveMeta', tagId: tag.id, before, after: next } },
+            ],
+          });
+        }
+        return {
+          summary: before ? `Saved #${next.name}.` : `Created #${next.name}.`,
+          done: true,
+          name: next.name,
+        };
+      });
+    },
+
+    async 'tags.suggestions'(raw: unknown, deps: TagDeps, ctx?: Ctx) {
+      requireFullTab(ctx);
+      object(raw, []);
+      await deps.sites.ready();
+      const [tabs, pages, tags, refusals] = await Promise.all([
+        deps.api.tabs.query({}).catch(() => []),
+        deps.db.pages.toArray(),
+        deps.db.tags.toArray(),
+        deps.db.refusals.toArray(),
+      ]);
+      const refused = new Set(refusals.map((r) => r.key));
+      const tagById = new Map(tags.map((t) => [t.id, t]));
+      const pageByKey = new Map(pages.map((p) => [p.key, p]));
+      const siteTagCounts = new Map<string, Map<string, number>>();
+      for (const p of pages) {
+        if (p.tagIds.length === 0 || deps.isPrivate(p.url)) continue;
+        const host = siteOf(p.url);
+        if (!host) continue;
+        const counts = siteTagCounts.get(host) ?? new Map<string, number>();
+        for (const id of p.tagIds) {
+          const t = tagById.get(id);
+          if (t) counts.set(t.name, (counts.get(t.name) ?? 0) + 1);
+        }
+        siteTagCounts.set(host, counts);
+      }
+
+      const items: TagSuggestionItem[] = [];
+      const seenKeys = new Set<string>();
+      for (const t of tabs) {
+        if (t.pinned || t.incognito) continue;
+        const url = t.url || t.pendingUrl || '';
+        if (!isHttpUrl(url) || deps.isPrivate(url)) continue;
+        let key: string;
+        try {
+          key = normalisedKey(url);
+        } catch {
+          continue;
+        }
+        if (seenKeys.has(key) || refused.has(key)) continue;
+        const existing = pageByKey.get(key);
+        if (existing && existing.tagIds.length > 0) continue;
+
+        const host = siteOf(url) ?? '';
+        // 1. Site rule default tags (via real site-rule matcher).
+        const resolved = deps.sites.resolve(url);
+        const ruleTag = resolved.fields.defaultTags[0];
+        if (ruleTag) {
+          seenKeys.add(key);
+          items.push({
+            key,
+            url,
+            title: t.title || url,
+            site: host,
+            tag: ruleTag,
+            reason: `Site rule for ${host}`,
+          });
+          continue;
+        }
+        // 2. Most common tag used on other public pages from the same site.
+        const counts = siteTagCounts.get(host);
+        if (counts && counts.size > 0) {
+          const best = [...counts.entries()].sort(
+            (a, b) => b[1] - a[1] || a[0].localeCompare(b[0])
+          )[0];
+          if (best) {
+            seenKeys.add(key);
+            items.push({
+              key,
+              url,
+              title: t.title || url,
+              site: host,
+              tag: best[0],
+              reason: `${best[1]} other ${host} ${best[1] === 1 ? 'page uses' : 'pages use'} #${best[0]}`,
+            });
+          }
+        }
+      }
+      return { items };
+    },
+
+    async 'tags.refuseSuggestion'(raw: unknown, deps: TagDeps, ctx?: Ctx) {
+      requireFullTab(ctx);
+      const args = object(raw, ['key', 'url']);
+      if (typeof args.key !== 'string' || typeof args.url !== 'string') throw bad();
+      if (!isHttpUrl(args.url) || deps.isPrivate(args.url)) return { done: false };
+      let key: string;
+      try {
+        key = normalisedKey(args.url);
+      } catch {
+        throw bad();
+      }
+      if (args.key !== key) throw bad();
+      await deps.db.refusals.put({ key, at: deps.now() });
       return { done: true };
     },
 

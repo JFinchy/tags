@@ -1049,3 +1049,137 @@ describe('"close other tabs" and the tabs the palette is using', () => {
     expect(found[0]?.items.map((i) => i.detail)).toEqual(['other.example']);
   });
 });
+
+describe('the new screen: words, leaving out, and History', () => {
+  const more = async (text: string) => {
+    const reply = await plan({ text, more: true, typing: true });
+    if (reply.status !== 'preview') throw new Error(JSON.stringify(reply));
+    return reply.preview;
+  };
+  const go = (p: { choice: Choice; token: string }, skip?: number[]) =>
+    run({ choice: p.choice, token: p.token, ...(skip ? { skip } : {}) });
+  const undoStep = async (step: string | undefined) =>
+    (await send<{ ok: boolean }>('history.undo', { id: step })).value;
+  const web = async () => (await urls()).filter((u) => u?.startsWith('http'));
+
+  it('the old interface still understands no more than before', async () => {
+    open('https://a.example/', 'Lisbon');
+    for (const text of ['tag the lisbon tabs as travel', 'close duplicates', 'mute everything']) {
+      expect((await plan({ text })).status, text).toBe('closest');
+    }
+  });
+
+  it('closes the extra copies and brings them back from History', async () => {
+    open('https://a.example/', 'A');
+    open('https://a.example/', 'A');
+    open('https://b.example/', 'B');
+    const p = await more('close duplicates');
+    expect(p.items).toHaveLength(1);
+    const done = await go(p);
+    expect(done).toMatchObject({ status: 'done', step: expect.any(String) });
+    expect(await web()).toEqual(['https://a.example/', 'https://b.example/']);
+    expect(await undoStep('step' in done ? done.step : undefined)).toMatchObject({ ok: true });
+    expect((await web()).filter((u) => u === 'https://a.example/')).toHaveLength(2);
+  });
+
+  it('an extra copy put back since is not opened a third time; done again closes one', async () => {
+    const [first] = [open('https://a.example/', 'A'), open('https://a.example/', 'A')];
+    for (const words of ['close duplicates', 'save duplicates']) {
+      const done = await go(await more(words));
+      const step = 'step' in done ? done.step : undefined;
+      expect(await web(), words).toHaveLength(1);
+      await undoStep(step);
+      expect(await web(), words).toHaveLength(2);
+      await send('history.redo', { id: step });
+      expect(await web(), words).toHaveLength(1);
+      open('https://a.example/', 'A');
+      await undoStep(step);
+      expect(await web(), words).toHaveLength(2);
+    }
+    expect(first).toBeDefined();
+  });
+
+  it('leaves out what was left out, and only that', async () => {
+    open('https://github.com/a', 'A');
+    const kept = open('https://github.com/b', 'B');
+    open('https://github.com/c', 'C');
+    const p = await more('save github.com tabs');
+    expect(p.items.map((i) => i.tabId)).toContain(kept.id);
+    const done = await go(p, [kept.id]);
+    expect(done).toMatchObject({ status: 'done', step: expect.any(String) });
+    expect(await web()).toEqual(['https://github.com/b']);
+    expect(await undoStep('step' in done ? done.step : undefined)).toMatchObject({ ok: true });
+    expect((await web()).sort()).toEqual([
+      'https://github.com/a',
+      'https://github.com/b',
+      'https://github.com/c',
+    ]);
+  });
+
+  it('suspends, snoozes and closes without the ones left out', async () => {
+    const ids = ['a', 'b', 'c'].map((x) => open(`https://github.com/${x}`, x).id);
+    await go(await more('suspend github.com tabs'), [ids[0] as number]);
+    expect((await asleep()).sort()).toEqual(['https://github.com/b', 'https://github.com/c']);
+    await go(await more('snooze github.com until tomorrow'), [ids[0] as number]);
+    expect(await web()).toEqual(['https://github.com/a']);
+    expect((await e.db.snoozes.toArray())[0]?.items).toHaveLength(2);
+  });
+
+  it('refuses to leave out a tab that is not in the preview, or all of them', async () => {
+    const a = open('https://github.com/a', 'A');
+    const other = open('https://other.example/', 'O');
+    const p = await more('close github.com tabs');
+    for (const skip of [[other.id], [a.id], ['1'], [1.5]]) {
+      const r = await send('request.run', { choice: p.choice, token: p.token, skip });
+      expect(r.error, String(skip)).toBe('bad-request');
+    }
+    expect(await web()).toContain('https://github.com/a');
+  });
+
+  it('tags, groups and mutes the tabs with those words', async () => {
+    const lisbon = open('https://a.example/', 'Lisbon hotels');
+    open('https://b.example/', 'Bread');
+    const p = await more('tag the lisbon tabs as travel');
+    expect(p.summary).toContain('Tag 1 tab as “travel”');
+    const done = await go(p);
+    expect(done).toMatchObject({ summary: 'Added #travel to 1 tab', step: expect.any(String) });
+    const page = (await e.db.pages.toArray())[0];
+    expect(page?.tagIds).toHaveLength(1);
+    await go(await more('group lisbon as Trip'));
+    const group = (await e.api.tabs.get(lisbon.id)).groupId as number;
+    expect((await e.api.tabGroups.get(group)).title).toBe('Trip');
+    expect(await plan({ text: 'mute everything', more: true })).toMatchObject({
+      status: 'closest',
+      message: expect.stringContaining('nothing would happen'),
+    });
+  });
+
+  it('a tag may have a name the box refuses to act on, but the rest may not', async () => {
+    open('https://a.example/', 'Lisbon');
+    expect((await more('tag lisbon as private')).choice.value).toBe('private');
+    expect((await plan({ text: 'tag private tabs as x', more: true })).status).toBe('refused');
+  });
+
+  it('names no private page, in any window', async () => {
+    await e.sites.create({ pattern: 'secret.example', private: true });
+    open('https://secret.example/', 'Lisbon secret');
+    expect((await plan({ text: 'tag lisbon as x', more: true })).status).toBe('closest');
+    const all = await plan({ text: 'read all tabs later', more: true });
+    expect(JSON.stringify(all)).not.toContain('secret');
+  });
+
+  it('asks again when a tab changed between the preview and Do it', async () => {
+    open('https://a.example/', 'Lisbon');
+    const p = await more('tag lisbon as travel');
+    open('https://b.example/', 'Lisbon two');
+    expect(await go(p)).toMatchObject({ status: 'preview', changed: true });
+    expect(await e.db.tags.count()).toBe(0);
+  });
+
+  it('asks a model nothing while typing', async () => {
+    open('https://github.com/a', 'A');
+    reply({ command: 'tidy' });
+    await plan({ text: 'close github.com tabs', more: true, typing: true });
+    expect(server.seen).toHaveLength(0);
+  });
+});

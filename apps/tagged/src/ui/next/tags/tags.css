@@ -1,0 +1,29 @@
+.tagged-next .tags-shell,.tagged-next .tags-tools,.tagged-next .tags-list,.tagged-next .tags-form,.tagged-next .tags-field-label,.tagged-next .emoji-picker,.tagged-next .emoji-pop,.tagged-next .suggest,.tagged-next .suggest .sort .what{display:flex;flex-direction:column}
+.tagged-next .tags-shell{height:100%;min-height:0;gap:10px}
+.tagged-next .tags-tools,.tagged-next .tags-list,.tagged-next .emoji-picker,.tagged-next .emoji-pop,.tagged-next .suggest{gap:8px}
+.tagged-next .tags-line,.tagged-next .tags-sec-head,.tagged-next .tags-row-actions,.tagged-next .emoji-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tagged-next .tags-line .field{flex:1 1 200px}
+.tagged-next .tags-list{flex:1;min-height:0;overflow:auto}
+.tagged-next .section.nest{margin-left:24px}
+.tagged-next .section.drop-over{outline:2px dashed var(--accent,#22c55e);outline-offset:2px}
+.tagged-next .tags-sec-head .fold{display:inline-flex;align-items:center;gap:6px;background:none;border:0;padding:0;color:inherit;cursor:pointer}
+.tagged-next .tags-sec-head .fold[aria-expanded='false'] svg{transform:rotate(-90deg)}
+.tagged-next .tags-pages{list-style:none;margin:4px 0 0;padding:0}
+.tagged-next .tags-empty-line{padding:6px}
+.tagged-next .tags-pick{background:none;border:0;padding:0;font:inherit;color:inherit;text-align:left;cursor:pointer;flex:1;min-width:0;display:grid}
+.tagged-next .tags-pick:focus-visible{outline:2px solid var(--accent,#22c55e);outline-offset:2px;border-radius:6px}
+.tagged-next .tags-inline-actions{display:flex;gap:10px;padding:2px 0}
+.tagged-next .tags-form{gap:12px}
+.tagged-next .tags-field-label{gap:4px;font-size:13px}
+.tagged-next .tags-preview{padding:10px 12px;border-radius:10px;background:var(--well)}
+.tagged-next .tags-warn{color:var(--warn,#d97706)}
+.tagged-next .tags-check{display:inline-flex;align-items:center;gap:6px;margin-top:6px}
+.tagged-next .emoji-chip,.tagged-next .emoji-cell{background:var(--well);border:0;border-radius:8px;cursor:pointer;padding:4px 6px;font-size:18px;line-height:1.2}
+.tagged-next .emoji-pop{padding:10px;border-radius:10px;background:var(--well)}
+.tagged-next .emoji-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(34px,1fr));gap:4px;max-height:180px;overflow:auto}
+.tagged-next .suggest{padding:12px;border-radius:12px;background:var(--well)}
+.tagged-next .suggest .sort{display:flex;align-items:center;gap:8px}
+.tagged-next .suggest .sort .what{flex:1;min-width:0}
+@media(max-width:360px){.tagged-next .section.nest{margin-left:10px}.tagged-next .tags-line .field{flex:1 1 100%;min-width:0}.tagged-next .tags-sec-head,.tagged-next .tags-inline-actions,.tagged-next .suggest .sort{flex-wrap:wrap;min-width:0}}
+@media(forced-colors:active){.tagged-next .section.drop-over,.tagged-next .tags-pages .row.picked{outline:2px solid Highlight;outline-offset:-2px}.tagged-next .tags-pages .row:focus-visible,.tagged-next .tags-sec-head .fold:focus-visible,.tagged-next .emoji-chip:focus-visible,.tagged-next .emoji-cell:focus-visible{outline:2px solid Highlight;outline-offset:2px}}
+@media(prefers-reduced-motion:reduce){.tagged-next .tags-sec-head .fold svg{transition:none}}

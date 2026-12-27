@@ -24,6 +24,8 @@ export function WindowGroupsList({
   onMoveToWindow,
   renderRow,
 }: WindowGroupsListProps) {
+  const indexById = new Map<string, number>();
+  for (let i = 0; i < items.length; i += 1) indexById.set(items[i]!.id, i);
   const closed = items.filter((it) => !it.open);
   return (
     <>
@@ -54,7 +56,7 @@ export function WindowGroupsList({
               {win.focused ? 'This window' : `Window ${wi + 1}`}{' '}
               <span className="soft small">{winItems.length}</span>
             </h3>
-            <ul>{winItems.map((it) => renderRow(it, items.indexOf(it)))}</ul>
+            <ul>{winItems.map((it) => renderRow(it, indexById.get(it.id) ?? 0))}</ul>
           </section>
         );
       })}
@@ -63,7 +65,7 @@ export function WindowGroupsList({
           <h3 className="win" data-part="group-head">
             Not open <span className="soft small">{closed.length}</span>
           </h3>
-          <ul>{closed.map((it) => renderRow(it, items.indexOf(it)))}</ul>
+          <ul>{closed.map((it) => renderRow(it, indexById.get(it.id) ?? 0))}</ul>
         </section>
       ) : null}
     </>
