@@ -2,6 +2,7 @@ import type { ChromeApi, Tab, TabGroup } from '../../platform/chrome-api';
 import { TAB_GROUP_ID_NONE } from '../../platform/chrome-api';
 import type { PageMeta, Snooze, Tag, TagColor, TaggedDb } from '../db';
 import type { MruTracker } from '../mru';
+import { isArchived } from '../old/old';
 import type { ReadingRow, ReadingStatus } from '../reading/types';
 import { workCollapseOptions } from '../settings';
 import type { SiteLookup } from '../sites/registry';
@@ -20,6 +21,7 @@ import { chipOf } from '../work/chip';
 import { matchWorkspace } from '../workspaces/match';
 import { projectTags } from '../workspaces/project-tags';
 import type { Workspace } from '../workspaces/types';
+import { smallWindowIds } from './small-window';
 import { splitQuery, type When, whenOf } from './when';
 
 export const TAB_LIST_FILTERS = [
@@ -35,6 +37,7 @@ export const TAB_LIST_FILTERS = [
   'snoozed',
   'finished',
   'quotes',
+  'archived',
 ] as const;
 export type TabListFilter = (typeof TAB_LIST_FILTERS)[number];
 
@@ -50,6 +53,10 @@ export interface TabsListArgs {
   excludeTags?: string[];
   workspaceId?: string;
   includeSaved?: boolean;
+  /** The workspace the person is in. Its tags are the ones to offer. */
+  inWorkspace?: string;
+  /** Only that workspace's pages, and the page in front. Counts follow. */
+  onlyWorkspace?: boolean;
   savedOffset?: number;
   savedLimit?: number;
 }
@@ -87,6 +94,8 @@ export interface TabListItem {
   workFailing?: boolean;
   splitPartnerId?: number;
   lastUsed: number;
+  /** Out of every list except its own filter, and found by a search. */
+  archived?: true;
   reading?: {
     status: ReadingStatus;
     words?: number;
@@ -126,6 +135,10 @@ export interface TabListTagSlot {
 }
 
 export interface TabsListResult {
+  /** The page in front, whatever the filter: it comes first in the dialog. */
+  front?: TabListItem;
+  /** In a workspace: its own tags and the ones its pages carry. */
+  offeredTags?: string[];
   open: TabListItem[];
   saved: TabListItem[];
   totalOpen: number;
@@ -187,6 +200,7 @@ function emptyCounts(): Record<TabListFilter, number> {
     snoozed: 0,
     finished: 0,
     quotes: 0,
+    archived: 0,
   };
 }
 
@@ -216,6 +230,8 @@ function matchesFilter(item: TabListItem, filter: TabListFilter): boolean {
       return item.reading?.status === 'finished';
     case 'quotes':
       return item.quotes !== undefined;
+    case 'archived':
+      return item.archived === true;
   }
 }
 
@@ -279,8 +295,9 @@ function matchesIsFlag(item: TabListItem, flag: string): boolean {
     case 'open':
       return item.open;
     case 'saved':
-    case 'archived':
       return !item.open && !item.snooze;
+    case 'archived':
+      return item.archived === true;
     case 'pinned':
       return Boolean(item.pinned);
     case 'audible':
@@ -415,11 +432,20 @@ export async function buildTabList(
     workCollapseOptions(deps.api),
   ]);
 
+  // A page looked at in a small window is not one of the person's tabs.
+  const small = new Set(await smallWindowIds(deps.api));
+  let frontId = await frontTabId(deps.api);
+  if (tabs.some((t) => t.id === frontId && small.has(t.windowId))) {
+    // It has the keyboard now; the page in front is still the one behind it.
+    frontId = tabs
+      .filter((t) => t.active && !t.incognito && !small.has(t.windowId))
+      .sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))[0]?.id;
+  }
   const visibility = createVisibilityFilter({
     isPrivate: deps.isPrivate,
     presenting,
     workspaces,
-    activeTabId: await frontTabId(deps.api),
+    activeTabId: frontId,
   });
 
   // Pre-build lookup maps for O(1) enrichment.
@@ -504,7 +530,7 @@ export async function buildTabList(
   };
 
   // Count duplicate URLs among visible open tabs (respecting Presenting mode).
-  const allowedTabs = visibility.filterTabs(tabs);
+  const allowedTabs = visibility.filterTabs(tabs).filter((t) => !small.has(t.windowId));
   const openCountByKey = new Map<string, number>();
   const tabKeyList: string[] = new Array(allowedTabs.length);
   const tabPageList: Array<PageMeta | undefined> = new Array(allowedTabs.length);
@@ -685,6 +711,7 @@ export async function buildTabList(
       ...(quotes?.length ? { quotes: quotes.length } : {}),
       ...(workLabel !== undefined ? { workLabel } : {}),
       lastUsed,
+      ...(!snooze && isArchived(page, lastUsed) ? { archived: true as const } : {}),
       ...(reading
         ? {
             reading: {
@@ -729,11 +756,34 @@ export async function buildTabList(
     pushSaved(key, s.url, s.title, pageByKey.get(key));
   }
 
+  const front = visibleEntries.find((e) => frontId !== undefined && e.item.tabId === frontId)?.item;
+  const inside = args.inWorkspace
+    ? workspaces.find((w) => w.id === args.inWorkspace?.trim())
+    : undefined;
+  const offeredTags = inside && [
+    ...new Set([
+      ...inside.include,
+      ...visibleEntries
+        .filter((e) => e.item.workspaceIds.includes(inside.id))
+        .flatMap((e) => e.item.tags),
+    ]),
+  ];
+  if (inside && args.onlyWorkspace) {
+    const own = visibleEntries.filter(
+      (e) => e.item === front || e.item.workspaceIds.includes(inside.id)
+    );
+    visibleEntries.splice(0, visibleEntries.length, ...own);
+  }
+
   // 3. Exact filter counts over ALL visible items before applying filter or pagination.
   const counts = emptyCounts();
-  counts.all = visibleEntries.length;
   for (let i = 0; i < visibleEntries.length; i += 1) {
     const it = (visibleEntries[i] as InternalItem).item;
+    if (it.archived) {
+      counts.archived += 1;
+      continue;
+    }
+    counts.all += 1;
     if (it.open) {
       counts.open += 1;
       if (it.duplicate) counts.dup += 1;
@@ -781,6 +831,7 @@ export async function buildTabList(
     const it = entry.item;
     if (!includeSaved && !it.open && (filter === 'all' || filter === 'open')) continue;
     if (!matchesFilter(it, filter)) continue;
+    if (it.archived && filter !== 'archived' && !hasQuery) continue;
     if (tagFilter && !it.tags.some((t) => tagCovers(tagFilter, t))) continue;
     if (excludeTags.length > 0 && excludeTags.some((ex) => it.tags.some((t) => tagCovers(ex, t)))) {
       continue;
@@ -979,6 +1030,8 @@ export async function buildTabList(
   slotted.sort((a, b) => a.slot - b.slot);
 
   return {
+    ...(front ? { front } : {}),
+    ...(offeredTags ? { offeredTags } : {}),
     open: matchedOpen.map((e) => e.item),
     saved: slicedSaved.map((e) => e.item),
     totalOpen: matchedOpen.length,

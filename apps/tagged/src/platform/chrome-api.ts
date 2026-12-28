@@ -184,6 +184,9 @@ export interface BookmarkNode {
   title: string;
   /** Set on the top-level folders in recent Chrome (134+). Fallback: `OTHER_BOOKMARKS_FALLBACK_ID`. */
   folderType?: 'bookmarks-bar' | 'other' | 'mobile' | 'managed';
+  dateAdded?: number;
+  /** When Chrome last opened it. Absent: never, or before Chrome kept count (114). */
+  dateLastUsed?: number;
 }
 
 export interface BookmarkCreateProps {
@@ -382,7 +385,14 @@ export interface ChromeApi {
     /** Every window of the profile, including private ones (when allowed) and non-normal types. */
     getAll(): Promise<BrowserWindow[]>;
     /** `tabId` moves that tab into the new window instead of opening a page in it. */
-    create(props?: { url?: string; tabId?: number; focused?: boolean }): Promise<BrowserWindow>;
+    create(props?: {
+      url?: string;
+      tabId?: number;
+      focused?: boolean;
+      type?: 'normal' | 'popup';
+      width?: number;
+      height?: number;
+    }): Promise<BrowserWindow>;
     /**
      * `state: 'normal'` plus `left`/`top`/`width`/`height` positions and sizes the window
      * (Chrome's own combination for tiling, §7.15). Bounds are ignored while the window is

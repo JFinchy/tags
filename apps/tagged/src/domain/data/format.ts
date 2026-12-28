@@ -57,6 +57,8 @@ export interface ExportedPage {
   tagIds: string[];
   note?: string;
   quotes?: Quote[];
+  archivedAt?: number;
+  keptAt?: number;
   retrievals: number;
   createdAt: number;
   updatedAt: number;

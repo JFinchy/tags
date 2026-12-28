@@ -16,7 +16,9 @@ import { GitHubScreen } from './GitHubScreen';
 import { HealthScreen } from './HealthScreen';
 import { KeepScreen } from './KeepScreen';
 import { LearnedScreen } from './LearnedScreen';
+import { MarksScreen } from './MarksScreen';
 import { MergedScreen } from './MergedScreen';
+import { OldScreen } from './OldScreen';
 import { SetupScreen } from './SetupScreen';
 import { TidyScreen } from './TidyScreen';
 
@@ -29,7 +31,9 @@ const SCREENS: Record<PageScreenId, ComponentType<ScreenProps>> = {
   health: HealthScreen,
   keep: KeepScreen,
   learned: LearnedScreen,
+  marks: MarksScreen,
   merged: MergedScreen,
+  old: OldScreen,
   setup: SetupScreen,
   tidy: TidyScreen,
 };

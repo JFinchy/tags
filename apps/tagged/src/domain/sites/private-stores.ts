@@ -128,6 +128,7 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   'meta:news.later': { exempt: 'Ids and hashes of what was put off: no URL, title or note.' },
   'meta:workspaces.run': { purge: (c) => purgePrivateSteps(c.db, c.isPrivate) },
   'meta:day.left': { purge: (c) => purgePrivateDay(c.db, c.isPrivate) },
+  'meta:bookmarks.kept': { exempt: 'Ids of bookmarks and when they were kept: no URL or title.' },
   'meta:notice': { exempt: 'Fixed sentences with counts: no URL, title or note.' },
   'meta:taggedFolderId': none,
   'meta:shelfFolderId': none,
@@ -166,6 +167,7 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   'session:tagged.openedWorkspace': { exempt: 'A workspace id and a time: no page data.' },
   'session:tagged.storedUndo.': { purge: (c) => purgePrivateKept(c.api, c.isPrivate) },
   'session:tagged.pickup': none,
+  'session:tagged:small-windows': { exempt: 'Ids of windows: no page data.' },
   'session:tagged.putBack': { exempt: 'Ids of tabs and when they came back, and nothing else.' },
   'session:tagged.putAside': {
     exempt: 'Ids and places of tabs, and the names the person gave their groups.',

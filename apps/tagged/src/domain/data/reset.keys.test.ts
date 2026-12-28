@@ -67,6 +67,7 @@ const KEPT: Record<string, string> = {
   // Without it, tabs in the minimized window would not go back.
   'session:tagged.putAside': TABS,
   'session:tagged.putBack': TABS,
+  'session:tagged:small-windows': 'Ids of windows that are open to look at a page.',
   'session:tagged.e2e.toolbarPopupReply': 'Only in the test build.',
 };
 

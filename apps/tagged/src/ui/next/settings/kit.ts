@@ -37,6 +37,8 @@ export type PageScreenId =
   | 'health'
   | 'tidy'
   | 'keep'
+  | 'old'
+  | 'marks'
   | 'setup';
 export type ScreenId = SafeScreenId | PageScreenId;
 

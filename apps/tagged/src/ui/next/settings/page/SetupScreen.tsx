@@ -12,6 +12,7 @@ import { type Run, type ScreenProps, undoStep } from '../kit';
 import { Bookmarks, type Pending } from './Bookmarks';
 import { ImportPart } from './ImportPart';
 import { forgetDrafts } from './kept';
+import { MarksScreen } from './MarksScreen';
 import { latestStep } from './steps';
 import { TidyPart } from './TidyScreen';
 
@@ -30,7 +31,10 @@ export const STEPS = [
 const LAST = STEPS.length - 1;
 
 /** Six optional steps over the person's own tabs and bookmarks (`tags-6wob`). */
-export function SetupScreen({ transport, onBack, onScreen, onHome }: ScreenProps) {
+export function SetupScreen(props: ScreenProps) {
+  const { transport, onBack, onScreen, onHome } = props;
+  /** Looking through old bookmarks, which leads back to the same step. */
+  const [tidying, setTidying] = useState(false);
   const state = useRun();
   const [setup, setSetup] = useState<State>();
   const [failed, setFailed] = useState(0);
@@ -55,6 +59,7 @@ export function SetupScreen({ transport, onBack, onScreen, onHome }: ScreenProps
       </Screen>
     );
   }
+  if (tidying) return <MarksScreen {...props} onBack={() => setTidying(false)} />;
   // The old setup had one more screen, after the last step.
   const step = Math.min(setup.step, LAST);
   const save = (patch: Patch) => {
@@ -109,7 +114,9 @@ export function SetupScreen({ transport, onBack, onScreen, onHome }: ScreenProps
         ))}
       </div>
       {step === 0 ? <Welcome {...part} /> : null}
-      {step === 1 ? <Bookmarks {...part} pending={pending} /> : null}
+      {step === 1 ? (
+        <Bookmarks {...part} pending={pending} onTidy={() => void after(() => setTidying(true))} />
+      ) : null}
       {step === 2 ? (
         <OpenTabs {...part} last={setup.tidy} onGrouped={(tidy) => save({ tidy: tidy ?? null })} />
       ) : null}

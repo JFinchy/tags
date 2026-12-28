@@ -8,6 +8,7 @@ import { bringBack, morningOffer, startFresh } from '../domain/day/morning';
 import { remindNow } from '../domain/day/remind';
 import type { TaggedDb } from '../domain/db';
 import { readGithubSettings } from '../domain/github/settings';
+import { listOldPages } from '../domain/old/old';
 import { readRunning } from '../domain/project/run';
 import { UI_MOVED_KEY } from '../domain/settings/ui-next';
 import { cyrb53 } from '../domain/snapshots/capture';
@@ -41,6 +42,7 @@ export const NEWS_ORDER = [
   'nested',
   'run',
   'week',
+  'old',
 ] as const;
 export type NewsKind = (typeof NEWS_ORDER)[number];
 
@@ -368,6 +370,20 @@ const SOURCES: Record<
             run: async () => (await call('project.tick', { id, step: next.id, on: true })).summary,
           }
         : {}),
+    };
+  },
+
+  /** Once a month at most: "Not now" holds until the next one. */
+  async old(deps) {
+    const { total } = await listOldPages(deps);
+    if (total === 0) return undefined;
+    const day = new Date(deps.now());
+    return {
+      id: `old:${day.getFullYear()}-${day.getMonth() + 1}`,
+      text: `${count(total, 'saved page has', 'saved pages have')} not been opened for half a year.`,
+      yes: total === 1 ? 'Look at it' : 'Look at them',
+      go: 'old-pages',
+      inDialog: true,
     };
   },
 

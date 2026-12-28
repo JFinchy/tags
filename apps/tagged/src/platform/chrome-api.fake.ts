@@ -223,6 +223,8 @@ export interface FakeControls {
   setShortcut(name: string, shortcut: string): void;
   /** Fires `bookmarks.onImportBegan` / `onImportEnded`, as Chrome does around a bookmark import. */
   beginBookmarkImport(): void;
+  /** When a bookmark was made and last opened, which the real API only reports. */
+  setBookmarkDates(id: string, dates: { dateAdded?: number; dateLastUsed?: number }): void;
   endBookmarkImport(): void;
   /** The omnibox as the user drives it: type after the keyword, press Enter, abandon the input. */
   readonly omnibox: {
@@ -1112,9 +1114,10 @@ export function createFakeChromeApi(
     ),
     create: op(
       'windows.create',
-      (props?: { url?: string; tabId?: number; focused?: boolean }) => {
+      (props?: Parameters<ChromeApi['windows']['create']>[0]) => {
         const moved = props?.tabId === undefined ? undefined : mustTab(props.tabId);
         const w = newWindow(props?.focused ?? true);
+        if (props?.type !== undefined) w.type = props.type;
         if (moved) {
           emitGroupChanges(() => {
             moved.groupId = TAB_GROUP_ID_NONE;
@@ -1927,6 +1930,9 @@ export function createFakeChromeApi(
     },
     get offscreenDocument() {
       return offscreenDoc ? { ...offscreenDoc } : undefined;
+    },
+    setBookmarkDates(id, dates) {
+      Object.assign(mustBookmark(id), dates);
     },
     beginBookmarkImport() {
       importBegan.emit();

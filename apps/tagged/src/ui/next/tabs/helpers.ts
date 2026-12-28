@@ -15,6 +15,7 @@ export const FILTER_LABELS: Record<TabListFilter, string> = {
   snoozed: 'Snoozed',
   finished: 'Already read',
   quotes: 'Quotes',
+  archived: 'Archived',
 };
 
 export const DIALOG_FILTER_KEYS: readonly TabListFilter[] = [
@@ -26,6 +27,7 @@ export const DIALOG_FILTER_KEYS: readonly TabListFilter[] = [
   'saved',
   'snoozed',
   'quotes',
+  'archived',
 ];
 
 export const FULL_FILTER_KEYS: readonly TabListFilter[] = [
@@ -41,7 +43,12 @@ export const FULL_FILTER_KEYS: readonly TabListFilter[] = [
   'snoozed',
   'quotes',
   'finished',
+  'archived',
 ];
+
+/** Filters that are there only when something is in them. */
+export const hideEmpty = (k: TabListFilter): boolean =>
+  k === 'snoozed' || k === 'quotes' || k === 'archived';
 
 export const SORT_KEYS: readonly TabListSort[] = ['order', 'recent', 'name', 'site', 'space'];
 
@@ -64,6 +71,7 @@ export const EMPTY_FILTER_TEXT: Partial<Record<TabListFilter, string>> = {
   saved: 'Nothing saved yet. ⌥S saves a page and closes its tab.',
   asleep: 'Every tab is awake.',
   snoozed: 'Nothing snoozed right now.',
+  archived: 'Nothing is archived.',
   quotes: 'No quotes yet. Select text on a page, open Tagged and save it.',
 };
 

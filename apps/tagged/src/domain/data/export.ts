@@ -193,6 +193,7 @@ export async function buildExport(
       !p.note &&
       !p.name &&
       !p.quotes?.length &&
+      p.archivedAt === undefined &&
       p.retrievals === 0 &&
       !queued.has(p.key)
     )
@@ -211,6 +212,8 @@ export async function buildExport(
     if (p.note) row.note = p.note;
     if (p.name) row.name = p.name;
     if (p.quotes?.length) row.quotes = p.quotes;
+    if (p.archivedAt !== undefined) row.archivedAt = p.archivedAt;
+    if (p.keptAt !== undefined) row.keptAt = p.keptAt;
     if (p.source) row.source = p.source;
     exportedPages.push(row);
   }

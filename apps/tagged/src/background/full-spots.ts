@@ -18,6 +18,8 @@ export const FULL_SPOTS = {
   import: 'settings',
   learned: 'settings',
   news: '',
+  'old-bookmarks': 'settings',
+  'old-pages': 'settings',
   'private-sites': 'sites',
   reset: 'settings',
   'saved-pages': 'settings',

@@ -291,6 +291,7 @@ import {
 import { createImporterHandlers, type ImporterMessages } from './messages.importers';
 import { createLayoutHandlers, type LayoutMessages } from './messages.layouts';
 import { createNewsHandlers, type NewsMessages } from './messages.news';
+import { createOldHandlers, type OldMessages } from './messages.old';
 import { createOnboardingHandlers, type OnboardingMessages } from './messages.onboarding';
 import { createPathsHandlers, type PathsMessages } from './messages.paths';
 import { createPickupHandlers, type PickupMessages } from './messages.pickup';
@@ -405,6 +406,7 @@ export interface MessageMap
     UntilMessages,
     TrailMessages,
     QuotesMessages,
+    OldMessages,
     BeenMessages,
     WeekMessages,
     StoredMessages,
@@ -2587,6 +2589,9 @@ const handlers: Handlers = {
     bad: () => new BadRequest(),
     front: async (deps, ctx) => (await resolveCommandTarget(deps, ctx)).targetTab,
   }) as unknown as Pick<Handlers, keyof BeenMessages>),
+  ...(createOldHandlers<FullDeps, HandlerContext>({
+    bad: () => new BadRequest(),
+  }) as unknown as Pick<Handlers, keyof OldMessages>),
   ...(createQuotesHandlers<FullDeps, HandlerContext>({
     bad: () => new BadRequest(),
     gone: () => new NotFound(),

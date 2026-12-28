@@ -113,7 +113,7 @@ async function dropUndoText(db: TaggedDb) {
 function dropHistoryText(db: TaggedDb, locks: LockManager): Promise<void> {
   return locks.request(HISTORY_LOCK, async () => {
     await db.history
-      .filter((row) => row.kind === 'archive.merge' || row.kind === 'reading.change')
+      .filter((row) => ['archive.merge', 'reading.change', 'pages.old'].includes(row.kind))
       .modify((row) => {
         for (const part of row.parts) {
           const payload = part.payload as Record<string, unknown> | null;

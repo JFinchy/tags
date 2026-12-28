@@ -2,7 +2,7 @@ import { type MutableRefObject, useEffect, useState } from 'react';
 import { describeAdopt } from '../../../AdoptSection';
 import { folderDriver } from '../../../folder-tags-driver';
 import { Button } from '../../parts';
-import { Tick, Waiting } from '../../Screen';
+import { many, Tick, Waiting } from '../../Screen';
 import { useLoad } from '../../use-rpc';
 import type { Result, Run, ScreenProps } from '../kit';
 import { FolderTags } from './FolderTags';
@@ -52,13 +52,18 @@ export function Bookmarks({
   transport,
   state,
   pending,
+  onTidy,
 }: Pick<ScreenProps, 'transport'> & {
   state: Run;
   /** Holds "search what is ticked" while that is not done yet: the setup does it on Next. */
   pending?: Pending;
+  /** To the ones that are never opened. */
+  onTidy?: (() => void) | undefined;
 }) {
   const tree = useLoad(transport, 'adopt.tree');
   const saved = useLoad(transport, 'adopt.get');
+  const { value: old } = useLoad(transport, 'old.bookmarks', ['saved', 'history']);
+  const idle = old ? old.total.never + old.total.year : 0;
   const [kept, setPicked] = useKept<{ all: boolean; ids: string[] } | undefined>(
     'bookmarks',
     undefined
@@ -157,8 +162,18 @@ export function Bookmarks({
         <output className="soft small">{done}</output>
       </div>
       <FolderTags transport={transport} />
+      {onTidy && idle > 0 ? (
+        <div className="line">
+          <span>
+            {many(idle, 'bookmark')} {idle === 1 ? 'was' : 'were'} not opened for a year, or never.
+          </span>
+          <Button disabled={state.busy} onClick={onTidy}>
+            Look through them
+          </Button>
+        </div>
+      ) : null}
       <p className="soft small">
-        Tagged only reads your bookmarks. It never moves, renames or deletes one.
+        Tagged only reads your bookmarks. It never moves, renames or deletes one by itself.
       </p>
     </>
   );

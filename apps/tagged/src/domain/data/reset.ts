@@ -24,6 +24,7 @@ import { GROUP_UNDO_META_KEY } from '../groups/arrange';
 import { HISTORY_LOCK } from '../history/store';
 import { clearImportState } from '../import/job';
 import { LAYOUT_UNDO_KEY } from '../layouts/tile';
+import { KEPT_BOOKMARKS_KEY } from '../old/old';
 import { clearFolderTagState } from '../onboarding/folder-tags';
 import { SETUP_KEY } from '../onboarding/setup-state';
 import { LOW_POWER_LOG_KEY } from '../performance/low-power';
@@ -199,6 +200,7 @@ export function resetData(deps: ResetDeps): Promise<ResetResult> {
             READING_UNDO_KEY,
             SETUP_KEY,
             LATER_KEY,
+            KEPT_BOOKMARKS_KEY,
             RUN_KEY,
             DAY_LEFT_KEY,
           ]);

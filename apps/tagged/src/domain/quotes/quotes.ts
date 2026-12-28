@@ -7,9 +7,9 @@ import type { PageMeta, Quote, TaggedDb } from '../db';
 export const MAX_QUOTE = 2_000;
 export const MAX_QUOTES = 50;
 
-/** Whether a page's record holds nothing the person put on it: no tag, note, name or quote. */
+/** Whether a page's record holds nothing the person did: no tag, note, name, quote or archiving. */
 export const holdsNothing = (p: PageMeta): boolean =>
-  p.tagIds.length === 0 && !p.note && !p.name && !p.quotes?.length;
+  p.tagIds.length === 0 && !p.note && !p.name && !p.quotes?.length && p.archivedAt === undefined;
 
 /** Text as it is kept: one space between words, one line for each paragraph, a limited length. */
 export function cleanQuote(raw: string): { text: string; cut: boolean } {

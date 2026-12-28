@@ -2,6 +2,7 @@ import { type ReactNode, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createParityHost } from '@/src/testing/parity-host';
 import { NextApp } from '@/src/ui/next/next';
+import { placeAt } from '@/src/ui/next/places';
 
 const params = new URLSearchParams(window.location.search);
 const size = (params.get('size') ?? 'dialog') as 'dialog' | 'page' | 'narrow';
@@ -67,6 +68,7 @@ async function mount() {
         <NextApp
           surface={surface}
           theme={theme}
+          placeAt={size === 'page' ? placeAt : undefined}
           transport={host.transport}
           onUseOld={async () => undefined}
           pageScreens={() => import('@/src/ui/next/settings/page').then((m) => m.pages)}

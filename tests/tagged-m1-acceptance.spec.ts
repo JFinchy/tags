@@ -477,7 +477,8 @@ test('4. Stash this window skips pinned tabs and bookmarks every stashed URL bef
   expect(bookmarks.map((b) => b.url)).toContain(`${site.origin}/win-normal-1`);
   expect(bookmarks.map((b) => b.url)).toContain(`${site.origin}/win-normal-2`);
   expect(bookmarks.map((b) => b.url)).not.toContain(`${site.origin}/win-pinned`);
-  expect((await harness.dump()).journal).toEqual([]);
+  // The rows go once the tabs are gone, which was awaited above; that write is a moment later.
+  await expect.poll(async () => (await harness.dump()).journal).toEqual([]);
 
   await harness.page.evaluate((id) => chrome.windows.remove(id), winId);
 });

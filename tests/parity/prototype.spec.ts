@@ -275,6 +275,13 @@ test('every listed part name is used, and names survive a redraw', async ({ page
   await run(page, 'mood');
   await page.keyboard.press('Alt+Shift+Digit2');
   await collect();
+  // The list has the bar of the workspace; every other screen has its chip.
+  await page
+    .locator('[data-part="nav-tab"]')
+    .filter({ hasText: 'Tags', visible: true })
+    .first()
+    .click();
+  await collect();
   await run(page, 'look');
   await collect();
   await run(page, 'lines');

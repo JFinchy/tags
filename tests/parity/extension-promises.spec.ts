@@ -45,7 +45,7 @@ for (const scenario of scenarios.filter((s) => !(s.name in CHROME_DRAWS))) {
       ...scenario,
       expect: INSTEAD[scenario.name]?.expect ?? scenario.expect,
       // The full page has no button to itself.
-      steps: scenario.steps.filter(
+      steps: (INSTEAD[scenario.name]?.steps ?? scenario.steps).filter(
         (s) => size !== 'page' || !('click' in s) || !s.click.includes('Open the full page')
       ),
     };

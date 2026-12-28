@@ -6,7 +6,7 @@ export const scenario: Scenario = {
   screen: 'What to try: New: tags that land',
   sizes: ['dialog'],
   themes: ['dark', 'light'],
-  steps: [{ press: 'ArrowDown' }, { press: 'Alt+Digit2' }],
+  steps: [{ press: 'ArrowDown' }, { press: 'ArrowDown' }, { press: 'Alt+Digit2' }],
   expect: {
     focus: 'search-input',
     highlight: 'Login redirect loops on Safari, issue 471',

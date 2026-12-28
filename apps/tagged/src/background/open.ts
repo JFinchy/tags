@@ -1,6 +1,7 @@
 import type { TaggedDb } from '../domain/db';
 import { resplit } from '../domain/layouts/pairs';
 import { focusTab } from '../domain/mru';
+import { bringBackOpened } from '../domain/old/old';
 import { recordRetrieval } from '../domain/retrieval';
 import { readSection, workCollapseOptions } from '../domain/settings';
 import { pageIdentityKeys } from '../domain/url-key';
@@ -93,6 +94,7 @@ export async function openArchivePage(
   });
   if (open) {
     if (options.active !== false) await focusTab(api, open.id);
+    await bringBackOpened(deps, page.key);
     return { status: 'jumped', tabId: open.id, url: page.url };
   }
 
@@ -112,6 +114,7 @@ export async function openArchivePage(
   // Its split partner may be open already: put the two back together (§7.15).
   await resplit(api, db, [tab.id]);
 
+  await bringBackOpened(deps, page.key);
   const { retrievalCounter } = await readSection(api, 'search');
   const { counted } = await recordRetrieval(db, page.key, deps.now(), {
     enabled: retrievalCounter,

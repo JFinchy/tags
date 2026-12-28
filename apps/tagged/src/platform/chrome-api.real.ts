@@ -139,6 +139,8 @@ function toNode(n: {
   url?: string;
   title: string;
   folderType?: string;
+  dateAdded?: number;
+  dateLastUsed?: number;
 }): BookmarkNode {
   return {
     id: n.id,
@@ -147,6 +149,8 @@ function toNode(n: {
     url: n.url,
     title: n.title,
     folderType: n.folderType as BookmarkNode['folderType'],
+    dateAdded: n.dateAdded,
+    dateLastUsed: n.dateLastUsed,
   };
 }
 

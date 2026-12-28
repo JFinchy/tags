@@ -2,6 +2,7 @@
 
 ## Critical
 
+- [ ] Tagged review notes, version 2: this page first, Open now and Saved, workspace only, red Close, small window, old pages and old bookmarks (deletes real bookmarks when asked; Undo) - see `tagged-review-notes-dec28.md`
 - [ ] Tagged UI-7 Presenting: nothing private shows while you present; and the key for tagging the page you are on - see `tagged-ui7-presenting.md`
 - [ ] Tagged UI-7 What I did today: the list is what you used, without mail or private sites, and pastes well - see `tagged-ui7-today.md`
 - [ ] Tagged UI-7 End of day and the next morning: closes real tabs and gives all of them back, also after a restart - see `tagged-ui7-end-of-day.md`

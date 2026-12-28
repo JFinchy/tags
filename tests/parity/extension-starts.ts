@@ -90,6 +90,18 @@ export const STARTS: Record<string, (page: Page) => Promise<void>> = {
   data: settings('Back up, import and reset'),
   keep: settings('What’s worth keeping?'),
   setup: settings('setup'),
+  'n-space': async (page) => {
+    await page.locator('[data-part="row"]').first().waitFor();
+    await page.keyboard.press('Alt+Shift+Digit1');
+    await page.getByRole('button', { name: /^Switch to/ }).click();
+    await page.locator('[data-part="workspace-bar"]').waitFor();
+  },
+  'n-close': selectTwo,
+  'n-books': async (page) => {
+    await settings('setup')(page);
+    await page.getByRole('button', { name: 'Next' }).click();
+    await page.getByRole('button', { name: 'Look through them' }).waitFor();
+  },
   present: (page) => choosePresenting(page),
   'map:Presenting: choose what to show': (page) => choosePresenting(page),
   'map:While you present': async (page) => {
@@ -168,7 +180,13 @@ const FULL_PAGE = [
 export const sizesOf = (s: Scenario): Size[] => (FULL_PAGE.includes(s.name) ? ['page'] : s.sizes);
 
 /** Where the extension says something else than the prototype on purpose. */
-export const INSTEAD: Record<string, { why: string; expect: Scenario['expect'] }> = {
+const NO_INBOX = 'The made-up Chrome has no Inbox tab before the page that is looked at.';
+export const INSTEAD: Record<
+  string,
+  { why: string; expect?: Scenario['expect']; steps?: Scenario['steps'] }
+> = {
+  peek: { why: NO_INBOX, steps: [{ press: 'ArrowDown' }, { press: 'Space' }] },
+  'tags-that-land': { why: NO_INBOX, steps: [{ press: 'ArrowDown' }, { press: 'Alt+Digit2' }] },
   'settings-health': {
     why: 'It also never visits addresses on your own network, and says so.',
     expect: { words: ['Join them', 'Private sites and addresses on your own network are never'] },
@@ -202,6 +220,7 @@ export const INSTEAD: Record<string, { why: string; expect: Scenario['expect'] }
 export const CHROME_DRAWS: Record<string, string> = {
   'address-bar': 'tests/tagged-ui5-address-bar.spec.ts',
   'try-address-bar': 'tests/tagged-ui5-address-bar.spec.ts',
+  'small-window': 'tests/tagged-small-window.spec.ts',
 };
 
 /**

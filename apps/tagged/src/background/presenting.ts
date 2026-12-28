@@ -70,6 +70,7 @@ const PLAIN = [
   'tabs.moveToWindow',
   'tabs.reorder',
   'tabs.pin',
+  'tabs.smallWindow',
   'tabs.mute',
   'tabs.updateMeta',
   'tabs.toggleTag',
@@ -215,6 +216,8 @@ const CLEAN = {
     };
     return {
       ...r,
+      ...(r.front ? { front: row(r.front) } : {}),
+      ...(r.offeredTags ? { offeredTags: r.offeredTags.filter((t) => !h.tag(t)) } : {}),
       open: r.open.map(row),
       saved: r.saved.map(row),
       tagColors: colorsOnly(r.tagColors, h),

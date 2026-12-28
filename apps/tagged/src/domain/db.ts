@@ -105,6 +105,13 @@ export interface PageMeta {
   matchKey?: string;
   /** Sentences the person saved from the page, oldest first (`quotes/quotes.ts`). No index. */
   quotes?: Quote[];
+  /**
+   * When the person archived it: out of the lists, still found by a search. It holds only while the
+   * page was not used since (`isArchived`), so nothing has to clear it. No index.
+   */
+  archivedAt?: number;
+  /** "Keep", when asked about a page that was not opened for half a year. No index. */
+  keptAt?: number;
 }
 
 export interface Quote {

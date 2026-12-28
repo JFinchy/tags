@@ -3,6 +3,8 @@ import type { TabListItem, TabListTagSlot } from '../../../domain/tabs/list';
 
 interface TagRackProps {
   slots: readonly TabListTagSlot[];
+  /** In a workspace, how many tags are left out, and its name. The keys still reach them. */
+  others?: { count: number; name: string; onToggle: () => void } | undefined;
   targets: readonly TabListItem[];
   onToggleTag: (name: string) => void;
   onHoverTag: (name: string | undefined) => void;
@@ -16,6 +18,7 @@ interface TagRackProps {
  */
 export function TagRack({
   slots,
+  others,
   targets,
   onToggleTag,
   onHoverTag,
@@ -24,7 +27,7 @@ export function TagRack({
 }: TagRackProps) {
   const [dropName, setDropName] = useState<string | undefined>();
 
-  if (slots.length === 0) return null;
+  if (slots.length === 0 && !others) return null;
 
   const targetLabel =
     targets.length === 0
@@ -94,6 +97,13 @@ export function TagRack({
             </button>
           );
         })}
+        {others ? (
+          <button type="button" className="link small" data-part="link" onClick={others.onToggle}>
+            {others.count > 0
+              ? `${others.count} other ${others.count === 1 ? 'tag' : 'tags'}`
+              : `Only ${others.name}`}
+          </button>
+        ) : null}
       </div>
     </div>
   );

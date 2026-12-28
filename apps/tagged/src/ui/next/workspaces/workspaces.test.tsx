@@ -345,29 +345,72 @@ describe('WorkspacesScreen (tags-4f94, tags-yft3)', () => {
     await waitFor(() => expect(main.getAttribute('data-ws-color')).toBe('cyan'));
 
     // Leave clears mood bar and tint.
-    fireEvent.click(screen.getByRole('button', { name: 'Leave this workspace' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Leave this workspace' }));
     await waitFor(() => expect(transport.send).toHaveBeenCalledWith('workspaces.leave', {}));
     await waitFor(() => expect(main.getAttribute('data-ws-color')).toBeNull());
   });
 
-  it('ignores Option+Shift+1 when a text input is focused', async () => {
+  it('Option+Shift+1 pressed before the workspaces are read switches once they are, and not while presenting', async () => {
+    for (const on of [false, true]) {
+      const ws = makeWs({ id: 'w1', name: 'Client', color: 'cyan' });
+      const lists: Array<() => void> = [];
+      const shown: Array<() => void> = [];
+      const later = <T,>(to: Array<() => void>, value: T) =>
+        new Promise<T>((r) => to.push(() => r(value)));
+      const transport = makeTransport((op) => {
+        if (op === 'workspaces.list')
+          return later(lists, { workspaces: [ws], renames: [], tagColors: {} });
+        if (op === 'presenting.get') return later(shown, { on });
+        if (op === 'tabs.list') return { open: [], saved: [], tagSlots: [], windows: [] };
+        return {};
+      });
+      const switched = () =>
+        vi.mocked(transport.send).mock.calls.filter(([op]) => op === 'workspaces.switch').length;
+      const { unmount } = render(
+        <NextApp surface="popover" transport={transport} onUseOld={async () => undefined} />
+      );
+      await waitFor(() => expect(Math.min(lists.length, shown.length)).toBeGreaterThan(0));
+      fireEvent.keyDown(window, { code: 'Digit1', altKey: true, shiftKey: true });
+      // The list first: whether something is being shown to others is not known yet.
+      await act(async () => lists.forEach((go) => void go()));
+      expect(switched()).toBe(0);
+      await act(async () => shown.forEach((go) => void go()));
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 10));
+      });
+      expect(switched()).toBe(on ? 0 : 1);
+      unmount();
+    }
+  });
+
+  it('Option+Shift+1 works from the search box, and not while something is written', async () => {
     const ws = makeWs({ id: 'w1', name: 'Client', color: 'cyan' });
     const transport = makeTransport((op) => {
       if (op === 'workspaces.list') return { workspaces: [ws], renames: [], tagColors: {} };
       if (op === 'tabs.list') return { open: [], saved: [], tagSlots: [], windows: [] };
       return {};
     });
+    const switched = () =>
+      vi.mocked(transport.send).mock.calls.filter(([op]) => op === 'workspaces.switch');
+    const press = (on: Element) =>
+      act(async () => {
+        fireEvent.keyDown(on, { code: 'Digit1', altKey: true, shiftKey: true });
+      });
 
     render(<NextApp surface="popover" transport={transport} onUseOld={async () => undefined} />);
-    const input = await screen.findByRole('textbox', { name: 'Search tabs' });
-    input.focus();
+    const search = await screen.findByRole('textbox', { name: 'Search tabs' });
     await act(async () => {
       await new Promise((r) => setTimeout(r, 10));
     });
-    await act(async () => {
-      fireEvent.keyDown(input, { code: 'Digit1', altKey: true, shiftKey: true });
-    });
-    expect(transport.send).not.toHaveBeenCalledWith('workspaces.switch', expect.anything());
+    // Any other field is being written in: on some keyboards these keys are a letter.
+    const note = document.createElement('textarea');
+    screen.getByRole('dialog', { name: 'Tagged' }).append(note);
+    await press(note);
+    expect(switched()).toEqual([]);
+    note.remove();
+    // The search box always has the focus on the first screen.
+    await press(search);
+    expect(switched()).toHaveLength(1);
   });
 
   it('uses history.undo when workspaces.delete returns historyId', async () => {

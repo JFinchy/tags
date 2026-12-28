@@ -66,6 +66,7 @@ function makeListResult(
       snoozed: open.concat(saved).filter((i) => i.snooze).length,
       finished: open.concat(saved).filter((i) => i.reading?.status === 'finished').length,
       quotes: open.concat(saved).filter((i) => i.quotes).length,
+      archived: saved.filter((i) => i.archived).length,
     },
     tagColors: { work: 'blue', auth: 'green' },
     tagSlots: [
@@ -207,7 +208,11 @@ describe('TabsScreen', () => {
     expect(renderedRows.length).toBeLessThan(100);
 
     fireEvent.click(screen.getByText('Page 1'));
-    expect(await screen.findByText('1 selected')).toBeTruthy();
+    expect(
+      await screen.findByText(
+        (_, el) => el?.tagName === 'STRONG' && el.textContent === '1 selected'
+      )
+    ).toBeTruthy();
     expect(screen.getByRole('button', { name: /Open 1/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Save and close/ })).toBeTruthy();
   });
@@ -225,7 +230,7 @@ describe('TabsScreen', () => {
     await screen.findByText('Login PR');
 
     await act(async () => {
-      fireEvent.keyDown(window, { code: 'Digit1', key: '1', altKey: true });
+      fireEvent.keyDown(document.body, { code: 'Digit1', key: '1', altKey: true });
     });
     await waitFor(() =>
       expect(transport.send).toHaveBeenCalledWith('tabs.toggleTag', {
@@ -299,7 +304,11 @@ describe('TabsScreen', () => {
     expect(secondRow).toBeTruthy();
 
     fireEvent.click(firstRow as Element);
-    expect(await screen.findByText('1 selected')).toBeTruthy();
+    expect(
+      await screen.findByText(
+        (_, el) => el?.tagName === 'STRONG' && el.textContent === '1 selected'
+      )
+    ).toBeTruthy();
     expect(firstRow?.getAttribute('data-selected')).toBe('true');
     expect(secondRow?.getAttribute('data-selected')).toBe('false');
 
@@ -310,7 +319,9 @@ describe('TabsScreen', () => {
     });
     await waitFor(() => {
       expect(container.querySelectorAll('[data-part="row"]').length).toBe(1);
-      expect(screen.queryByText('1 selected')).toBeNull();
+      expect(
+        screen.queryByText((_, el) => el?.tagName === 'STRONG' && el.textContent === '1 selected')
+      ).toBeNull();
     });
   });
 
@@ -656,4 +667,191 @@ it('the arrows go through an open row menu, not to the search box', async () => 
   fireEvent.keyDown(choices[0] as HTMLElement, { key: 'ArrowDown', code: 'ArrowDown' });
   await act(async () => new Promise((r) => setTimeout(r, 30)));
   expect(document.activeElement).toBe(choices[1]);
+});
+
+it('Command and K opens the menu of the marked page, or of what is ticked', async () => {
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+  const items = [makeItem({ id: 't1', title: 'One' }), makeItem({ id: 't2', title: 'Two' })];
+  const send = vi.fn(async (op: string) =>
+    op === 'tabs.list' ? makeListResult(items) : { workspaces: [] }
+  );
+  render(
+    <TabsScreen
+      surface="popover"
+      transport={{ send } as unknown as PaletteTransport}
+      onOpenShortcuts={vi.fn()}
+      onOpenSettings={vi.fn()}
+      onCloseDialog={vi.fn(async () => undefined)}
+      onSaid={vi.fn()}
+      onProblem={vi.fn()}
+    />
+  );
+  await screen.findByText('Two');
+  const press = () =>
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: 'k',
+      code: 'KeyK',
+      metaKey: true,
+    });
+  const choices = () => screen.queryAllByRole('menuitem').map((m) => m.textContent);
+  press();
+  expect(choices().join()).toContain('Rename or add a note');
+  press();
+  expect(choices()).toEqual([]);
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select Two' }));
+  press();
+  expect(choices().join()).toContain('Copy as Markdown');
+  press();
+  expect(choices()).toEqual([]);
+});
+
+describe('This page, Open now and Saved', () => {
+  const props = {
+    surface: 'popover' as const,
+    onOpenShortcuts: vi.fn(),
+    onOpenSettings: vi.fn(),
+    onCloseDialog: vi.fn(async () => undefined),
+    onSaid: vi.fn(),
+    onProblem: vi.fn(),
+  };
+  const a = makeItem({ id: 'tab:1', title: 'First tab', index: 0, tags: ['work'] });
+  const b = makeItem({ id: 'tab:2', title: 'Second tab', index: 1, audible: true });
+  const me = makeItem({ id: 'tab:3', title: 'Where I am', index: 2, active: true });
+  const kept = makeItem({ id: 'saved:k', title: 'Kept page', open: false });
+  const kept2 = makeItem({ id: 'saved:l', title: 'Kept too', open: false });
+  /** Answers as the worker does: one half at a time, and this page beside it. */
+  function start(extra: Partial<TabsListResult> = {}, more: Record<string, unknown> = {}) {
+    const send = vi.fn(async (op: string, args: unknown) => {
+      if (op === 'tabs.list') {
+        const { filter } = args as { filter?: string };
+        return makeListResult(
+          filter === 'saved' ? [] : [a, b, me],
+          filter === 'open' ? [] : [kept, kept2],
+          {
+            front: me,
+            counts: { ...makeListResult([a, b, me], [kept, kept2]).counts },
+            ...extra,
+          }
+        );
+      }
+      if (op === 'workspaces.list') return { workspaces: [] };
+      return { summary: 'Done.' };
+    });
+    render(<TabsScreen {...props} {...more} transport={{ send } as unknown as PaletteTransport} />);
+    return send;
+  }
+  const titles = () =>
+    [...document.querySelectorAll('[data-part="row"] .t')].map((e) => e.textContent);
+  const lit = () => document.querySelector('[data-on] .t')?.textContent;
+  const press = (key: string, code = key, x: object = {}) =>
+    fireEvent.keyDown(document.activeElement ?? document.body, { key, code, ...x });
+  const asked = (send: ReturnType<typeof start>, op: string) =>
+    send.mock.calls.filter(([o]) => o === op).map(([, args]) => args);
+
+  it('starts on this page, listed once, and the arrows swap the halves', async () => {
+    const send = start();
+    await screen.findByText('First tab');
+    expect(titles()).toEqual(['Where I am', 'First tab', 'Second tab']);
+    expect(lit()).toBe('Where I am');
+    expect(screen.getByRole('button', { name: /Open now/ }).textContent).toBe('Open now2');
+    press('ArrowRight');
+    await screen.findByText('Kept page');
+    expect(titles()).toEqual(['Where I am', 'Kept page', 'Kept too']);
+    expect(lit()).toBe('Kept page');
+    expect(asked(send, 'tabs.list').at(-1)).toMatchObject({ filter: 'saved' });
+  });
+
+  it('finds both halves when something is typed, and left and right move the cursor', async () => {
+    const send = start();
+    await screen.findByText('First tab');
+    fireEvent.change(screen.getByLabelText('Search tabs'), { target: { value: 'zz' } });
+    await screen.findByText('Kept page');
+    expect(asked(send, 'tabs.list').at(-1)).toMatchObject({ filter: 'all', query: 'zz' });
+    expect(screen.queryByText('This page')).toBeNull();
+    expect(press('ArrowRight')).toBe(true);
+  });
+
+  it('moves this page from where it really is, not from the top', async () => {
+    const send = start();
+    await screen.findByText('First tab');
+    press('ArrowUp', 'ArrowUp', { altKey: true });
+    await waitFor(() => expect(asked(send, 'tabs.reorder')).toHaveLength(1));
+    expect(asked(send, 'tabs.reorder')[0]).toMatchObject({ tabIds: [3], index: 1 });
+  });
+
+  it('closes with Option and X, and says why it cannot close a saved page', async () => {
+    const send = start();
+    await screen.findByText('First tab');
+    press('ArrowDown');
+    press('≈', 'KeyX', { altKey: true });
+    await waitFor(() => expect(asked(send, 'tabs.close')).toEqual([{ tabIds: [1] }]));
+    press('ArrowRight');
+    await screen.findByText('Kept page');
+    press('≈', 'KeyX', { altKey: true });
+    expect(props.onSaid).toHaveBeenLastCalledWith('Only open tabs can be closed.');
+    expect(asked(send, 'tabs.close')).toHaveLength(1);
+  });
+
+  it('has a Close button only when a tab is ticked, and Open opens every one', async () => {
+    const send = start();
+    await screen.findByText('First tab');
+    press('å', 'KeyA', { altKey: true });
+    expect(await screen.findByRole('button', { name: /^Close ⌥X/ })).toBeTruthy();
+    press('Escape');
+    press('ArrowRight');
+    await screen.findByText('Kept page');
+    press('Enter', 'Enter', { altKey: true });
+    press('Enter', 'Enter', { altKey: true });
+    await screen.findByRole('button', { name: /^Open 2/ });
+    expect(screen.queryByRole('button', { name: /^Close ⌥X/ })).toBeNull();
+    press('Enter');
+    await waitFor(() => expect(asked(send, 'results.open')).toHaveLength(2));
+    // The first one comes last, so that it is in front.
+    expect(asked(send, 'results.open').at(-1)).toEqual({
+      target: { kind: 'archive', key: kept.key },
+    });
+  });
+
+  it('opens a small window with Shift and Space, and leaves Peek to Space', async () => {
+    const send = start();
+    await screen.findByText('First tab');
+    press(' ', 'Space', { shiftKey: true });
+    await waitFor(() =>
+      expect(asked(send, 'tabs.smallWindow')).toEqual([{ key: me.key, url: me.url }])
+    );
+    expect(document.querySelector('[data-part="peek"]')).toBeNull();
+  });
+
+  it('does not tag when Shift asks for a workspace', async () => {
+    const send = start();
+    await screen.findByText('First tab');
+    press('⁄', 'Digit1', { altKey: true, shiftKey: true });
+    expect(asked(send, 'tabs.toggleTag')).toEqual([]);
+  });
+
+  it('offers only the tags of the workspace, and still reaches the others', async () => {
+    const onLeaveWorkspace = vi.fn();
+    const send = start(
+      { offeredTags: ['work'] },
+      { workspace: { id: 'w1', name: 'Client', color: 'blue' }, onLeaveWorkspace }
+    );
+    await screen.findByText('First tab');
+    const keys = () =>
+      [...document.querySelectorAll<HTMLElement>('[data-part="key"]')].map((k) => k.dataset.tag);
+    expect(asked(send, 'tabs.list').at(-1)).toMatchObject({
+      inWorkspace: 'w1',
+      onlyWorkspace: true,
+    });
+    expect(keys()).toEqual(['work']);
+    press('™', 'Digit2', { altKey: true });
+    await waitFor(() => expect(asked(send, 'tabs.toggleTag')[0]).toMatchObject({ tag: 'auth' }));
+    fireEvent.click(screen.getByText('1 other tag'));
+    expect(keys()).toEqual(['work', 'auth']);
+    fireEvent.click(screen.getByRole('button', { name: 'Show everything' }));
+    await waitFor(() =>
+      expect(asked(send, 'tabs.list').at(-1)).toMatchObject({ onlyWorkspace: false })
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Leave this workspace' }));
+    expect(onLeaveWorkspace).toHaveBeenCalled();
+  });
 });

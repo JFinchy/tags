@@ -1,4 +1,5 @@
 import { createDayAdapter } from '../../day/history';
+import { createOldAdapter } from '../../old/history';
 import { createPileAdapter } from '../../pile/history';
 import { createQuotesAdapter } from '../../quotes/history';
 import { createStoredChangeAdapter } from '../../stored/undo';
@@ -62,6 +63,7 @@ export const HISTORY_KINDS = [
   'quotes.change',
   'day.change',
   'stored.change',
+  'pages.old',
 ] as const;
 
 export type HistoryKind = (typeof HISTORY_KINDS)[number];
@@ -99,5 +101,6 @@ export function createHistoryAdapters(
     'quotes.change': createQuotesAdapter(deps),
     'day.change': createDayAdapter(deps),
     'stored.change': createStoredChangeAdapter(deps),
+    'pages.old': createOldAdapter(deps),
   };
 }

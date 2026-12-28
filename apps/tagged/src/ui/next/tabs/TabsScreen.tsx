@@ -12,6 +12,7 @@ import {
 } from 'react';
 import type { FullSpot } from '../../../background/full-spots';
 import type { PaletteCommandItem } from '../../../domain/commands';
+import { matchActionKey } from '../../../domain/commands/catalog';
 import type { TagColor } from '../../../domain/db';
 import type { RankedResult } from '../../../domain/palette';
 import { startsAsRequest } from '../../../domain/request/verbs';
@@ -30,6 +31,7 @@ import { captureRowRects, glideRows, MotionController, swingTag } from '../motio
 import { Button, EmptyState, Fav, Menu, type MenuItem, Tag } from '../parts';
 import { Held } from '../presenting/Held';
 import { many } from '../Screen';
+import { detectPlatform } from '../ShortcutsScreen';
 import type { PageScreens } from '../settings/kit';
 import type { SiteTab } from '../site/SiteScreen';
 import type { TrailOf } from '../trail/TrailScreen';
@@ -44,6 +46,7 @@ import {
   FILTER_LABELS,
   formatAge,
   formatWakeTime,
+  hideEmpty,
   parseTabsHash,
   readingMinutes,
   renderHighlighted,
@@ -67,6 +70,7 @@ const TabsModalHost = lazy(() => import('./modals'));
 const TrailScreen = lazy(() => import('../small').then((m) => ({ default: m.TrailScreen })));
 
 const SAVED_PAGE_SIZE = 50;
+const MOST_AT_ONCE = 20;
 const LAYOUT_KEYS: readonly TabsLayout[] = ['big', 'short', 'grid'];
 
 const openTabIds = (list: readonly TabListItem[]) =>
@@ -101,6 +105,9 @@ export interface TabsScreenProps {
   onOpenSettings: () => void;
   onCloseDialog: () => Promise<void>;
   onSwitchWorkspace?: (wsId: string, wsName: string) => Promise<void>;
+  /** The workspace the person is in: its pages and tags come first. */
+  workspace?: { id: string; name: string; color: TagColor; emoji?: string } | undefined;
+  onLeaveWorkspace?: () => void;
   /** `step`: the one in History that Undo takes back. */
   onSaid: (message: string, step?: string) => void;
   /** Its list is behind a screen of its own, or in front again. */
@@ -145,6 +152,8 @@ export function TabsScreen({
   onOpenShortcuts,
   onCloseDialog,
   onSwitchWorkspace,
+  workspace,
+  onLeaveWorkspace,
   onSaid,
   onInside,
   onPeeked,
@@ -185,6 +194,10 @@ export function TabsScreen({
   const [includeSaved, setIncludeSaved] = useState<boolean>(initialHash.includeSaved ?? true);
   const [savedLimit, setSavedLimit] = useState(SAVED_PAGE_SIZE);
 
+  /** The dialog shows what is open or what is saved, one at a time. A search finds both. */
+  const [side, setSide] = useState<'open' | 'saved'>('open');
+  const [everything, setEverything] = useState(false);
+  const [allTags, setAllTags] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [anchorId, setAnchorId] = useState<string | undefined>();
@@ -293,9 +306,20 @@ export function TabsScreen({
   const dated = !isPrefix && whenOf(searched, 0) !== undefined;
   const chipArgs = useMemo(() => chips.map(chipToQueryArg), [chips]);
 
+  const plain =
+    !query.trim() &&
+    chips.length === 0 &&
+    !includedTag &&
+    excludedTags.length === 0 &&
+    !workspaceId;
+  const split = !isFull && plain && filter === 'all';
+  const inWorkspace = workspace?.id;
+  const onlyWorkspace = inWorkspace !== undefined && plain && !everything;
+
   const listArgs = useMemo(
     () => ({
-      filter,
+      filter: split ? side : filter,
+      ...(inWorkspace ? { inWorkspace, onlyWorkspace } : {}),
       sort,
       ...(searched && !isPrefix ? { query: searched } : {}),
       ...(chipArgs.length > 0 ? { chips: chipArgs } : {}),
@@ -313,9 +337,13 @@ export function TabsScreen({
       includeSaved,
       includedTag,
       isPrefix,
+      inWorkspace,
+      onlyWorkspace,
       savedLimit,
       searched,
+      side,
       sort,
+      split,
       workspaceId,
     ]
   );
@@ -614,17 +642,21 @@ export function TabsScreen({
 
   const items = useMemo<TabListItem[]>(() => {
     if (!data || isPrefix) return [];
-    const combined = [...openItems, ...savedItems];
+    const { front } = data;
+    const all = [...openItems, ...savedItems];
+    const combined = split && front ? [front, ...all.filter((it) => it.id !== front.id)] : all;
     if (meaningRows.length === 0) return combined;
     const seen = new Set(combined.map((it) => it.key));
     const extras = meaningRows.filter((it) => !seen.has(it.key));
     return [...combined, ...extras];
-  }, [data, isPrefix, meaningRows, openItems, savedItems]);
+  }, [data, isPrefix, meaningRows, openItems, savedItems, split]);
 
   // Prune stale selections when tabs close beneath us.
   useEffect(() => {
     if (!data) return;
-    const liveIds = new Set([...openItems, ...savedItems].map((it) => it.id));
+    const liveIds = new Set(
+      [...openItems, ...savedItems, ...(data.front ? [data.front] : [])].map((it) => it.id)
+    );
     setSelectedIds((prev) => {
       if (prev.length === 0) return prev;
       const next = prev.filter((id) => liveIds.has(id));
@@ -775,6 +807,28 @@ export function TabsScreen({
       }
     },
     [isDialog, onCloseDialog, onProblem, transport]
+  );
+
+  /** All of them; the first one ends up in front. */
+  const openAll = useCallback(
+    async (list: readonly TabListItem[]) => {
+      const [first, ...rest] = list;
+      if (!first) return;
+      const saved = rest.filter((it) => !it.open);
+      if (saved.length >= MOST_AT_ONCE)
+        return onProblem(`Select ${MOST_AT_ONCE} saved pages or fewer to open them together.`);
+      let missed = 0;
+      for (const it of saved) {
+        await transport
+          .send('results.open', { target: { kind: 'archive', key: it.key } })
+          .catch(() => {
+            missed += 1;
+          });
+      }
+      if (missed > 0) onProblem(`Could not open ${many(missed, 'page')}.`);
+      await openItem(first);
+    },
+    [onProblem, openItem, transport]
   );
 
   const toggleSelect = useCallback(
@@ -959,7 +1013,8 @@ export function TabsScreen({
 
   const nudgeRow = useCallback(
     async (step: number) => {
-      const next = items[safeActiveIndex + step];
+      // In tab order: this page is listed first, but that is not where it is.
+      const next = openItems[openItems.findIndex((it) => it.id === activeItem?.id) + step];
       if (
         moving.current ||
         sort !== 'order' ||
@@ -984,7 +1039,35 @@ export function TabsScreen({
         .catch(() => undefined);
       moving.current = false;
     },
-    [activeItem, filter, items, reload, safeActiveIndex, sort, transport]
+    [activeItem, filter, openItems, reload, sort, transport]
+  );
+
+  const showSide = useCallback(
+    (next: 'open' | 'saved') => {
+      if (next !== side) {
+        setSide(next);
+        setActiveIndex(1);
+      }
+      focusSearch();
+    },
+    [focusSearch, side]
+  );
+  const openSmall = useCallback(
+    (it: TabListItem) =>
+      runRpc(
+        transport.send('tabs.smallWindow', { key: it.key, url: it.url }),
+        'Could not open that page in a small window.'
+      ),
+    [runRpc, transport]
+  );
+  const offered = workspace && !allTags ? data?.offeredTags : undefined;
+  const within = useMemo(
+    () => (workspace && offered ? { name: workspace.name, tags: offered } : undefined),
+    [offered, workspace]
+  );
+  const addTagsTo = useCallback(
+    (list: TabListItem[]) => setSub({ kind: 'tags', targets: list, ...(within ? { within } : {}) }),
+    [within]
   );
 
   // Keyboard navigation across the Tabs list.
@@ -1014,6 +1097,15 @@ export function TabsScreen({
         return;
       }
 
+      if (matchActionKey(e, { platform: detectPlatform() })?.id === 'open-menu') {
+        e.preventDefault();
+        // What is ticked comes first, as for every other key. Pressed again, it closes.
+        const more = (where: string) => document.querySelector<HTMLElement>(where);
+        if (rowMenu) setRowMenu(null);
+        else (more('[data-more]') ?? more('[data-on] [data-part="row-more"]'))?.click();
+        return;
+      }
+
       const step = { ArrowDown: 1, ArrowUp: -1 }[key];
       if (step && !altKey) {
         e.preventDefault();
@@ -1026,10 +1118,23 @@ export function TabsScreen({
 
       // Space toggles Peek when search is empty (or focus is outside the search field).
       // When typing inside a non-empty search box, Space still types a normal space.
+      if (
+        split &&
+        /^Arrow(Left|Right)$/.test(key) &&
+        layout !== 'grid' &&
+        (inSearch || target?.closest?.('.sides')) &&
+        !(altKey || e.metaKey || e.ctrlKey || e.shiftKey)
+      ) {
+        e.preventDefault();
+        showSide(key === 'ArrowLeft' ? 'open' : 'saved');
+        return;
+      }
+
       if (code === 'Space' && !altKey && !e.metaKey && !e.ctrlKey && (!inSearch || query === '')) {
         if (!isPrefix && activeItem) {
           e.preventDefault();
-          setPeekOpen((o) => !o);
+          if (e.shiftKey) openSmall(activeItem);
+          else setPeekOpen((o) => !o);
         }
         return;
       }
@@ -1039,14 +1144,16 @@ export function TabsScreen({
           ? prefixRows[safeActiveIndex]
           : createOffers[activeIndex - items.length];
         const item = !isPrefix && activeItem;
-        if (row || item) e.preventDefault();
+        if (row || item || visibleSelected.length > 0) e.preventDefault();
         if (row) void row.run();
+        else if (visibleSelected.length > 0) void openAll(visibleSelected);
         else if (item) void openItem(item);
         return;
       }
 
       if (altKey && !e.metaKey && !e.ctrlKey) {
-        if (/^Digit[1-9]$/.test(code)) {
+        // With Shift it switches workspaces, which the frame does.
+        if (/^Digit[1-9]$/.test(code) && !e.shiftKey) {
           const slot = tagSlots.find((s) => s.slot === Number(code[5]));
           if (slot) {
             e.preventDefault();
@@ -1078,10 +1185,26 @@ export function TabsScreen({
           return stop(() => onAbout(isPrefix ? undefined : first?.url));
         if (code === 'KeyY') return stop(() => showTrail(first));
         if (!first) return;
-        if (code === 'KeyL') return stop(() => setSub({ kind: 'tags', targets }));
+        if (code === 'KeyL') return stop(() => addTagsTo(targets));
         if (code === 'KeyG')
           return stop(() => setSub({ kind: 'group', targets: targets.filter((t) => t.open) }));
         if (code === 'KeyS') return stop(() => void saveAndClose(targets));
+        if (code === 'KeyX')
+          return stop(() => {
+            if (targets.some((t) => t.open)) void closeTabs(targets);
+            else onSaid('Only open tabs can be closed.');
+          });
+        if (code === 'KeyC') return stop(() => void copyLinks(targets, false));
+        if (code === 'KeyM') return stop(() => void copyLinks(targets, true));
+        if (code === 'KeyW') return stop(() => setSub({ kind: 'space', targets }));
+        if (code === 'KeyI' && onSite) return stop(() => onSite('rules'));
+        if (code === 'KeyQ' && first.tabId !== undefined && first.audible)
+          return stop(() =>
+            runRpc(
+              transport.send('tabs.mute', { tabId: first.tabId!, muted: !first.muted }),
+              'Could not update mute state.'
+            )
+          );
         if (code === 'KeyZ') return stop(() => setSub({ kind: 'snooze', targets }));
         if (code === 'KeyR') return stop(() => void toggleReading(targets));
         if (code === 'KeyF') return stop(() => void toggleSleep(targets));
@@ -1107,11 +1230,21 @@ export function TabsScreen({
           );
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    // Below the frame's own on `window`, so that Escape clears what is ticked before it closes all.
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
   }, [
     activeIndex,
     activeItem,
+    addTagsTo,
+    closeTabs,
+    copyLinks,
+    onSite,
+    openAll,
+    openSmall,
+    showSide,
+    split,
+    visibleSelected,
     createOffers,
     tagSlots,
     filter,
@@ -1159,8 +1292,11 @@ export function TabsScreen({
     snoozed: 0,
     finished: 0,
     quotes: 0,
+    archived: 0,
   };
 
+  /** This page is on top, outside the list that scrolls. */
+  const pinned = split && data?.front !== undefined;
   const canReorder = sort === 'order' && filter !== 'reading' && !query && chips.length === 0;
 
   const renderRow = (item: TabListItem, idx: number) => {
@@ -1286,6 +1422,7 @@ export function TabsScreen({
 
         {(() => {
           const badges: Array<[string, string?]> = [];
+          if (item.archived && filter !== 'archived') badges.push(['Archived']);
           if (item.quotes) badges.push([many(item.quotes, 'quote')]);
           if (item.duplicate) badges.push([item.duplicateCount === 2 ? 'twice' : 'Duplicate']);
           if (item.heavy) badges.push(['idle, memory is low']);
@@ -1293,7 +1430,7 @@ export function TabsScreen({
             badges.push([`${mins} min read`]);
           if (item.reading?.status === 'finished') badges.push(['Read']);
           if (item.group) badges.push([item.group.title, `fill c-${item.group.color}`]);
-          if (!item.open && !item.snooze) badges.push(['Saved']);
+          if (!item.open && !item.snooze && !item.archived && !split) badges.push(['Saved']);
           if (item.snooze?.failed) badges.push(['Could not wake']);
           return badges.map(([label, extra]) => (
             <span key={label} className={extra ? `badge ${extra}` : 'badge'} data-part="badge">
@@ -1479,8 +1616,11 @@ export function TabsScreen({
     ? [
         mi('open', 'Open', '↵', () => void openItem(rm)),
         mi('peek', 'Peek', 'space', () => setPeekOpen(true)),
+        ...(/^https?:/.test(rm.url)
+          ? [mi('small', 'Open in a small window', '⇧space', () => openSmall(rm))]
+          : []),
         ...(onAbout ? [mi('about', 'Everything about this', 'J', () => onAbout(rm.url))] : []),
-        mi('tags', 'Add tags', 'L', () => setSub({ kind: 'tags', targets: [rm] })),
+        mi('tags', 'Add tags', 'L', () => addTagsTo([rm])),
         mi(
           'read',
           rm.reading?.status === 'unread' ? 'Mark as read' : 'Read later',
@@ -1527,7 +1667,19 @@ export function TabsScreen({
               mi('save', 'Save and close', 'S', () => void saveAndClose([rm])),
               mi('close', 'Close', 'X', () => void closeTabs([rm]), true),
             ]
-          : []),
+          : rm.snooze
+            ? []
+            : [
+                mi('archive', rm.archived ? 'Bring back to the list' : 'Archive', '', () =>
+                  runRpc(
+                    transport.send('old.do', {
+                      keys: [rm.key],
+                      action: rm.archived ? 'back' : 'archive',
+                    }),
+                    'That did not work. Nothing was changed.'
+                  )
+                ),
+              ]),
       ]
     : [];
 
@@ -1553,9 +1705,13 @@ export function TabsScreen({
   };
 
   const isToRead = filter === 'reading' && sort === 'order' && !query.trim() && !isPrefix;
-  const openListAction = () => setSub({ kind: filter === 'saved' ? 'sessions' : 'addlinks' });
-  const listActionLabel =
-    filter === 'saved' ? 'Earlier sessions' : filter === 'reading' ? 'Add links' : undefined;
+  const onSaved = filter === 'saved' || (split && side === 'saved');
+  const openListAction = () => setSub({ kind: onSaved ? 'sessions' : 'addlinks' });
+  const listActionLabel = onSaved
+    ? 'Earlier sessions'
+    : filter === 'reading'
+      ? 'Add links'
+      : undefined;
 
   const selectAllBox = (
     <input
@@ -1611,6 +1767,7 @@ export function TabsScreen({
           focusSearch();
         }}
         onTrail={() => showTrail(activeItem)}
+        onSmall={/^https?:/.test(activeItem.url) ? () => openSmall(activeItem) : undefined}
         onSaid={onSaid}
         onOpened={() => {
           if (isDialog) void onCloseDialog();
@@ -1691,6 +1848,29 @@ export function TabsScreen({
           }}
         />
       </div>
+      {workspace && !isPrefix ? (
+        <output className={`wsbar c-${workspace.color}`} data-part="workspace-bar">
+          {workspace.emoji ? <span aria-hidden="true">{workspace.emoji}</span> : null}
+          <span className="what">
+            <b>{workspace.name}</b>
+            <small>{onlyWorkspace ? 'Only its pages and its tags' : 'Showing everything'}</small>
+          </span>
+          {plain ? (
+            <Button
+              onClick={() => {
+                setEverything((v) => !v);
+                setActiveIndex(0);
+                focusSearch();
+              }}
+            >
+              {everything ? `Only ${workspace.name}` : 'Show everything'}
+            </Button>
+          ) : null}
+          <Button aria-label="Leave this workspace" onClick={onLeaveWorkspace}>
+            Leave
+          </Button>
+        </output>
+      ) : null}
       {isFull ? null : newsNode}
 
       {switchWarn ? (
@@ -1733,7 +1913,7 @@ export function TabsScreen({
           {selectAllBox}
           <fieldset className="pills" aria-label="Filters">
             {DIALOG_FILTER_KEYS.filter(
-              (k) => k === filter || (k !== 'snoozed' && k !== 'quotes') || counts[k] > 0
+              (k) => k === filter || (k !== 'saved' && (!hideEmpty(k) || counts[k] > 0))
             ).map((k) => (
               <button
                 key={k}
@@ -1817,6 +1997,37 @@ export function TabsScreen({
         </div>
       ) : null}
 
+      {split && data ? (
+        <>
+          {pinned ? (
+            <section className="this-page" aria-label="This page">
+              <h3 className="win" data-part="group-head">
+                This page
+              </h3>
+              <ul>{renderRow(items[0]!, 0)}</ul>
+            </section>
+          ) : null}
+          <fieldset className="sides" data-part="sides" aria-label="What to show">
+            {(['open', 'saved'] as const).map((s) => (
+              <button
+                key={s}
+                type="button"
+                data-part="side"
+                aria-pressed={side === s}
+                title="Left and right arrows switch"
+                onClick={() => showSide(s)}
+              >
+                {s === 'open' ? <span className="livedot" aria-hidden="true" /> : null}
+                {s === 'open' ? 'Open now' : 'Saved'}
+                <span className="n">
+                  {s === 'open' ? counts.open - (data.front ? 1 : 0) : counts.saved}
+                </span>
+              </button>
+            ))}
+          </fieldset>
+        </>
+      ) : null}
+
       <div className="tabs-list" data-part="list" ref={listWrapRef}>
         {isPrefix ? (
           <ul>
@@ -1853,7 +2064,7 @@ export function TabsScreen({
           <p className="soft" aria-busy="true">
             Loading…
           </p>
-        ) : items.length === 0 && createOffers.length === 0 ? (
+        ) : items.length === (pinned ? 1 : 0) && createOffers.length === 0 ? (
           when && !isFull ? null : (
             <EmptyState
               message={
@@ -1861,7 +2072,8 @@ export function TabsScreen({
                   ? 'Nothing open or saved from then.'
                   : query || chips.length > 0 || workspaceId || includedTag
                     ? 'Nothing matches.'
-                    : (EMPTY_FILTER_TEXT[filter] ?? 'Nothing here.')
+                    : (EMPTY_FILTER_TEXT[split ? side : filter] ??
+                      (pinned ? 'Nothing else is open.' : 'Nothing here.'))
               }
               actionLabel={listActionLabel}
               onAction={listActionLabel ? openListAction : undefined}
@@ -1916,10 +2128,11 @@ export function TabsScreen({
               />
             ) : (
               <VirtualList
-                items={items}
+                items={pinned ? items.slice(1) : items}
+                className={split ? `side-${side}${layout === 'grid' ? ' grid' : ''}` : undefined}
                 layout={layout}
-                activeIndex={safeActiveIndex}
-                renderItem={renderRow}
+                activeIndex={safeActiveIndex - (pinned ? 1 : 0)}
+                renderItem={pinned ? (it, i) => renderRow(it, i + 1) : renderRow}
                 onNearEnd={() => {
                   if (data.hasMoreSaved) setSavedLimit((l) => l + SAVED_PAGE_SIZE);
                 }}
@@ -1979,11 +2192,8 @@ export function TabsScreen({
           setExcludedTags([]);
           setWorkspaceId(undefined);
         }}
-        onOpen={() => {
-          const first = visibleSelected[0];
-          if (first) void openItem(first);
-        }}
-        onTag={() => setSub({ kind: 'tags', targets: visibleSelected })}
+        onOpen={() => void openAll(visibleSelected)}
+        onTag={() => addTagsTo(visibleSelected)}
         onGroup={() => setSub({ kind: 'group', targets: visibleSelected.filter((t) => t.open) })}
         onSaveAndClose={() => void saveAndClose(visibleSelected)}
         onReadToggle={() => void toggleReading(visibleSelected)}
@@ -2010,7 +2220,19 @@ export function TabsScreen({
 
       {!isPrefix && tagSlots.length > 0 ? (
         <TagRack
-          slots={tagSlots}
+          slots={offered ? tagSlots.filter((s) => offered.includes(s.name)) : tagSlots}
+          others={
+            workspace && data?.offeredTags
+              ? {
+                  count: offered ? tagSlots.filter((s) => !offered.includes(s.name)).length : 0,
+                  name: workspace.name,
+                  onToggle: () => {
+                    setAllTags((v) => !v);
+                    focusSearch();
+                  },
+                }
+              : undefined
+          }
           targets={targets}
           onToggleTag={(name) => void toggleTagOnTargets(name)}
           onHoverTag={setHoverTag}

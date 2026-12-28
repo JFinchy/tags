@@ -23,6 +23,8 @@ const SPOT_SCREEN: Partial<Record<FullSpot, ScreenId>> = {
   habits: 'habits',
   import: 'data',
   learned: 'learned',
+  'old-bookmarks': 'marks',
+  'old-pages': 'old',
   reset: 'data',
   'saved-pages': 'health',
   setup: 'setup',

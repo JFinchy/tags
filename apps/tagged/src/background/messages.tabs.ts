@@ -25,6 +25,8 @@ const ALLOWED_KEYS = new Set([
   'excludeTags',
   'workspaceId',
   'includeSaved',
+  'inWorkspace',
+  'onlyWorkspace',
   'savedOffset',
   'savedLimit',
 ]);
@@ -86,6 +88,14 @@ export function createTabsHandlers<Ctx>(guards: {
       if (obj.includeSaved !== undefined) {
         if (typeof obj.includeSaved !== 'boolean') throw bad();
         args.includeSaved = obj.includeSaved;
+      }
+      if (obj.inWorkspace !== undefined) {
+        if (typeof obj.inWorkspace !== 'string' || obj.inWorkspace.length > 100) throw bad();
+        args.inWorkspace = obj.inWorkspace;
+      }
+      if (obj.onlyWorkspace !== undefined) {
+        if (typeof obj.onlyWorkspace !== 'boolean') throw bad();
+        args.onlyWorkspace = obj.onlyWorkspace;
       }
       if (obj.savedOffset !== undefined) {
         if (

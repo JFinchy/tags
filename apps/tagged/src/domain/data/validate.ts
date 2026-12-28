@@ -284,6 +284,10 @@ export function parseExport(text: unknown, colorForName: (n: string) => TagColor
     if (name !== undefined) page.name = name;
     const quotes = readQuotes(own(row, 'quotes'));
     if (quotes) page.quotes = quotes;
+    for (const mark of ['archivedAt', 'keptAt'] as const) {
+      const at = clampDate(own(row, mark));
+      if (at !== undefined) page[mark] = at;
+    }
     if (own(row, 'source') === 'adopted') page.source = 'adopted';
     const earlier = pagesByKey.get(key);
     if (earlier) {
@@ -300,6 +304,8 @@ export function parseExport(text: unknown, colorForName: (n: string) => TagColor
       else delete earlier.note;
       if (merged.name !== undefined) earlier.name = merged.name;
       if (merged.quotes) earlier.quotes = merged.quotes;
+      if (merged.archivedAt !== undefined) earlier.archivedAt = merged.archivedAt;
+      if (merged.keptAt !== undefined) earlier.keptAt = merged.keptAt;
       if (merged.source) earlier.source = merged.source;
       continue;
     }

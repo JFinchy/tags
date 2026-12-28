@@ -79,7 +79,7 @@ describe.each(['popover', 'full-tab'] as const)('search by when, %s', (surface) 
     expect(screen.getByText('Wednesday, Dec 23')).toBeTruthy();
     expect(screen.queryByText(/Create/)).toBeNull();
     expect(send.mock.calls.some(([op]) => op === 'meaning.query')).toBe(false);
-    fireEvent.keyDown(window, { key: 'Enter' });
+    fireEvent.keyDown(document.body, { key: 'Enter' });
     await waitFor(() => expect(onSaid).toHaveBeenCalledWith('Opened the tab'));
     expect(send).toHaveBeenCalledWith('snapshots.restoreTab', {
       id: 's1',

@@ -11,11 +11,11 @@ export const OLD_BYTES_LIMIT = 780_000;
 /**
  * Raised from 100,000 to 140,000 and 200,000 on 2026-12-26, to 250,000 on 2026-12-27 (user approved)
  * so UI-3 Tags & Workspaces load inside the dialog alongside Tabs, Settings, and History, and to
- * 300,000 the same day (user approved) for Presenting and the other release 2 screens. Each screen
- * is loaded when it is first opened, so this does not slow down opening the dialog.
- * Follow-up optimization backlog item tracks bringing this back down.
+ * 300,000 the same day (user approved) for Presenting and the other release 2 screens. Raised to
+ * 320,000 on 2026-12-28 (user approved). Each screen is loaded when it is first opened, so this
+ * does not slow down opening the dialog. Ticket `tags-rojn` is about bringing it back down.
  */
-export const NEW_BYTES_LIMIT = 300_000;
+export const NEW_BYTES_LIMIT = 320_000;
 
 /** `page`, and everything it loads before any code runs: tags, static imports, CSS files. */
 export function loadedAtStart(output: string, page: string): string[] {

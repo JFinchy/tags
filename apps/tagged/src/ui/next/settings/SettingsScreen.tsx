@@ -41,6 +41,16 @@ const GATES: Record<PageScreenId, readonly [title: string, spot: FullSpot, reaso
     'Your saved pages are only checked away from websites.',
   ],
   tidy: ['Suggest tab groups', 'tidy', 'Moving many tabs at once is only in the full page.'],
+  old: [
+    'Not opened for half a year',
+    'old-pages',
+    'Going through old pages is only in the full page.',
+  ],
+  marks: [
+    'Tidy your bookmarks',
+    'old-bookmarks',
+    'Going through your bookmarks is only in the full page.',
+  ],
   keep: ['What’s worth keeping?', 'tidy', 'Closing many tabs at once is only in the full page.'],
   setup: ['Setup', 'setup', 'Setting up is only in the full page.'],
 };
@@ -216,6 +226,8 @@ function List({
     'Your data',
     ['', 'Everything stays on this computer', 'data'],
     ['', 'Broken links and pages saved twice', 'health'],
+    ['', 'Saved pages to keep, archive or remove', 'old'],
+    ['', 'Bookmarks you never open, or not for a year', 'marks'],
     [
       setup ? 'Finish setup' : 'Run setup again',
       setup ? `Step ${Math.min(setup.step + 1, 6)} of 6` : 'Nothing you have saved is changed',

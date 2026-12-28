@@ -105,7 +105,7 @@ const writeMergeUndos = async (db: TaggedDb, list: MergeUndo[]) => {
 };
 
 /** The live bookmark, `undefined` when it is gone; a transient failure rejects. */
-async function liveBookmark(api: ChromeApi, id: string | undefined) {
+export async function liveBookmark(api: ChromeApi, id: string | undefined) {
   if (id === undefined) return undefined;
   try {
     const node = await api.bookmarks.get(id);
@@ -117,7 +117,7 @@ async function liveBookmark(api: ChromeApi, id: string | undefined) {
 }
 
 /** Whether something outside this merge still needs bookmark `id`. */
-async function bookmarkInUse(db: TaggedDb, id: string, merging: ReadonlySet<string>) {
+export async function bookmarkInUse(db: TaggedDb, id: string, merging: ReadonlySet<string>) {
   if ((await db.shelfLog.where('bookmarkId').equals(id).count()) > 0) return true;
   const groups = await db.stashedGroups.toArray();
   if (groups.some((g) => g.shelf?.tabs.some((t) => t.bookmarkId === id))) return true;

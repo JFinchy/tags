@@ -102,6 +102,8 @@ describe('e2e build', () => {
       'chunks/parity-[hash].js',
       'harness.html',
       'parity.html',
+      // The full page's address table, a file of its own because the parity page reads it too.
+      'popover/places-[hash].js',
     ]);
   });
 });

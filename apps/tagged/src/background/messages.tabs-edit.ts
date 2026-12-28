@@ -2,7 +2,9 @@ import { syncTitlesForPages } from '../domain/bookmarks';
 import { hasSessions, listDeviceTabs, openDeviceTab } from '../domain/context/devices';
 import { TAG_COLORS, type TagColor, type TaggedDb } from '../domain/db';
 import { inSharedGroup, isGrouped, sharedGroupIdsOrUnknown } from '../domain/groups/shared';
+import { bringBackOpened } from '../domain/old/old';
 import { removeTab } from '../domain/stash/remove';
+import { openSmallWindow } from '../domain/tabs/small-window';
 import { effectiveColors, tagCovers } from '../domain/tags/match';
 import { siteOf } from '../domain/tags/site';
 import { tagPage, untagPage } from '../domain/tags/tags';
@@ -41,6 +43,11 @@ export interface TabsEditMessages {
   'tabs.pin': {
     args: { tabId: number; pinned: boolean };
     result: { summary: string; pinned: boolean };
+  };
+  /** The page itself, in a small window beside this one. */
+  'tabs.smallWindow': {
+    args: { key: string; url: string };
+    result: { summary: string };
   };
   'tabs.mute': {
     args: { tabId: number; muted: boolean };
@@ -560,6 +567,20 @@ export function createTabsEditHandlers<Ctx>(guards: {
           : `Unpinned “${tab.title ?? 'tab'}”.`,
         pinned: Boolean(tab.pinned),
       };
+    },
+
+    async 'tabs.smallWindow'(raw: unknown, deps: TabsEditDeps, ctx?: Ctx) {
+      requirePage(ctx);
+      const { key, url } = isObj(raw);
+      if (typeof key !== 'string' || typeof url !== 'string') throw bad();
+      if (url.length > 8192 || !isHttpUrl(url) || key !== safeKey(url)) throw bad();
+      // Only a page that is open or saved here: a surface cannot send people anywhere it likes.
+      const tabs = await deps.api.tabs.query({});
+      const known = tabs.some((t) => t.url === url) || (await deps.db.pages.get(key)) !== undefined;
+      if (!known) throw bad();
+      await openSmallWindow(deps.api, url);
+      await bringBackOpened(deps, key);
+      return { summary: 'Opened in a small window.' };
     },
 
     async 'tabs.mute'(raw: unknown, deps: TabsEditDeps, ctx?: Ctx) {

@@ -7,6 +7,8 @@ export interface TagOption {
   count: number;
   /** Pages of the same site that carry it, and that site. */
   near?: { count: number; site: string };
+  /** The workspace the person is in, when this tag is not one of its own. Only for a typed name. */
+  outside?: string;
 }
 
 export interface Suggestion {
@@ -67,14 +69,30 @@ export function rankTags(
   return tags
     .flatMap((t) => {
       const key = t.name.toLowerCase();
-      const rank = used.has(key) ? 9 : rankOf(key, q);
+      const rank = used.has(key) || (t.outside && !q) ? 9 : rankOf(key, q);
       if (rank === 9) return [];
-      const why = rank === 5 ? `matches “${q}”` : t.near ? `also on ${t.near.site}` : '';
+      const why = t.outside
+        ? `not in ${t.outside}`
+        : rank === 5
+          ? `matches “${q}”`
+          : t.near
+            ? `also on ${t.near.site}`
+            : '';
       return [
-        { name: t.name, color: t.color, count: t.count, why, rank, near: t.near?.count ?? 0 },
+        {
+          name: t.name,
+          color: t.color,
+          count: t.count,
+          why,
+          rank,
+          near: t.near?.count ?? 0,
+          outside: t.outside ? 1 : 0,
+        },
       ];
     })
-    .sort((a, b) => a.rank - b.rank || b.near - a.near || b.count - a.count)
+    .sort(
+      (a, b) => a.outside - b.outside || a.rank - b.rank || b.near - a.near || b.count - a.count
+    )
     .slice(0, MOST_OFFERED)
-    .map(({ near: _near, ...s }) => s);
+    .map(({ near: _near, outside: _outside, ...s }) => s);
 }

@@ -11,6 +11,7 @@ import { mergeQuotes } from '../quotes/quotes';
  *    incoming value only fills a gap;
  *  - name (the person's own): as the note;
  *  - quotes: both sides', each once;
+ *  - archived: the local answer, else the file's. It holds only if neither side was used since;
  *  - note: local wins when both have one (never overwrite text the user has here); else incoming;
  *  - retrievals: the larger (a count can only grow, and adding would double on a re-import);
  *  - createdAt: the earlier; updatedAt: the later.
@@ -66,6 +67,8 @@ export const pagesEqual = (a: PageMeta, b: PageMeta): boolean =>
   a.note === b.note &&
   a.name === b.name &&
   JSON.stringify(a.quotes ?? []) === JSON.stringify(b.quotes ?? []) &&
+  a.archivedAt === b.archivedAt &&
+  a.keptAt === b.keptAt &&
   a.bookmarkId === b.bookmarkId &&
   a.source === b.source &&
   a.titleBase === b.titleBase &&

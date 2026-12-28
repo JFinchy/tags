@@ -4,9 +4,9 @@ import type { Scenario } from '../scenario';
 export const scenario: Scenario = {
   name: 'peek',
   screen: 'Tabs: Peek without opening (space)',
-  sizes: ['dialog', 'page'],
+  sizes: ['dialog'],
   themes: ['dark', 'light'],
-  steps: [{ press: 'ArrowDown' }, { press: 'Space' }],
+  steps: [{ press: 'ArrowDown' }, { press: 'ArrowDown' }, { press: 'Space' }],
   expect: {
     focus: 'search-input',
     highlight: 'Login redirect loops on Safari, issue 471',

@@ -26,6 +26,8 @@ interface PeekPanelProps {
   onOpenRelated?: (url: string, key: string) => void;
   onTrail: () => void;
   onSaid: (text: string, step?: string) => void;
+  /** The page itself, in a small window. */
+  onSmall?: (() => void) | undefined;
   /** Went to the page: the dialog closes. */
   onOpened: () => void;
 }
@@ -41,6 +43,7 @@ export function PeekPanel({
   onOpenRelated,
   onTrail,
   onSaid,
+  onSmall,
   onOpened,
 }: PeekPanelProps) {
   const [data, setData] = useState<PeekData | undefined>();
@@ -118,6 +121,14 @@ export function PeekPanel({
           </h3>
           <small className="soft">{item.site}</small>
         </div>
+        {onSmall ? (
+          <Button className="peek-see" onClick={onSmall}>
+            See the page{' '}
+            <kbd className="kbd" data-part="kbd">
+              ⇧space
+            </kbd>
+          </Button>
+        ) : null}
         <button
           type="button"
           className="icon"

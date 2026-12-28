@@ -17,6 +17,14 @@ const names = (tags: TagOption[], q: string, used = none) =>
   rankTags(tags, q, used).map((t) => t.name);
 
 describe('which tags are offered', () => {
+  it('keeps the tags of other workspaces back until their name is typed', () => {
+    const away = { ...tag('recipes', 99), outside: 'Client' };
+    const tags = [away, tag('records', 1)];
+    expect(names(tags, '')).toEqual(['records']);
+    expect(names(tags, 'rec')).toEqual(['records', 'recipes']);
+    expect(rankTags(tags, 'recipes', none)[0]).toMatchObject({ why: 'not in Client' });
+  });
+
   it('puts the exact name first, then starts, word starts, middles, slips, meanings', () => {
     const tags = [
       tag('article', 99),

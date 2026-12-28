@@ -1,7 +1,7 @@
 {
   "about": "Every screen of the prototype, the ticket that builds it, and the shared test that compares both. Checked by 2026-12-ui-screens.check.mjs.",
   "prototype": "2026-12-ui-v2.html",
-  "sha256": "48de5f7236c40d29138631b1b94311ba8301c4bd5522f9cee91e495d595811a6",
+  "sha256": "bc58ca124b0b238cd1aa70f4e655b03582ef8cce4977bc46895e80868d5f91b5",
   "allowedDifferences": [],
   "screens": [
     {
@@ -1089,6 +1089,54 @@
         "tags-wzf1"
       ],
       "scenario": null
+    },
+    {
+      "screen": "What to try: Open now and Saved",
+      "id": "n-split-b",
+      "ticket": [
+        "tags-1k0r"
+      ],
+      "scenario": "tests/parity/scenarios/open-and-saved.ts"
+    },
+    {
+      "screen": "What to try: A workspace that means it",
+      "id": "n-space",
+      "ticket": [
+        "tags-1k0r"
+      ],
+      "scenario": "tests/parity/scenarios/workspace-only.ts"
+    },
+    {
+      "screen": "What to try: A red Close button",
+      "id": "n-close",
+      "ticket": [
+        "tags-1k0r"
+      ],
+      "scenario": "tests/parity/scenarios/close-selected.ts"
+    },
+    {
+      "screen": "What to try: See the page in a small window",
+      "id": "n-mini",
+      "ticket": [
+        "tags-1k0r"
+      ],
+      "scenario": "tests/parity/scenarios/small-window.ts"
+    },
+    {
+      "screen": "What to try: Not opened for half a year",
+      "id": "n-old",
+      "ticket": [
+        "tags-1k0r"
+      ],
+      "scenario": "tests/parity/scenarios/old-pages.ts"
+    },
+    {
+      "screen": "What to try: Tidy your bookmarks during setup",
+      "id": "n-books",
+      "ticket": [
+        "tags-1k0r"
+      ],
+      "scenario": "tests/parity/scenarios/old-bookmarks.ts"
     }
   ]
 }

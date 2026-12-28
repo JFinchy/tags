@@ -408,6 +408,8 @@ export async function mergeIntoDb(
           ...(p.note ? { note: p.note } : {}),
           ...(p.name ? { name: p.name } : {}),
           ...(p.quotes ? { quotes: p.quotes } : {}),
+          ...(p.archivedAt === undefined ? {} : { archivedAt: p.archivedAt }),
+          ...(p.keptAt === undefined ? {} : { keptAt: p.keptAt }),
           ...(p.source ? { source: p.source } : {}),
           ...(matchKey !== undefined ? { matchKey } : {}),
         };

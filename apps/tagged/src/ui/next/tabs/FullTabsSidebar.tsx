@@ -1,7 +1,7 @@
 import type { TagColor } from '../../../domain/db';
 import type { TabListFilter } from '../../../domain/tabs/list';
 import { Tag } from '../parts';
-import { FILTER_LABELS, FULL_FILTER_KEYS } from './helpers';
+import { FILTER_LABELS, FULL_FILTER_KEYS, hideEmpty } from './helpers';
 
 export interface FullTabsSidebarProps {
   filter: TabListFilter;
@@ -41,9 +41,7 @@ export function FullTabsSidebar({
       <h3>Show</h3>
       <fieldset aria-label="Show">
         {FULL_FILTER_KEYS.filter(
-          (k) =>
-            k === filter ||
-            (k !== 'finished' && ((k !== 'snoozed' && k !== 'quotes') || counts[k] > 0))
+          (k) => k === filter || (k !== 'finished' && (!hideEmpty(k) || counts[k] > 0))
         ).map((k) => (
           <button
             key={k}

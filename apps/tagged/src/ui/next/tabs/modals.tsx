@@ -16,7 +16,11 @@ export type SubModal =
   | { kind: 'sessions' }
   | { kind: 'pile'; text: string }
   | { kind: 'snooze'; targets: TabListItem[] }
-  | { kind: 'tags'; targets: TabListItem[] }
+  | {
+      kind: 'tags';
+      targets: TabListItem[];
+      within?: { name: string; tags: readonly string[] };
+    }
   | { kind: 'group' | 'space'; targets: TabListItem[]; initialName?: string }
   | { kind: 'meta'; item: TabListItem };
 
@@ -70,6 +74,7 @@ export default function TabsModalHost({
         <TagPickerScreen
           transport={transport}
           targets={sub.targets}
+          within={sub.within}
           onBack={onBack}
           onDone={(m) => onDone(m)}
         />

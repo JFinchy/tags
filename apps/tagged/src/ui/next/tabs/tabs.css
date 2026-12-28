@@ -37,7 +37,7 @@
 .tagged-next .peek-head{display:flex;justify-content:space-between;gap:8px}
 .tagged-next .peek-title,.tagged-next .peek-note,.tagged-next .peek-desc{margin:0;font-size:12.5px}
 .tagged-next .peek-desc{color:var(--soft)}
-.tagged-next .bulk{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:8px 10px;border-radius:11px;background:var(--float);box-shadow:0 0 0 1px var(--edge),var(--shade-s);font-size:12.5px}
+.tagged-next .bulk{container-type:inline-size;display:flex;align-items:center;gap:4px;padding:8px 10px;border-radius:11px;background:var(--float);box-shadow:0 0 0 1px var(--edge),var(--shade-s);font-size:12.5px;white-space:nowrap}
 .tagged-next .bulk .btn{height:28px;padding:0 9px;font-size:12px;display:inline-flex;align-items:center;gap:5px}
 .tagged-next .keys{border-top:1px solid var(--line);padding-top:8px;display:flex;flex-direction:column;gap:6px}
 .tagged-next .keys>p{margin:0;display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:12px;color:var(--soft)}
@@ -47,6 +47,32 @@
 .tagged-next .key.drop-over{box-shadow:0 0 0 2px var(--ink)}
 .tagged-next .read-group,.tagged-next .tabs-form,.tagged-next .peek-related{display:flex;flex-direction:column;gap:8px}
 .tagged-next .tabs-textarea{width:100%;min-height:140px;padding:10px;border:0;border-radius:9px;background:var(--well);color:var(--ink);font:inherit;box-shadow:inset 0 0 0 1px var(--line)}
+/* A key on a colored button takes the button's own ink, whatever the theme. */
+.tagged-next .btn:is(.go,.shut) .kbd{color:inherit;background:color-mix(in oklab,currentColor 16%,transparent)}
+.tagged-next .btn.shut{background:#c62f35;color:#fff}
+.tagged-next .btn.shut .kbd{background:rgb(0 0 0/.22)}
+.tagged-next .btn.shut:hover{background:#ad252b}
+.tagged-next .this-page{margin:0}
+.tagged-next .this-page .win{margin-top:0}
+.tagged-next .this-page ul{list-style:none;margin:0;padding:0;border-radius:11px;background:var(--well);box-shadow:inset 3px 0 0 var(--go)}
+.tagged-next .this-page .row{min-height:44px}
+.tagged-next .sides{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border-radius:12px;background:var(--well)}
+.tagged-next .sides button{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:34px;border:0;border-radius:9px;background:none;color:var(--soft);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.tagged-next .sides button:hover{color:var(--ink)}
+.tagged-next .sides button[aria-pressed="true"]{color:var(--ink);background:var(--float);box-shadow:0 0 0 1px var(--edge)}
+.tagged-next .sides .n{font-weight:500;color:var(--soft-2)}
+.tagged-next .livedot{width:8px;height:8px;border-radius:50%;background:var(--green)}
+.tagged-next .tabs-list .side-saved{padding:5px;border-radius:12px;border:1.5px dashed color-mix(in oklab,var(--ink) 20%,transparent)}
+.tagged-next .side-saved .lead img,.tagged-next .side-saved .lead svg{filter:grayscale(1);opacity:.65}
+.tagged-next .wsbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 8px 8px 12px;border-radius:10px;background:color-mix(in oklab,var(--tg) 30%,var(--b1));box-shadow:inset 0 0 0 1.5px var(--tg);color:var(--ink)}
+.tagged-next .wsbar .what{flex:1;min-width:0}
+.tagged-next .wsbar b{display:block;font-size:14px}
+.tagged-next .wsbar .btn{background:color-mix(in oklab,var(--b1) 55%,transparent)}
+.tagged-next .peek-see{margin-left:auto;flex:none}
+@container(max-width:700px){.tagged-next .bulk .btn:is(.go,[data-more]) .kbd{display:none}}
+@container(max-width:600px){.tagged-next .bulk .kbd{display:none}}
+@container(max-width:440px){.tagged-next .bulk .btn{padding:0 5px}.tagged-next .bulk .wide{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
+@media(max-width:480px){.tagged-next .filters{gap:4px}.tagged-next .pills{flex:1 1 0;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.tagged-next .bulk{gap:2px;padding-inline:8px}}
 @media(max-width:760px){.tagged-next .tabs-cols,.tagged-next .tabs-cols.with-peek{grid-template-columns:1fr}.tagged-next .facets{position:static;flex-direction:row;flex-wrap:wrap}.tagged-next .keys-row{flex-wrap:nowrap;overflow-x:auto}}
 @media(max-width:480px){.tagged-next .tools-right{margin-left:0}.tagged-next .row .tags{display:none}}
 @media(max-width:360px){.tagged-next .ask input{min-width:0;width:100%}.tagged-next .filters,.tagged-next .list-head,.tagged-next .bulk{min-width:0}.tagged-next .pill,.tagged-next .quiet,.tagged-next .key{min-height:26px;height:auto;padding-block:3px}}

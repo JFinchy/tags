@@ -163,6 +163,43 @@ describe('settings and History in the frame', () => {
     window.location.hash = '';
   });
 
+  it('Escape clears what is ticked first, and only then closes the dialog', async () => {
+    const page = (id: number) => ({
+      kind: 'tab',
+      site: 'a.example',
+      workspaceIds: [],
+      lastUsed: 1,
+      id: `tab:${id}`,
+      key: `https://a.example/${id}`,
+      url: `https://a.example/${id}`,
+      title: `Page ${id}`,
+      open: true,
+      tabId: id,
+      windowId: 1,
+      index: id,
+      tags: [],
+    });
+    const list = { open: [page(1), page(2)], saved: [], tagSlots: [], windows: [], tagColors: {} };
+    const transport = makeTransport(async (op) => (op === 'tabs.list' ? list : {}));
+    render(<NextApp surface="popover" transport={transport} onUseOld={async () => undefined} />);
+    await screen.findByText('Page 1');
+    const search = screen.getByRole('textbox', { name: 'Search tabs' });
+    // Ticking more than once: whoever listens again last must not decide who goes first.
+    await act(async () => {
+      fireEvent.keyDown(search, { key: 'å', code: 'KeyA', altKey: true });
+    });
+    expect(screen.getByRole('toolbar', { name: 'Actions for selected pages' })).toBeTruthy();
+    await act(async () => {
+      fireEvent.keyDown(search, { key: 'Escape' });
+    });
+    expect(screen.queryByRole('toolbar', { name: 'Actions for selected pages' })).toBeNull();
+    expect(transport.send).not.toHaveBeenCalledWith('popover.close', expect.anything());
+    await act(async () => {
+      fireEvent.keyDown(search, { key: 'Escape' });
+    });
+    expect(transport.send).toHaveBeenCalledWith('popover.close', {});
+  });
+
   it('Escape goes from one settings screen to the list, then out, then closes', async () => {
     const { transport } = show('popover');
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));

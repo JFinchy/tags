@@ -298,6 +298,16 @@ export async function createParityHost(options: ParityHostOptions = {}): Promise
     });
   }
   if (PUSH.includes(options.given ?? '')) await addPush(db);
+  if (options.given === 'n-books') {
+    for (const [n, used] of [undefined, PARITY_NOW - LONG].entries()) {
+      const url = `https://mark.example/${n}`;
+      const mark = await api.bookmarks.create({ title: `Bookmark ${n + 1}`, url });
+      api.fake.setBookmarkDates(mark.id, {
+        dateAdded: PARITY_NOW - 2 * LONG,
+        ...(used === undefined ? {} : { dateLastUsed: used }),
+      });
+    }
+  }
   const news = NEWS[options.given ?? ''];
   await news?.set?.({ api, db, locks, sites, now });
   // The samples hold things to say: each state shows the one it is about, the others none.
@@ -390,7 +400,18 @@ interface NewsState {
   }) => Promise<void>;
 }
 /** The prototype's states about the line for news. */
+const LONG = 400 * 24 * 3_600_000;
 const NEWS: Record<string, NewsState> = {
+  'n-old': {
+    kind: 'old',
+    async set({ db }) {
+      const at = PARITY_NOW - LONG;
+      for (const title of ['Color contrast checker', 'Conference schedule', 'Cold coffee']) {
+        const url = `https://old.example/${title.replaceAll(' ', '-')}`;
+        await tagPage(db, { url, title }, ['research'], { now: () => at });
+      }
+    },
+  },
   offers: { kind: 'merged' },
   week: { kind: 'week' },
   [mapState('A pull request was merged')]: { kind: 'merged' },

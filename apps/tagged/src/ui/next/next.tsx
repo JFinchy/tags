@@ -186,8 +186,19 @@ export function NextApp({
   const wsListLoaded = useLoad(transport, 'workspaces.list', ['saved', 'history'], {});
   const presentingLoaded = useLoad(transport, 'presenting.get', ['settings']);
   const presenting = presentingLoaded.value;
+  /** The number of a workspace that was asked for, until the list and Presenting are read. */
+  const [wsNumber, setWsNumber] = useState<number>();
   const [switchWarn, setSwitchWarn] = useState<{ id: string; name: string; summary: string }>();
   const [preview, setPreview] = useState<ThemeId>();
+  const leaveWorkspace = () =>
+    void transport
+      .send('workspaces.leave', {})
+      .then(() => {
+        setActiveWsOverride(null);
+        setSaid(activeWs ? `Left ${activeWs.name}.` : 'Left the workspace.');
+        void activeWsLoaded.load();
+      })
+      .catch(() => setProblem('Could not leave workspace.'));
   const activeTheme = useNextTheme(preview ?? theme ?? look?.theme);
   /** A search from the address bar starts the list anew. */
   const [visit, setVisit] = useState(0);
@@ -332,6 +343,19 @@ export function NextApp({
     },
     [activeWsLoaded, setSaid, transport]
   );
+  const workspaces = wsListLoaded.value?.workspaces;
+  const wsUnread = wsListLoaded.failed || presentingLoaded.failed;
+  useEffect(() => {
+    if (wsNumber === undefined) return;
+    const known = workspaces && presenting;
+    if (!known && !wsUnread) return;
+    setWsNumber(undefined);
+    if (!known) return setProblem('Could not switch workspace.');
+    // Its number would give away how many are hidden, or lead to another one.
+    if (presenting.on) return setSaid('While you present, choose a workspace by name.');
+    const target = workspaces[wsNumber - 1];
+    if (target) void handleSwitchWorkspace(target.id, target.name);
+  }, [handleSwitchWorkspace, presenting, setSaid, workspaces, wsNumber, wsUnread]);
 
   // Opened with the key for tagging: straight to the tags of the page behind.
   const [tagNow, setTagNow] = useState<TagTarget>();
@@ -477,22 +501,13 @@ export function NextApp({
       const writing = fieldFocused && !target?.closest('[data-part="search-input"]');
       const matched = matchActionKey(event, { platform, fieldFocused, fieldEmpty });
       const action = writing && matched?.id !== 'undo-last' ? undefined : matched;
-      const option = altKey && !metaKey && !ctrlKey && !fieldFocused;
+      const option = altKey && !metaKey && !ctrlKey && !writing;
       if (option && shiftKey) {
         const digitMatch = /^Digit([1-9])$/.exec(code);
         if (digitMatch) {
-          if (presenting?.on) {
-            // Its number would give away how many are hidden, or lead to another one.
-            event.preventDefault();
-            setSaid('While you present, choose a workspace by name.');
-            return;
-          }
-          const targetWs = wsListLoaded.value?.workspaces?.[Number(digitMatch[1]) - 1];
-          if (targetWs) {
-            event.preventDefault();
-            void handleSwitchWorkspace(targetWs.id, targetWs.name);
-            return;
-          }
+          event.preventDefault();
+          setWsNumber(Number(digitMatch[1]));
+          return;
         }
       }
       if (option && !shiftKey) {
@@ -548,16 +563,12 @@ export function NextApp({
     flipPresenting,
     flipScreen,
     goTabs,
-    handleSwitchWorkspace,
     isDialog,
     openFullSpot,
     platform,
-    presenting?.on,
-    setSaid,
     subScreen,
     surface,
     view,
-    wsListLoaded.value?.workspaces,
   ]);
 
   const goSite = (tab?: SiteTab) => {
@@ -629,7 +640,7 @@ export function NextApp({
             Presenting
           </button>
         ) : null}
-        {activeWs ? (
+        {activeWs && !(view === 'tabs' && subScreen.kind === 'none' && !inside) ? (
           <span className={`ws-mood c-${activeWs.color}`} data-part="ws-mood">
             {activeWs.emoji ? <span aria-hidden="true">{activeWs.emoji}</span> : null}
             <span>{activeWs.name}</span>
@@ -638,16 +649,7 @@ export function NextApp({
               className="ws-mood-x"
               aria-label="Leave this workspace"
               title="Leave this workspace"
-              onClick={() =>
-                void transport
-                  .send('workspaces.leave', {})
-                  .then(() => {
-                    setActiveWsOverride(null);
-                    setSaid(`Left ${activeWs.name}.`);
-                    void activeWsLoaded.load();
-                  })
-                  .catch(() => setProblem('Could not leave workspace.'))
-              }
+              onClick={leaveWorkspace}
             >
               <Icon name="x" />
             </button>
@@ -905,6 +907,8 @@ export function NextApp({
                 onOpenSettings={() => setSubScreen({ kind: 'settings' })}
                 onCloseDialog={() => closeDialog(false)}
                 onSwitchWorkspace={handleSwitchWorkspace}
+                workspace={activeWs}
+                onLeaveWorkspace={leaveWorkspace}
                 onSaid={setSaid}
                 onInside={setInside}
                 peekAt={peekAt}

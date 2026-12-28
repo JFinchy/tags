@@ -9,6 +9,8 @@ import { tagNamesFromInput } from './helpers';
 interface TagPickerScreenProps {
   transport: PaletteTransport;
   targets: ReadonlyArray<Pick<TabListItem, 'url' | 'title' | 'tags'>>;
+  /** In a workspace: its name and the tags to offer without being asked. */
+  within?: { name: string; tags: readonly string[] } | undefined;
   onBack: () => void;
   onDone: (summary: string) => void;
 }
@@ -16,14 +18,23 @@ interface TagPickerScreenProps {
 /**
  * Add tags screen reusing `TagSuggest`, `useTagOptions`, and `usePageTags` (`tags-b2y9`, `tags-mhr6`, `tags-ozo1`).
  */
-export function TagPickerScreen({ transport, targets, onBack, onDone }: TagPickerScreenProps) {
+export function TagPickerScreen({
+  transport,
+  targets,
+  within,
+  onBack,
+  onDone,
+}: TagPickerScreenProps) {
   const [draft, setDraft] = useState<string[]>([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const first = targets.length === 1 ? targets[0] : undefined;
-  const options = useTagOptions(transport, first?.url);
+  const all = useTagOptions(transport, first?.url);
+  const options = within
+    ? all.map((t) => (within.tags.includes(t.name) ? t : { ...t, outside: within.name }))
+    : all;
   const { offers, reportCorrections } = usePageTags(
     transport,
     first ? { url: first.url, title: first.title, tagNames: first.tags } : undefined
