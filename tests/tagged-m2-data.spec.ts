@@ -280,6 +280,8 @@ test('deleting the Tagged folder: it is recreated with its pages and the notice 
   const notice = (await harness.request('data.notice', {})).notice;
   expect(notice?.text).toMatch(/^Tagged folder was deleted\. Recreated it with \d+ pages\.$/);
 
+  // The Reset above forgot which interface was chosen.
+  await harness.page.evaluate(() => chrome.storage.local.set({ 'ui.next': false }));
   const app = await launched.context.newPage();
   await app.goto(`chrome-extension://${launched.extensionId}/tagged.html`);
   await expect(app.getByTestId('notice')).toContainText('Recreated it with');

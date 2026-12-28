@@ -84,7 +84,7 @@ const rgba = /^rgba\((\d+),(\d+),(\d+),(\d+)\)$/;
 const colorsIn = /rgba\(\d+,\d+,\d+,\d+\)/g;
 
 /** Equal, allowing each color channel inside the value to be off by rounding. */
-function sameStyle(a: string, b: string): boolean {
+export function sameStyle(a: string, b: string): boolean {
   if (a === b) return true;
   const ca = a.match(colorsIn);
   const cb = b.match(colorsIn);
@@ -196,7 +196,7 @@ export function compare(expected: Snapshot, actual: Snapshot): Difference[] {
   return out;
 }
 
-const apart = (a: Box, b: Box) =>
+export const apart = (a: Box, b: Box) =>
   Math.abs(a.x - b.x) + Math.abs(a.y - b.y) + Math.abs(a.w - b.w) + Math.abs(a.h - b.h);
 
 /** Unnamed things have no order to trust, so each is paired with the nearest of its kind. */

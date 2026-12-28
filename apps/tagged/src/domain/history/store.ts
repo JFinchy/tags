@@ -30,7 +30,8 @@ export interface NewHistoryInput {
 }
 
 export type PartOutcome =
-  | { status: 'ok' }
+  /** `payload`: what a redo must remember in place of what the part held. */
+  | { status: 'ok'; payload?: unknown }
   | { status: 'skipped'; note: string }
   | { status: 'failed'; note: string };
 
@@ -308,7 +309,14 @@ export async function redoHistoryStep(
         continue;
       }
       if (outcome.status === 'skipped') notes.push(outcome.note);
-      parts[i] = { ...part, undone: false, done: true };
+      parts[i] = {
+        ...part,
+        undone: false,
+        done: true,
+        ...(outcome.status === 'ok' && outcome.payload !== undefined
+          ? { payload: outcome.payload }
+          : {}),
+      };
       await deps.db.history.update(row.id, { parts: [...parts], status: 'partial' });
     }
 

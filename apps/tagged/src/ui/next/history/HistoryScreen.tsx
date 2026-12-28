@@ -106,7 +106,7 @@ export function HistoryScreen({
                     </span>
                     <Button
                       disabled={state.busy}
-                      aria-label={`${back ? 'Undo' : 'Do again'}: ${e.label}`}
+                      of={e.label}
                       onClick={() => act(() => flipStep(transport, e, back))}
                     >
                       {back ? 'Undo' : 'Do again'}

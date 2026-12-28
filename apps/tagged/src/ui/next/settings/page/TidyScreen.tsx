@@ -198,7 +198,13 @@ export function TidyPart({
                   </LinkButton>
                 </header>
                 {group.tabs.map((t) => (
-                  <Line key={t.tabId} title={t.title} detail={hostOf(t.url)} site={hostOf(t.url)}>
+                  <Line
+                    key={t.tabId}
+                    title={t.title}
+                    detail={hostOf(t.url)}
+                    site={hostOf(t.url)}
+                    url={t.url}
+                  >
                     <LinkButton
                       disabled={state.busy}
                       aria-label={`Leave ${t.title} out`}

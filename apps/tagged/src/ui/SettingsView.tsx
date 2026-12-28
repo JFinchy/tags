@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { MessageMap } from '../background/messages';
 import { AiCard } from './AiCard';
 import { ContextCard } from './ContextCard';
@@ -7,6 +7,7 @@ import { DeveloperCard } from './DeveloperCard';
 import { DuplicatesCard } from './DuplicatesCard';
 import { GitHubCard } from './GitHubCard';
 import { GroupsCard } from './GroupsCard';
+import { GoNew } from './go-new';
 import { PerformanceCard } from './PerformanceCard';
 import type { PaletteTransport } from './runtime-client';
 import { SearchCard } from './SearchCard';
@@ -252,9 +253,52 @@ export function SettingsView({ transport }: { transport: PaletteTransport }) {
       <DeveloperCard key={resets} transport={transport} />
       <GitHubCard key={`github-${resets}`} transport={transport} />
 
+      <NewInterface />
+
       <output aria-live="polite" className="text-sm min-h-5 block">
         {message}
       </output>
     </div>
+  );
+}
+
+/** The way back to the new interface, and what its History has of the changes made in this one. */
+function NewInterface() {
+  const goNew = useContext(GoNew);
+  const [failed, setFailed] = useState(false);
+  if (!goNew) return null;
+  return (
+    <section className="card bg-base-100 border border-base-300" aria-labelledby="settings-new">
+      <div className="card-body gap-3">
+        <h2 id="settings-new" className="card-title text-base">
+          New interface
+        </h2>
+        <p className="text-sm">
+          You are using the old interface, which goes away later. Your tabs, tags and settings are
+          the same in both.
+        </p>
+        <p className="text-sm">
+          Changes you make here are listed in History too, which is in the new interface. There you
+          can undo older ones, not only the last.
+        </p>
+        <div>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => {
+              setFailed(false);
+              goNew().catch(() => setFailed(true));
+            }}
+          >
+            Use the new interface
+          </button>
+        </div>
+        {failed ? (
+          <p role="alert" className="text-sm">
+            Could not switch. Try again.
+          </p>
+        ) : null}
+      </div>
+    </section>
   );
 }

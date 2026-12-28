@@ -8,15 +8,30 @@ import {
 } from 'react';
 import { Icon } from '../icons';
 
+interface About {
+  /** What it is about, for who cannot see the row it is in: “Undo: Closed 3 tabs”. */
+  of?: string | undefined;
+}
+const named = (words: ReactNode, of: string | undefined) => of && `${words}: ${of}`;
+
 export function Button({
   variant = 'default',
   className,
+  of,
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'default' | 'go' | 'bad' }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & About & { variant?: 'default' | 'go' | 'bad' }) {
   const cls = ['btn', variant === 'go' ? 'go' : variant === 'bad' ? 'bad' : '', className ?? '']
     .filter(Boolean)
     .join(' ');
-  return <button type="button" className={cls} data-part="button" {...props} />;
+  return (
+    <button
+      type="button"
+      className={cls}
+      data-part="button"
+      aria-label={named(props.children, of)}
+      {...props}
+    />
+  );
 }
 
 /**
@@ -35,10 +50,19 @@ export const pressOnce = (work: () => void) => ({
 export function LinkButton({
   danger = false,
   className,
+  of,
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { danger?: boolean }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & About & { danger?: boolean }) {
   const cls = ['link', danger ? 'bad' : '', className ?? ''].filter(Boolean).join(' ');
-  return <button type="button" className={cls} data-part="link" {...props} />;
+  return (
+    <button
+      type="button"
+      className={cls}
+      data-part="link"
+      aria-label={named(props.children, of)}
+      {...props}
+    />
+  );
 }
 
 export function Checkbox({
@@ -95,7 +119,7 @@ export function Switch({
         type="checkbox"
         role="switch"
         aria-checked={checked}
-        className="sw-toggle"
+        className="cb"
         checked={checked}
         disabled={disabled}
         aria-label={label}
@@ -316,7 +340,8 @@ export function MessageBar({
   onDismiss?: () => void;
 }) {
   return (
-    <output className="said" data-part="message">
+    // Whoever shows it has the live region: one made together with its words may stay unsaid.
+    <div className="said" data-part="message">
       <span>{message}</span>
       <span className="right" />
       {onUndo ? <Button onClick={onUndo}>{undoLabel}</Button> : null}
@@ -331,7 +356,7 @@ export function MessageBar({
           <Icon name="x" />
         </button>
       ) : null}
-    </output>
+    </div>
   );
 }
 

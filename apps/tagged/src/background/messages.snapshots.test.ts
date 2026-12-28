@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { UI_NEXT_KEY } from '../domain/settings/ui-next';
 import { setCommitPolls } from '../domain/snapshots/restore';
 import { TAB_GROUP_ID_NONE, type Tab } from '../platform/chrome-api';
 import { type Env, makeEnv } from '../test-support/env';
@@ -18,6 +19,8 @@ beforeEach(() => {
     { extensionId: ID, origin: ORIGIN }
   );
 });
+// Written for the old interface, where the full page alone may do more.
+beforeEach(() => e.api.storage.local.set({ [UI_NEXT_KEY]: false }));
 afterEach(() => e.close());
 
 const call = (op: string, args: unknown, sender: unknown) =>

@@ -39,10 +39,12 @@ import { keptByRule, summariseSuspend, suspendTabs } from '../domain/suspend';
 import { ancestorNames } from '../domain/tags/match';
 import { fold } from '../domain/tags/names';
 import { isHttpUrl } from '../domain/url-key';
-import { openWorkspace } from '../domain/workspaces/open';
+import type { openWorkspace } from '../domain/workspaces/open';
 import { listWorkspaces } from '../domain/workspaces/store';
 import type { Tab } from '../platform/chrome-api';
+import type { Place } from './access';
 import { runMoveSite, summariseBulkClose } from './bulk';
+import { openRecorded } from './closed-steps';
 import { stepLeftBy } from './history-wire';
 
 export interface RequestPreview {
@@ -161,7 +163,9 @@ const MAX_OPTIONS = 5;
 const MAX_TAG_NAMES = 100;
 const MAX_SKIP = 5_000;
 
-export function createRequestHandlers<C, D extends Deps>(helpers: RequestHandlerHelpers<C, D>) {
+export function createRequestHandlers<C extends { place?: Place }, D extends Deps>(
+  helpers: RequestHandlerHelpers<C, D>
+) {
   const { bad } = helpers;
 
   function object(raw: unknown, keys: string[]): Record<string, unknown> {
@@ -423,7 +427,7 @@ export function createRequestHandlers<C, D extends Deps>(helpers: RequestHandler
       case 'move':
         return done(await runMoveSite(resolveDeps.bulk, run.host));
       case 'workspace': {
-        const r = await openWorkspace(deps, run.id, {
+        const r = await openRecorded(deps, ctx?.place, run.id, {
           windowId: place.windowId,
           ...(confirm === undefined ? {} : { confirm }),
         });

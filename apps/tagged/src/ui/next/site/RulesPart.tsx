@@ -489,7 +489,7 @@ export function RulesPart({
               {isFull && tools ? (
                 <tools.ClearSite transport={transport} perms={perms} origin={origin} bar={bar} />
               ) : (
-                <Button onClick={() => void onOpenFull('stored-data').catch(() => undefined)}>
+                <Button onClick={() => void onOpenFull('stored-data')}>
                   Clear this site’s data in the full page
                 </Button>
               )}
@@ -548,7 +548,7 @@ export function RulesPart({
         {surface === 'popover' ? (
           <Small>
             Private sites are not named here.{' '}
-            <LinkButton onClick={() => void onOpenFull('private-sites').catch(() => undefined)}>
+            <LinkButton onClick={() => void onOpenFull('private-sites')}>
               See them in the full page
             </LinkButton>
           </Small>

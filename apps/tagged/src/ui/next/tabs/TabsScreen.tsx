@@ -25,7 +25,7 @@ import type { PaletteTransport } from '../../runtime-client';
 import type { PaletteSurface } from '../../TaggedApp';
 import { Icon } from '../icons';
 import { captureRowRects, glideRows, MotionController, swingTag } from '../motion';
-import { Button, EmptyState, Menu, type MenuItem, Tag } from '../parts';
+import { Button, EmptyState, Fav, Menu, type MenuItem, Tag } from '../parts';
 import type { PageScreens } from '../settings/kit';
 import type { SiteTab } from '../site/SiteScreen';
 import { useLoad } from '../use-rpc';
@@ -984,7 +984,6 @@ export function TabsScreen({
         ? 'Could not wake'
         : `Until ${formatWakeTime(item.snooze.wakeAt)}`
       : formatAge(item, data?.now ?? Date.now());
-    const fallback = (item.site.trim()[0] ?? '?').toUpperCase();
 
     return (
       <li
@@ -1050,13 +1049,7 @@ export function TabsScreen({
         }}
       >
         <div className="lead">
-          <span
-            className={item.favIconUrl ? 'fav' : 'fav letter'}
-            data-part="row-icon"
-            aria-hidden="true"
-          >
-            {item.favIconUrl ? <img src={item.favIconUrl} alt="" /> : fallback}
-          </span>
+          <Fav site={item.site} url={item.url} own={item.favIconUrl} part="row-icon" />
           <input
             type="checkbox"
             className="cb"

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DAY_MS, grandfatherShelfGroups, HOUR_MS, readShelfSettings } from '../domain/settings';
+import { UI_NEXT_KEY } from '../domain/settings/ui-next';
 import { SHELF_ALARM } from '../domain/shelf';
 import { tagPage } from '../domain/tags';
 import { tabExists } from '../test-support/env';
@@ -24,6 +25,8 @@ beforeEach(async () => {
     { extensionId: ID, origin: ORIGIN }
   );
 });
+// Written for the old interface, where the full page alone may do more.
+beforeEach(() => e.api.storage.local.set({ [UI_NEXT_KEY]: false }));
 afterEach(() => e.close());
 
 const call = (op: string, args: unknown, sender: unknown = fullTab) =>

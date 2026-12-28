@@ -28,7 +28,7 @@ function Folders({
       {list.map((f) => (
         <li key={f.id}>
           <label className="tick start">
-            <bdi>{f.title || 'Folder without a name'}</bdi>
+            <b dir="auto">{f.title || 'Folder without a name'}</b>
             <input
               type="checkbox"
               className="cb"

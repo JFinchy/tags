@@ -6,6 +6,8 @@ import { readingStep } from '../domain/reading/again';
 import type { ShelvedTabs } from '../domain/shelf';
 import type { StashResult } from '../domain/stash';
 import { isHttpUrl, normalisedKey } from '../domain/url-key';
+import { openWorkspace } from '../domain/workspaces';
+import type { OpenedPage } from '../domain/workspaces/open';
 import type { ChromeApi } from '../platform/chrome-api';
 import type { LockManager } from '../platform/locks';
 import { getOrCreateSessionId } from '../platform/session';
@@ -235,4 +237,45 @@ export async function markPartUndone(
   } catch {
     // Best effort: the screen's own record already says it is undone.
   }
+}
+
+/** Opens a workspace, and records the tabs it made: Undo closes those that still show their page. */
+export async function openRecorded(
+  given: Parameters<typeof openWorkspace>[0],
+  place: Place | undefined,
+  ...[id, options, thread]: Parameters<typeof openWorkspace> extends [unknown, ...infer R]
+    ? R
+    : never
+): ReturnType<typeof openWorkspace> {
+  const deps = { ...given, isPrivate: (url: string) => given.sites.isPrivateUrl(url) };
+  let opened: OpenedPage[] = [];
+  const result = await openWorkspace(
+    deps,
+    id,
+    {
+      ...options,
+      onOpened: (tabs) => {
+        opened = tabs.filter((t) => !deps.isPrivate(t.url));
+      },
+    },
+    thread
+  );
+  if (opened.length > 0) {
+    const name =
+      thread?.workspace.name ?? (await deps.db.workspaces.get(id).catch(() => undefined))?.name;
+    const sessionId = await getOrCreateSessionId(deps.api);
+    await recordHistorySafe(deps.db, {
+      kind: 'layouts.change',
+      label: `Opened ${count(opened.length, 'tab')}${name ? ` for @${name}` : ''}`,
+      place: place ?? 'dialog',
+      at: deps.now(),
+      urls: opened.map((t) => t.url),
+      isPrivate: deps.isPrivate,
+      parts: opened.map(({ tabId, url, title }, i) => ({
+        id: `op-${i}`,
+        payload: { sessionId, kind: 'opened', title, url, opened: { tabId, url } },
+      })),
+    });
+  }
+  return result;
 }

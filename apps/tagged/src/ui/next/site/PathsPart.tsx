@@ -3,8 +3,8 @@ import type { FullSpot } from '../../../background/full-spots';
 import { linkOf } from '../../../domain/sites/path-links';
 import type { PaletteTransport } from '../../runtime-client';
 import type { PaletteSurface } from '../../TaggedApp';
-import { Button, LinkButton, pressOnce } from '../parts';
-import { hostOf, Line, many, Waiting } from '../Screen';
+import { Button, LinkButton, pressOnce, Tag } from '../parts';
+import { hostOf, many, Waiting } from '../Screen';
 import { type Said, useLoad, type useRun } from '../use-rpc';
 import { PathForm, type PathInput, type SavedPath } from './PathForm';
 import type { SiteTools } from './rule';
@@ -180,7 +180,7 @@ export function PathsPart({
         </Button>
       </div>
       {paths.length ? (
-        <div className="line">
+        <div className="line small" style={{ margin: '5px 0 -4px' }}>
           <b>{many(paths.length, 'path')}</b>
           <LinkButton onClick={() => setChosen(all ? [] : paths.map((p) => p.id))}>
             {all ? 'Clear selection' : 'Select all'}
@@ -222,17 +222,21 @@ export function PathsPart({
                 setChosen(e.target.checked ? [...chosen, p.id] : chosen.filter((x) => x !== p.id))
               }
             />
-            <Line
-              title={p.name}
-              detail={
-                <>
-                  <code dir="ltr">{link}</code>
-                  {[user && `as ${user}`, ...p.tags.map((t) => `#${t}`)]
-                    .filter(Boolean)
-                    .map((x) => ` ${x}`)}
-                </>
-              }
-            >
+            <span className="what">
+              <b dir="auto">
+                <span className="t">{p.name}</span>
+                {user ? <span className="badge">{user}</span> : null}
+              </b>
+              <code dir="ltr">{link}</code>
+              {p.tags.length ? (
+                <span className="under">
+                  {p.tags.map((t) => (
+                    <Tag key={t} name={t} />
+                  ))}
+                </span>
+              ) : null}
+            </span>
+            <span className="line small">
               <LinkButton aria-label={`Open ${p.name}`} onClick={() => open([p])}>
                 Open
               </LinkButton>
@@ -242,10 +246,10 @@ export function PathsPart({
               <LinkButton aria-label={`Edit ${p.name}`} onClick={() => setForm({ path: p })}>
                 Edit
               </LinkButton>
-              <LinkButton aria-label={`Delete ${p.name}`} {...pressOnce(() => drop(p))}>
+              <LinkButton danger aria-label={`Delete ${p.name}`} {...pressOnce(() => drop(p))}>
                 Delete
               </LinkButton>
-            </Line>
+            </span>
           </div>
         );
       })}
@@ -261,7 +265,7 @@ export function PathsPart({
           onOpened={onOpened}
         />
       ) : inDialog ? (
-        <LinkButton onClick={() => void onOpenFull('addresses').catch(() => undefined)}>
+        <LinkButton onClick={() => void onOpenFull('addresses')}>
           Change addresses and link options in the full page
         </LinkButton>
       ) : null}

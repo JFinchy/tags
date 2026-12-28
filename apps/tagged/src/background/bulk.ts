@@ -90,7 +90,7 @@ export async function recordBulkClose(deps: BulkDeps, result: BulkCloseResult): 
   if (result.status === 'closed' && result.closed > 0) {
     const undo = await readUndo(deps.db).catch(() => undefined);
     if (undo && undo.id === result.undoId) {
-      const tabs = await withCopiesLeft(deps.api, undo.tabs);
+      const tabs = await withCopiesLeft(deps.api, undo.tabs, result.askingUrls);
       await recordHistorySafe(deps.db, {
         id: result.undoId,
         kind: 'bulk.close',

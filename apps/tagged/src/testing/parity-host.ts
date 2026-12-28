@@ -334,9 +334,9 @@ async function addSamples(api: ReturnType<typeof createFakeChromeApi>, db: Tagge
       createdAt: PARITY_NOW,
     });
   }
-  for (const [name, path] of [
-    ['Dashboard', '/dashboard'],
-    ['Products admin', '/admin/products'],
+  for (const [name, path, ...tags] of [
+    ['Dashboard', '/dashboard', 'dev'],
+    ['Products admin', '/admin/products', 'dev', 'admin'],
   ] as const) {
     await db.savedPaths.put({
       id: name,
@@ -344,7 +344,8 @@ async function addSamples(api: ReturnType<typeof createFakeChromeApi>, db: Tagge
       name,
       path,
       params: {},
-      tags: [],
+      tags,
+      profileId: 'admin',
       createdAt: PARITY_NOW,
     });
   }

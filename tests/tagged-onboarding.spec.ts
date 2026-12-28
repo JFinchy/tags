@@ -137,7 +137,7 @@ test('a new install walks through the whole setup', async () => {
   await expect(title).toHaveText('Coming from another extension?');
   await forward.click();
   await expect(title).toHaveText('Try it');
-  await expect(again.getByTestId('setup-shortcut')).toContainText('No shortcut is set yet');
+  await expect(again.getByTestId('setup-shortcut')).toContainText(/The shortcut is (⌥T|Alt\+T)/);
   await again.getByRole('searchbox').fill('roadmap');
   await expect(again.getByRole('list', { name: 'Found' })).toContainText('roadmap');
   await forward.click();

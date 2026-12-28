@@ -232,7 +232,7 @@ describe('closing idle tabs', () => {
       },
       'shelf.undo': { summary: 'Restored', result: { status: 'undone' } },
     });
-    await press('Save and close: Tab 1');
+    await press('Save and close both: Tab 1');
     await press('Undo');
     await waitFor(() => expect(s.argsOf('shelf.undo')).toEqual([{ ids: ['a', 'b'] }]));
   });

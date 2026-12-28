@@ -138,6 +138,7 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   'local:tagged.adopted': none,
   'local:tagged.lowpower.log': none,
   // Written by the pages, not the worker.
+  'local:ui.moved': none,
   'local:ui.next': none,
   'local:tagged.sites.mirror': own,
   'local:tagged.sites.localOnly': own,

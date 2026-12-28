@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { getNotice, setNotice } from '../domain/bookmarks';
 import { readSection } from '../domain/settings';
+import { UI_NEXT_KEY } from '../domain/settings/ui-next';
 import { ensureTaggedFolder } from '../domain/stash/folder';
 import { tagPage } from '../domain/tags';
 import { normalisedKey } from '../domain/url-key';
@@ -38,6 +39,8 @@ beforeEach(() => {
     { extensionId: ID, origin: ORIGIN }
   );
 });
+// Written for the old interface, where the full page alone may do more.
+beforeEach(() => e.api.storage.local.set({ [UI_NEXT_KEY]: false }));
 afterEach(() => e.close());
 
 const call = (op: string, args: unknown, sender: unknown = fullTab) =>

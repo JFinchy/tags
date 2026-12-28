@@ -195,7 +195,8 @@ describe('an import from another tool', () => {
     const first = await run();
     await run('https://c.example/3 | C');
     const r = await undo(first);
-    expect(r).toMatchObject({ ok: false });
+    // Out of the way of older steps, though nothing it added is taken back.
+    expect(r).toMatchObject({ status: 'undone' });
     expect(r.notes.join()).toContain('Too late');
     expect(await e.db.pages.count()).toBe(3);
   });

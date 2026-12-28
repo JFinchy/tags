@@ -8,12 +8,9 @@
   display: grid;
   gap: 14px;
   padding: 12px 13px;
-  border: 0;
   border-radius: 11px;
-  font: inherit;
   font-weight: 600;
   text-align: left;
-  cursor: pointer;
   box-shadow: inset 0 0 0 1px rgb(128 128 128 / 28%);
 }
 .tagged-next .theme[aria-pressed="true"] {
@@ -33,9 +30,22 @@
   padding: 18px 10px 4px;
 }
 .tagged-next textarea.text {
-  font-family: var(--mono);
-  font-size: 12px;
+  height: auto;
+  padding: 9px 11px;
+  border-radius: 9px;
+  line-height: 1.5;
 }
+.tagged-next .looks > .set-item {
+  width: calc(100% + 20px);
+  margin-inline: -10px;
+}
+.tagged-next .looks h3 {
+  margin: 14px 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: -0.012em;
+}
+
 .tagged-next .folders {
   margin: 0;
   padding-left: 0;
@@ -47,6 +57,11 @@
 .tagged-next progress {
   width: 100%;
   accent-color: var(--ink);
+}
+/* Its own words must not hold a narrow window open. */
+.tagged-next input[type="file"] {
+  width: 100%;
+  min-width: 0;
 }
 .tagged-next ::file-selector-button {
   margin-right: 8px;

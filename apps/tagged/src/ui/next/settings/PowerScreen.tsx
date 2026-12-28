@@ -119,12 +119,14 @@ export function PowerScreen({
 
   return (
     <Screen title="Memory and low power" onBack={onBack}>
-      <Line
-        title={`Low power is ${lp.on ? 'on' : 'off'}`}
-        detail={`Suspends background tabs, quiets them and closes idle ones sooner.${
-          lp.on && lp.reasons.length ? ` On because of: ${lp.reasons.join(', ')}.` : ''
-        }`}
-      >
+      <div className="line">
+        <span className="what">
+          <strong>Low power is {lp.on ? 'on' : 'off'}</strong>
+          <small>
+            Suspends background tabs, quiets them and closes idle ones sooner.
+            {lp.on && lp.reasons.length ? ` On because of: ${lp.reasons.join(', ')}.` : ''}
+          </small>
+        </span>
         <Button
           variant={lp.on ? 'default' : 'go'}
           disabled={off}
@@ -134,7 +136,7 @@ export function PowerScreen({
         >
           {lp.on ? 'Turn off' : 'Turn on now'}
         </Button>
-      </Line>
+      </div>
       {v.settingsOk ? null : (
         <p role="alert">Your settings could not be read. These are the usual ones.</p>
       )}
@@ -208,6 +210,7 @@ export function PowerScreen({
           <Line
             key={t.tabId}
             site={hostOf(t.url)}
+            url={t.url}
             title={t.title || t.url}
             detail={`Marked: ${t.reasons.map((r) => WHY[r] ?? r).join(', ')}. Not used for ${formatAge(t.idleMs)}${t.tagged ? '. Has tags, so it is never closed' : ''}`}
           />
@@ -273,11 +276,7 @@ export function PowerScreen({
       ) : (
         <Part
           title="What low power may do"
-          action={
-            <Button onClick={() => void onOpenFull('extensions').catch(() => undefined)}>
-              Open the full page
-            </Button>
-          }
+          action={<Button onClick={() => void onOpenFull('extensions')}>Open the full page</Button>}
         >
           <Small>
             Lightening pages and pausing extensions need Chrome’s permission, so those switches are

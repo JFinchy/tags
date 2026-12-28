@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { UI_NEXT_KEY } from '../domain/settings/ui-next';
 import { tagPage } from '../domain/tags';
 import { makeMeaningEnv } from '../test-support/meaning-env';
 import { createMessageRouter, MESSAGE_TYPE, type MessageResponse } from './messages';
@@ -40,6 +41,8 @@ beforeEach(async () => {
   );
   for (const [url, title] of CORPUS) await e.addPage(url, title);
 });
+// Written for the old interface, where the full page alone may do more.
+beforeEach(() => e.api.storage.local.set({ [UI_NEXT_KEY]: false }));
 
 async function send(op: string, args: unknown, sender: object = fullTab) {
   const reply = await router.handle({ type: MESSAGE_TYPE, op, args }, sender);

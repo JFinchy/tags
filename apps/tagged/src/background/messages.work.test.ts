@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { updateDeveloperSettings } from '../domain/settings/developer-settings';
+import { UI_NEXT_KEY } from '../domain/settings/ui-next';
 import { tagPage } from '../domain/tags';
 import { type Env, makeEnv } from '../test-support/env';
 import { fakePages } from '../test-support/pages';
@@ -32,6 +33,8 @@ beforeEach(() => {
     { extensionId: ID, origin: ORIGIN }
   );
 });
+// Written for the old interface, where the full page alone may do more.
+beforeEach(() => e.api.storage.local.set({ [UI_NEXT_KEY]: false }));
 afterEach(() => e.close());
 
 const call = (op: string, args: unknown, sender: unknown = popup) =>

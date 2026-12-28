@@ -55,6 +55,14 @@ export interface OpenWorkspaceOptions {
   confirm?: string;
   /** "Add them": open the matches that are not open anywhere into the existing group. */
   add?: boolean;
+  /** The tabs this made, once they are unloaded: unloading gives a tab a new id. */
+  onOpened?: (tabs: OpenedPage[]) => void;
+}
+
+export interface OpenedPage {
+  tabId: number;
+  url: string;
+  title: string;
 }
 
 /** The linked group of `workspace`, if it still exists (never a shared or private one). */
@@ -118,9 +126,14 @@ async function createTabs(
   deps: LinkDeps,
   pages: readonly WorkspacePage[],
   wanted: number | undefined
-): Promise<{ tabs: Tab[]; windowId: number | undefined }> {
+): Promise<{ tabs: Tab[]; opened: OpenedPage[]; windowId: number | undefined }> {
   let windowId = wanted;
   const tabs: Tab[] = [];
+  const opened: OpenedPage[] = [];
+  const add = (tab: Tab, { url, title }: WorkspacePage) => {
+    tabs.push(tab);
+    opened.push({ tabId: tab.id, url, title });
+  };
   for (const page of pages) {
     try {
       if (windowId === undefined) {
@@ -131,15 +144,15 @@ async function createTabs(
         const [first] = await deps.api.tabs
           .query(inWindow)
           .catch(() => deps.api.tabs.query(inWindow));
-        if (first) tabs.push(first);
+        if (first) add(first, page);
       } else {
-        tabs.push(await deps.api.tabs.create({ url: page.url, windowId, active: false }));
+        add(await deps.api.tabs.create({ url: page.url, windowId, active: false }), page);
       }
     } catch (e) {
       console.error('[tagged] workspace: could not open a page', e instanceof Error ? e.name : e);
     }
   }
-  return { tabs, windowId };
+  return { tabs, opened, windowId };
 }
 
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -252,6 +265,7 @@ export async function openWorkspace(
   // Unloaded after the lock is released: waiting for URLs to commit can take a while.
   let unload: Tab[] = [];
   let remembered: string | undefined;
+  let opened: OpenedPage[] = [];
   const result = await deps.locks.request(
     WORKSPACE_LOCK,
     async (): Promise<OpenWorkspaceResult> => {
@@ -352,6 +366,7 @@ export async function openWorkspace(
         };
       }
       const made = await createTabs(deps, toOpen, wanted);
+      opened = made.opened;
       const tabs = [...free, ...kept, ...made.tabs];
       const [landing] = tabs;
       // Only tabs Tagged created are unloaded.
@@ -404,9 +419,12 @@ export async function openWorkspace(
   );
   const settled = await discardWhenCommitted(deps.api, unload);
   // Discarding gives a tab a new id: the tabs still to be grouped must be found again.
+  const renamed = new Map(unload.map((t, i) => [t.id, settled[i]?.tab.id ?? t.id]));
+  if (opened.length > 0) {
+    options.onOpened?.(opened.map((t) => ({ ...t, tabId: renamed.get(t.tabId) ?? t.tabId })));
+  }
   if (remembered !== undefined) {
     const key = remembered;
-    const renamed = new Map(unload.map((t, i) => [t.id, settled[i]?.tab.id ?? t.id]));
     await deps.locks.request(WORKSPACE_LOCK, async () => {
       const pending = (await readPending(deps.api))[key];
       if (!pending) return;

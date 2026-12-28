@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -31,6 +33,8 @@ export interface ExtensionConfig {
   extensionPath: string;
   /** True once the worker has registered everything a test needs. */
   workerReady?: (worker: Worker) => Promise<boolean>;
+  /** Runs once in a fresh profile, before the test gets the browser. */
+  prepare?: (context: BrowserContext, worker: Worker) => Promise<void>;
 }
 
 export interface LaunchedExtension {
@@ -63,6 +67,57 @@ export async function launchExtension(
     args?: string[];
   } = {}
 ): Promise<LaunchedExtension> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await launchOnce(config, userDataDir, options);
+    } catch (error) {
+      // Only the lost connection, and only with a profile nothing has used: any other failure
+      // (listeners that never register, a crash) is the extension's and must fail the test.
+      if (!(error instanceof SilentWorker) || userDataDir !== '' || attempt === MAX_LAUNCHES) {
+        throw error;
+      }
+      const description = `launch ${attempt}/${MAX_LAUNCHES}: ${error.message}`;
+      console.warn(`[launchExtension] ${description}`);
+      try {
+        base.info().annotations.push({ type: 'launch-retry', description });
+      } catch {
+        // Not inside a running test or hook: the warning above is enough.
+      }
+    }
+  }
+}
+
+const MAX_LAUNCHES = 3;
+const SILENT_MS = 10_000;
+
+/**
+ * About one launch in fifty (Playwright 1.57, Chrome 143) hands over a worker that runs, but whose
+ * `evaluate` never settles. A process sample showed the worker running its own code and idle.
+ */
+class SilentWorker extends Error {}
+
+async function answered(ask: Promise<boolean>): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const silence = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new SilentWorker('the service worker handle never answered')),
+      SILENT_MS
+    );
+  });
+  try {
+    return await Promise.race([ask.catch(() => false), silence]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function launchOnce(
+  config: ExtensionConfig,
+  userDataDir: string,
+  options: NonNullable<Parameters<typeof launchExtension>[2]>
+): Promise<LaunchedExtension> {
+  // Names this browser's process, should it have to be stopped from outside.
+  const mark = `--tagged-launch=${randomUUID()}`;
   const context = await chromium.launchPersistentContext(userDataDir, {
     channel: 'chromium',
     headless: !process.env.HEADED,
@@ -78,6 +133,7 @@ export async function launchExtension(
       `--load-extension=${config.extensionPath}`,
       '--no-first-run',
       '--no-default-browser-check',
+      mark,
       ...(options.args ?? []),
     ],
   });
@@ -85,6 +141,7 @@ export async function launchExtension(
     const worker = options.relaunch
       ? await existingWorker(context)
       : await resolveWorker(context, config.workerReady ?? defaultWorkerReady);
+    if (!options.relaunch) await config.prepare?.(context, worker);
     return {
       context,
       worker,
@@ -92,7 +149,9 @@ export async function launchExtension(
       close: () => context.close(),
     };
   } catch (error) {
-    await context.close();
+    // A browser that no longer answers does not close either.
+    if (error instanceof SilentWorker) spawnSync('pkill', ['-KILL', '-f', '--', mark]);
+    else await context.close();
     throw error;
   }
 }
@@ -108,6 +167,7 @@ async function resolveWorker(
   let [worker] = context.serviceWorkers();
   if (!worker) worker = await context.waitForEvent('serviceworker');
   const found = worker;
+  await answered(ready(found));
   await expect
     .poll(() => ready(found).catch(() => false), {
       message: 'the service worker never registered its listeners',

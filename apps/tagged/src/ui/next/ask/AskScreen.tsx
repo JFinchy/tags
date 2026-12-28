@@ -3,6 +3,7 @@ import type { RequestPreview, RequestRunReply } from '../../../background/messag
 import type { PaletteTransport } from '../../runtime-client';
 import { Button, LinkButton, pressOnce, Small } from '../parts';
 import { Line, many, Screen } from '../Screen';
+import { FAILED } from '../use-rpc';
 import './ask.css';
 
 const EXAMPLES = [
@@ -157,7 +158,7 @@ export function AskScreen({
   return (
     <Screen title="What do you want done?" onBack={onBack}>
       <form
-        className="wanted"
+        className="form"
         onSubmit={(e) => {
           e.preventDefault();
           // Enter here only reads the words again, with AI where it is set up.
@@ -193,9 +194,9 @@ export function AskScreen({
             ))}
           </>
         )}
-        <div aria-live="polite" className="wanted">
+        {failed ? <p role="alert">{failed}</p> : null}
+        <div aria-live="polite" className="form">
           {busy === 'reading' ? <p className="soft">Reading that…</p> : null}
-          {failed ? <p role="alert">{failed}</p> : null}
           {reply?.status === 'preview' && reply.changed ? (
             <p>Your tabs changed since, so nothing was done. Look again:</p>
           ) : null}
@@ -224,7 +225,7 @@ export function AskScreen({
                     (next) => {
                       if (own === latest.current) setReply(next);
                     },
-                    () => setFailed('That did not work. Nothing was changed.')
+                    () => setFailed(FAILED)
                   );
                 }}
               >
@@ -235,7 +236,7 @@ export function AskScreen({
         {preview ? (
           <>
             {touched.length ? (
-              <section aria-label="Tabs it would change">
+              <section aria-label="Tabs it would change" style={{ marginTop: -4 }}>
                 {touched.map((i, at) => {
                   const id = i.tabId;
                   const out = id !== undefined && skip.includes(id);
@@ -248,9 +249,8 @@ export function AskScreen({
                     >
                       {canSkip && id !== undefined ? (
                         <LinkButton
-                          className="small"
                           disabled={busy !== undefined}
-                          aria-label={`${out ? 'Put back' : 'Leave out'}: ${i.title}`}
+                          of={i.title}
                           onClick={() =>
                             setSkip(out ? skip.filter((x) => x !== id) : [...skip, id])
                           }

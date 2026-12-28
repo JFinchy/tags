@@ -3,9 +3,9 @@ import {
   formatActionKey,
   shortcutListActions,
 } from '../../domain/commands/catalog';
-import { Button } from './parts';
+import { Screen } from './Screen';
 
-function detectPlatform(): 'mac' | 'other' {
+export function detectPlatform(): 'mac' | 'other' {
   if (typeof navigator === 'undefined') return 'mac';
   return /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent) ? 'mac' : 'other';
 }
@@ -25,42 +25,29 @@ export function ShortcutsScreen({ platform = detectPlatform(), onBack }: Shortcu
   }
 
   return (
-    <section className="panel" data-part="panel" aria-label="Shortcuts">
-      <div className="panel-head" data-part="panel-head">
-        <h2 data-part="panel-title">Shortcuts</h2>
-        <Button onClick={onBack}>Back</Button>
-      </div>
+    <Screen title="Shortcuts" onBack={onBack}>
       <p className="soft small">
         Every key works the same in the dialog and on the full page. To change the global shortcut
         that opens Tagged, open <code>chrome://extensions/shortcuts</code>.
       </p>
-      <div className="shortcuts-list">
-        {[...groups.entries()].map(([group, actions]) => (
-          <div key={group} className="section" data-part="section">
-            <h3 className="set-head">{group}</h3>
-            {actions.map((action) => (
-              <div key={action.id} className="shortcut-row">
-                <span>{action.label}</span>
-                <span className="shortcut-keys">
-                  {action.key ? (
-                    <kbd className="kbd" data-part="kbd">
-                      {formatActionKey(action.key, platform)}
-                    </kbd>
-                  ) : null}
-                  {action.legacyKeys?.map((b) => {
-                    const text = formatActionKey(b, platform);
-                    return (
-                      <kbd key={text} className="kbd" data-part="kbd">
-                        {text}
-                      </kbd>
-                    );
-                  })}
-                </span>
-              </div>
-            ))}
-          </div>
-        ))}
-      </div>
-    </section>
+      {[...groups.entries()].map(([group, actions]) => (
+        <section key={group} data-part="section" aria-label={group}>
+          <h3 className="set-head">{group}</h3>
+          {actions.map((action) => (
+            <div key={action.id} className="sort">
+              <span className="what">{action.label}</span>
+              {[action.key, ...(action.legacyKeys ?? [])].map((b) => {
+                const text = b && formatActionKey(b, platform);
+                return text ? (
+                  <kbd key={text} className="kbd" data-part="kbd">
+                    {text}
+                  </kbd>
+                ) : null;
+              })}
+            </div>
+          ))}
+        </section>
+      ))}
+    </Screen>
   );
 }

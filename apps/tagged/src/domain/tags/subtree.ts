@@ -58,6 +58,8 @@ interface PageUndo {
   had: string[];
   /** Target tags the page already carried, which Undo leaves. */
   kept: string[];
+  /** Taken from a page folded away at the time, not from a live one. */
+  folded?: true;
 }
 
 type Offer = NonNullable<ReadingRow['suggested']>[number];
@@ -83,6 +85,8 @@ interface Recoloured {
 }
 
 export interface UndoRecord {
+  /** Its step in History. Records from before 2026-12-27 have none. */
+  id?: string;
   change: TagChange;
   summary: string;
   at: number;
@@ -402,6 +406,15 @@ async function rewriteHeldByUndos(
   });
 }
 
+/** Addresses of the pages that a merge or removing from Reading can still put back. */
+async function foldedKeys(db: TaggedDb): Promise<Set<string>> {
+  const merges = (await db.meta.get(MERGE_UNDO_KEY))?.value as MergeUndo[] | undefined;
+  const held = (await db.meta.get(READING_UNDO_KEY))?.value as ReadingUndo | undefined;
+  // A merge whose Undo stopped halfway has its pages back already.
+  const losers = (merges ?? []).filter((u) => !u.recordsDone).flatMap((u) => u.losers);
+  return new Set([...losers, ...(held?.removed ?? [])].map((p) => p.key));
+}
+
 const TABLES = (db: TaggedDb) => [
   db.tags,
   db.pages,
@@ -488,6 +501,14 @@ export async function applyChange(
       Object.assign(row, offers(row));
     });
 
+    // Pages that hold a target tag in their own right, by the hash of their address.
+    const targets = new Set(plan.moved.map((m) => m.finalId));
+    const own = new Map(
+      (await db.pages.filter((p) => p.tagIds.some((id) => targets.has(id))).toArray()).map((p) => [
+        pageHash(p.key),
+        p.tagIds.filter((id) => targets.has(id)),
+      ])
+    );
     const snapshots: PageUndo[] = [];
     const recorded = new Set(undoPages.map((p) => p.h));
     await rewriteHeldByUndos(
@@ -499,7 +520,9 @@ export async function applyChange(
         const h = pageHash(page.key);
         if (folded && undo.had.length > 0 && !recorded.has(h)) {
           recorded.add(h);
-          undoPages.push({ ...undo, h });
+          // The same address may have been saved again since: what that page has stays.
+          const kept = [...new Set([...undo.kept, ...(own.get(h) ?? [])])];
+          undoPages.push({ ...undo, h, kept, folded: true });
         }
         return { ...page, tagIds };
       },
@@ -527,6 +550,7 @@ export async function applyChange(
     if (record) {
       const rules = planRules(record.rules, checked, plan.moved);
       const undo: UndoRecord = {
+        id: crypto.randomUUID(),
         change: checked,
         summary: summarise(
           checked,
@@ -724,8 +748,11 @@ async function restorePages(
     // Pages tagged since the change are not in the record, and still must not lose the tag.
     return [...new Set(tagIds.map((id) => dead.get(id) ?? id))];
   };
+  // While a page is still folded away, a live one at its address is another page.
+  const folded = await foldedKeys(db);
   const writes = (await db.pages.toArray()).flatMap((page) => {
-    const tagIds = restored(page, byHash.get(pageHash(page.key)));
+    const was = byHash.get(pageHash(page.key));
+    const tagIds = restored(page, was?.folded && folded.has(page.key) ? undefined : was);
     const unchanged =
       tagIds.length === page.tagIds.length && tagIds.every((id) => page.tagIds.includes(id));
     return unchanged ? [] : [{ ...page, tagIds, updatedAt: now }];
@@ -807,14 +834,18 @@ async function restoreLearned(
   }
 }
 
-/** Puts the last change back, keeping edits made since. Undefined when there is nothing to undo. */
+/**
+ * Puts the last change back, keeping edits made since. Undefined when there is nothing to undo.
+ * `given`: a record History kept; no newer change may still stand.
+ */
 export async function undoChange(
   db: TaggedDb,
   now: number,
-  rules: readonly RuleTags[]
+  rules: readonly RuleTags[],
+  given?: UndoRecord
 ): Promise<UndoRecord | undefined> {
   return db.transaction('rw', TABLES(db), async () => {
-    const record = await readUndoRecord(db);
+    const record = given ?? (await readUndoRecord(db));
     if (!record) return undefined;
     const { change } = record;
     // Live rows, read inside the transaction: tags may have been made or removed since.

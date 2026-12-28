@@ -1,16 +1,6 @@
-.tagged-next .ask {
-  display: grid;
-  gap: 10px;
-}
-.tagged-next div.ask:empty {
-  display: none;
-}
-.tagged-next .ask p {
-  margin: 0;
-}
-.tagged-next .ask .field {
-  max-width: 460px;
-}
-.tagged-next .ask s {
+.tagged-next .form s {
   color: var(--soft);
+}
+.tagged-next div.form:empty {
+  margin-top: -14px;
 }

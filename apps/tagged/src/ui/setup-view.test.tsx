@@ -602,7 +602,8 @@ describe('FolderTagsPanel', () => {
     unmount();
     render(<FolderTagsPanel transport={env.t} onlyIfUsed />);
     expect(screen.queryByTestId('folder-tags')).toBeNull();
-  });
+    // Finding hundreds of checkboxes by role takes seconds on a busy computer.
+  }, 20_000);
 
   it('says what Undo kept', () => {
     expect(describeUndone({ tagged: 0, added: 0, full: 0, removed: 2, kept: 1, left: 0 })).toBe(

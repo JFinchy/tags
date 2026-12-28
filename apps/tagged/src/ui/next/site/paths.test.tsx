@@ -80,7 +80,7 @@ describe('the list', () => {
   it('shows every link on the chosen address, and opens there', async () => {
     const t = open();
     expect(await screen.findByText(`${LOCAL}/dashboard?view=list`)).toBeTruthy();
-    expect(screen.getByText(/as Admin/)).toBeTruthy();
+    expect(screen.getByText('Admin')).toBeTruthy();
     await press('Staging');
     expect(screen.getByText(`${STAGING}/dashboard?view=list`)).toBeTruthy();
     await press('Open Dashboard');

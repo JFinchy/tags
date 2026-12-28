@@ -3,7 +3,7 @@ import type { FullSpot } from '../../../background/full-spots';
 import type { NewsItem } from '../../../background/messages.news';
 import type { PaletteTransport } from '../../runtime-client';
 import { Button, LinkButton, pressOnce } from '../parts';
-import { useLoad, useRun } from '../use-rpc';
+import { FAILED, useLoad, useRun } from '../use-rpc';
 import './news.css';
 
 /** One quiet line for news (`tags-c1qp`): the worker picks the most important thing waiting. */
@@ -31,7 +31,7 @@ export function NewsLine({
       try {
         await work(item);
       } catch {
-        onSaid('That did not work. Nothing was changed.');
+        onSaid(FAILED);
       }
       await load();
       return undefined;

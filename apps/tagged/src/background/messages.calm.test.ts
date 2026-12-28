@@ -5,6 +5,7 @@ import { lightenPages } from '../domain/calm/pages';
 import { createPerformanceRuntime } from '../domain/performance';
 import { writeMeaningSettings } from '../domain/search/settings';
 import { readPerformanceSettings, updatePerformanceSettings } from '../domain/settings';
+import { UI_NEXT_KEY } from '../domain/settings/ui-next';
 import { createSiteRegistry } from '../domain/sites';
 import { makeShelfEnv, type ShelfEnv } from '../test-support/shelf-env';
 import { createMessageRouter, MESSAGE_TYPE, type MessageResponse } from './messages';
@@ -38,6 +39,8 @@ beforeEach(async () => {
     createdAt: 1,
   });
 });
+// Written for the old interface, where the full page alone may do more.
+beforeEach(() => e.api.storage.local.set({ [UI_NEXT_KEY]: false }));
 afterEach(() => e.close());
 
 const call = (op: string, args: unknown, sender: unknown = fullTab) =>

@@ -116,7 +116,7 @@ export function SetupScreen({ transport, onBack, onScreen, onHome }: ScreenProps
       {step === 3 ? <ImportPart transport={transport} /> : null}
       {step === 4 ? <TryIt {...part} /> : null}
       {step === 5 ? <Yours {...part} onAi={() => onScreen('ai')} /> : null}
-      <div className="line">
+      <div className="line" style={{ paddingTop: 14, borderTop: '1px solid var(--line)' }}>
         {step > 0 ? (
           <Button disabled={state.busy} onClick={() => go(step - 1)}>
             Back
@@ -134,6 +134,8 @@ export function SetupScreen({ transport, onBack, onScreen, onHome }: ScreenProps
           {step < LAST ? 'Next' : 'Start using Tagged'}
         </Button>
         <LinkButton
+          className="small"
+          style={{ textDecoration: 'none' }}
           disabled={state.busy}
           onClick={() =>
             leave(
@@ -269,6 +271,7 @@ function OpenTabs({
             <Line
               key={h.key}
               site={hostOf(h.url)}
+              url={h.url}
               title={h.title}
               detail={`Other pages of ${hostOf(h.url)} have this tag`}
             >
@@ -352,11 +355,12 @@ function TryIt({ transport, state }: Part) {
         <Line
           key={r.key}
           site={hostOf(resultUrl(r) ?? '')}
+          url={resultUrl(r)}
           title={resultTitle(r)}
           detail={`${r.kind === 'tab' ? 'Open' : 'Saved'}, ${resultUrl(r)}`}
         >
           <LinkButton
-            aria-label={`Open ${resultTitle(r)}`}
+            aria-label={`${r.kind === 'tab' ? 'Go to it:' : 'Open'} ${resultTitle(r)}`}
             onClick={() => {
               const target = resultTarget(r);
               if (!target) return;

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { UI_NEXT_KEY } from '../domain/settings/ui-next';
 import { makeEnv } from '../test-support/env';
 import { handleCommand } from './commands';
 import { createMessageRouter, MESSAGE_TYPE, type MessageResponse } from './messages';
@@ -9,6 +10,8 @@ let e: ReturnType<typeof makeEnv>;
 beforeEach(() => {
   e = makeEnv();
 });
+// Written for the old interface, where the full page alone may do more.
+beforeEach(() => e.api.storage.local.set({ [UI_NEXT_KEY]: false }));
 afterEach(() => e.close());
 
 const call = async (op: string, args: unknown, page = '/tagged.html') => {

@@ -1,13 +1,13 @@
 /**
- * The `ui.next` switch: which interface the pages start, while the new one is being built
- * (docs/reset/2026-12-ui-plan.md). In `storage.local`, so turning it on for one device does not
- * put an unfinished interface on the others. Off unless it is exactly `true`. Reset turns it off;
- * export and import leave it out, as a per-device preview switch that UI-6 removes.
- *
- * Not offered in any settings screen yet, on purpose: the new dialog has no focus or click guard
- * against the website under it until tags-wj8e (src/ui/ui-switch.offer.test.ts).
+ * The `ui.next` switch: which interface the pages start (docs/reset/2026-12-ui-plan.md, UI-6). The
+ * new one, unless the person went back to the old one on this device, which stores exactly
+ * `false`. In `storage.local`: each device chooses for itself. Reset forgets the choice; export and
+ * import leave it out. It goes when the old interface does (`tags-36s6`).
  */
 export const UI_NEXT_KEY = 'ui.next';
+
+/** `true` while somebody who knew the old interface has not been told what moved where. */
+export const UI_MOVED_KEY = 'ui.moved';
 
 /** The part of `storage.local` the switch needs. */
 export interface SwitchArea {
@@ -18,8 +18,15 @@ export interface SwitchArea {
 /** Never rejects: a storage failure leaves the old interface. */
 export async function readUiNext(area: SwitchArea): Promise<boolean> {
   try {
-    return (await area.get(UI_NEXT_KEY))[UI_NEXT_KEY] === true;
+    return (await area.get(UI_NEXT_KEY))[UI_NEXT_KEY] !== false;
   } catch {
     return false;
   }
+}
+
+/** On install there is nothing to explain; the first update after that asks for the note, once. */
+export async function noteMoved(area: SwitchArea, reason: string): Promise<void> {
+  if (reason !== 'install' && reason !== 'update') return;
+  if ((await area.get(UI_MOVED_KEY))[UI_MOVED_KEY] !== undefined) return;
+  await area.set({ [UI_MOVED_KEY]: reason === 'update' });
 }

@@ -1,13 +1,16 @@
 import { useState } from 'react';
 import type { FullSpot } from '../../background/full-spots';
 import { Button } from './parts';
+import { Screen } from './Screen';
 
 export interface FullPageGateProps {
   spot: FullSpot;
-  title: string;
+  /** Left out where the place already says what this is about. */
+  title?: string;
   reason: string;
+  /** Says itself when it did not work. */
   onOpenFull: (spot: FullSpot) => Promise<void>;
-  onBack: () => void;
+  onBack?: () => void;
 }
 
 /**
@@ -19,27 +22,23 @@ export function FullPageGate({ spot, title, reason, onOpenFull, onBack }: FullPa
 
   const open = async () => {
     setOpening(true);
-    try {
-      await onOpenFull(spot);
-    } catch {
-      // The frame says so.
-    } finally {
-      setOpening(false);
-    }
+    await onOpenFull(spot);
+    setOpening(false);
   };
 
-  return (
-    <section className="panel" data-part="panel" aria-label={title}>
-      <div className="panel-head" data-part="panel-head">
-        <h2 data-part="panel-title">{title}</h2>
-        <Button onClick={onBack}>Back</Button>
-      </div>
-      <p className="soft">{reason}</p>
-      <div className="panel-actions">
-        <Button variant="go" disabled={opening} onClick={() => void open()}>
-          Open the full page
-        </Button>
-      </div>
-    </section>
+  const body = (
+    <div className="empty" data-part="empty">
+      <p>{reason}</p>
+      <Button variant="go" disabled={opening} onClick={() => void open()}>
+        Open the full page
+      </Button>
+    </div>
+  );
+  return title && onBack ? (
+    <Screen title={title} onBack={onBack}>
+      {body}
+    </Screen>
+  ) : (
+    body
   );
 }

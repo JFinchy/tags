@@ -138,7 +138,7 @@ export function HealthScreen({ transport, perms, onBack }: ScreenProps) {
           ) : null}
         </div>
         {dead.map((d) => (
-          <Line key={d.url} title={d.title} detail={d.url} site={hostOf(d.url)}>
+          <Line key={d.url} title={d.title} detail={d.url} site={hostOf(d.url)} url={d.url}>
             <a className="link" href={d.url} target="_blank" rel="noreferrer">
               Open
             </a>

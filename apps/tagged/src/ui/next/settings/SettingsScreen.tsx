@@ -121,29 +121,8 @@ export function SettingsScreen({
   return <PowerScreen {...props} pages={surface === 'popover' ? undefined : pages} />;
 }
 
-function Item({
-  title,
-  about,
-  value = '',
-  onClick,
-}: {
-  title: string;
-  about: string;
-  value?: string;
-  onClick: () => void;
-}) {
-  return (
-    <button type="button" className="set-item" data-part="setting" onClick={onClick}>
-      <span>
-        <b>{title}</b>
-        <small>{about}</small>
-      </span>
-      <span className="soft small">{value}</span>
-    </button>
-  );
-}
-
-const Head = ({ children }: { children: string }) => <h3 className="set-head">{children}</h3>;
+/** A heading, or a row: its title (empty: that of its screen), a line about it, where it leads, and how it is set now. */
+type Row = string | [title: string, about: string, to: ScreenId | (() => void), value?: string];
 
 function List({
   transport,
@@ -176,132 +155,88 @@ function List({
       />
     );
   }
-  const go = (id: ScreenId) => () => onScreen(id);
   const theme = look?.theme
     ? THEMES[resolveThemeId(look.theme, false)].label
     : 'Follows the computer';
   const settings = shelf?.settings;
+  const rows: Row[] = [
+    'Look and keys',
+    ['Colors', 'Fourteen themes, and workspace tints', 'look', look ? theme : ''],
+    ['Shortcuts', 'Every key, and how to change the one that opens Tagged', onShortcuts, '?'],
+    'Keeping tabs tidy',
+    [
+      'Closing idle tabs',
+      'Saves tabs you have stopped using, then closes them',
+      'idle',
+      settings && (settings.enabled ? 'On' : 'Off'),
+    ],
+    ['Duplicates, groups and snooze', 'What happens when a page is already open', 'habits'],
+    [
+      'Memory and low power',
+      'What to do when Chrome gets slow',
+      'power',
+      power?.lowPower?.on ? 'Low power is on' : '',
+    ],
+    ['', 'Puts tabs that belong together in groups', 'tidy'],
+    ['', 'Sorts open tabs into keep, and save and close', 'keep'],
+    ['History', 'Undo any step of the last 7 days', onHistory, '⌥H'],
+    'Finding and suggesting',
+    ['', 'Bookmarks, search by meaning, other devices', 'find'],
+    ['', 'Suggests tags and what to keep', 'ai'],
+    [
+      'Tag suggestions and bookmark titles',
+      'Tags from the same site, and tags in bookmark names',
+      'tags',
+    ],
+    ['', 'Habits it noticed, for you to accept or forget', 'learned'],
+    'Websites',
+    ['Website rules', 'What Tagged does on one site', () => onSite()],
+    [
+      'Private sites',
+      'Never saved, suggested or sent anywhere',
+      () => (full ? onSite() : setGate(true)),
+      page,
+    ],
+    ['', 'Pull request states and reviews waiting for you', 'github'],
+    ['', 'Pull requests, tickets and their tags', 'developer'],
+    ['Test users', 'Sign-ins for trying your own site', () => onSite('users')],
+    'Your data',
+    ['', 'Everything stays on this computer', 'data'],
+    ['', 'Broken links and pages saved twice', 'health'],
+    [
+      setup ? 'Finish setup' : 'Run setup again',
+      setup ? `Step ${Math.min(setup.step + 1, 6)} of 6` : 'Nothing you have saved is changed',
+      'setup',
+    ],
+  ];
   return (
     <Screen title="Settings" onBack={onBack}>
       <div className="settings">
-        <Head>Look and keys</Head>
-        <Item
-          title="Colors"
-          about="Fourteen themes, and workspace tints"
-          value={look ? theme : ''}
-          onClick={go('look')}
-        />
-        <Item
-          title="Shortcuts"
-          about="Every key, and how to change the one that opens Tagged"
-          value="?"
-          onClick={onShortcuts}
-        />
-
-        <Head>Keeping tabs tidy</Head>
-        <Item
-          title="Closing idle tabs"
-          about="Saves tabs you have stopped using, then closes them"
-          value={settings ? (settings.enabled ? 'On' : 'Off') : ''}
-          onClick={go('idle')}
-        />
-        <Item
-          title="Duplicates, groups and snooze"
-          about="What happens when a page is already open"
-          onClick={go('habits')}
-        />
-        <Item
-          title="Memory and low power"
-          about="What to do when Chrome gets slow"
-          value={power?.lowPower?.on ? 'Low power is on' : ''}
-          onClick={go('power')}
-        />
-        <Item
-          title="Suggest tab groups"
-          about="Puts tabs that belong together in groups"
-          value={page}
-          onClick={go('tidy')}
-        />
-        <Item
-          title="What’s worth keeping?"
-          about="Sorts open tabs into keep, and save and close"
-          value={page}
-          onClick={go('keep')}
-        />
-        <Item
-          title="History"
-          about="Undo any step of the last 7 days"
-          value="⌥H"
-          onClick={onHistory}
-        />
-
-        <Head>Finding and suggesting</Head>
-        <Item
-          title="Search"
-          about="Bookmarks, search by meaning, other devices"
-          value={page}
-          onClick={go('find')}
-        />
-        <Item title="AI" about="Suggests tags and what to keep" value={page} onClick={go('ai')} />
-        <Item
-          title="Tag suggestions and bookmark titles"
-          about="Tags from the same site, and tags in bookmark names"
-          onClick={go('tags')}
-        />
-        <Item
-          title="What Tagged has learned"
-          about="Habits it noticed, for you to accept or forget"
-          value={page}
-          onClick={go('learned')}
-        />
-
-        <Head>Websites</Head>
-        <Item title="Website rules" about="What Tagged does on one site" onClick={() => onSite()} />
-        <Item
-          title="Private sites"
-          about="Never saved, suggested or sent anywhere"
-          value={page}
-          onClick={() => (full ? onSite() : setGate(true))}
-        />
-        <Item
-          title="GitHub"
-          about="Pull request states and reviews waiting for you"
-          value={page}
-          onClick={go('github')}
-        />
-        <Item
-          title="Developer options"
-          about="Pull requests, tickets and their tags"
-          value={page}
-          onClick={go('developer')}
-        />
-        <Item
-          title="Test users"
-          about="Sign-ins for trying your own site"
-          onClick={() => onSite('users')}
-        />
-
-        <Head>Your data</Head>
-        <Item
-          title="Back up, import and reset"
-          about="Everything stays on this computer"
-          value={page}
-          onClick={go('data')}
-        />
-        <Item
-          title="Check saved pages"
-          about="Broken links and pages saved twice"
-          value={page}
-          onClick={go('health')}
-        />
-        <Item
-          title={setup ? 'Finish setup' : 'Run setup again'}
-          about={
-            setup ? `Step ${Math.min(setup.step + 1, 6)} of 6` : 'Nothing you have saved is changed'
-          }
-          value={page}
-          onClick={go('setup')}
-        />
+        {rows.map((row) => {
+          if (typeof row === 'string')
+            return (
+              <h3 key={row} className="set-head">
+                {row}
+              </h3>
+            );
+          const [title, about, to, value] = row;
+          const id = typeof to === 'string' && to;
+          return (
+            <button
+              key={about}
+              type="button"
+              className="set-item"
+              data-part="setting"
+              onClick={() => (id ? onScreen(id) : (to as () => void)())}
+            >
+              <span>
+                <b>{title || (id && isPage(id) && GATES[id][0])}</b>
+                <small>{about}</small>
+              </span>
+              <span className="soft small">{value ?? (id && isPage(id) ? page : '')}</span>
+            </button>
+          );
+        })}
         <div className="line old">
           <Button onClick={onUseOld}>Use the old interface</Button>
         </div>

@@ -1,4 +1,5 @@
 import { subscribeShelfSettings } from '../domain/settings';
+import { noteMoved } from '../domain/settings/ui-next';
 import {
   moveFirstSeen,
   runShelfSweep,
@@ -56,6 +57,9 @@ export async function handleInstalled(
   details: { reason: string },
   runtimeUrl: (path: string) => string
 ): Promise<boolean> {
+  await noteMoved(api.storage.local, details.reason).catch((e) =>
+    console.error('[tagged] could not note the new interface', e)
+  );
   if (details.reason !== 'install') return false;
   await api.tabs.create({ url: runtimeUrl('/tagged.html#setup'), active: true });
   return true;

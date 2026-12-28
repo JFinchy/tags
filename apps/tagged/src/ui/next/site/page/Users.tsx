@@ -183,42 +183,52 @@ export const Users: SiteTools['Users'] = ({
     return (
       <section className="section" data-part="section" aria-label={u.name} key={u.id}>
         <header>
-          <h3>{u.name}</h3>
-          <span className="soft small">{u.auto ? 'Applies by itself' : 'When you choose'}</span>
-          <span className="right" />
-          {blocked.has(u.id) ? (
-            <Button aria-label={`Allow access for ${u.name}`} onClick={() => allow(u)}>
-              Allow access
-            </Button>
-          ) : (
-            <Button aria-label={`Use ${u.name} now`} disabled={bar.busy} onClick={() => act(u)}>
-              Use now
-            </Button>
-          )}
-          {full && names.length ? (
-            <LinkButton onClick={() => show(u)}>
-              {seen[u.id] ? 'Hide values' : 'Show values'}
+          <h3 style={{ fontSize: 15 }}>{u.name}</h3>
+          <span className="badge">{u.auto ? 'Applies by itself' : 'When you choose'}</span>
+          <span className="line small right">
+            {blocked.has(u.id) ? (
+              <Button aria-label={`Allow access for ${u.name}`} onClick={() => allow(u)}>
+                Allow access
+              </Button>
+            ) : (
+              <Button aria-label={`Use ${u.name} now`} disabled={bar.busy} onClick={() => act(u)}>
+                Use now
+              </Button>
+            )}
+            {full && names.length ? (
+              <LinkButton onClick={() => show(u)}>
+                {seen[u.id] ? 'Hide values' : 'Show values'}
+              </LinkButton>
+            ) : null}
+            <LinkButton
+              aria-label={`Edit ${u.name}`}
+              onClick={() => setForm({ user: u, where: '' })}
+            >
+              Edit
             </LinkButton>
-          ) : null}
-          <LinkButton aria-label={`Edit ${u.name}`} onClick={() => setForm({ user: u, where: '' })}>
-            Edit
-          </LinkButton>
-          <LinkButton danger aria-label={`Delete ${u.name}`} {...pressOnce(() => drop(u))}>
-            Delete
-          </LinkButton>
+            <LinkButton danger aria-label={`Delete ${u.name}`} {...pressOnce(() => drop(u))}>
+              Delete
+            </LinkButton>
+          </span>
         </header>
         {u.about ? <p className="soft small">{u.about}</p> : null}
         <p>
           <code dir="ltr">{whereText(u)}</code>
         </p>
-        <p className="soft small">
-          {names.length ? null : 'No values yet'}
-          {(seen[u.id] ?? names).map((text) => (
-            <code key={text} dir="ltr" style={{ marginInlineEnd: 12 }}>
-              {text}
-            </code>
-          ))}
-        </p>
+        <div className="under">
+          {names.length ? null : <span className="soft small">No values yet</span>}
+          {(seen[u.id] ?? names).map((text) =>
+            seen[u.id] ? (
+              <code key={text} dir="ltr" className="badge">
+                {text}
+              </code>
+            ) : (
+              <span key={text} dir="ltr" className="badge">
+                {text}
+              </span>
+            )
+          )}
+        </div>
       </section>
     );
   };

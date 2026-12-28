@@ -31,7 +31,9 @@ export interface FinishDeps {
   api: ChromeApi;
   db: TaggedDb;
   locks: LockManager;
-  sites: SiteRegistry;
+  sites: Pick<SiteRegistry, 'ready' | 'rules'> & {
+    update(id: string, rule: unknown): Promise<unknown>;
+  };
 }
 
 export const NOTE_KEY = 'tags.nestedNote';
@@ -134,6 +136,8 @@ async function rollBack(deps: FinishDeps, impossible: ReadonlyArray<{ id: string
   const record = await readUndoRecord(deps.db);
   if (!record?.rules.some((r) => impossible.some((i) => i.id === r.id))) return;
   await undoChange(deps.db, Date.now(), ruleTags(deps.sites));
+  // Not under the History lock: whoever undoes a step holds it while it waits for this.
+  if (record.id) await deps.db.history.delete(record.id);
   await finishTagChange(deps);
 }
 

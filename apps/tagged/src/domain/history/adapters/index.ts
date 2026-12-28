@@ -67,7 +67,7 @@ export function createHistoryAdapters(
     'layouts.change': createLayoutsChangeAdapter(deps),
     'tidy.apply': createTidyApplyAdapter(deps),
     'tags.change': createTagsChangeAdapter(deps),
-    'tags.subtree': createTagsSubtreeAdapter(),
+    'tags.subtree': createTagsSubtreeAdapter(deps),
     'reading.change': createReadingChangeAdapter(deps),
     'shelf.shelve': createShelfShelveAdapter(deps),
     'archive.merge': createArchiveMergeAdapter(deps),

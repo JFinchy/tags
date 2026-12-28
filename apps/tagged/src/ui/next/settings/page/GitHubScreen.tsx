@@ -94,10 +94,11 @@ export function GitHubScreen({ transport, perms, onBack, onScreen }: ScreenProps
             </a>{' '}
             <span className="soft small">Give it no write access. One key covers one account.</span>
           </p>
-          <label>
+          <label style={{ display: 'block', marginTop: -14, maxWidth: 'none', font: 'inherit' }}>
             Your key
             <input
               className="text"
+              style={{ fontSize: 13 }}
               type="password"
               autoComplete="off"
               spellCheck={false}

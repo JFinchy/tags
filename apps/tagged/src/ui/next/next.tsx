@@ -11,12 +11,13 @@ import { Icon } from './icons';
 import { NewsLine } from './news/NewsLine';
 import { Button, MessageBar } from './parts';
 import { useKeyboardFocusRing } from './parts/use-keyboard-focus';
-import { ShortcutsScreen } from './ShortcutsScreen';
+import { detectPlatform, ShortcutsScreen } from './ShortcutsScreen';
 import { type PageScreens, type ScreenId, undoStep } from './settings/kit';
 import type { SiteTab } from './site/SiteScreen';
 import type { ThemeId } from './themes/catalog';
 import { useLook } from './themes/use-look';
 import { useNextTheme } from './themes/use-theme';
+import { useKeptFocus } from './use-kept-focus';
 import { useLoad } from './use-rpc';
 import './next.css';
 
@@ -53,6 +54,8 @@ type SubScreen =
   | { kind: 'ask'; text: string }
   | { kind: 'settings'; screen?: ScreenId };
 
+const NONE: SubScreen = { kind: 'none' };
+
 /** Where an address of the full page leads (`places.ts`). */
 export interface Place {
   view?: NextView;
@@ -66,7 +69,7 @@ export interface Place {
 const outOf = (sub: SubScreen): SubScreen =>
   (sub.kind === 'settings' ? sub.screen : 'inSettings' in sub && sub.inSettings)
     ? { kind: 'settings' }
-    : { kind: 'none' };
+    : NONE;
 
 function BarButton({
   label,
@@ -95,6 +98,7 @@ function BarButton({
   );
 }
 
+const RELOADED = 'Tagged updated or reloaded — close or refresh this tab to continue.';
 const RELOAD_PATTERN =
   /Extension context invalidated|Receiving end does not exist|message port closed/i;
 
@@ -148,30 +152,21 @@ export function NextApp({
   const [first] = useState(() => placeAt?.(window.location.hash));
   const [siteTab, setSiteTab] = useState(first?.site);
   const [view, setView] = useState<NextView>(first?.view ?? (siteTab ? 'site' : 'tabs'));
-  const [subScreen, setSubScreen] = useState<SubScreen>(first?.sub ?? { kind: 'none' });
+  const [subScreen, setSubScreen] = useState<SubScreen>(first?.sub ?? NONE);
   const [said, say] = useState<{ text: string; step?: string | undefined }>({ text: '' });
   const setSaid = useCallback((text: string) => say({ text }), []);
   const [problem, setProblem] = useState('');
-  const back = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLElement>(null);
 
   const isDialog = surface === 'popover';
-  const platform: 'mac' | 'other' =
-    typeof navigator !== 'undefined' &&
-    !/mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent)
-      ? 'other'
-      : 'mac';
+  const platform = detectPlatform();
 
   const closeDialog = useCallback(
     async (reopen = false) => {
       try {
         await transport.send('popover.close', reopen ? { reopen: true } : {});
       } catch (err) {
-        setProblem(
-          isReloadError(err)
-            ? 'Tagged updated or reloaded — close or refresh this tab to continue.'
-            : 'Could not close. Press Esc again to retry.'
-        );
+        setProblem(isReloadError(err) ? RELOADED : 'Could not close. Press Esc again to retry.');
       }
     },
     [transport]
@@ -185,28 +180,29 @@ export function NextApp({
       } catch (err) {
         setProblem(
           isReloadError(err)
-            ? 'Tagged updated or reloaded — close or refresh this tab to continue.'
+            ? RELOADED
             : 'Could not open the full page. Try again or use the toolbar icon.'
         );
-        throw err;
       }
     },
     [closeDialog, isDialog, transport]
   );
 
+  const flipScreen = useCallback(
+    (kind: 'shortcuts' | 'settings') =>
+      setSubScreen((prev) => ({ kind: prev.kind === kind ? 'none' : kind })),
+    []
+  );
+
   const goTabs = useCallback(() => {
     setView('tabs');
-    setSubScreen({ kind: 'none' });
+    setSubScreen(NONE);
     setProblem('');
   }, []);
 
-  // The dialog and the popup focus the search input inside TabsScreen on mount.
-  useEffect(() => {
-    if (surface !== 'full-tab') back.current?.focus();
-  }, [surface]);
-
   // Show focus rings only while navigating by keyboard (`tags-bknm`).
   useKeyboardFocusRing(box);
+  useKeptFocus(box);
 
   // Guard focus and clicks inside the website iframe so the host page cannot hijack input.
   useFocusGuard(isDialog, (early) => {
@@ -225,7 +221,7 @@ export function NextApp({
       setView('tabs');
       setVisit((n) => n + 1);
     }
-    setSubScreen(place.sub ?? { kind: 'none' });
+    setSubScreen(place.sub ?? NONE);
     setProblem('');
   }, []);
 
@@ -248,7 +244,7 @@ export function NextApp({
   const goNews = (where: FullSpot | 'tags') => {
     const place = where === 'tags' ? { view: where } : placeAt?.(`#?spot=${where}`);
     if (place) goPlace(place);
-    else void openFullSpot(where as FullSpot).catch(() => undefined);
+    else void openFullSpot(where as FullSpot);
   };
 
   const takeBack = (id: string) => {
@@ -312,9 +308,7 @@ export function NextApp({
 
       if (!fieldFocused && event.key === '?') {
         event.preventDefault();
-        setSubScreen((prev) =>
-          prev.kind === 'shortcuts' ? { kind: 'none' } : { kind: 'shortcuts' }
-        );
+        flipScreen('shortcuts');
         return;
       }
 
@@ -362,7 +356,7 @@ export function NextApp({
         setSubScreen({ kind: 'history' });
       } else if (action?.id === 'open-tagged-tab' && surface !== 'full-tab') {
         event.preventDefault();
-        void openFullSpot('news').catch(() => undefined);
+        void openFullSpot('news');
       }
     };
     const onClick = (event: MouseEvent) => {
@@ -380,6 +374,7 @@ export function NextApp({
   }, [
     closeDialog,
     flip,
+    flipScreen,
     goTabs,
     handleSwitchWorkspace,
     isDialog,
@@ -390,6 +385,12 @@ export function NextApp({
     view,
     wsListLoaded.value?.workspaces,
   ]);
+
+  const goSite = (tab?: SiteTab) => {
+    if (tab) setSiteTab(tab);
+    setView('site');
+    setSubScreen(NONE);
+  };
 
   const handleUseOld = () => {
     onUseOld().catch(() => setProblem('Could not switch back. Try again.'));
@@ -419,7 +420,7 @@ export function NextApp({
               else {
                 if (view !== id) setSiteTab(undefined);
                 setView(id);
-                setSubScreen({ kind: 'none' });
+                setSubScreen(NONE);
                 setProblem('');
               }
             }}
@@ -465,30 +466,19 @@ export function NextApp({
           label="Shortcuts"
           title="Shortcuts (?)"
           open={subScreen.kind === 'shortcuts'}
-          onClick={() =>
-            setSubScreen((prev) =>
-              prev.kind === 'shortcuts' ? { kind: 'none' } : { kind: 'shortcuts' }
-            )
-          }
+          onClick={() => flipScreen('shortcuts')}
         >
           ?
         </BarButton>
         {surface !== 'full-tab' ? (
-          <BarButton
-            label="Open as a full page"
-            onClick={() => void openFullSpot('news').catch(() => undefined)}
-          >
+          <BarButton label="Open as a full page" onClick={() => void openFullSpot('news')}>
             <Icon name="grow" />
           </BarButton>
         ) : null}
         <BarButton
           label="Settings"
           open={subScreen.kind === 'settings'}
-          onClick={() =>
-            setSubScreen((prev) =>
-              prev.kind === 'settings' ? { kind: 'none' } : { kind: 'settings' }
-            )
-          }
+          onClick={() => flipScreen('settings')}
         >
           <Icon name="gear" />
         </BarButton>
@@ -511,7 +501,7 @@ export function NextApp({
             <AskScreen
               transport={transport}
               start={subScreen.text}
-              onBack={() => setSubScreen({ kind: 'none' })}
+              onBack={() => setSubScreen(NONE)}
               onDone={({ text, step, close }) => {
                 if (close && isDialog) {
                   void closeDialog(false);
@@ -532,14 +522,10 @@ export function NextApp({
               onLook={setLook}
               onPreview={setPreview}
               onScreen={(screen) => setSubScreen({ kind: 'settings', screen })}
-              onBack={() => setSubScreen({ kind: 'none' })}
+              onBack={() => setSubScreen(NONE)}
               onHistory={() => setSubScreen({ kind: 'history', inSettings: true })}
               onShortcuts={() => setSubScreen({ kind: 'shortcuts', inSettings: true })}
-              onSite={(tab) => {
-                if (tab) setSiteTab(tab);
-                setView('site');
-                setSubScreen({ kind: 'none' });
-              }}
+              onSite={goSite}
               onOpenFull={openFullSpot}
               onHome={(text) => {
                 goTabs();
@@ -595,11 +581,7 @@ export function NextApp({
               look={look}
               onLook={setLook}
               onOpenFull={openFullSpot}
-              onSite={(tab) => {
-                if (tab) setSiteTab(tab);
-                setView('site');
-                setSubScreen({ kind: 'none' });
-              }}
+              onSite={goSite}
               loadPages={pageScreens}
               news={
                 <NewsLine
@@ -619,13 +601,11 @@ export function NextApp({
           </Suspense>
         ) : (
           <section className="panel" data-part="panel" aria-label={view}>
-            <div className="panel-head" data-part="panel-head">
+            <div data-part="panel-head">
               <h1 data-part="panel-title">{VIEWS.find(([id]) => id === view)?.[1] ?? 'Tabs'}</h1>
             </div>
             <p className="soft">This view arrives in a later UI milestone.</p>
-            <div className="panel-actions">
-              <Button onClick={handleUseOld}>Use the old interface</Button>
-            </div>
+            <Button onClick={handleUseOld}>Use the old interface</Button>
           </section>
         )}
       </div>
@@ -657,15 +637,15 @@ export function NextApp({
           <Button onClick={() => setSwitchWarn(undefined)}>Cancel</Button>
         </div>
       ) : null}
-      {said.text ? (
-        <div className="said-bar">
+      <div className="said-bar" aria-live="polite">
+        {said.text ? (
           <MessageBar
             message={said.text}
             onUndo={said.step ? () => takeBack(said.step as string) : undefined}
             onDismiss={() => setSaid('')}
           />
-        </div>
-      ) : null}
+        ) : null}
+      </div>
       {problem ? (
         <div className="said bad" data-part="message" role="alert">
           {problem}

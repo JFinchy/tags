@@ -229,6 +229,7 @@ export function IdleScreen({ transport, onBack }: ScreenProps) {
             <Line
               key={t.group ? `g${t.group.id}` : t.tabId}
               site={hostOf(t.url)}
+              url={t.url}
               title={name}
               detail={settings.enabled ? `${closesIn(t.shelvesAt - now)}. ${what}` : what}
             >
@@ -236,7 +237,7 @@ export function IdleScreen({ transport, onBack }: ScreenProps) {
                 <>
                   <LinkButton
                     disabled={off}
-                    aria-label={`Read later: ${name}`}
+                    of={name}
                     onClick={() =>
                       later(() => transport.send('reading.add', { tabIds: [t.tabId] }))
                     }
@@ -245,7 +246,7 @@ export function IdleScreen({ transport, onBack }: ScreenProps) {
                   </LinkButton>
                   <LinkButton
                     disabled={off}
-                    aria-label={`Save and close: ${name}`}
+                    of={name}
                     onClick={() =>
                       act(async () => {
                         const r = await transport.send('shelf.shelve', { tabId: t.tabId });
@@ -258,11 +259,7 @@ export function IdleScreen({ transport, onBack }: ScreenProps) {
                   </LinkButton>
                 </>
               )}
-              <Button
-                disabled={off}
-                aria-label={`Keep open: ${name}`}
-                onClick={() => keep(t.tabId, true, name)}
-              >
+              <Button disabled={off} of={name} onClick={() => keep(t.tabId, true, name)}>
                 Keep open
               </Button>
             </Line>
@@ -273,12 +270,14 @@ export function IdleScreen({ transport, onBack }: ScreenProps) {
       {s.kept.length > 0 ? (
         <Part title="Kept open" aside="Until you close them yourself">
           {s.kept.map((t) => (
-            <Line key={t.tabId} site={hostOf(t.url)} title={t.title} detail={hostOf(t.url)}>
-              <Button
-                disabled={off}
-                aria-label={`Let it close: ${t.title}`}
-                onClick={() => keep(t.tabId, false, t.title)}
-              >
+            <Line
+              key={t.tabId}
+              site={hostOf(t.url)}
+              url={t.url}
+              title={t.title}
+              detail={hostOf(t.url)}
+            >
+              <Button disabled={off} of={t.title} onClick={() => keep(t.tabId, false, t.title)}>
                 Let it close
               </Button>
             </Line>
@@ -302,6 +301,7 @@ export function IdleScreen({ transport, onBack }: ScreenProps) {
             <Line
               key={e.id}
               site={group ? undefined : hostOf(e.url)}
+              url={e.url}
               title={name}
               detail={`${when}, ${group ? many(e.tabCount ?? 0, 'tab') : hostOf(e.url)}`}
             >
@@ -310,7 +310,7 @@ export function IdleScreen({ transport, onBack }: ScreenProps) {
                   {group ? null : (
                     <LinkButton
                       disabled={off}
-                      aria-label={`Read later: ${name}`}
+                      of={name}
                       onClick={() =>
                         later(() =>
                           transport.send('reading.addLinks', {
@@ -324,7 +324,7 @@ export function IdleScreen({ transport, onBack }: ScreenProps) {
                   )}
                   <Button
                     disabled={off || e.undoneAt !== undefined}
-                    aria-label={`Open again: ${name}`}
+                    of={name}
                     onClick={() => act(() => undo([e.id]))}
                   >
                     Open again

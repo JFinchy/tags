@@ -1,4 +1,4 @@
-import { TAB_GROUP_ID_NONE } from '../../../platform/chrome-api';
+import { TAB_GROUP_ID_NONE, type TabGroup } from '../../../platform/chrome-api';
 import { STASH_LOCK } from '../../../platform/locks';
 import { getOrCreateSessionId } from '../../../platform/session';
 import { type TidyMade, undoTidyMade } from '../../ai/tidy-undo';
@@ -20,11 +20,54 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 export interface GroupsChangePayload {
   sessionId: string;
   windowId: number;
-  tabs: Array<{ tabId: number; index: number; groupId: number; url?: string }>;
+  tabs: Array<{
+    tabId: number;
+    index: number;
+    groupId: number;
+    url?: string;
+    /** Where it was before; steps from before 2026-12-27 do not say. */
+    was?: { windowId: number; index: number; groupId?: number };
+  }>;
+  /** The groups the tabs came from: one that gave all of its tabs is gone. */
+  oldGroups?: Array<Pick<TabGroup, 'id' | 'title' | 'color' | 'collapsed'>>;
   order: number[];
   layout?: number[];
   title?: string;
   color?: TagColor;
+}
+
+/** Puts tabs just taken out of a group back in the windows and groups they came from. */
+async function putBackWhere(
+  deps: HistoryAdapterDeps,
+  p: GroupsChangePayload,
+  ids: readonly number[]
+): Promise<string | undefined> {
+  const tabs = p.tabs
+    .flatMap(({ tabId, was }) => (was && ids.includes(tabId) ? [{ tabId, was }] : []))
+    .sort((a, b) => a.was.windowId - b.was.windowId || a.was.index - b.was.index);
+  let stayed = 0;
+  for (const { tabId, was } of tabs) {
+    const { windowId, index } = was;
+    await deps.api.tabs.move(tabId, { windowId, index }).catch(() => {
+      stayed += 1;
+    });
+  }
+  const shared = await sharedGroupIdsOrUnknown(deps.api);
+  for (const old of p.oldGroups ?? []) {
+    const mine = tabs.filter((t) => t.was.groupId === old.id).map((t) => t.tabId);
+    const [first] = mine;
+    if (first === undefined || shared === undefined || shared.has(old.id)) continue;
+    const live = await deps.api.tabGroups.get(old.id).catch(() => undefined);
+    if (live) {
+      await deps.api.tabs.group({ tabIds: mine, groupId: old.id });
+      continue;
+    }
+    const { windowId } = await deps.api.tabs.get(first);
+    const id = await deps.api.tabs.group({ tabIds: mine, createProperties: { windowId } });
+    const { title, color, collapsed } = old;
+    await deps.api.tabGroups.update(id, { title, color, collapsed }).catch(() => undefined);
+  }
+  return stayed > 0 ? 'Some tabs stayed in this window: theirs was closed.' : undefined;
 }
 
 export function createGroupsChangeAdapter(deps: HistoryAdapterDeps): HistoryAdapter {
@@ -55,7 +98,8 @@ export function createGroupsChangeAdapter(deps: HistoryAdapterDeps): HistoryAdap
         return { status: 'skipped', note: 'Tabs are no longer in that group.' };
       }
       await deps.api.tabs.ungroup(toUngroup);
-      return { status: 'ok' };
+      const note = await putBackWhere(deps, p, toUngroup);
+      return note ? { status: 'skipped', note } : { status: 'ok' };
     },
     async redoPart(part: HistoryPart): Promise<PartOutcome> {
       if (!isObj(part.payload) || !Array.isArray(part.payload.tabs)) {
@@ -67,12 +111,17 @@ export function createGroupsChangeAdapter(deps: HistoryAdapterDeps): HistoryAdap
         return { status: 'skipped', note: 'Browser restarted; tab groups cannot be redone.' };
       }
       const liveIds: number[] = [];
+      const shared = await sharedGroupIdsOrUnknown(deps.api);
       for (const t of p.tabs) {
         const live = await deps.api.tabs.get(t.tabId).catch(() => undefined);
         if (
           live &&
-          live.windowId === p.windowId &&
-          (live.groupId === undefined || live.groupId === -1)
+          !live.pinned &&
+          // One that came from a group or another window is back there.
+          (t.was
+            ? shared !== undefined && !inSharedGroup(live, shared)
+            : live.windowId === p.windowId &&
+              (live.groupId === undefined || live.groupId === TAB_GROUP_ID_NONE))
         ) {
           liveIds.push(live.id);
         }
@@ -91,7 +140,9 @@ export function createGroupsChangeAdapter(deps: HistoryAdapterDeps): HistoryAdap
           })
           .catch(() => undefined);
       }
-      return { status: 'ok' };
+      // The next Undo looks for this group.
+      const tabs = p.tabs.map((t) => (liveIds.includes(t.tabId) ? { ...t, groupId: gid } : t));
+      return { status: 'ok', payload: { ...p, tabs } };
     },
   };
 }

@@ -3,11 +3,24 @@
  * Strictly scoped under `.tagged-next` (tests/dialog.test.ts).
  */
 .tagged-next {
+  position: relative;
   display: flex;
   flex-direction: column;
-  background: var(--b1);
-  color: var(--ink);
   overflow: hidden;
+}
+
+.tagged-next :is(button, input, select, textarea, h2, h3) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+.tagged-next :is(button, select, [type="checkbox"]) {
+  cursor: pointer;
 }
 
 .tagged-next-popover {
@@ -19,38 +32,28 @@
 }
 
 .tagged-next-popup {
-  width: 100%;
   min-height: 420px;
 }
 
 .tagged-next-full-tab {
-  width: 100%;
   min-height: 100vh;
 }
 
 .tagged-next .full-nav {
-  position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
   flex: none;
   height: 48px;
   padding: 0 10px 0 12px;
-  border-bottom: 1px solid var(--line);
 }
 
 .tagged-next .nav {
-  position: relative;
   height: 28px;
   padding: 0 11px;
-  border: 0;
   border-radius: 8px;
-  background: none;
   color: var(--soft);
-  font: inherit;
-  font-size: 13px;
   font-weight: 550;
-  cursor: pointer;
   white-space: nowrap;
 }
 
@@ -73,17 +76,12 @@
   flex: none;
   width: 30px;
   height: 30px;
-  padding: 0;
-  border: 0;
   border-radius: 8px;
-  background: none;
   color: var(--soft);
-  font: inherit;
-  cursor: pointer;
 }
 
 .tagged-next .icon:hover,
-.tagged-next .icon[aria-expanded="true"] {
+.tagged-next .icon[aria-expanded="true"]:not(.full-nav *) {
   background: var(--hover);
   color: var(--ink);
 }
@@ -92,36 +90,33 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 16px 20px 24px;
+  padding: 14px 20px 64px;
+  border-top: 1px solid var(--line);
+}
+
+/* A screen over the list has no line under the tabs. */
+.tagged-next .full-body:has(.on-screen) {
+  border-color: transparent;
+}
+
+/* More below: the last lines fade, but never a message. */
+.tagged-next .full-body:has(> .panel):not(:has(.said)) {
+  mask: linear-gradient(#000 calc(100% - 22px), #0000);
 }
 
 .tagged-next .panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  max-width: 720px;
+  gap: 14px;
+  max-width: 680px;
   margin-inline: auto;
 }
 
-.tagged-next .panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.tagged-next .panel-head h1,
-.tagged-next .panel-head h2 {
-  margin: 0;
+.tagged-next .panel h1,
+.tagged-next .panel h2 {
   font-size: 18px;
   font-weight: 600;
-  letter-spacing: -0.012em;
-}
-
-.tagged-next .panel-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  letter-spacing: -0.02em;
 }
 
 .tagged-next .soft {
@@ -134,20 +129,20 @@
 }
 
 .tagged-next .btn {
-  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
   padding: 0 12px;
-  border: 0;
   border-radius: 8px;
-  background: var(--hover);
-  color: var(--ink);
-  font: inherit;
+  background: var(--press);
   font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
+  font-weight: 550;
+  white-space: nowrap;
 }
 
 .tagged-next .btn:hover {
-  background: var(--press);
+  background: color-mix(in oklab, var(--ink) 17%, transparent);
 }
 
 .tagged-next .btn.go {
@@ -155,50 +150,16 @@
   color: var(--go-ink);
 }
 
+.tagged-next .btn.go:hover {
+  background: color-mix(in oklab, var(--go) 88%, var(--b1));
+}
+
 .tagged-next .set-head {
-  margin: 12px 0 6px;
-  font-size: 12px;
+  padding: 18px 10px 4px;
+  font-size: 13px;
   font-weight: 600;
+  letter-spacing: -0.012em;
   color: var(--soft);
-}
-
-.tagged-next .set-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: 9px 10px;
-  border: 0;
-  border-radius: 9px;
-  background: none;
-  color: var(--ink);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.tagged-next .set-item:hover {
-  background: var(--hover);
-}
-
-.tagged-next .shortcuts-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.tagged-next .shortcut-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--line);
-}
-
-.tagged-next .shortcut-keys {
-  display: flex;
-  gap: 6px;
 }
 
 .tagged-next .kbd {
@@ -208,21 +169,41 @@
   height: 18px;
   justify-content: center;
   padding: 0 5px;
+  border: 0;
   border-radius: 5px;
-  font-family: "Instrument Sans", system-ui, sans-serif;
+  font-family: inherit;
   font-size: 11px;
   font-weight: 500;
+  line-height: 1;
   color: var(--soft-2);
   background: var(--hover);
   white-space: nowrap;
 }
 
 .tagged-next .said {
-  padding: 10px 14px;
-  border-top: 1px solid var(--line);
-  background: var(--well);
-  color: var(--ink);
-  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 42px;
+  padding: 8px 14px 8px 11px;
+  border-radius: 10px;
+  background: var(--float);
+  font-weight: 500;
+  box-shadow: 0 0 0 1px var(--edge), var(--shade-s);
+}
+
+.tagged-next .said-bar {
+  position: absolute;
+  z-index: 6;
+  inset: auto 8px 8px;
+}
+
+.tagged-next-full-tab .said-bar {
+  position: fixed;
+}
+
+.tagged-next > .said {
+  margin: 8px;
 }
 
 .tagged-next .said.bad {
@@ -281,26 +262,18 @@
   background: color-mix(in oklab, var(--ws-tint) 6%, var(--b1));
 }
 
-@media (max-width: 760px) {
-  .tagged-next-popover {
-    width: calc(100% - 16px);
-    height: min(680px, calc(100% - 24px));
-    margin: 12px auto 0;
-  }
-
-  .tagged-next .full-body {
-    padding: 12px 14px 18px;
-  }
-}
-
 @media (max-width: 480px) {
   .tagged-next .full-nav {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 48px;
     padding: 0 6px;
     gap: 1px;
   }
 
+  /* 320 wide (400% zoom) still has Close on the line. */
   .tagged-next .nav {
-    padding: 0 7px;
+    padding: 0 min(7px, 2.5vw - 5px);
     font-size: 12.5px;
   }
 

@@ -6,6 +6,7 @@
 import { LATER_KEY } from '../domain/context/news-later';
 import type { TaggedDb } from '../domain/db';
 import { readGithubSettings } from '../domain/github/settings';
+import { UI_MOVED_KEY } from '../domain/settings/ui-next';
 import { cyrb53 } from '../domain/snapshots/capture';
 import { BACK_BADGE_KEY } from '../domain/snooze/snooze';
 import { readPresentingState } from '../domain/visibility/filter';
@@ -21,6 +22,7 @@ import type { MessageMap, MessageOp } from './messages';
 export const NEWS_ORDER = [
   'crash',
   'paused',
+  'moved',
   'back',
   'renamed',
   'notice',
@@ -130,6 +132,15 @@ const SOURCES: Record<
         (await call('calm.resume', {})).paused > 0
           ? 'Some could not be turned on. Use chrome://extensions.'
           : 'Turned back on.',
+    };
+  },
+
+  async moved({ api }) {
+    if ((await api.storage.local.get(UI_MOVED_KEY))[UI_MOVED_KEY] !== true) return undefined;
+    return {
+      id: 'moved',
+      text: 'Tagged has a new interface. Shelf, Reading and Snoozed are now filters in Tabs: Saved, To read and Snoozed. Snapshots are Earlier sessions, under Saved. To go back, open Settings and choose Use the old interface.',
+      drop: () => api.storage.local.set({ [UI_MOVED_KEY]: false }),
     };
   },
 

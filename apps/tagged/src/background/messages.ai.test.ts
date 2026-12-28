@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { UI_NEXT_KEY } from '../domain/settings/ui-next';
 import { makeAiEnv } from '../test-support/ai-env';
 import { type FakeModelServer, startFakeModelServer } from '../test-support/fake-model-server';
 import { createMessageRouter, MESSAGE_TYPE } from './messages';
@@ -36,6 +37,8 @@ beforeEach(() => {
   const tab = e.api.fake.addTab({ url: `${ORIGIN}/tagged.html` });
   fullTab = { id: ID, url: tab.url, frameId: 0, tab: { id: tab.id, url: tab.url } };
 });
+// Written for the old interface, where the full page alone may do more.
+beforeEach(() => e.api.storage.local.set({ [UI_NEXT_KEY]: false }));
 
 const send = async (op: string, args: unknown, sender: object = fullTab) =>
   (await router.handle({ type: MESSAGE_TYPE, op, args }, sender)) as {

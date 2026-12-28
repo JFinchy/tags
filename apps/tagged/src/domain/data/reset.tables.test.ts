@@ -93,8 +93,8 @@ describe('reset and the database tables', () => {
     expect((await e.api.storage.local.get(CRASH_KEY))[CRASH_KEY]).toBeUndefined();
   });
 
-  it('turns the new-interface switch back off', async () => {
-    await e.api.storage.local.set({ 'ui.next': true });
+  it('forgets which interface this device chose', async () => {
+    await e.api.storage.local.set({ 'ui.next': false });
     await reset();
     expect(await e.api.storage.local.get('ui.next')).toEqual({});
   });

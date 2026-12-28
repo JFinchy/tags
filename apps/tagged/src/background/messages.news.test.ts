@@ -6,7 +6,7 @@ import { readTagOffers, writeTagOffers } from '../domain/context/group-watch';
 import { listLearned, recordCorrection } from '../domain/context/learned';
 import { LATER_KEY } from '../domain/context/news-later';
 import { saveSetup } from '../domain/onboarding/setup-state';
-import { UI_NEXT_KEY } from '../domain/settings/ui-next';
+import { UI_MOVED_KEY, UI_NEXT_KEY } from '../domain/settings/ui-next';
 import { takeSnapshot } from '../domain/snapshots';
 import { BACK_BADGE_KEY } from '../domain/snooze/snooze';
 import { writePresentingState } from '../domain/visibility/filter';
@@ -317,5 +317,30 @@ describe('one line for news', () => {
     expect(Object.keys(kept)).toHaveLength(200);
     expect(kept['learned:0']).toBeUndefined();
     expect(await news()).toBeNull();
+  });
+});
+
+describe('what moved where', () => {
+  const moved = (v: unknown) => e.api.storage.local.set({ [UI_MOVED_KEY]: v });
+
+  it('is said once to a person who knew the old interface, in the dialog as well', async () => {
+    await moved(true);
+    const item = await news(await dialog());
+    expect(item).toMatchObject({ kind: 'moved', id: 'moved' });
+    expect(item?.yes).toBeUndefined();
+    await notNow(item);
+    expect(await news()).toBeNull();
+    expect((await e.api.storage.local.get(UI_MOVED_KEY))[UI_MOVED_KEY]).toBe(false);
+  });
+
+  it.each([undefined, false, 'true', 1])('is not said when the note is %j', async (v) => {
+    if (v !== undefined) await moved(v);
+    expect(await news()).toBeNull();
+  });
+
+  it('waits behind tabs that could be lost', async () => {
+    await moved(true);
+    await put.crash();
+    expect((await news())?.kind).toBe('crash');
   });
 });

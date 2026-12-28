@@ -39,19 +39,18 @@
   gap: 5px;
   height: 21px;
   padding: 0 8px 0 17px;
-  border: 0;
   border-radius: 5px;
   font-size: 12px;
   font-weight: 550;
   line-height: 1;
   white-space: nowrap;
-  color: color-mix(in oklab, var(--tg, var(--grey)) var(--tgp), var(--tge));
+  color: color-mix(in oklab, var(--tg) var(--tgp), var(--tge));
   background: radial-gradient(
       circle at var(--hole) 50%,
-      color-mix(in oklab, var(--tg, var(--grey)) 62%, transparent) calc(var(--rim) + 0.8px),
+      color-mix(in oklab, var(--tg) 62%, transparent) calc(var(--rim) + 0.8px),
       #0000 calc(var(--rim) + 1.3px)
     ),
-    color-mix(in oklab, var(--tg, var(--grey)) var(--tgf), transparent);
+    color-mix(in oklab, var(--tg) var(--tgf), transparent);
   mask: radial-gradient(
     circle at var(--hole) 50%,
     #0000 calc(var(--rim) - 0.3px),
@@ -107,7 +106,7 @@
 }
 
 .tagged-next .tg.not {
-  background-color: color-mix(in oklab, var(--tg, var(--grey)) 7%, transparent);
+  background-color: color-mix(in oklab, var(--tg) 7%, transparent);
   text-decoration: line-through;
 }
 
@@ -118,12 +117,7 @@
 .tagged-next .tg .tg-x {
   display: inline-flex;
   align-items: center;
-  border: 0;
-  background: none;
-  padding: 0;
-  color: inherit;
   opacity: 0.8;
-  cursor: pointer;
 }
 
 .tagged-next .tg .tg-x:hover {
@@ -232,6 +226,7 @@
 }
 
 .tagged-next .fav.letter {
+  position: relative;
   font-size: 11px;
   font-weight: 650;
   color: color-mix(in oklab, var(--ink) 90%, var(--b1));
@@ -242,6 +237,21 @@
   width: 16px;
   height: 16px;
   display: block;
+}
+
+/* Not yet known to be the site's own. */
+.tagged-next .fav.letter img {
+  position: absolute;
+  opacity: 0;
+}
+
+/* A mark in one shade gets a plate it shows against in every theme. */
+.tagged-next .fav.white {
+  background: #262626;
+}
+
+.tagged-next .fav.dark {
+  background: #fff;
 }
 
 .tagged-next .what {
@@ -309,6 +319,7 @@
   align-items: center;
   height: 18px;
   padding: 0 6px;
+  border: 0;
   border-radius: 5px;
   font-size: 11.5px;
   font-weight: 500;
@@ -319,26 +330,36 @@
 }
 
 .tagged-next .badge.fill {
-  color: color-mix(in oklab, var(--tg, var(--grey)) var(--tgp), var(--tge));
-  background: color-mix(in oklab, var(--tg, var(--grey)) var(--tgf), transparent);
+  color: color-mix(in oklab, var(--tg) var(--tgp), var(--tge));
+  background: color-mix(in oklab, var(--tg) var(--tgf), transparent);
 }
 
 /* Form controls, switches, menus, message bars, empty states. */
 .tagged-next .link {
-  padding: 4px 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-weight: 550;
+  padding: 6px 0;
+  margin: -6px 0;
+  border-radius: 4px;
   color: var(--soft);
-  text-decoration: underline;
-  text-decoration-color: color-mix(in oklab, currentColor 45%, transparent);
-  text-underline-offset: 3px;
-  cursor: pointer;
+  font-weight: 550;
+  text-decoration: none;
 }
 
 .tagged-next .link:hover {
   color: var(--ink);
+}
+
+.tagged-next p .link,
+.tagged-next .panel > .link,
+.tagged-next .form > .link,
+.tagged-next .line > .link,
+.tagged-next .list-head > .link {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, currentColor 45%, transparent);
+  text-underline-offset: 3px;
+}
+
+.tagged-next .sort .link {
+  font-size: 12px;
 }
 
 .tagged-next .link.bad {
@@ -361,12 +382,9 @@
   flex: none;
   width: 16px;
   height: 16px;
-  margin: 0;
-  border: 0;
   border-radius: 5px;
   background: var(--well);
-  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--ink) 34%, var(--b1));
-  cursor: pointer;
+  box-shadow: inset 0 0 0 1.5px var(--rim);
 }
 
 .tagged-next .cb:checked,
@@ -381,11 +399,9 @@
   flex: none;
   width: 30px;
   height: 18px;
-  margin: 0;
-  border: 0;
   border-radius: 9px;
   background: color-mix(in oklab, var(--ink) 26%, var(--b1));
-  cursor: pointer;
+  box-shadow: inset 0 0 0 1.5px var(--rim);
 }
 
 .tagged-next .sw-toggle::after {
@@ -400,6 +416,7 @@
 
 .tagged-next .sw-toggle:checked {
   background: var(--ink);
+  box-shadow: none;
 }
 
 .tagged-next .sw-toggle:checked::after {
@@ -407,49 +424,70 @@
   background: var(--b1);
 }
 
+.tagged-next .text,
+.tagged-next .field,
+.tagged-next .sel {
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--rim);
+}
+
 .tagged-next .field {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 0 10px;
-  border-radius: 9px;
-  background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--line);
+  gap: 6px;
+  min-height: 38px;
+  padding: 4px 6px 4px 12px;
+  border-radius: 10px;
 }
 
 .tagged-next .field input {
   flex: 1;
   min-width: 120px;
   height: 28px;
-  border: 0;
   outline: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
   font-size: 14px;
 }
 
 .tagged-next .sel {
-  height: 30px;
-  padding: 0 8px;
-  border: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
   border-radius: 8px;
-  background: var(--well);
-  color: var(--ink);
-  font: inherit;
-  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+/*
+ * Only the closed box is drawn here. The open list stays Chrome's own: one drawn in the page lies
+ * over the dialog, so the click guard would refuse every choice (tests/tagged-ui-next.spec.ts).
+ */
+.tagged-next .sel {
+  appearance: base-select;
+}
+
+.tagged-next .sel::picker-icon {
+  content: "";
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  mask: var(--chev) center / 14px no-repeat;
+  opacity: 0.7;
+}
+
+.tagged-next .pop,
+.tagged-next .sugs {
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--float);
+  box-shadow: 0 0 0 1px var(--edge), var(--shade-s);
 }
 
 .tagged-next .pop {
   position: fixed;
   z-index: 20;
   min-width: 180px;
-  padding: 5px;
-  border-radius: 11px;
-  background: var(--float);
-  color: var(--ink);
-  box-shadow: 0 0 0 1px var(--edge), var(--shade-s);
 }
 
 .tagged-next .menu-item {
@@ -460,14 +498,8 @@
   width: 100%;
   min-height: 32px;
   padding: 0 9px;
-  border: 0;
   border-radius: 7px;
-  background: none;
-  color: var(--ink);
-  font: inherit;
-  font-size: 13px;
   text-align: left;
-  cursor: pointer;
 }
 
 .tagged-next .menu-item:hover {
@@ -482,7 +514,7 @@
   display: grid;
   justify-items: center;
   gap: 12px;
-  padding: 48px 24px;
+  padding: 64px 24px;
   text-align: center;
   color: var(--soft);
   font-size: 13.5px;
@@ -515,10 +547,6 @@
 .tagged-next .sugs {
   position: fixed;
   z-index: 21;
-  padding: 5px;
-  border-radius: 12px;
-  background: var(--float);
-  box-shadow: 0 0 0 1px var(--edge), var(--shade-s);
 }
 
 .tagged-next .sug {
@@ -559,4 +587,23 @@
 
 .tagged-next .sug :is(.why, .n) {
   color: var(--soft-2);
+}
+
+/* High contrast mode drops backgrounds and shadows: edges and states are drawn with lines instead. */
+@media (forced-colors: active) {
+  .tagged-next :is(.btn, .cb, .sw-toggle, .text, .sel, .field, .choice, .theme, .seg, .pop, .sugs) {
+    border: 1px solid !important;
+  }
+
+  .tagged-next :is([aria-pressed="true"], [aria-current="page"], [aria-selected="true"]) {
+    border: 3px solid Highlight !important;
+  }
+
+  .tagged-next :is(.cb, .sw-toggle):is(:checked, :indeterminate) {
+    background: Highlight;
+  }
+
+  .tagged-next .field:focus-within {
+    outline: 2px solid;
+  }
 }

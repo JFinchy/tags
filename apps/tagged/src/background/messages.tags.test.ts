@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildExport, mergeIntoDb, parseExport, resetData } from '../domain/data';
 import { updateSection } from '../domain/settings';
+import { UI_NEXT_KEY } from '../domain/settings/ui-next';
 import { MAX_RULE_BYTES, ruleItemBytes } from '../domain/sites/types';
 import { ensureTaggedFolder } from '../domain/stash/folder';
 import { getTag, tagPage } from '../domain/tags';
@@ -27,6 +28,8 @@ beforeEach(async () => {
   );
   await e.sites.ready();
 });
+// Written for the old interface, where the full page alone may do more.
+beforeEach(() => e.api.storage.local.set({ [UI_NEXT_KEY]: false }));
 afterEach(async () => {
   await expectNoDanglingTags(e.db);
   e.close();

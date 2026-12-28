@@ -1,8 +1,11 @@
-import { type ReactNode, useEffect, useId, useRef } from 'react';
+import { type ReactNode, useId } from 'react';
 import { Icon } from './icons';
-import { LinkButton, MessageBar } from './parts';
+import { Fav, LinkButton, MessageBar } from './parts';
 import type { Said, useRun } from './use-rpc';
 import './screen.css';
+
+/** For the title of a screen that opened: what was pressed is gone, or is no longer the subject. */
+export const takeFocus = (title: HTMLElement | null) => title?.focus();
 
 /** A screen inside the frame: Back, its title, and what it holds. */
 export function Screen({
@@ -14,12 +17,9 @@ export function Screen({
   onBack: () => void;
   children: ReactNode;
 }) {
-  const heading = useRef<HTMLHeadingElement>(null);
-  // What was pressed to get here is gone: without this the keyboard is left on nothing.
-  useEffect(() => heading.current?.focus(), []);
   return (
     <section className="panel" data-part="panel" aria-label={title}>
-      <div className="panel-head on-screen" data-part="panel-head">
+      <div className="on-screen" data-part="panel-head">
         <button
           type="button"
           className="icon"
@@ -29,7 +29,7 @@ export function Screen({
         >
           <Icon name="back" />
         </button>
-        <h2 ref={heading} tabIndex={-1} data-part="panel-title">
+        <h2 ref={takeFocus} tabIndex={-1} data-part="panel-title">
           {title}
         </h2>
         <kbd className="kbd" data-part="kbd">
@@ -65,9 +65,7 @@ export function Waiting({ failed, load }: { failed: boolean; load: () => Promise
       Tagged did not answer. <LinkButton onClick={() => void load()}>Try again</LinkButton>
     </p>
   ) : (
-    <p className="soft" aria-busy="true">
-      Loading…
-    </p>
+    <output className="soft">Loading…</output>
   );
 }
 
@@ -138,7 +136,7 @@ export function Tick({
       </span>
       <input
         type="checkbox"
-        className="cb"
+        className="sw-toggle"
         data-part="checkbox"
         aria-labelledby={id}
         aria-describedby={hint ? `${id}h` : undefined}
@@ -179,20 +177,19 @@ export function Line({
   title,
   detail,
   site,
+  url,
   children,
 }: {
   title: ReactNode;
   detail?: ReactNode;
   site?: string;
+  /** The page, when it is one: its icon may differ from the site's. */
+  url?: string;
   children?: ReactNode;
 }) {
   return (
     <div className="sort">
-      {site === undefined ? null : (
-        <span className="fav letter" aria-hidden="true">
-          {(site[0] ?? '?').toUpperCase()}
-        </span>
-      )}
+      {site === undefined ? null : <Fav site={site} url={url ?? `https://${site}/`} />}
       <span className="what">
         <b dir="auto">
           <span className="t">{title}</span>

@@ -1,6 +1,10 @@
 # Guide to the new Tagged interface
 
-One page for each part. The new interface is behind the `ui.next` switch and is still being built.
+One page for each part.
+
+**Opening it:** new installs get ⌥T (Alt+T) unless another extension has it. Set or change it at `chrome://extensions/shortcuts`.
+
+**The old interface** stays for two weeks. In Settings, choose **Use the old interface**; in the old one, Settings has **Use the new interface** at the bottom. Your tabs, tags and settings are the same in both, and changes you make in either are in History. Each device chooses for itself.
 
 - [Tabs](tabs.md)
 - [Tags](tags.md)

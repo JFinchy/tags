@@ -1,5 +1,6 @@
 import { DATA_LOCK } from '../domain/data/import';
 import { TAG_COLORS, type TagColor, type TaggedDb } from '../domain/db';
+import type { SiteRegistry } from '../domain/sites/registry';
 import {
   dismissNestedNote,
   type FinishDeps,
@@ -34,7 +35,7 @@ import { emojiOf, MAX_ABOUT, textOf } from '../domain/text-fields';
 import { isHttpUrl, normalisedKey } from '../domain/url-key';
 import type { ChromeApi } from '../platform/chrome-api';
 import type { Place } from './access';
-import { recordHistorySafe } from './history-wire';
+import { markHistoryUndoneById, recordHistorySafe } from './history-wire';
 
 export interface TagRow {
   name: string;
@@ -103,6 +104,7 @@ export interface TagMessages {
 }
 
 type TagDeps = FinishDeps & {
+  sites: SiteRegistry;
   api: ChromeApi;
   db: TaggedDb;
   now: () => number;
@@ -264,7 +266,18 @@ export function createTagHandlers<Ctx extends { place?: Place }>(guards: {
           if (!done) return { summary: 'That tag is gone.', done: false };
           if (done.unchanged) return { summary: 'Nothing to change.', done: false };
           await finishTagChange(deps);
-          const summary = (await readUndoRecord(deps.db))?.summary ?? 'Done';
+          const record = await readUndoRecord(deps.db);
+          if (record?.id) {
+            await recordHistorySafe(deps.db, {
+              id: record.id,
+              kind: 'tags.subtree',
+              label: record.summary,
+              place: ctx?.place ?? 'page',
+              at: record.at,
+              parts: [{ id: 'ta-0', payload: { op: 'apply', record } }],
+            });
+          }
+          const summary = record?.summary ?? 'Done';
           const rest = (await unfinished(deps)) ? `. ${FINISHING}` : '';
           return {
             summary: `${summary}${rest}`,
@@ -287,6 +300,7 @@ export function createTagHandlers<Ctx extends { place?: Place }>(guards: {
         await finishTagChange(deps);
         const record = await undoChange(deps.db, deps.now(), ruleTags(deps.sites));
         if (!record) return { summary: 'Nothing to undo.' };
+        if (record.id) await markHistoryUndoneById(deps.db, deps.locks, record.id, deps.now());
         await finishTagChange(deps);
         const rest = (await unfinished(deps)) ? `. ${FINISHING}` : '';
         return { summary: `Undone: ${record.summary}${rest}` };

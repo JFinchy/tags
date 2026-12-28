@@ -160,10 +160,8 @@ export function SiteScreen({
         surface === 'popover' ? (
           <FullPageGate
             spot="test-users"
-            title="Test users"
             reason="Test users and what is stored for them stay out of websites."
             onOpenFull={onOpenFull}
-            onBack={() => setTab('rules')}
           />
         ) : tools ? (
           <tools.Users
@@ -252,6 +250,7 @@ function PagesPart({
         <Line
           key={p.id}
           site={site}
+          url={p.url}
           title={p.title || p.url}
           detail={[
             p.url.slice(new URL(p.url).origin.length),
@@ -259,7 +258,10 @@ function PagesPart({
             ...p.tags.map((t) => `#${t}`),
           ].join(', ')}
         >
-          <LinkButton aria-label={`Open ${p.title || p.url}`} onClick={() => onGo(p)}>
+          <LinkButton
+            aria-label={`${p.open ? 'Go to it:' : 'Open'} ${p.title || p.url}`}
+            onClick={() => onGo(p)}
+          >
             {p.open ? 'Go to it' : 'Open'}
           </LinkButton>
         </Line>

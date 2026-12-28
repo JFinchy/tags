@@ -1,7 +1,7 @@
 import { type KeyboardEvent, useEffect } from 'react';
 import type { LookPatch, LookSettings } from '../../../domain/settings/look-settings';
 import { Small } from '../parts';
-import { SaidBar, Screen, Tick } from '../Screen';
+import { SaidBar, Screen } from '../Screen';
 import { THEME_IDS, THEMES, type ThemeId } from '../themes/catalog';
 import { useRun } from '../use-rpc';
 import type { ScreenProps } from './kit';
@@ -62,7 +62,7 @@ export function LookScreen({
         </button>
         {(['dark', 'light'] as const).map((scheme) => (
           <section key={scheme} aria-label={scheme === 'dark' ? 'Dark' : 'Light'}>
-            <h3 className="set-head">{scheme === 'dark' ? 'Dark' : 'Light'}</h3>
+            <h3>{scheme === 'dark' ? 'Dark' : 'Light'}</h3>
             <div className="themes">
               {THEME_IDS.filter((id) => THEMES[id].scheme === scheme).map((id) => {
                 const t = THEMES[id];
@@ -91,12 +91,19 @@ export function LookScreen({
           </section>
         ))}
       </div>
-      <Tick
-        label="Tint Tagged with the color of the workspace you are in"
-        checked={look?.tint ?? true}
-        disabled={!look || state.busy}
-        onChange={(tint) => save({ tint }, tint ? 'Tint is on.' : 'Tint is off.')}
-      />
+      <label className="line">
+        <input
+          type="checkbox"
+          className="sw-toggle"
+          data-part="checkbox"
+          checked={look?.tint ?? true}
+          disabled={!look || state.busy}
+          onChange={({ target }) =>
+            save({ tint: target.checked }, target.checked ? 'Tint is on.' : 'Tint is off.')
+          }
+        />
+        Tint Tagged with the color of the workspace you are in
+      </label>
       <Small>Move over a theme, or use the arrow keys, to try it. Enter keeps it.</Small>
       <SaidBar state={state} />
     </Screen>

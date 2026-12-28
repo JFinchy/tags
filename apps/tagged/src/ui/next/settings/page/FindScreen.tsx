@@ -3,7 +3,7 @@ import { describeStats } from '../../../SettingsView';
 import { ConfirmButton } from '../../ConfirmButton';
 import { Button, LinkButton } from '../../parts';
 import { ALL_SITES, type Asked } from '../../perms';
-import { many, Part, SaidBar, Screen, Tick, Waiting } from '../../Screen';
+import { many, SaidBar, Screen, Tick, Waiting } from '../../Screen';
 import { useLoad, useRun } from '../../use-rpc';
 import type { Result, ScreenProps } from '../kit';
 import { Bookmarks } from './Bookmarks';
@@ -208,14 +208,18 @@ export function FindScreen({ transport, perms, onBack }: ScreenProps) {
   const props = { transport, perms, state };
   return (
     <Screen title="Search" onBack={onBack}>
-      <Part title="Bookmarks to search">
+      {/* Two groups for a screen reader; the eye sees one list. */}
+      <section aria-label="Bookmarks to search" style={{ display: 'contents' }}>
+        <h3 style={{ fontSize: 12, fontWeight: 700, letterSpacing: '-.012em' }}>
+          Bookmarks to search
+        </h3>
         <Bookmarks {...props} />
-      </Part>
-      <Part title="What search understands">
+      </section>
+      <section aria-label="What search understands" style={{ display: 'contents' }}>
         <Meaning {...props} />
         <Devices {...props} />
         <Counts {...props} />
-      </Part>
+      </section>
       <SaidBar state={state} />
     </Screen>
   );

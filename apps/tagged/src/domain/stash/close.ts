@@ -7,6 +7,8 @@ export type CloseOutcome = 'closed' | 'gone' | 'changed' | 'asking' | { error: s
 /** What must still hold at the moment of closing, beyond "same page". */
 export interface CloseGuards {
   allowPinned: boolean;
+  /** A tab an Undo just opened may not have reached its page yet: nothing in it can be lost. */
+  allowLoading?: boolean;
   requireInactive?: boolean;
   /** The tab must not be playing sound (Shelf). */
   requireSilent?: boolean;
@@ -16,7 +18,8 @@ export interface CloseGuards {
 
 /** Is `tab` still the page we bookmarked, and still fair game to close? */
 export function isSamePage(tab: Tab, normalisedUrl: string, options: CloseGuards): boolean {
-  if (tab.url === undefined || tab.url === '' || normalisedKey(tab.url) !== normalisedUrl) {
+  const url = tab.url || (options.allowLoading ? tab.pendingUrl : undefined);
+  if (!url || normalisedKey(url) !== normalisedUrl) {
     return false;
   }
   // A tab that is loading something else has already navigated away.

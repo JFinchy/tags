@@ -367,7 +367,7 @@ test('every kind of step works, and what hangs outside the dialog is compared to
       { rightClick: 'row[2]' },
       { press: 'Escape' },
       { hover: 'nav-tab:"Tags"' },
-      { click: 'icon-button[1]' },
+      { click: 'icon-button[2]' },
       { waitFor: 'panel-title:"Settings"' },
       { press: 'Escape' },
       { click: 'search-input' },
@@ -379,7 +379,7 @@ test('every kind of step works, and what hangs outside the dialog is compared to
   expect(found, report(found)).toEqual([]);
   const tip: Scenario = {
     ...scenario,
-    steps: [{ hover: 'row[1] tag[0]' }, { hover: 'icon-button[0]' }, { waitFor: 'tooltip' }],
+    steps: [{ hover: 'row[1] tag[0]' }, { hover: 'icon-button[1]' }, { waitFor: 'tooltip' }],
     expect: { words: ['Open as a full page'] },
   };
   expect(await against(browser, testInfo, prototypeDriver(), { scenario: tip })).toEqual([]);

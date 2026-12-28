@@ -2,6 +2,7 @@
 
 ## Critical
 
+- [ ] Tagged UI-6 the new interface by default: update your own profile, key, going back and forth - see `tagged-ui6-turn-on.md`
 - [ ] Tagged UI-1 & UI-2 Tabs view: tab list, filters, layouts, search/commands, Peek, full page, To read, bulk actions, tag rack, Snooze/sessions, drag reorder, group/workspace, pin/rename/note, side by side (compare with Tabs screens) - see `tagged-ui1-tabs.md`
 - [ ] Tagged UI-3 Tags & Workspaces: nested tags, drag-drop, rename/merge/delete preview, emoji picker, suggested tags, inline workspace rules, safe switch with warning & mood bar, `@` and `⌥⇧1–9` (compare with Tags & Workspaces screens) - see `tagged-ui3-tags-workspaces.md`
 - [ ] Tagged UI-5 back up, import, reset and check saved pages (use a test profile; compare with Settings: Back up, import and reset) - see `tagged-ui5-data.md`
@@ -28,8 +29,10 @@
 
 ## Important
 
+- [ ] Tagged UI-6 accessibility: VoiceOver, keyboard, 200% zoom and contrast themes in History, Settings, Site, Ask and News (compare with Settings: All settings) - see `tagged-ui6-accessibility.md`
 - [ ] Closing a page that asks "Leave site?", after a reload - see `tagged-close-notes-after-reload.md`
 - [ ] Tagged UI-1 History screen (compare with Tabs: History, undo any step) - see `tagged-ui1-history.md`
+- [ ] Tagged UI-6 looks: finished screens against the prototype, allowed differences to approve - see `tagged-ui6-looks.md`
 - [ ] Tagged UI-5 Settings and tidy tabs (compare with Settings: All settings) - see `tagged-ui5-settings.md`
 - [ ] UI-4: Site rules and pages - see `tagged-ui4-site-rules.md`
 - [ ] UI-4: Paths, addresses and compare - see `tagged-ui4-paths.md`

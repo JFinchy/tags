@@ -23,6 +23,10 @@ Turn the new interface on (`ui.next`) first.
 - [ ] Save and close a tab from the command box, and one with its keyboard shortcut. Each is a step in History.
 - [ ] Save and close a page whose bookmark is in the Tagged folder already, then undo: the older bookmark is still there.
 - [ ] Import a list of links, then undo it from History.
+- [ ] Rename a tag, then delete another. Press ⌘Z twice: both come back, with their pages.
+- [ ] Open a workspace from the command box, then ⌘Z: only the tabs it opened close.
+- [ ] Put tabs of one group into a new group, then ⌘Z: the old group is back with its name and color.
+- [ ] Save and close a tab, move its bookmark to a folder of yours, then undo: the tab is back and your bookmark is still there.
 
 ## Pass criteria
 

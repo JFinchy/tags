@@ -232,7 +232,6 @@ import { githubRepos, recentFirst, urlOf, usableTabs } from '../domain/work/tabs
 import {
   type Elsewhere,
   listWorkspaces,
-  openWorkspace,
   saveGroupAsWorkspace,
   syncLinks,
 } from '../domain/workspaces';
@@ -256,7 +255,13 @@ import {
   runMoveSite,
   runSort,
 } from './bulk';
-import { markPartUndone, recordShelved, recordStash, recordTagged } from './closed-steps';
+import {
+  markPartUndone,
+  openRecorded,
+  recordShelved,
+  recordStash,
+  recordTagged,
+} from './closed-steps';
 import { describeAsking, jumpToPreviousTab, stashSummaryDetails, summariseStash } from './commands';
 import { type FullSpot, fullHash, isFullSpot } from './full-spots';
 import { bridgeLegacyUndo, recordHistorySafe, shownRow, stepLeftBy } from './history-wire';
@@ -1205,7 +1210,8 @@ async function runOpenThread(
   id: string,
   windowId: number | undefined,
   confirm: string | undefined,
-  add: boolean
+  add: boolean,
+  place: Place | undefined
 ): Promise<MessageMap['commands.run']['result']> {
   const work = await workOptions(deps.api);
   if (!work) return { summary: DEV_OFF };
@@ -1217,8 +1223,9 @@ async function runOpenThread(
   await deps.sites.ready();
   const github = await githubLookup(deps, work);
   const workspaceId = `${THREAD_PREFIX}${refId(ref)}`;
-  const r = await openWorkspace(
+  const r = await openRecorded(
     deps,
+    place,
     workspaceId,
     { windowId, confirm, add },
     {
@@ -3183,7 +3190,14 @@ const handlers: Handlers = {
     }
     const thread = parseOpenThreadId(raw.id);
     if (thread !== null) {
-      return runOpenThread(deps, thread, resolved.windowId, raw.confirm, raw.add === true);
+      return runOpenThread(
+        deps,
+        thread,
+        resolved.windowId,
+        raw.confirm,
+        raw.add === true,
+        ctx?.place
+      );
     }
     const review = parseOpenReviewId(raw.id);
     if (review !== null) {
@@ -3197,7 +3211,7 @@ const handlers: Handlers = {
     }
     const workspaceId = parseOpenWorkspaceId(raw.id);
     if (workspaceId) {
-      const r = await openWorkspace(deps, workspaceId, {
+      const r = await openRecorded(deps, ctx?.place, workspaceId, {
         windowId: resolved.windowId,
         confirm: raw.confirm,
       });

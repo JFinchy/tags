@@ -5,7 +5,7 @@ import { mount, mountFrame } from './support/popover-mount';
 import { test } from './support/tagged-fixtures';
 
 /**
- * The `ui.next` switch in real Chrome: off, no file of the new interface is asked for in the
+ * The `ui.next` switch in real Chrome: off (this fixture stores that), no file of the new interface is asked for in the
  * in-page dialog, the toolbar popup or the full page; on, each shows it and can go back. The popup
  * page is opened in a tab, since Playwright cannot reach Chrome's toolbar popup.
  */
@@ -118,6 +118,47 @@ test('in-page dialog, switch on: loads under a website, Escape asks to close it'
   await expect.poll(asked).toBe(3);
 });
 
+test('a saved page shows the icon Chrome kept, in the full page and inside a website', async ({
+  context,
+  extensionId,
+  harness,
+}) => {
+  await setSwitch(harness, true);
+  const url = `${site.origin}/kept-icon`;
+  const page = await context.newPage();
+  await page.goto(url);
+  const app = await openExtensionPage(harness, extensionId, 'tagged.html');
+  // The icon reaches Chrome's store a moment after the page.
+  const drawn = (where: Page | Frame) =>
+    where
+      .locator('[data-part="row"]', { hasText: 'Page /kept-icon' })
+      .locator('[data-part="row-icon"]');
+  await expect(drawn(app).locator('img')).toHaveAttribute('src', `${site.origin}/favicon.ico`);
+  await app.evaluate(async (at) => {
+    const tab = (await chrome.tabs.query({})).find((t) => t.url === at);
+    await chrome.runtime.sendMessage({
+      type: 'tagged',
+      op: 'stash.tabs',
+      args: { tabIds: [tab?.id] },
+    });
+  }, url);
+  await expect.poll(() => context.pages().some((p) => p.url() === url)).toBe(false);
+
+  const host = await context.newPage();
+  await host.goto(`${site.origin}/host-page`);
+  const frame = await mountFrame(harness, host, `${site.origin}/host-page`);
+  await app.reload();
+  for (const where of [app, frame]) {
+    await search(where).fill('kept-icon');
+    const icon = drawn(where);
+    await expect(icon).toHaveClass(/fav (plain|white|dark)/);
+    await expect(icon.locator('img')).toHaveAttribute('src', /\/_favicon\/\?pageUrl=/);
+    expect(
+      await icon.locator('img').evaluate((i: HTMLImageElement) => i.naturalWidth)
+    ).toBeGreaterThan(0);
+  }
+});
+
 test('in-page dialog, switch on: the way back shows the old palette with the keyboard', async ({
   context,
   harness,
@@ -163,4 +204,29 @@ test('in-page dialog: no settings screen kept from websites can be loaded, and t
   // Only the loaded screen has this title. The worker answers the real toolbar popup alone, never
   // popup.html in a tab, so what the screen holds is checked by hand.
   await expect(popup.getByRole('heading', { name: 'Set up AI' })).toBeVisible();
+});
+
+test('in-page dialog: the open list of a list box is Chrome’s own, which no click guard refuses', async ({
+  context,
+  harness,
+}) => {
+  await setSwitch(harness, true);
+  const page = await context.newPage();
+  await page.goto(`${site.origin}/list-box`);
+  const frame = await mountFrame(harness, page, `${site.origin}/list-box`);
+  await frame.getByRole('button', { name: 'Settings', exact: true }).click();
+  await frame.getByRole('button', { name: /^Duplicates, groups and snooze/ }).click();
+  const box = frame.getByLabel('If a page is already open');
+  await expect(box).toHaveValue('flag');
+  // Drawn in the page it would lie over the dialog: each choice then counts as a covered click, and
+  // Escape would leave the screen along with the list.
+  const drawn = await box.evaluate((e) => [
+    getComputedStyle(e).appearance,
+    getComputedStyle(e, '::picker(select)').appearance,
+  ]);
+  expect(drawn[0]).toBe('base-select');
+  expect(drawn[1]).not.toBe('base-select');
+  await box.selectOption('close-old');
+  await expect(frame.getByText('Saved.')).toBeVisible();
+  await expect(box).toHaveValue('close-old');
 });

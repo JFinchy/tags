@@ -1,6 +1,7 @@
 import { Component, type ReactNode, StrictMode } from 'react';
 import { browser } from 'wxt/browser';
 import { readUiNext, type SwitchArea, UI_NEXT_KEY } from '../domain/settings/ui-next';
+import { GoNew } from './go-new';
 import type { Place } from './next/next';
 import type { PageScreens } from './next/settings/kit';
 import type { PaletteTransport } from './runtime-client';
@@ -9,11 +10,11 @@ import type { PaletteSurface } from './TaggedApp';
 export interface StartUiOptions {
   surface: PaletteSurface;
   root: { render(node: ReactNode): void };
-  /** The interface to show while the `ui.next` switch is off. */
+  /** The interface for a person who went back to it (`ui.next` is `false`). */
   old: ReactNode;
   area?: SwitchArea;
   transport?: PaletteTransport;
-  /** The new interface's code. Imported only when the switch is on. */
+  /** The new interface's code. Not imported for the old one. */
   load?: () => Promise<typeof import('./next/next')>;
   /** Settings the dialog must not be able to load: the full page and the popup pass them. */
   pageScreens?: () => Promise<PageScreens>;
@@ -32,19 +33,28 @@ class OrOld extends Component<{ old: ReactNode; children: ReactNode }, { failed:
   }
 }
 
+/** One that failed stays failed: each start gets a new `OrOld`. */
+let starts = 0;
+
 /** Starts a page with the interface the switch names. The old one is the answer to any failure. */
-export async function startUi({
-  surface,
-  root,
-  old,
-  area = browser.storage.local,
-  transport,
-  load = () => import('./next/next'),
-  pageScreens,
-  placeAt,
-}: StartUiOptions): Promise<void> {
+export async function startUi(options: StartUiOptions): Promise<void> {
+  const {
+    surface,
+    root,
+    area = browser.storage.local,
+    transport,
+    load = () => import('./next/next'),
+    pageScreens,
+    placeAt,
+  } = options;
+  const goNew = async () => {
+    await area.set({ [UI_NEXT_KEY]: true });
+    await startUi(options);
+  };
+  const old = <GoNew.Provider value={goNew}>{options.old}</GoNew.Provider>;
   const show = (node: ReactNode) => root.render(<StrictMode>{node}</StrictMode>);
   if (!(await readUiNext(area))) return show(old);
+  starts += 1;
   let next: Awaited<ReturnType<typeof load>>;
   try {
     next = await load();
@@ -57,7 +67,7 @@ export async function startUi({
     show(old);
   };
   show(
-    <OrOld old={old}>
+    <OrOld key={starts} old={old}>
       <next.NextApp
         surface={surface}
         onUseOld={useOld}

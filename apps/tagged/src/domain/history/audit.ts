@@ -8,9 +8,6 @@ export type ChangingOp = {
 
 export type HistoryAuditEntry = { historyKind: HistoryKind } | { reason: string };
 
-/** What these do can be undone where it was done, but ⌘Z does not know it. */
-const NOT_YET: HistoryAuditEntry = { reason: 'Not in History yet: tags-h9st.' };
-
 /**
  * Exhaustive audit of every `changes: true` operation in `ACCESS` (tags-2c32).
  * A `historyKind` is one the operation really records; the others state why not.
@@ -26,12 +23,12 @@ export const HISTORY_CHANGE_AUDIT: Readonly<Record<string, HistoryAuditEntry>> =
   'dev.compare': { reason: 'Opens a comparison tab/window without modifying saved data.' },
   'snooze.create': { historyKind: 'snooze.create' },
   'learned.tagCorrection': { reason: 'Feeds the local suggestion learner counter.' },
-  'workspaces.open': NOT_YET,
+  'workspaces.open': { historyKind: 'layouts.change' },
   'reading.add': { historyKind: 'reading.change' },
   'reading.undo': { reason: 'Undo operation itself.' },
   'layouts.openBeside': { historyKind: 'layouts.change' },
   'request.run': { historyKind: 'bulk.close' },
-  'tags.apply': NOT_YET,
+  'tags.apply': { historyKind: 'tags.subtree' },
   'tags.undo': { reason: 'Undo operation itself.' },
   'tags.setColor': { historyKind: 'tags.subtree' },
   'tags.saveMeta': { historyKind: 'tags.subtree' },

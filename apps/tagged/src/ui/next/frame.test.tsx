@@ -42,7 +42,8 @@ describe('four-tab NextApp frame (tags-wj8e)', () => {
     expect(screen.queryByRole('button', { name: /home/i })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Tags' }));
-    expect(await screen.findByRole('button', { name: 'New tag' })).toBeTruthy();
+    // With no tags, the empty list has the same button once it has loaded.
+    expect((await screen.findAllByRole('button', { name: 'New tag' })).length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     expect(await screen.findByRole('heading', { name: 'Settings' })).toBeTruthy();

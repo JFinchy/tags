@@ -1,7 +1,7 @@
 import { syncTitlesForPages } from '../domain/bookmarks';
 import { hasSessions, listDeviceTabs, openDeviceTab } from '../domain/context/devices';
 import { TAG_COLORS, type TagColor, type TaggedDb } from '../domain/db';
-import { inSharedGroup, sharedGroupIdsOrUnknown } from '../domain/groups/shared';
+import { inSharedGroup, isGrouped, sharedGroupIdsOrUnknown } from '../domain/groups/shared';
 import { removeTab } from '../domain/stash/remove';
 import { effectiveColors, tagCovers } from '../domain/tags/match';
 import { siteOf } from '../domain/tags/site';
@@ -304,22 +304,32 @@ export function createTabsEditHandlers<Ctx>(guards: {
         [...new Set(obj.tabIds as number[])].map((id) => deps.api.tabs.get(id))
       );
       const open: Tab[] = [];
+      const shared = await sharedGroupIdsOrUnknown(deps.api);
       let skipped = 0;
+      let others = 0;
       for (const s of settled) {
         if (s.status !== 'fulfilled' || s.value.pinned || s.value.incognito) {
           skipped += 1;
+          continue;
+        }
+        if (shared === undefined ? isGrouped(s.value) : inSharedGroup(s.value, shared)) {
+          skipped += 1;
+          others += 1;
           continue;
         }
         open.push(s.value);
       }
       if (open.length === 0) {
         return {
-          summary: 'No tabs could be grouped (pinned tabs stay where they are).',
+          summary: `No tabs could be grouped (pinned ${others > 0 ? 'and shared ' : ''}tabs stay where they are).`,
           grouped: 0,
           skipped,
         };
       }
       const targetWin = open[0]!.windowId;
+      const oldGroups = (await deps.api.tabGroups.query({}).catch(() => []))
+        .filter((g) => open.some((t) => t.groupId === g.id))
+        .map(({ id, title, color, collapsed }) => ({ id, title, color, collapsed }));
       const groupId = await deps.api.tabs.group({
         tabIds: open.map((t) => t.id),
         createProperties: { windowId: targetWin },
@@ -353,7 +363,13 @@ export function createTabsEditHandlers<Ctx>(guards: {
                   index: t.index,
                   groupId,
                   url: t.url,
+                  was: {
+                    windowId: t.windowId,
+                    index: t.index,
+                    ...(isGrouped(t) ? { groupId: t.groupId } : {}),
+                  },
                 })),
+                oldGroups,
                 order: safeGroupTabs.map((t) => t.id),
                 title,
                 ...(obj.color ? { color: obj.color as TagColor } : {}),
@@ -363,7 +379,7 @@ export function createTabsEditHandlers<Ctx>(guards: {
         });
       }
       return {
-        summary: `Grouped ${open.length} ${open.length === 1 ? 'tab' : 'tabs'} as “${title}”.${skipped > 0 ? ` ${skipped} pinned left alone.` : ''}`,
+        summary: `Grouped ${open.length} ${open.length === 1 ? 'tab' : 'tabs'} as “${title}”.${skipped > 0 ? ` ${skipped} pinned${others > 0 ? ' or shared' : ''} left alone.` : ''}`,
         groupId,
         grouped: open.length,
         skipped,
@@ -717,13 +733,18 @@ export function createTabsEditHandlers<Ctx>(guards: {
             }
           }
         } else {
+          let had: readonly string[] = [];
           const page = await tagPage(deps.db, { url: p.url, title: p.title }, [tagName], {
             now: () => now,
             typed: true,
+            onExisting: (was) => {
+              had = was.tagIds;
+            },
           });
           changedKeys.push(page.key);
           const tag = await deps.db.tags.where('key').equals(tagName.toLowerCase()).first();
-          if (tag) {
+          // A page that had it already keeps it when this is undone.
+          if (tag && !had.includes(tag.id)) {
             changedParts.push({
               id: `tg-${changedParts.length}`,
               payload: {

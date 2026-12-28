@@ -13,6 +13,7 @@ import {
   sealReadingUndo,
   undoReading,
 } from '../domain/reading/store';
+import { UI_NEXT_KEY } from '../domain/settings/ui-next';
 import { createSiteRegistry, purgePrivateState, type SiteRegistry } from '../domain/sites';
 import { renameTag, tagPage, untagPage } from '../domain/tags';
 import { applyChange, type TagChange, UNDO_KEY, undoChange } from '../domain/tags/subtree';
@@ -49,6 +50,8 @@ beforeEach(async () => {
     { extensionId: ID, origin: ORIGIN }
   );
 });
+// Written for the old interface, where the full page alone may do more.
+beforeEach(() => e.api.storage.local.set({ [UI_NEXT_KEY]: false }));
 afterEach(() => e.close());
 
 const call = (op: string, args: unknown, sender: unknown = fullTab) =>

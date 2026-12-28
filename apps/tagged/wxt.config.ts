@@ -51,6 +51,9 @@ const smallerStyles = {
   },
 };
 
+/** The only suggested key (ui-plan, decision 4). Chrome drops it if another extension has it. */
+const OPEN_KEY = { default: 'Alt+T' };
+
 export default defineConfig({
   vite: () => ({
     resolve: {
@@ -169,9 +172,8 @@ export default defineConfig({
     // click as `cookies`. User-added dev hosts are requested at runtime, never declared here.
     // M4 adds all sites, only for "index the text of every stashed page", asked from its click.
     optional_host_permissions: ['http://localhost/*', 'http://127.0.0.1/*', '<all_urls>'],
-    // No suggested_key yet: the default bindings are an open question (proposal §8 Q2).
     commands: {
-      'open-palette': { description: 'Open the Tagged palette' },
+      'open-palette': { description: 'Open the Tagged palette', suggested_key: OPEN_KEY },
       'previous-tab': { description: 'Jump to the previous tab' },
       'stash-tab': { description: 'Stash current tab (both panes of a split)' },
       'tag-tab': { description: 'Tag current tab' },

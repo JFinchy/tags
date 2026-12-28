@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import type { Size, Theme } from './scenario';
+import type { Size, Step, Theme } from './scenario';
 
 export interface Env {
   size: Size;
@@ -23,6 +23,10 @@ export interface Driver {
   open(page: Page, env: Env): Promise<void>;
   /** How long nothing may change before the screen counts as still, in ms. Default 200. */
   quietFor?: number;
+  /** What to measure on this side, where the screen is in another place than on the other. */
+  root?: string;
+  /** Steps only this side needs, after the scenario's own. */
+  after?: Step[];
   /** A reason this side can no longer be trusted as it stands, if any. */
   stale?(): string | undefined;
 }

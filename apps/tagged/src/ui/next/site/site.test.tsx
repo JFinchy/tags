@@ -509,11 +509,11 @@ describe('pages of the site', () => {
       },
     });
     fireEvent.click(await screen.findByRole('button', { name: 'Pages 1' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Open Page 1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Go to it: Page 1' }));
     await waitFor(() => expect(t.onOpened).toHaveBeenCalled());
     expect(t.argsOf('results.open')).toEqual([{ target: { kind: 'tab', tabId: 1 } }]);
     fireEvent.change(screen.getByLabelText('Website'), { target: { value: 'localhost:4000' } });
-    expect(screen.getByRole('button', { name: 'Open Page 2' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Go to it: Page 2' })).toBeTruthy();
   });
 });
 

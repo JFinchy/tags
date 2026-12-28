@@ -1,5 +1,5 @@
 import { type ChromeApi, TAB_GROUP_ID_NONE, type Tab } from '../../../platform/chrome-api';
-import type { LockManager } from '../../../platform/locks';
+import { type LockManager, STASH_LOCK } from '../../../platform/locks';
 import { getOrCreateSessionId } from '../../../platform/session';
 import type { ClosedTab } from '../../bulk/close';
 import { reopenTabs } from '../../bulk/undo';
@@ -8,7 +8,9 @@ import { inSharedGroup, sharedGroupIdsOrUnknown } from '../../groups/shared';
 import type { SiteRule } from '../../sites/types';
 import { openCounts } from '../../snapshots/restore';
 import { SNOOZE_LOCK, syncSnoozeAlarm } from '../../snooze/snooze';
+import { getStoredTaggedFolderId } from '../../stash/folder';
 import { removeTab } from '../../stash/remove';
+import { loadFolderState, STASH_MODE, stashOne } from '../../stash/stash';
 import { normalisedKey } from '../../url-key';
 import { ACTIVE_WORKSPACE_KEY, type ActiveWorkspaceState } from '../../workspaces/switch';
 import type { HistoryAdapter, PartOutcome } from '../store';
@@ -47,11 +49,14 @@ const PRIVATE: PartOutcome = { status: 'skipped', note: 'Left alone: site is pri
 /** Notes on tabs that just closed how many copies of each page are still open. */
 export async function withCopiesLeft<T extends { url: string }>(
   api: ChromeApi,
-  closed: readonly T[]
+  closed: readonly T[],
+  /** Tabs still open only because their page is asking first: not copies. */
+  asking: readonly string[] = []
 ): Promise<Array<T & { left?: number }>> {
   const open = await openCounts(api).catch(() => new Map<string, number>());
   return closed.map((t) => {
-    const left = open.get(safeKey(t.url)) ?? 0;
+    const key = safeKey(t.url);
+    const left = (open.get(key) ?? 0) - asking.filter((url) => safeKey(url) === key).length;
     return left > 0 ? { ...t, left } : t;
   });
 }
@@ -169,6 +174,22 @@ export interface StashSavePartPayload extends ClosedTab {
   sessionId?: string;
 }
 
+/** Only while it is what the save made: moved to a folder of the person's, or edited, it stays. */
+async function removeOwnBookmark(
+  api: ChromeApi,
+  db: TaggedDb,
+  { bookmarkId, key }: { bookmarkId: string; key: string }
+): Promise<void> {
+  const node = await api.bookmarks.get(bookmarkId).catch(() => undefined);
+  const folder = await getStoredTaggedFolderId(db);
+  if (!node?.url || folder === undefined || node.parentId !== folder || safeKey(node.url) !== key) {
+    return;
+  }
+  await api.bookmarks.remove(bookmarkId).catch(() => undefined);
+  const page = await db.pages.get(key);
+  if (page?.bookmarkId === bookmarkId) await db.pages.update(key, { bookmarkId: undefined });
+}
+
 export function createStashSaveAdapter(deps: HistoryAdapterDeps): HistoryAdapter {
   const undoTogether: HistoryAdapter['undoTogether'] = async (parts, db, _now, isPrivate) => {
     const outcomes = await reopenParts(deps, parts, isPrivate);
@@ -183,17 +204,17 @@ export function createStashSaveAdapter(deps: HistoryAdapterDeps): HistoryAdapter
       } else if (p.beforePage) {
         await db.pages.put(p.beforePage);
       }
-      if (p.bookmarkId) {
-        await deps.api.bookmarks.remove(p.bookmarkId).catch(() => undefined);
-      }
+      if (p.bookmarkId) await removeOwnBookmark(deps.api, db, { ...p, bookmarkId: p.bookmarkId });
       outcomes[i] = { status: 'ok' };
     }
     return outcomes;
   };
   return {
+    // It saves and closes as a stash does, under the same lock.
+    locks: [STASH_LOCK],
     undoTogether,
     undoPart: alone(undoTogether),
-    async redoPart(part: HistoryPart, db, _now, isPrivate): Promise<PartOutcome> {
+    async redoPart(part: HistoryPart, db, now, isPrivate): Promise<PartOutcome> {
       if (!isObj(part.payload) || typeof part.payload.url !== 'string') {
         return { status: 'failed', note: 'Malformed save-and-close entry.' };
       }
@@ -203,24 +224,24 @@ export function createStashSaveAdapter(deps: HistoryAdapterDeps): HistoryAdapter
       }
       const match = await closable(deps, p);
       if (!match) return { status: 'skipped', note: 'Tab is not open.' };
-      // Avoid STASH_LOCK inside HISTORY_LOCK (lock order: STASH -> DATA -> HISTORY).
-      const existingPage = await db.pages.get(p.key);
-      if (!existingPage) {
-        const at = deps.now();
-        await db.pages.put({
-          key: p.key,
-          url: p.url,
-          title: match.title ?? p.title,
-          tagIds: [],
-          createdAt: at,
-          updatedAt: at,
-          retrievals: 0,
-        });
+      // Undo removed the bookmark, so the page is saved again before its tab closes.
+      const out = await stashOne(
+        deps.api,
+        db,
+        match,
+        match.url || p.url,
+        () => now,
+        () => getOrCreateSessionId(deps.api),
+        () => loadFolderState(deps.api, db),
+        { ...STASH_MODE, guards: (tab) => ({ ...STASH_MODE.guards(tab), allowLoading: true }) }
+      );
+      if (out.kind === 'stashed') {
+        const { bookmarkId: _old, ...rest } = p;
+        const bookmarkId = out.reused ? undefined : out.page.bookmarkId;
+        return { status: 'ok', payload: { ...rest, ...(bookmarkId ? { bookmarkId } : {}) } };
       }
-      const outcome = await removeTab(deps.api, match.id);
-      return outcome === 'closed'
-        ? { status: 'ok' }
-        : { status: 'skipped', note: 'Tab could not be closed yet.' };
+      if (out.kind === 'alreadyClosed') return { status: 'skipped', note: 'Tab is not open.' };
+      return { status: 'skipped', note: 'Tab could not be closed yet.' };
     },
   };
 }
@@ -481,6 +502,9 @@ export function createWorkspaceSwitchAdapter(deps: HistoryAdapterDeps): HistoryA
       if (!match) return { status: 'skipped', note: 'Tab is no longer open.' };
       const liveUrl = match.url || match.pendingUrl || '';
       if (liveUrl && (isPrivate?.(liveUrl) || deps.isPrivate(liveUrl))) return PRIVATE;
+      if (safeKey(liveUrl) !== safeKey(url)) {
+        return { status: 'skipped', note: 'Left open: it shows another page now.' };
+      }
       if (isProtectedTab(match, shared)) {
         return { status: 'skipped', note: 'Left alone: tab is protected.' };
       }

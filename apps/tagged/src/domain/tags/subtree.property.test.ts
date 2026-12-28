@@ -308,6 +308,34 @@ describe('tag changes under random sequences', () => {
     ]);
   });
 
+  it('a duplicate saved again after a merge keeps the tag it was given', async () => {
+    await run([
+      { do: 'merge', page: 0 },
+      { do: 'tag', page: 0, name: 'b/c', dup: true },
+      { do: 'rename', name: 'c', to: 'b/c' },
+      { do: 'undo' },
+    ]);
+  });
+
+  it('a duplicate saved again after a merge gets its deleted tag back', async () => {
+    await run([
+      { do: 'merge', page: 1 },
+      { do: 'tag', page: 1, name: 'x/b', dup: true },
+      { do: 'delete', name: 'x/b', scope: 'only' },
+      { do: 'undo' },
+    ]);
+  });
+
+  it('and keeps it when the merge is undone first', async () => {
+    await run([
+      { do: 'merge', page: 0 },
+      { do: 'tag', page: 0, name: 'b/c', dup: true },
+      { do: 'rename', name: 'c', to: 'b/c' },
+      { do: 'unmerge' },
+      { do: 'undo' },
+    ]);
+  });
+
   it('never lose a tag or leave a reference to nothing', async () => {
     await fc.assert(fc.asyncProperty(fc.array(command, { maxLength: 14 }), run), {
       numRuns: Number(process.env.RUNS ?? 300),

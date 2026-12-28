@@ -15,6 +15,7 @@ export {
   Switch,
   Tooltip,
 } from './Controls';
+export { Fav } from './Fav';
 export { PageRow, type PageRowBadges, type PageRowData, type PageRowProps } from './PageRow';
 export { type NextTagColor, Tag, type TagProps } from './Tag';
 export { TagSuggest, type TagSuggestProps } from './TagSuggest';

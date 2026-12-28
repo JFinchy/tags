@@ -89,6 +89,7 @@ export type BulkCloseResult =
       failed: number;
       /** Left open (for now) because their page is asking before it closes. */
       asking?: number;
+      askingUrls?: string[];
       undoId: string;
       snapshotId: string;
     };
@@ -216,6 +217,7 @@ async function bulkCloseLocked(deps: BulkDeps, req: BulkCloseRequest): Promise<B
   let changed = 0;
   let failed = 0;
   const askingIds: number[] = [];
+  const askingUrls: string[] = [];
   // Read again right before closing: a group can become shared after the plan was made.
   const sharedNow = await sharedGroupIdsOrUnknown(api);
   for (const id of ids) {
@@ -249,8 +251,10 @@ async function bulkCloseLocked(deps: BulkDeps, req: BulkCloseRequest): Promise<B
     try {
       const outcome = await removeTab(api, id);
       if (outcome === 'closed') closedIds.push(id);
-      else if (outcome === 'asking') askingIds.push(id);
-      else changed += 1;
+      else if (outcome === 'asking') {
+        askingIds.push(id);
+        askingUrls.push(fresh.url || fresh.pendingUrl || '');
+      } else changed += 1;
     } catch (e) {
       failed += 1;
       console.error('[tagged] bulk close: could not close a tab', message(e));
@@ -278,7 +282,7 @@ async function bulkCloseLocked(deps: BulkDeps, req: BulkCloseRequest): Promise<B
     skipped,
     changed,
     failed,
-    ...(askingIds.length > 0 ? { asking: askingIds.length } : {}),
+    ...(askingIds.length > 0 ? { asking: askingIds.length, askingUrls } : {}),
     undoId,
     snapshotId: safety.snapshotId,
   };

@@ -49,6 +49,7 @@ const KEPT: Record<string, string> = {
   'session:taggedSessionId': LIVE,
   'session:tagged.popupTagAt': LIVE,
   'session:tagged.crash.session': LIVE,
+  'local:ui.moved': 'Said once to a person who knew the old interface, never again.',
   'session:tagged.lastGroup': TABS,
   'session:tagged.groups.collapsed': TABS,
   'session:taggedWorkspaceRelinked': LIVE,

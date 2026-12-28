@@ -226,7 +226,7 @@ describe('built manifest (production, chrome-mv3)', () => {
     });
   });
 
-  it('declares the commands with no suggested key (defaults are an open question, §8 Q2)', () => {
+  it('suggests Alt+T to open Tagged, and no other key', () => {
     expect(Object.keys(manifest.commands ?? {}).sort()).toEqual([
       'open-palette',
       'previous-tab',
@@ -238,7 +238,9 @@ describe('built manifest (production, chrome-mv3)', () => {
       'tile-right',
     ]);
     for (const [name, command] of Object.entries(manifest.commands ?? {})) {
-      expect(command.suggested_key, name).toBeUndefined();
+      expect(command.suggested_key, name).toEqual(
+        name === 'open-palette' ? { default: 'Alt+T' } : undefined
+      );
       expect(command.description, name).toBeTruthy();
     }
   });

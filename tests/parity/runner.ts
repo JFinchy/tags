@@ -149,16 +149,16 @@ async function runSide(
     await loadFonts(page);
     await settle(page, driver.quietFor);
     const read = async () => {
-      const options = { root: scenario.root, parts: scenario.parts };
+      const options = { root: driver.root ?? scenario.root, parts: scenario.parts };
       const found = await page.evaluate(measure, options);
       return { ...found, aria: await ariaOf(page, found.root) };
     };
     // Pixels, as they are quick to take and are exactly what a person sees change.
     const look = () => page.screenshot({ type: 'jpeg', quality: 80 });
     const idle: [string, string][] = [];
-    let shown = scenario.steps.length ? await look() : undefined;
+    let shown = scenario.steps.length + (driver.after?.length ?? 0) ? await look() : undefined;
     let last: Step | undefined;
-    for (const step of scenario.steps) {
+    for (const step of [...scenario.steps, ...(driver.after ?? [])]) {
       last = step;
       await act(page, step, driver.quietFor);
       const now = await look();
@@ -324,13 +324,15 @@ export interface Run {
   env: Env;
   /** Default: the list in the screens file. */
   allowed?: unknown[];
+  /** How the two are held against each other. Default: everything, with the same sample data. */
+  comparing?: (expected: Snapshot, actual: Snapshot) => Difference[];
 }
 
 /** Every difference that fails the scenario. Pictures are attached whatever the outcome. */
 export async function runScenario(
   browser: Browser,
   testInfo: TestInfo,
-  { reference, candidate, scenario, env, allowed }: Run
+  { reference, candidate, scenario, env, allowed, comparing = compare }: Run
 ): Promise<Difference[]> {
   const sides: Side[] = [];
   try {
@@ -343,7 +345,7 @@ export async function runScenario(
     if (failed) throw failed.reason;
     const [first, second] = sides as [Side, Side | undefined];
     const list = allowed ?? JSON.parse(readFileSync(LIST, 'utf8')).allowedDifferences;
-    const compared = second ? compare(first.snapshot, second.snapshot) : [];
+    const compared = second ? comparing(first.snapshot, second.snapshot) : [];
     // A difference is only allowed for the pair of sides; promises and stale files never are.
     const { left, unused } = applyAllowed(
       scenario.name,

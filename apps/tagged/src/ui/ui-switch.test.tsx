@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { type ReactNode, useEffect } from 'react';
+import { type ReactNode, useContext, useEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { GoNew } from './go-new';
 import { startUi } from './ui-switch';
 
 afterEach(cleanup);
@@ -41,7 +42,7 @@ const searchInput = () => screen.queryByRole('textbox', { name: 'Search tabs' })
 
 describe('which interface a page starts', () => {
   it('switch off: renders the old one and never asks for the new code', async () => {
-    const s = setup({});
+    const s = setup({ 'ui.next': false });
     const load = vi.fn();
     await start(s, { load });
     expect(screen.getByText('the old interface')).toBeTruthy();
@@ -50,8 +51,11 @@ describe('which interface a page starts', () => {
     expect(s.root.render).toHaveBeenCalledTimes(1);
   });
 
-  it('switch on: shows the new one and not the old', async () => {
-    const s = setup({ 'ui.next': true });
+  it.each([
+    {},
+    { 'ui.next': true },
+  ])('shows the new one, not the old, with %j stored', async (stored) => {
+    const s = setup(stored);
     await start(s);
     expect(await screen.findByRole('textbox', { name: 'Search tabs' })).toBeTruthy();
     expect(screen.queryByText('the old interface')).toBeNull();
@@ -167,5 +171,60 @@ describe('which interface a page starts', () => {
       });
     });
     expect(s.transport.send).not.toHaveBeenCalledWith('popover.close', expect.anything());
+  });
+});
+
+describe('going to the new interface from the old one', () => {
+  const OldWithWay = () => {
+    const goNew = useContext(GoNew);
+    return (
+      <button type="button" onClick={() => void goNew?.().catch(() => undefined)}>
+        Go
+      </button>
+    );
+  };
+  const go = () =>
+    act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Go' }));
+    });
+
+  it('shows it in the same page and remembers it, also there and back again', async () => {
+    const s = setup({ 'ui.next': false, other: 1 });
+    await start(s, { old: <OldWithWay /> });
+    for (let i = 0; i < 2; i += 1) {
+      await go();
+      expect(await screen.findByRole('textbox', { name: 'Search tabs' })).toBeTruthy();
+      expect(s.data).toEqual({ 'ui.next': true, other: 1 });
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+      await act(async () => {
+        fireEvent.click(await screen.findByRole('button', { name: 'Use the old interface' }));
+      });
+      expect(await screen.findByRole('button', { name: 'Go' })).toBeTruthy();
+      expect(s.data).toEqual({ 'ui.next': false, other: 1 });
+    }
+  });
+
+  it('tries the new one again after it broke in this page', async () => {
+    const s = setup({});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let broken = true;
+    const NextApp = () => {
+      if (broken) throw new Error('boom');
+      return <p>the new interface</p>;
+    };
+    await start(s, { old: <OldWithWay />, load: async () => ({ NextApp }) });
+    broken = false;
+    await go();
+    expect(await screen.findByText('the new interface')).toBeTruthy();
+    error.mockRestore();
+  });
+
+  it('stays in the old one when the choice cannot be stored', async () => {
+    const s = setup({ 'ui.next': false });
+    await start(s, { old: <OldWithWay /> });
+    s.area.set.mockRejectedValueOnce(new Error('quota'));
+    await go();
+    expect(screen.getByRole('button', { name: 'Go' })).toBeTruthy();
+    expect(s.data['ui.next']).toBe(false);
   });
 });

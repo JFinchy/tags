@@ -23,10 +23,6 @@
   transition: opacity 0.15s var(--out), scale 0.15s var(--out);
 }
 
-.tagged-next .sw-toggle::after {
-  transition: translate 0.35s var(--spring);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .tagged-next,
   .tagged-next *,

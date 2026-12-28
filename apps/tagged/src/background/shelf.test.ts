@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { updateShelfSettings } from '../domain/settings';
 import { SHELF_ALARM } from '../domain/shelf';
 import { tabExists } from '../test-support/env';
@@ -135,6 +135,18 @@ describe('handleInstalled', () => {
     expect(await handleInstalled(e.api, { reason: 'install' }, url)).toBe(true);
     const tabs = await e.api.tabs.query({});
     expect(tabs.some((t) => (t.pendingUrl ?? t.url)?.endsWith('/tagged.html#setup'))).toBe(true);
+  });
+
+  it('still opens the setup when the note about the new interface cannot be stored', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    e.api.fake.failNext('storage.local.set', new Error('quota'));
+    expect(await handleInstalled(e.api, { reason: 'install' }, url)).toBe(true);
+    error.mockRestore();
+  });
+
+  it('asks for the note on an update only', async () => {
+    await handleInstalled(e.api, { reason: 'update' }, url);
+    expect(await e.api.storage.local.get('ui.moved')).toEqual({ 'ui.moved': true });
   });
 });
 

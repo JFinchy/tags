@@ -37,7 +37,7 @@ import type {
 import { SETTINGS_KEY } from '../settings';
 import type { LookSettings } from '../settings/look-settings';
 import { exportedSettings } from '../settings/portable';
-import { UI_NEXT_KEY } from '../settings/ui-next';
+import { UI_MOVED_KEY, UI_NEXT_KEY } from '../settings/ui-next';
 import { PRIVATE_STORES } from '../sites/private-stores';
 import type { SavedPath } from '../sites/saved-paths';
 import type { SiteRule } from '../sites/types';
@@ -402,9 +402,8 @@ const STORED: Record<string, Line> = {
   'local:tagged.adopted': left(
     'Folder ids differ by device; their names are listed for reference.'
   ),
-  [`local:${UI_NEXT_KEY}`]: left(
-    'A preview switch of this device, off elsewhere; UI-6 removes it.'
-  ),
+  [`local:${UI_NEXT_KEY}`]: left('Each device chooses its own interface.'),
+  [`local:${UI_MOVED_KEY}`]: left('Whether this device was told what moved.'),
   'meta:reading.undo': UNDO,
   'meta:importers.job': PROGRESS,
   'meta:importers.items': PROGRESS,

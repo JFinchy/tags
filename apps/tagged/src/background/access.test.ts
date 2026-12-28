@@ -66,15 +66,18 @@ describe('ACCESS table and place enforcement', () => {
       },
     };
 
-    for (const uiNext of [false, true]) {
-      await env.api.storage.local.set({ [UI_NEXT_KEY]: uiNext });
+    // Nothing stored is the new interface, as on every new install.
+    for (const stored of [false, true, undefined]) {
+      if (stored === undefined) await env.api.storage.local.remove(UI_NEXT_KEY);
+      else await env.api.storage.local.set({ [UI_NEXT_KEY]: stored });
+      const uiNext = stored !== false;
       for (const [op, row] of Object.entries(ACCESS) as Array<
         [MessageOp, (typeof ACCESS)[MessageOp]]
       >) {
         for (const place of ['dialog', 'popup', 'page'] as Place[]) {
           if (isAllowed(row[place], uiNext)) continue;
           const res = await router.handle({ type: MESSAGE_TYPE, op, args: {} }, senders[place]);
-          expect(res, `${op} from ${place} (ui.next=${uiNext})`).toEqual({
+          expect(res, `${op} from ${place} (ui.next=${stored})`).toEqual({
             ok: false,
             error: 'bad-request',
           });

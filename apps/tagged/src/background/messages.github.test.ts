@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GITHUB_ORIGIN } from '../domain/github/client';
 import { createGithubService } from '../domain/github/service';
 import { updateShelfSettings } from '../domain/settings';
+import { UI_NEXT_KEY } from '../domain/settings/ui-next';
 import { tagPage } from '../domain/tags';
 import { STASH_LOCK } from '../platform/locks';
 import { type Env, makeEnv } from '../test-support/env';
@@ -55,6 +56,8 @@ beforeEach(async () => {
     previews: [{ state: 'SUCCESS', environmentUrl: PREVIEW }],
   });
 });
+// Written for the old interface, where the full page alone may do more.
+beforeEach(() => e.api.storage.local.set({ [UI_NEXT_KEY]: false }));
 afterEach(() => e.close());
 
 const call = (op: string, args: unknown, sender: unknown = popup) =>

@@ -16,7 +16,6 @@ import {
   type MatchResult,
   matchWorkspace,
   type OpenWorkspaceResult,
-  openWorkspace,
   ownGroups,
   pendingRenames,
   placeOf,
@@ -41,6 +40,7 @@ import {
 import type { ChromeApi } from '../platform/chrome-api';
 import type { LockManager } from '../platform/locks';
 import type { Place } from './access';
+import { openRecorded } from './closed-steps';
 import { recordHistorySafe } from './history-wire';
 
 /** The `workspaces.*` runtime messages. Editing is full-tab only; opening is for the palette too. */
@@ -250,7 +250,7 @@ export function createWorkspaceHandlers<C extends { senderTabId?: number; place?
       if (where !== undefined && where !== 'group' && where !== 'window') throw bad();
       if (confirm !== undefined && !isId(confirm)) throw bad();
       if (add !== undefined && typeof add !== 'boolean') throw bad();
-      return openWorkspace(deps, id, {
+      return openRecorded(deps, ctx?.place, id, {
         windowId: await windowOf(deps, ctx),
         where,
         confirm: confirm as string | undefined,

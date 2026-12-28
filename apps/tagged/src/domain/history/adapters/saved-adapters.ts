@@ -19,7 +19,19 @@ import { cyrb53 } from '../../snapshots/capture';
 import { openKeys } from '../../snapshots/restore';
 import { ensureShelfFolder } from '../../stash/folder';
 import { loadFolderState, stashOne } from '../../stash/stash';
+import { finishTagChange, pastLimit, ruleTags } from '../../tags/finish';
+import { sameTag } from '../../tags/match';
 import { fold } from '../../tags/names';
+import {
+  applyChange,
+  planTags,
+  readPending,
+  readUndoRecord,
+  TagMoveError,
+  UNDO_KEY,
+  type UndoRecord,
+  undoChange,
+} from '../../tags/subtree';
 import { normalisedKey } from '../../url-key';
 import type { Workspace } from '../../workspaces/types';
 import type { HistoryAdapter, PartOutcome } from '../store';
@@ -68,8 +80,86 @@ export interface TagsSubtreePayload {
   after: Tag;
 }
 
+export interface TagsApplyPayload {
+  op: 'apply';
+  record: UndoRecord;
+}
+
+const isTagsApply = (v: unknown): v is TagsApplyPayload =>
+  isObj(v) && v.op === 'apply' && isObj(v.record) && Array.isArray(v.record.tags);
+
+/**
+ * A rename, merge or delete of a tag and what is under it. The record holds the tags as this change
+ * left them, so a newer change is undone first. The caller holds `DATA_LOCK`.
+ */
+function createTagsApply(deps: HistoryAdapterDeps) {
+  const settled = async (): Promise<PartOutcome | undefined> => {
+    await deps.sites.ready();
+    await finishTagChange(deps);
+    return ((await readPending(deps.db))?.rules.length ?? 0) > 0
+      ? { status: 'failed', note: 'Finishing the last tag change. Try again in a moment.' }
+      : undefined;
+  };
+  const newer = async (record: UndoRecord): Promise<string | undefined> => {
+    const slot = await readUndoRecord(deps.db);
+    if (slot && slot.id !== record.id && slot.at >= record.at) return slot.summary;
+    const rows = await deps.db.history.where('at').aboveOrEqual(record.at).toArray();
+    return rows
+      .flatMap((r) => (r.kind === 'tags.subtree' ? r.parts : []))
+      .flatMap((p) => (!p.undone && isTagsApply(p.payload) ? [p.payload.record] : []))
+      .find((r) => r.id !== record.id && r.at >= record.at)?.summary;
+  };
+  return {
+    async undo({ record }: TagsApplyPayload): Promise<PartOutcome> {
+      const wait = await settled();
+      if (wait) return wait;
+      const blocker = await newer(record);
+      if (blocker) return { status: 'failed', note: `Undo the newer tag change first: ${blocker}` };
+      await undoChange(deps.db, deps.now(), ruleTags(deps.sites), record);
+      await finishTagChange(deps);
+      return { status: 'ok' };
+    },
+    async redo({ record }: TagsApplyPayload): Promise<PartOutcome> {
+      const wait = await settled();
+      if (wait) return wait;
+      const { change } = record;
+      const { moved, merges } = planTags(await deps.db.tags.toArray(), change);
+      if (moved.length === 0) return { status: 'skipped', note: `#${change.name} is gone.` };
+      const merged = record.tags.filter((m) => m.finalId && m.finalId !== m.before.id).length;
+      const more = moved.some(
+        (m) => !record.tags.some((t) => sameTag(t.before.name, m.before.name))
+      );
+      // It would do more than it did: that needs the numbers shown first.
+      if (merges > merged || (change.op === 'delete' && more)) {
+        return { status: 'failed', note: 'Tags changed since. Do it again from Tags.' };
+      }
+      const past = await pastLimit(deps, change);
+      if (past) return { status: 'failed', note: past };
+      try {
+        await applyChange(deps.db, change, deps.now(), {
+          rules: ruleTags(deps.sites),
+          isPrivate: deps.isPrivate,
+        });
+      } catch (e) {
+        if (e instanceof TagMoveError) return { status: 'failed', note: e.message };
+        throw e;
+      }
+      const slot = await readUndoRecord(deps.db);
+      const next = slot && { ...slot, id: record.id };
+      // Its own Undo and History go on naming one and the same step.
+      if (next) await deps.db.meta.put({ key: UNDO_KEY, value: next });
+      await finishTagChange(deps);
+      if (!(await readUndoRecord(deps.db))) {
+        return { status: 'failed', note: 'A site rule cannot take that name.' };
+      }
+      return next ? { status: 'ok', payload: { op: 'apply', record: next } } : { status: 'ok' };
+    },
+  };
+}
+
 /** Changes colour (or colour/about/emoji for `saveMeta`), only while unchanged since the step. */
-export function createTagsSubtreeAdapter(): HistoryAdapter {
+export function createTagsSubtreeAdapter(deps: HistoryAdapterDeps): HistoryAdapter {
+  const whole = createTagsApply(deps);
   const apply = async (
     raw: unknown,
     db: Parameters<HistoryAdapter['undoPart']>[1],
@@ -114,8 +204,11 @@ export function createTagsSubtreeAdapter(): HistoryAdapter {
     });
   };
   return {
-    undoPart: (part, db) => apply(part.payload, db, 'undo'),
-    redoPart: (part, db) => apply(part.payload, db, 'redo'),
+    locks: [DATA_LOCK],
+    undoPart: ({ payload }, db) =>
+      isTagsApply(payload) ? whole.undo(payload) : apply(payload, db, 'undo'),
+    redoPart: ({ payload }, db) =>
+      isTagsApply(payload) ? whole.redo(payload) : apply(payload, db, 'redo'),
   };
 }
 
@@ -332,7 +425,7 @@ export function createShelfShelveAdapter(deps: HistoryAdapterDeps): HistoryAdapt
         return { status: 'skipped', note: 'Left alone: site is private.' };
       }
       const tab = await closable(deps, closed);
-      if (!tab?.url) return { status: 'skipped', note: 'Tab is not open.' };
+      if (!tab) return { status: 'skipped', note: 'Tab is not open.' };
       if (tab.active) return { status: 'skipped', note: 'Left open: it is the tab you are on.' };
       // Undo removed the bookmark, so the page is saved again first, like the first time.
       const mode = shelfMode(deps.api, db, () => now, 'tab');
@@ -340,12 +433,13 @@ export function createShelfShelveAdapter(deps: HistoryAdapterDeps): HistoryAdapt
         deps.api,
         db,
         tab,
-        tab.url,
+        tab.url || closed.url,
         () => now,
         () => getOrCreateSessionId(deps.api),
         () => loadFolderState(deps.api, db, ensureShelfFolder),
         {
           ...mode,
+          guards: (now) => ({ ...mode.guards(now), allowLoading: true }),
           // The entry keeps its id, so both ways to undo still mean the same tab.
           onClosed: async ({ row, bookmarkId, tab: gone }) => {
             await db.shelfLog.put({
@@ -579,9 +673,13 @@ export function createImportRunAdapter(deps: HistoryAdapterDeps): HistoryAdapter
     async undoPart(part, db): Promise<PartOutcome> {
       if (isObj(part.payload) && part.payload.kind === 'job') {
         const r = await undoImportLocked(deps, String(part.payload.job));
+        // Skipped, not failed: it never can be, and must not stand in the way of older steps.
         return r.status === 'undone'
           ? { status: 'ok' }
-          : { status: 'failed', note: 'Too late: another import was started since.' };
+          : {
+              status: 'skipped',
+              note: 'Too late, so what it added stays: another import was started since.',
+            };
       }
       const p = part.payload as Partial<ImportRunPayload> | null;
       if (
@@ -650,7 +748,7 @@ export function createImportRunAdapter(deps: HistoryAdapterDeps): HistoryAdapter
       return notes.length > 0 ? { status: 'skipped', note: notes.join(' ') } : { status: 'ok' };
     },
     async redoPart(): Promise<PartOutcome> {
-      return { status: 'skipped', note: 'Re-run the import from Settings to import again.' };
+      return { status: 'failed', note: 'Re-run the import from Settings to import again.' };
     },
   };
 }
