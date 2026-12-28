@@ -1,0 +1,38 @@
+/* What I did today, End of day, and the next morning. Always under `.tagged-next`. */
+.tagged-next .day textarea {
+  width: 100%;
+  margin-bottom: 5px;
+  padding: 9px 11px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-weight: 400;
+  line-height: 1.5;
+}
+.tagged-next .day textarea:focus-visible {
+  outline: 0;
+  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--ink) 48%, var(--b1));
+}
+.tagged-next .day label.pickline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: none;
+  font-weight: 500;
+  cursor: pointer;
+}
+/* In a form both are as small as its other labels. */
+.tagged-next .day .tick {
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.tagged-next .day .tick b {
+  font-size: inherit;
+}
+.tagged-next .day .tick small {
+  font-weight: 400;
+}
+.tagged-next .day .cb:checked::after {
+  clip-path: inset(0);
+}

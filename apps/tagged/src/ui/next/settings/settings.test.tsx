@@ -67,6 +67,7 @@ function open(
     onBack: vi.fn(),
     onShortcuts: vi.fn(),
     onHistory: vi.fn(),
+    onDay: vi.fn(),
     onSite: vi.fn(),
     onUseOld: vi.fn(),
     onOpenFull: vi.fn(async () => undefined),

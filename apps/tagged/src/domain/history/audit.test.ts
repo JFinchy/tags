@@ -5,7 +5,9 @@ import { HISTORY_CHANGE_AUDIT } from './audit';
 
 it('something in the worker records every kind the audit promises', () => {
   const dir = fileURLToPath(new URL('../../background', import.meta.url));
-  const extraFiles = [fileURLToPath(new URL('../workspaces/switch.ts', import.meta.url))];
+  const extraFiles = ['../workspaces/switch.ts', '../day/end.ts'].map((f) =>
+    fileURLToPath(new URL(f, import.meta.url))
+  );
   const source = [
     ...readdirSync(dir)
       .filter((f) => f.endsWith('.ts') && !f.includes('.test.'))

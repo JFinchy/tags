@@ -35,6 +35,7 @@ import type {
   TagsSettings,
 } from '../settings';
 import { SETTINGS_KEY } from '../settings';
+import type { DaySettings } from '../settings/day-settings';
 import type { LookSettings } from '../settings/look-settings';
 import { exportedSettings } from '../settings/portable';
 import { UI_MOVED_KEY, UI_NEXT_KEY } from '../settings/ui-next';
@@ -386,6 +387,7 @@ const SETTINGS = {
     pageSort: x,
     pageLayout: x,
   } satisfies Fields<LookSettings>,
+  day: { remindAt: x } satisfies Fields<DaySettings>,
 };
 /** Which section each `DEFAULT_*_SETTINGS` in the source stands for (`null`: made of others). */
 const DEFAULTS: Record<string, keyof typeof SETTINGS | null> = {
@@ -398,6 +400,7 @@ const DEFAULTS: Record<string, keyof typeof SETTINGS | null> = {
   MEMORY: 'memory',
   LOW_POWER: 'lowPower',
   LOOK: 'look',
+  DAY: 'day',
   PERFORMANCE: null,
   SITE: null,
 };
@@ -436,6 +439,7 @@ const STORED: Record<string, Line> = {
   'meta:tags.nestedNote': PROGRESS,
   'meta:news.later': PROGRESS,
   'meta:workspaces.run': PROGRESS,
+  'meta:day.left': x,
   'meta:notice': PROGRESS,
   'meta:taggedFolderId': DEVICE,
   'meta:shelfFolderId': DEVICE,
@@ -694,6 +698,7 @@ const SETTINGS_SEED = {
     pageSort: 'site',
     pageLayout: 'big',
   },
+  day: { remindAt: '17:30' },
 } satisfies Record<keyof typeof SETTINGS, object>;
 
 describe('everything listed as exported comes back from a round trip', () => {
@@ -706,6 +711,23 @@ describe('everything listed as exported comes back from a round trip', () => {
         key: 'retrievals.weekly',
         value: { v: 1, weeks: { '2026-12-21': 4 }, recent: {} },
       });
+      const dayLeft = {
+        at: 18,
+        note: 'the login bug',
+        sessionId: 'theirs',
+        tabs: [
+          {
+            url: P,
+            title: 'Real title',
+            windowId: 3,
+            index: 4,
+            groupId: 5,
+            group: { title: 'Work', color: 'blue', collapsed: true },
+            current: true,
+          },
+        ],
+      };
+      await from.db.meta.put({ key: 'day.left', value: dayLeft });
       await from.api.storage.sync.set({ [SETTINGS_KEY]: SETTINGS_SEED });
       await from.sites.ready();
       const made = await from.sites.create({
@@ -747,6 +769,8 @@ describe('everything listed as exported comes back from a round trip', () => {
           }
         }
       }
+      const { sessionId: _own, ...sentLeft } = dayLeft;
+      expect((await to.db.meta.get('day.left'))?.value).toEqual(sentLeft);
       expect(await to.db.authProfiles.count()).toBe(0);
       expect((await to.db.meta.get('retrievals.weekly'))?.value).toMatchObject({
         weeks: { '2026-12-21': 4 },

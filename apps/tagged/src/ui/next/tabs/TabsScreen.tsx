@@ -90,6 +90,8 @@ export interface TabsScreenProps {
   onAbout?: (url?: string) => void;
   /** The steps of a workspace. */
   onSteps?: (id: string) => void;
+  /** Opens a screen about the day. */
+  onDay?: (kind: 'today' | 'day') => void;
   /** The page to tag at once: Tagged was opened with the key for that. */
   tagNow?: TagTarget | undefined;
   /** Taken: coming back to this view must not ask again. */
@@ -135,6 +137,7 @@ export function TabsScreen({
   onPresent,
   onAbout,
   onSteps,
+  onDay,
   tagNow,
   onTagNow,
   news,
@@ -418,6 +421,16 @@ export function TabsScreen({
             ...(onOpenWeek
               ? [{ id: 'local:week', title: 'Your week', run: async () => onOpenWeek() }]
               : []),
+            ...(onDay
+              ? [
+                  {
+                    id: 'local:today',
+                    title: 'What I did today',
+                    run: async () => onDay('today'),
+                  },
+                  { id: 'local:day', title: 'End of day', run: async () => onDay('day') },
+                ]
+              : []),
             {
               id: 'local:reading',
               title: 'Show to read',
@@ -580,6 +593,7 @@ export function TabsScreen({
     onAbout,
     onSteps,
     onAsk,
+    onDay,
     onPresent,
     presenting,
     onSaid,

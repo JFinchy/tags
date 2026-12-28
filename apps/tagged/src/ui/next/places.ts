@@ -62,6 +62,17 @@ const OLD_VIEWS: Readonly<Record<string, Place>> = {
   '#workspaces': { view: 'spaces' },
 };
 
+/** `#day?step=…`: where End of day ends when it closed the tab under the dialog. */
+function dayDone(query: string): Place {
+  const said = new URLSearchParams(query);
+  const copied = said.get('copied');
+  const done = {
+    step: said.get('step') ?? undefined,
+    ...(copied === null ? {} : { copied: copied === 'yes' }),
+  };
+  return { sub: { kind: 'day', ...(done.step ? { done } : {}) } };
+}
+
 export function placeAt(hash: string): Place | undefined {
   const spot = spotOf(hash);
   if (spot) {
@@ -72,6 +83,7 @@ export function placeAt(hash: string): Place | undefined {
   }
   const at = hash.indexOf('?');
   const name = at < 0 ? hash : hash.slice(0, at);
+  if (name === '#day') return dayDone(hash.slice(name.length));
   if (name === '#search') {
     // The address bar's search that found nothing, as the Tabs screen writes it.
     const query = new URLSearchParams(hash.slice(name.length)).get('q') ?? '';

@@ -71,6 +71,19 @@ describe('the line for news', () => {
     expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
   });
 
+  it('the quiet button can be an answer too: it is named, and what it did is said', async () => {
+    const morning: NewsItem = {
+      id: 'morning:1',
+      kind: 'morning',
+      lead: 'Good morning.',
+      text: 'Yesterday’s tabs are saved.',
+      no: 'Start fresh',
+    };
+    const { onSaid } = setup([morning]);
+    fireEvent.click(await button('Start fresh'));
+    await waitFor(() => expect(onSaid).toHaveBeenCalledWith('Did it', 's1'));
+  });
+
   it('the rest of a double click answers nothing', async () => {
     const { argsOf } = setup([crash]);
     const yes = await button('Bring them back');

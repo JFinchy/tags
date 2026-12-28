@@ -119,6 +119,20 @@ function onSite(list: readonly Site[], url: string | undefined): boolean {
 export const takesCalls = (url: string | undefined): boolean =>
   onSite(MEETING, url) || onSite(CHAT, url);
 
+/** Mail by the names mail servers go by, and services that use another. */
+const MAIL_HOST = /(^|\.)((web|g)?mail|outlook|owa|roundcube)\./i;
+const MORE_MAIL = sites('app.hey.com', 'app.tuta.com', 'fastmail.com/mail', 'icloud.com/mail');
+
+/** Where the person reads their mail: left out of what they may paste to others. */
+export function isMailSite(url: string | undefined): boolean {
+  if (onSite(MAIL, url) || onSite(MORE_MAIL, url)) return true;
+  try {
+    return MAIL_HOST.test(new URL(url ?? '').hostname);
+  } catch {
+    return false;
+  }
+}
+
 /** A PDF may hold a filled-in form, and loses its place. Known by its address or its title. */
 function isPdf(tab: Tab): boolean {
   if (/\.pdf$/i.test(tab.title?.trim() ?? '')) return true;

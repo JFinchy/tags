@@ -5,6 +5,7 @@ import type { LockManager } from '../../platform/locks';
 import { collectAdoptable } from '../bookmarks/adopt';
 import { loadSelection, taggedTreeBookmarks } from '../bookmarks/scope';
 import { applyTitleTags, syncTitlesForPages, titleTagsEnabled } from '../bookmarks/title-sync';
+import { readLeft, writeLeft } from '../day/left';
 import type { PageMeta, StashedGroup, Tag, TaggedDb } from '../db';
 import type { ReadingRow } from '../reading/types';
 import { MAX_REFUSALS } from '../refusals/store';
@@ -77,6 +78,8 @@ export interface ImportReport {
   presetsAdded?: number;
   savedPathsAdded?: number;
   refusalsAdded?: number;
+  /** The file's last End of day is on offer now. */
+  dayLeftAdded?: true;
   /** In the file, not imported: developer setup needs "Also import settings". */
   environmentsSkipped?: number;
   presetsSkipped?: number;
@@ -130,6 +133,7 @@ async function mergeExtras(
     | 'savedPathsAdded'
     | 'savedPathsElsewhere'
     | 'refusalsAdded'
+    | 'dayLeftAdded'
   >
 > {
   const named = (site: string | undefined, name: string) => `${site ?? ''}\n${fold(name.trim())}`;
@@ -192,12 +196,15 @@ async function mergeExtras(
   const room = Math.max(0, MAX_REFUSALS - (await db.refusals.count()));
   const refusals = [...fresh.values()].slice(0, room);
   await db.refusals.bulkAdd(refusals);
+  const dayLeft = data.dayLeft && !(await readLeft(db)) ? data.dayLeft : undefined;
+  if (dayLeft) await writeLeft(db, dayLeft);
   return {
     ...(environmentsAdded > 0 ? { environmentsAdded } : {}),
     ...(presetsAdded > 0 ? { presetsAdded } : {}),
     ...(savedPathsAdded > 0 ? { savedPathsAdded } : {}),
     ...(savedPathsElsewhere > 0 ? { savedPathsElsewhere } : {}),
     ...(refusals.length > 0 ? { refusalsAdded: refusals.length } : {}),
+    ...(dayLeft ? { dayLeftAdded: true as const } : {}),
   };
 }
 
@@ -267,6 +274,7 @@ export async function mergeIntoDb(
     | 'savedPathsAdded'
     | 'savedPathsElsewhere'
     | 'refusalsAdded'
+    | 'dayLeftAdded'
     | 'keptYours'
   >;
   const kept: KeptYours = {};
@@ -650,6 +658,10 @@ export async function importExport(
       const kept = steps?.filter((s) => !deps.sites.isPrivateUrl(s.url)) ?? [];
       return kept.length > 0 ? { ...w, steps: kept, ...(lastRun ? { lastRun } : {}) } : w;
     });
+    if (data.dayLeft) {
+      const tabs = data.dayLeft.tabs.filter((t) => !deps.sites.isPrivateUrl(t.url));
+      data.dayLeft = { ...data.dayLeft, tabs };
+    }
     // Addresses and presets say where Tagged takes a tab and what it adds there: settings.
     const skipped: Pick<ImportReport, 'environmentsSkipped' | 'presetsSkipped'> = {};
     if (!options.includeSettings) {

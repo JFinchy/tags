@@ -6,6 +6,7 @@ import { purgePrivateLinkHolds } from '../context/dead-links';
 import { purgePrivateMergeUndo } from '../context/duplicates';
 import { purgePrivateTagOffers } from '../context/group-watch';
 import { purgePrivateLearned } from '../context/learned';
+import { purgePrivateLeft } from '../day/left';
 import type { TaggedDb } from '../db';
 import { purgePrivateAutoUsers } from '../dev/auto-user';
 import { purgePrivatePresetMemory } from '../dev/presets';
@@ -120,6 +121,7 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   'meta:tags.nestedNote': none,
   'meta:news.later': { exempt: 'Ids and hashes of what was put off: no URL, title or note.' },
   'meta:workspaces.run': { purge: (c) => purgePrivateSteps(c.db, c.isPrivate) },
+  'meta:day.left': { purge: (c) => purgePrivateLeft(c.db, c.isPrivate) },
   'meta:notice': { exempt: 'Fixed sentences with counts: no URL, title or note.' },
   'meta:taggedFolderId': none,
   'meta:shelfFolderId': none,

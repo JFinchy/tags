@@ -14,7 +14,7 @@ export function NewsLine({
   onSteps,
 }: {
   transport: PaletteTransport;
-  onGo: (where: FullSpot | 'tags' | 'week') => void;
+  onGo: (where: FullSpot | 'tags' | 'week' | 'day') => void;
   onSaid: (text: string, step?: string | undefined) => void;
   /** All steps of the workspace that is going, or straight to the page of one (`tags-bazv`). */
   onSteps: (id: string, step?: string) => void;
@@ -63,7 +63,10 @@ export function NewsLine({
               {steps.next ? `Next: ${steps.next}` : 'Every step is done.'}
             </span>
           ) : (
-            <span>{item.text}</span>
+            <span>
+              {item.lead ? <b>{item.lead} </b> : null}
+              {item.text}
+            </span>
           )}
           {steps?.step ? (
             <Button onClick={() => onSteps(steps.id, steps.step)}>Open it</Button>
@@ -86,11 +89,12 @@ export function NewsLine({
               {...pressOnce(
                 () =>
                   void send(async ({ id }) => {
-                    await transport.send('news.later', { id });
+                    const { summary, step } = await transport.send('news.later', { id });
+                    if (summary) onSaid(summary, step);
                   })
               )}
             >
-              {item.yes ? 'Not now' : 'OK'}
+              {item.no ?? (item.yes ? 'Not now' : 'OK')}
             </LinkButton>
           )}
         </div>

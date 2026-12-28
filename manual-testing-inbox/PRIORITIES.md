@@ -3,6 +3,8 @@
 ## Critical
 
 - [ ] Tagged UI-7 Presenting: nothing private shows while you present; and the key for tagging the page you are on - see `tagged-ui7-presenting.md`
+- [ ] Tagged UI-7 What I did today: the list is what you used, without mail or private sites, and pastes well - see `tagged-ui7-today.md`
+- [ ] Tagged UI-7 End of day and the next morning: closes real tabs and gives all of them back, also after a restart - see `tagged-ui7-end-of-day.md`
 - [ ] Tagged UI-6 the new interface by default: update your own profile, key, going back and forth - see `tagged-ui6-turn-on.md`
 - [ ] Tagged UI-1 & UI-2 Tabs view: tab list, filters, layouts, search/commands, Peek, full page, To read, bulk actions, tag rack, Snooze/sessions, drag reorder, group/workspace, pin/rename/note, side by side (compare with Tabs screens) - see `tagged-ui1-tabs.md`
 - [ ] Tagged UI-3 Tags & Workspaces: nested tags, drag-drop, rename/merge/delete preview, emoji picker, suggested tags, inline workspace rules, safe switch with warning & mood bar, `@` and `⌥⇧1–9` (compare with Tags & Workspaces screens) - see `tagged-ui3-tags-workspaces.md`

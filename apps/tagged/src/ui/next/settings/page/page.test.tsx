@@ -50,6 +50,7 @@ function open(
       onLook={vi.fn()}
       onPreview={vi.fn()}
       onHistory={vi.fn()}
+      onDay={vi.fn()}
       onShortcuts={vi.fn()}
       onSite={vi.fn()}
       onScreen={vi.fn()}

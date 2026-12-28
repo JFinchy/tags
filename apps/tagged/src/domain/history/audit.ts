@@ -102,6 +102,8 @@ export const HISTORY_CHANGE_AUDIT: Readonly<Record<string, HistoryAuditEntry>> =
   'offers.tag': { historyKind: 'tags.change' },
   'news.do': { historyKind: 'tags.change' },
   'news.later': { reason: 'Remembers “Not now”.' },
+  'day.end': { historyKind: 'day.change' },
+  'day.remind': { reason: 'A setting: when to remind, or never.' },
   'crash.answer': { reason: 'Accepts or dismisses a crash recovery offer.' },
   'learned.answer': { reason: 'Accepts or dismisses a learned suggestion offer.' },
   'meaning.set': { reason: 'Search model setting toggle.' },

@@ -73,6 +73,13 @@ const selectTwo = async (page: Page) => {
   await boxes.nth(1).click({ force: true });
   await boxes.nth(2).click({ force: true });
 };
+/** Through the list of commands, which has every screen that has no button. */
+const command = (words: string) => async (page: Page) => {
+  await page.locator('[data-part="row"]').first().waitFor();
+  await page.keyboard.type(`>${words}`);
+  await page.locator('[data-part="row"]').filter({ hasText: words }).first().click();
+  await page.locator('[data-part="panel-title"]').filter({ hasText: words }).waitFor();
+};
 export const STARTS: Record<string, (page: Page) => Promise<void>> = {
   gear: settings(),
   settings: settings(),
@@ -115,6 +122,10 @@ export const STARTS: Record<string, (page: Page) => Promise<void>> = {
   'map:Pages with quotes': async (page) => {
     await page.locator('[data-part="filter"]').filter({ hasText: 'Quotes' }).click();
   },
+  today: command('What I did today'),
+  eod: command('End of day'),
+  'map:End of day': command('End of day'),
+  'map:What I did today': command('What I did today'),
   history: (page) => page.keyboard.press('Alt+KeyH'),
   rules: site(),
   site: site(),

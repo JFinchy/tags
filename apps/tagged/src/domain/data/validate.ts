@@ -1,3 +1,4 @@
+import { type DayLeft, parseLeft } from '../day/left';
 import { type StashedGroup, TAG_COLORS, type TagColor } from '../db';
 import { type Environment, normaliseOrigin, normaliseSite } from '../dev/environments';
 import type { QueryPreset } from '../dev/presets';
@@ -124,6 +125,7 @@ export interface ValidatedExport {
   queryPresets: QueryPreset[];
   savedPaths: SavedPath[];
   refusals: RefusalRow[];
+  dayLeft?: DayLeft;
   rejected: ImportRejects;
 }
 
@@ -399,6 +401,9 @@ export function parseExport(text: unknown, colorForName: (n: string) => TagColor
   const savedPaths = readList(root, 'savedPaths', MAX_SAVED_PATHS, readSavedPath, rejected);
   const refusals = readList(root, 'refusals', MAX_REFUSALS, readRefusal, rejected);
 
+  // ---- the last End of day (optional); its windows and groups are another browser's ----
+  const { sessionId: _theirs, ...dayLeft } = parseLeft(own(root, 'dayLeft')) ?? { at: -1 };
+
   // ---- the reading queue (optional) ----
   const reading = readReading(own(root, 'reading'), rejected);
 
@@ -429,6 +434,7 @@ export function parseExport(text: unknown, colorForName: (n: string) => TagColor
       queryPresets,
       savedPaths,
       refusals,
+      ...('tabs' in dayLeft ? { dayLeft } : {}),
       adoptedFolderCount: Array.isArray(own(root, 'adoptedFolders'))
         ? (own(root, 'adoptedFolders') as unknown[]).length
         : 0,

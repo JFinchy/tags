@@ -59,6 +59,8 @@ export interface StashOptions {
   defaultTagsFor?: (url: string, title?: string) => Promise<readonly string[]>;
   /** Leave pinned tabs open (set when stashing a whole window). */
   skipPinned?: boolean;
+  /** Leave a tab open that plays sound at the moment it would close. */
+  requireSilent?: boolean;
   /** Tabs belonging to these group ids (e.g. `shared: true` Chrome groups) are left open. */
   skipGroupIds?: ReadonlySet<number>;
 }
@@ -269,7 +271,13 @@ export async function stashLocked(
     folder ??= loadFolderState(api, db);
     return folder;
   };
-  const mode = { ...STASH_MODE, tagsFor: options.defaultTagsFor };
+  const mode: StashMode = {
+    ...STASH_MODE,
+    tagsFor: options.defaultTagsFor,
+    ...(options.requireSilent
+      ? { guards: (tab) => ({ ...STASH_MODE.guards(tab), requireSilent: true }) }
+      : {}),
+  };
 
   for (const snapshot of tabs) {
     // Re-read the tab: it may be gone, or may have navigated since the caller looked.

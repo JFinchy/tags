@@ -39,12 +39,14 @@ interface Look {
  * - `about`, `push-steps`: only the drawn GitHub logo differs, which the test page has no icon for.
  * - `why-open`, `your-week`: only the websites’ own icons differ, as in `try-ask`. The user has not
  *   said yes for these screens.
+ * - `today`: all of it matches but the edge of the box that is not ticked, which is darker here.
+ *   Darker edges were approved, but not this pair of colors: the user has not said.
  * - `site-pages`, `worth-keeping`, `suggest-tab-groups`: still waiting, see extension-starts.ts.
  */
 const toPage: Step[] = [{ click: 'button:"Open the full page"' }];
 const SCREENS: Record<string, Look> = {
   history: { shared: 21 },
-  'settings-list': { shared: 75 },
+  'settings-list': { shared: 82 },
   'settings-colors': { shared: 49 },
   'settings-idle': { shared: 66 },
   'settings-habits': { shared: 74 },
@@ -62,6 +64,8 @@ const SCREENS: Record<string, Look> = {
   'search-when': { only: 'list-head', shared: 5 },
   'paste-pile': { shared: 30 },
   'snooze-until': { shared: 30 },
+  'end-of-day': { shared: 52 },
+  'news-morning': { shared: 17 },
   'site-rules': { shared: 78 },
   'site-paths': { column: true, big: true, shared: 29 },
   'site-users': { after: toPage, shared: 36 },

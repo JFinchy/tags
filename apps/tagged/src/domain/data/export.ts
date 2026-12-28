@@ -1,5 +1,6 @@
 import type { ChromeApi } from '../../platform/chrome-api';
 import { readSelection } from '../bookmarks/scope';
+import { exportLeft } from '../day/left';
 import type { TaggedDb } from '../db';
 import { RETRIEVAL_META_KEY, sanitiseCounter } from '../retrieval/counter';
 import { SETTINGS_KEY } from '../settings';
@@ -251,6 +252,8 @@ export async function buildExport(
   const workspaces = await exportWorkspaces(db, isPrivate);
   if (workspaces.length > 0) file.workspaces = workspaces;
   Object.assign(file, await exportExtras(db, isPrivate));
+  const dayLeft = await exportLeft(db, isPrivate);
+  if (dayLeft) file.dayLeft = dayLeft;
   const adopted = await adoptedFolderPaths(api);
   if (adopted.length > 0) file.adoptedFolders = adopted;
   return {

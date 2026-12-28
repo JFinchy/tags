@@ -56,6 +56,8 @@ export interface SettingsScreenProps
   onBack: () => void;
   onShortcuts: () => void;
   onHistory: () => void;
+  /** End of day. */
+  onDay: () => void;
   onSite: (tab?: 'users') => void;
   onUseOld: () => void;
   loadPages?: () => Promise<PageScreens>;
@@ -132,6 +134,7 @@ function List({
   onBack,
   onShortcuts,
   onHistory,
+  onDay,
   onSite,
   onUseOld,
   onOpenFull,
@@ -140,6 +143,7 @@ function List({
   const shelf = useLoad(transport, 'shelf.state', ['settings']).value;
   const power = useLoad(transport, 'performance.status', ['settings']).value;
   const place = useLoad(transport, 'setup.state', ['settings']).value;
+  const remindAt = useLoad(transport, 'day.settings', ['settings']).value?.remindAt;
   const setup = place?.status === 'active' ? place : undefined;
   const full = surface === 'full-tab';
   const page = full ? '' : 'Full page';
@@ -171,6 +175,15 @@ function List({
       settings && (settings.enabled ? 'On' : 'Off'),
     ],
     ['Duplicates, groups and snooze', 'What happens when a page is already open', 'habits'],
+    [
+      'End of day',
+      'Save everything, leave a note, start fresh',
+      onDay,
+      remindAt &&
+        (remindAt === 'never'
+          ? 'When you ask'
+          : `At ${Number(remindAt.slice(0, 2)) - 12}${remindAt.slice(2)} PM`),
+    ],
     [
       'Memory and low power',
       'What to do when Chrome gets slow',

@@ -4,6 +4,8 @@
  * by the same operation as there.
  */
 import { LATER_KEY } from '../domain/context/news-later';
+import { bringBack, morningOffer, startFresh } from '../domain/day/morning';
+import { remindNow } from '../domain/day/remind';
 import type { TaggedDb } from '../domain/db';
 import { readGithubSettings } from '../domain/github/settings';
 import { readRunning } from '../domain/project/run';
@@ -24,6 +26,8 @@ import type { MessageMap, MessageOp } from './messages';
 /** The written order of importance: what could be lost first, what can wait longest last. */
 export const NEWS_ORDER = [
   'crash',
+  'remind',
+  'morning',
   'paused',
   'moved',
   'back',
@@ -44,10 +48,14 @@ export interface NewsItem {
   id: string;
   kind: NewsKind;
   text: string;
+  /** Said first, in bold. */
+  lead?: string;
   /** The button that does it. Absent: there is only something to know. */
   yes?: string;
+  /** What the quiet button says, when it is more than “Not now”. */
+  no?: string;
   /** The button only goes somewhere. */
-  go?: FullSpot | 'tags' | 'week';
+  go?: FullSpot | 'tags' | 'week' | 'day';
   /** This place may not do it: the button opens the full page, where the line is as well. */
   full?: true;
   /** The steps that are going (`tags-bazv`). `step` is the next one, if any is left. */
@@ -59,11 +67,13 @@ export interface NewsMessages {
   'news.get': { args: None; result: { item: NewsItem | null } };
   'news.do': { args: { id: string }; result: { summary: string; step?: string } };
   /** "Not now", which is remembered. */
-  'news.later': { args: { id: string }; result: { done: true } };
+  'news.later': { args: { id: string }; result: { done: true; summary?: string; step?: string } };
 }
 
 interface Found extends Omit<NewsItem, 'kind' | 'full'> {
   run?: () => Promise<string>;
+  /** The quiet button is an answer of its own, with something to say, and is not remembered. */
+  refuse?: () => Promise<string>;
   /** What "Not now" clears besides being remembered. */
   drop?: () => Promise<unknown>;
   /** The dialog over a website may do it too. */
@@ -77,7 +87,7 @@ interface NewsDeps {
   db: TaggedDb;
   locks: LockManager;
   now: () => number;
-  sites: { ready(): Promise<void> };
+  sites: { ready(): Promise<void>; isPrivateUrl(url: string): boolean };
   isPrivate: (url: string) => boolean;
 }
 type Call = <K extends MessageOp>(
@@ -128,6 +138,36 @@ const SOURCES: Record<
       yes: crash.tabs === 1 ? 'Bring it back' : 'Bring them back',
       run: async () => (await call('crash.answer', { restore: true })).summary,
       drop: () => call('crash.answer', { restore: false }),
+    };
+  },
+
+  async remind(deps) {
+    const due = await remindNow(deps);
+    return (
+      due && {
+        id: `remind:${due.day}`,
+        text: due.text,
+        yes: 'End of day',
+        go: 'day',
+        inDialog: true,
+      }
+    );
+  },
+
+  async morning(deps) {
+    const offer = await morningOffer(deps);
+    if (!offer) return undefined;
+    const { left, tabs, text } = offer;
+    return {
+      id: `morning:${left.at}`,
+      lead: 'Good morning.',
+      text,
+      ...(tabs.length > 0
+        ? { yes: `Bring back ${count(tabs.length, 'tab')}`, run: () => bringBack(deps, 'dialog') }
+        : {}),
+      no: 'Start fresh',
+      refuse: () => startFresh(deps, 'dialog'),
+      inDialog: true,
     };
   },
 
@@ -399,14 +439,16 @@ export function createNewsHandlers<D extends NewsDeps, C extends { place?: Place
           console.error(`[tagged] news: ${kind}`, e);
         }
         if (!found) continue;
-        const { id, text, yes, go, inDialog, steps } = found;
+        const { id, text, lead, yes, no, go, inDialog, steps } = found;
         const full = here.place === 'dialog' && yes !== undefined && !inDialog;
         return {
           item: {
             id,
             kind,
             text,
+            ...(lead ? { lead } : {}),
             ...(yes ? { yes } : {}),
+            ...(no ? { no } : {}),
             ...(go ? { go } : {}),
             ...(full ? { full: true } : {}),
             ...(steps ? { steps } : {}),
@@ -430,12 +472,20 @@ export function createNewsHandlers<D extends NewsDeps, C extends { place?: Place
       return { summary, ...(step ? { step } : {}) };
     },
 
-    async 'news.later'(raw: unknown, deps: D, ctx?: C): Promise<{ done: true }> {
+    async 'news.later'(
+      raw: unknown,
+      deps: D,
+      ctx?: C
+    ): Promise<NewsMessages['news.later']['result']> {
       const id = only(raw, ['id']).id as string;
       kindOf(id);
       await deps.sites.ready();
       const found = await find(deps, placed(ctx), id);
       if (!found) return { done: true };
+      if (found.refuse) {
+        const { value: summary, step } = await stepLeftBy(deps, found.refuse);
+        return { done: true, summary, ...(step ? { step } : {}) };
+      }
       const at = deps.now();
       if (found.quietFor !== 0) {
         await deps.db.transaction('rw', deps.db.meta, async () => {

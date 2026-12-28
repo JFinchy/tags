@@ -1,6 +1,12 @@
 import type { ChromeApi } from '../../platform/chrome-api';
 import { type Closing, wouldCloseMore } from './closers';
 import {
+  DEFAULT_DAY_SETTINGS,
+  parseDaySettings,
+  updateDaySettings,
+  validateDayPatch,
+} from './day-settings';
+import {
   DEFAULT_DEVELOPER_SETTINGS,
   MAX_TICKET_PREFIXES,
   parseDeveloperSettings,
@@ -65,6 +71,7 @@ export function exportedSettings(stored: unknown): Record<string, unknown> {
     memory,
     lowPower: power,
     look: parseLookSettings(stored),
+    day: parseDaySettings(stored),
   };
 }
 
@@ -108,6 +115,7 @@ const SECTIONS: Record<
     keys: ['theme', ...Object.keys(DEFAULT_LOOK_SETTINGS)],
     validate: validateLookPatch,
   },
+  day: { keys: Object.keys(DEFAULT_DAY_SETTINGS), validate: validateDayPatch },
 };
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -153,6 +161,7 @@ const WRITE: Record<string, (api: ChromeApi, patch: never) => Promise<unknown>> 
   memory: (api, p) => updatePerformanceSettings(api, { memory: p }),
   lowPower: (api, p) => updatePerformanceSettings(api, { lowPower: p }),
   look: updateLookSettings,
+  day: updateDaySettings,
 };
 
 export interface AppliedSettings {

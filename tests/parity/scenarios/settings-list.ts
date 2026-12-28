@@ -5,6 +5,7 @@ export const scenario: Scenario = {
   name: 'settings-list',
   screen: 'Settings: All settings',
   given: 'gear',
+  release: 'all',
   sizes: ['dialog'],
   themes: ['dark', 'light'],
   steps: [],

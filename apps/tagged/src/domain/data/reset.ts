@@ -13,6 +13,7 @@ import { LINK_HOLDS_KEY } from '../context/dead-links';
 import { MERGE_UNDO_KEY } from '../context/duplicates';
 import { TAG_OFFERS_KEY } from '../context/group-watch';
 import { LATER_KEY } from '../context/news-later';
+import { DAY_LEFT_KEY } from '../day/left';
 import type { TaggedDb } from '../db';
 import { AUTO_USERS_KEY } from '../dev/auto-user';
 import { PRESET_MEMORY_PREFIX } from '../dev/presets';
@@ -189,6 +190,7 @@ export function resetData(deps: ResetDeps): Promise<ResetResult> {
             SETUP_KEY,
             LATER_KEY,
             RUN_KEY,
+            DAY_LEFT_KEY,
           ]);
           await db.meta.where('key').startsWith(GROUP_TRIM_PREFIX).delete();
           // A page still asking "Leave site?" would bring its tags and its group back once it

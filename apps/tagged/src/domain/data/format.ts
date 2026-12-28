@@ -1,3 +1,4 @@
+import type { DayLeft } from '../day/left';
 import type { PageMeta, Quote, StashedGroup, Tag, TagColor } from '../db';
 import type { Environment } from '../dev/environments';
 import type { QueryPreset } from '../dev/presets';
@@ -10,7 +11,7 @@ import type { SavedPath } from '../sites/saved-paths';
  * The `tagged-export` v1 file (reset proposal §7.9 Data).
  *
  * INCLUDED: settings (the known sections, normalised), developer addresses, query presets, saved
- * paths, refused suggestions, tags (with ids and names), pages (with tag
+ * paths, refused suggestions, the last End of day, tags (with ids and names), pages (with tag
  * NAMES and ids, note, retrievals, dates, source), stashed groups, the weekly retrieval counts, and
  * the adopted folders as `{title, path}` for reference only.
  *
@@ -115,6 +116,8 @@ export interface TaggedExport {
   queryPresets?: QueryPreset[];
   savedPaths?: SavedPath[];
   refusals?: RefusalRow[];
+  /** Optional: the note and tabs of the last End of day, while they are still on offer. */
+  dayLeft?: Omit<DayLeft, 'sessionId'>;
 }
 
 export type { PageMeta, StashedGroup, Tag };

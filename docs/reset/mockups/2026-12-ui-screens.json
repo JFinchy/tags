@@ -87,7 +87,7 @@
       "ticket": [
         "tags-73st"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/today.ts"
     },
     {
       "screen": "Tabs: Snooze until something happens",
@@ -440,14 +440,14 @@
       "ticket": [
         "tags-lf75"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/end-of-day.ts"
     },
     {
       "screen": "Your day: The next morning",
       "ticket": [
         "tags-lf75"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/news-morning.ts"
     },
     {
       "screen": "Your day: Presenting: choose what to show",
@@ -633,7 +633,7 @@
       "ticket": [
         "tags-lf75"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-eod.ts"
     },
     {
       "screen": "What to try: Why is this open?",
@@ -697,7 +697,7 @@
       "ticket": [
         "tags-73st"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-today.ts"
     },
     {
       "screen": "What to try: Paste a pile of links",

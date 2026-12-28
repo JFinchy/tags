@@ -7,6 +7,7 @@ import type { PaletteSurface } from '../TaggedApp';
 import { useClickGuard } from '../useClickGuard';
 import { useFocusGuard } from '../useFocusGuard';
 import { BeenCard } from './been/BeenCard';
+import type { DayDone } from './day/EndScreen';
 import { flipLatest } from './history/latest';
 import { Icon } from './icons';
 import { NewsLine } from './news/NewsLine';
@@ -58,6 +59,10 @@ const AboutScreen = lazy(() =>
 const StepsScreen = lazy(() =>
   import('./project/StepsScreen').then((m) => ({ default: m.StepsScreen }))
 );
+const EndScreen = lazy(() => import('./day/EndScreen').then((m) => ({ default: m.EndScreen })));
+const TodayScreen = lazy(() =>
+  import('./day/TodayScreen').then((m) => ({ default: m.TodayScreen }))
+);
 const TabsScreen = lazy(() => import('./tabs/TabsScreen').then((m) => ({ default: m.TabsScreen })));
 const TagsScreen = lazy(() => import('./tags/TagsScreen').then((m) => ({ default: m.TagsScreen })));
 const WorkspacesScreen = lazy(() =>
@@ -67,7 +72,8 @@ const WorkspacesScreen = lazy(() =>
 type SubScreen =
   | { kind: 'none' }
   | { kind: 'shortcuts' | 'history' | 'week'; inSettings?: boolean }
-  | { kind: 'present' }
+  | { kind: 'present' | 'today' }
+  | { kind: 'day'; done?: DayDone; inSettings?: boolean }
   | { kind: 'about'; url?: string | undefined }
   | { kind: 'steps'; id: string }
   | { kind: 'ask'; text: string }
@@ -100,6 +106,8 @@ const isHeld = (sub: SubScreen, view: NextView): boolean =>
       sub.kind === 'ask' ||
       sub.kind === 'about' ||
       sub.kind === 'steps' ||
+      sub.kind === 'today' ||
+      sub.kind === 'day' ||
       (sub.kind === 'settings' && !SHOWN_SETTINGS.has(sub.screen));
 
 /** Where Back and Escape lead: what was opened from Settings goes back there. */
@@ -288,17 +296,22 @@ export function NextApp({
   }, [goPlace, placeAt]);
 
   /** Where the line for news leads. The dialog has none of these places itself. */
-  const goNews = (where: FullSpot | 'tags' | 'week') => {
-    if (where === 'week') return setSubScreen({ kind: 'week' });
+  const goNews = (where: FullSpot | 'tags' | 'week' | 'day') => {
+    if (where === 'week' || where === 'day') return setSubScreen({ kind: where });
     const place = where === 'tags' ? { view: where } : placeAt?.(`#?spot=${where}`);
     if (place) goPlace(place);
     else void openFullSpot(where as FullSpot);
   };
 
+  /** What was undone may have been an answer to the line for news: it is asked again. */
+  const [undone, setUndone] = useState(0);
   const takeBack = (id: string) => {
     setSaid('');
     void undoStep(transport, id)?.().then(
-      (text) => setSaid(String(text)),
+      (text) => {
+        setSaid(String(text));
+        setUndone((n) => n + 1);
+      },
       () => setProblem('That did not work.')
     );
   };
@@ -676,6 +689,22 @@ export function NextApp({
                 onBack={() => setSubScreen(outOf(subScreen))}
               />
             </Suspense>
+          ) : subScreen.kind === 'today' ? (
+            <Suspense>
+              <TodayScreen transport={transport} onBack={() => setSubScreen(outOf(subScreen))} />
+            </Suspense>
+          ) : subScreen.kind === 'day' ? (
+            <Suspense>
+              <EndScreen
+                transport={transport}
+                done={subScreen.done}
+                onBack={() => setSubScreen(outOf(subScreen))}
+                onHome={(text = '') => {
+                  goTabs();
+                  setSaid(text);
+                }}
+              />
+            </Suspense>
           ) : subScreen.kind === 'shortcuts' ? (
             <ShortcutsScreen
               transport={transport}
@@ -759,6 +788,7 @@ export function NextApp({
                 onWeek={() => setSubScreen({ kind: 'week', inSettings: true })}
                 onShortcuts={() => setSubScreen({ kind: 'shortcuts', inSettings: true })}
                 onSite={goSite}
+                onDay={() => setSubScreen({ kind: 'day', inSettings: true })}
                 onOpenFull={openFullSpot}
                 onHome={(text) => {
                   goTabs();
@@ -827,6 +857,7 @@ export function NextApp({
                       onPeek={(tabId) => setPeekAt({ tabId })}
                     />
                     <NewsLine
+                      key={undone}
                       transport={transport}
                       onGo={goNews}
                       onSaid={setSaid}
@@ -843,6 +874,7 @@ export function NextApp({
                 }}
                 onSteps={goSteps}
                 onAbout={(url) => setSubScreen({ kind: 'about', url })}
+                onDay={(kind) => setSubScreen({ kind })}
                 onOpenShortcuts={() => setSubScreen({ kind: 'shortcuts' })}
                 onOpenWeek={openWeek}
                 onOpenSettings={() => setSubScreen({ kind: 'settings' })}

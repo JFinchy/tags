@@ -278,6 +278,7 @@ import { type AiMessages, createAiHandlers } from './messages.ai';
 import { type BeenMessages, createBeenHandlers } from './messages.been';
 import { type CalmMessages, createCalmHandlers } from './messages.calm';
 import { type ContextMessages, createContextHandlers } from './messages.context';
+import { createDayHandlers, type DayMessages } from './messages.day';
 import {
   createGithubHandlers,
   type GithubMessages,
@@ -387,6 +388,7 @@ export interface MessageMap
     AiMessages,
     ContextMessages,
     NewsMessages,
+    DayMessages,
     GithubMessages,
     LayoutMessages,
     RequestMessages,
@@ -2442,6 +2444,15 @@ async function recordSnooze(
   }
 }
 
+const dayHandlers = createDayHandlers<FullDeps, HandlerContext>({
+  bad: () => new BadRequest(),
+  notPrivately: async (deps, ctx) => {
+    if (await inPrivateWindow(deps, ctx)) throw new PrivateWindow();
+  },
+  front: async (deps, ctx) => (await resolveCommandTarget(deps, ctx)).targetTab?.id,
+  openTagged: (deps, ctx, hash) => runOpenTaggedTabCommand(deps, ctx?.policyOrigin, hash),
+});
+
 const newsHandlers = createNewsHandlers<FullDeps, HandlerContext>({
   bad: () => new BadRequest(),
   call:
@@ -2588,6 +2599,7 @@ const handlers: Handlers = {
   ...(requestHandlers as unknown as Pick<Handlers, keyof RequestMessages>),
   ...(aiHandlers as unknown as Pick<Handlers, keyof AiMessages>),
   ...newsHandlers,
+  ...dayHandlers,
   ...(contextHandlers as unknown as Pick<Handlers, keyof ContextMessages>),
   ...(workspaceHandlers as unknown as Pick<Handlers, keyof WorkspaceMessages>),
   ...(aboutHandlers as unknown as Pick<Handlers, keyof AboutMessages>),
@@ -4266,7 +4278,8 @@ const handlers: Handlers = {
           (outcome.environmentsAdded ?? 0) +
           (outcome.presetsAdded ?? 0) +
           (outcome.savedPathsAdded ?? 0) +
-          (outcome.refusalsAdded ?? 0) >
+          (outcome.refusalsAdded ?? 0) +
+          (outcome.dayLeftAdded ? 1 : 0) >
           0 || (outcome.readingAdded ?? 0) > rows.reading.length;
       const payload = importRunPayload(rows, deps.isPrivate, changedMore);
       await recordHistorySafe(deps.db, {

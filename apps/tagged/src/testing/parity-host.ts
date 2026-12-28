@@ -5,6 +5,7 @@ import { setDot } from '../domain/been/dot';
 import { CRASH_SESSION_KEY, checkAfterStart } from '../domain/context/crash';
 import { writeTagOffers } from '../domain/context/group-watch';
 import { recordCorrection } from '../domain/context/learned';
+import { writeLeft } from '../domain/day/left';
 import { TaggedDb } from '../domain/db';
 import { GITHUB_ORIGIN } from '../domain/github/client';
 import { createGithubService } from '../domain/github/service';
@@ -426,6 +427,21 @@ const NEWS: Record<string, NewsState> = {
       const done = w?.steps?.slice(0, 2).map((s) => s.id) ?? [];
       const run: Run = { workspaceId: w?.id as string, at: PARITY_NOW, done, tabs: [] };
       await db.meta.put({ key: RUN_KEY, value: run });
+    },
+  },
+  [mapState('The next morning')]: {
+    kind: 'morning',
+    async set({ db }) {
+      await writeLeft(db, {
+        at: PARITY_NOW - 20 * 3_600_000,
+        note: 'Safari still loops, try clearing cookies',
+        tabs: Array.from({ length: 8 }, (_, n) => ({
+          url: `https://yesterday.example/${n}`,
+          title: `Page ${n}`,
+          windowId: 1,
+          index: n,
+        })),
+      });
     },
   },
   [mapState('After a crash')]: {

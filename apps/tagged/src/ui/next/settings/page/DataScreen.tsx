@@ -10,7 +10,7 @@ import { forgetDrafts } from './kept';
 
 /** Checked against the worker's own lists in `reset-wording.test.ts`. */
 export const RESET_DELETES =
-  'tags, saved page records and their notes, your reading list, stashed groups, workspaces, learned rules, the search index and its model (captured page text and vectors), summaries, noted split pairs, retrieval counts, the Shelf log, History and every other Undo, environments, saved site paths, query presets, login profiles, the local AI connection and its key, the GitHub token and what was read with it, and settings.';
+  'tags, saved page records and their notes, your reading list, stashed groups, workspaces, learned rules, the search index and its model (captured page text and vectors), summaries, noted split pairs, retrieval counts, the note and tabs of your last End of day, the Shelf log, History and every other Undo, environments, saved site paths, query presets, login profiles, the local AI connection and its key, the GitHub token and what was read with it, and settings.';
 export const RESET_KEEPS =
   'every bookmark, snapshots, snoozed tabs (they still come back), and site rules and their notes.';
 

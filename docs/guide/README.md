@@ -20,6 +20,8 @@ One page for each part.
 - [Steps, for a push or a routine](steps.md)
 - [Say what you want done](own-words.md)
 - [Presenting](presenting.md)
+- [What I did today](what-i-did-today.md)
+- [End of day, and the next morning](end-of-day.md)
 - [Search from the address bar](address-bar.md)
 - [One line for news](news.md)
 - [First-time setup](setup.md)
