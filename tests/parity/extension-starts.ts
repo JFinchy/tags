@@ -13,6 +13,53 @@ const site = (tab?: string) => async (page: Page) => {
   await page.locator('[data-part="nav-tab"]').filter({ hasText: 'Site' }).click();
   if (tab) await page.locator('[data-part="segment"]').filter({ hasText: tab }).click();
 };
+const choosePresenting = async (page: Page) => {
+  await page.keyboard.press('Alt+KeyK');
+  await page.getByRole('button', { name: 'Start presenting' }).waitFor();
+};
+const askAbout = async (page: Page) => {
+  await page.locator('[data-part="row"]').first().waitFor();
+  await page.keyboard.press('Alt+KeyJ');
+  await page.getByRole('button', { name: /^Make a workspace with/ }).waitFor();
+};
+const makeProject = async (page: Page) => {
+  await askAbout(page);
+  await page.getByRole('button', { name: /^Make a workspace with/ }).click();
+  await page.getByRole('heading', { name: 'Pull requests' }).waitFor();
+};
+const showSteps = async (page: Page) => {
+  await page.locator('[data-part="row"]').first().waitFor();
+  await page.getByText('Workspaces', { exact: true }).first().click();
+  await page.getByRole('button', { name: 'Start: Push to production' }).click();
+  await page.getByRole('button', { name: /^Start, and open/ }).waitFor();
+};
+const search = (text: string) => async (page: Page) => {
+  await page.locator('[data-part="row"]').first().waitFor();
+  await page.keyboard.type(text);
+  await page.locator('.whenline').waitFor();
+};
+/** The prototype's own sample text, pasted into the search box. */
+const PILE =
+  'Hey! For the trip:\n1. https://www.visitlisboa.com/en/places/belem-tower (go early)\n2. https://timeout.com/lisbon/stay\n3. https://www.metrolisboa.pt/map, and https://carris.pt/tram-28.\nTickets: https://www.visitlisboa.com/en/places/belem-tower';
+const paste = async (page: Page) => {
+  await page.locator('[data-part="row"]').first().waitFor();
+  await page.locator('[data-part="search-input"]').evaluate((box, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text', text);
+    box.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true })
+    );
+  }, PILE);
+  await page.getByText('4 links').waitFor();
+};
+const snooze = async (page: Page) => {
+  await page.locator('[data-part="row"]').first().waitFor();
+  await page.keyboard.type('Session cookies');
+  const others = page.locator('[data-part="row"]', { hasText: 'pull request 482' });
+  await others.first().waitFor({ state: 'detached' });
+  await page.keyboard.press('Alt+KeyZ');
+  await page.getByText('Or until something happens').waitFor();
+};
 export const STARTS: Record<string, (page: Page) => Promise<void>> = {
   gear: settings(),
   settings: settings(),
@@ -23,6 +70,25 @@ export const STARTS: Record<string, (page: Page) => Promise<void>> = {
   data: settings('Back up, import and reset'),
   keep: settings('What’s worth keeping?'),
   setup: settings('setup'),
+  present: (page) => choosePresenting(page),
+  'map:Presenting: choose what to show': (page) => choosePresenting(page),
+  'map:While you present': async (page) => {
+    await choosePresenting(page);
+    await page.getByRole('button', { name: 'Start presenting' }).click();
+    await page.getByRole('button', { name: 'Presenting', exact: true }).waitFor();
+  },
+  about: askAbout,
+  project: makeProject,
+  push: showSteps,
+  'map:Steps, for a push to production': showSteps,
+  'map:A project, sorted by kind': makeProject,
+  'map:Everything about this page (⌥J)': askAbout,
+  'map:Search by when': search('last week'),
+  when: search('yesterday'),
+  'map:Paste a pile of links': paste,
+  pile: paste,
+  'map:Snooze until something happens': snooze,
+  until: snooze,
   history: (page) => page.keyboard.press('Alt+KeyH'),
   rules: site(),
   site: site(),

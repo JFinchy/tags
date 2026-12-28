@@ -18,6 +18,9 @@ export async function sendMessage<K extends MessageOp>(
   if (reply && !reply.ok && reply.error === 'private-window') {
     throw new Error(PRIVATE_WINDOW_MESSAGE);
   }
+  if (reply && !reply.ok && reply.error === 'presenting') {
+    throw new Error('Not shown while you present.');
+  }
   if (!reply?.ok) throw new Error(`Tagged message ${op} failed: ${reply?.error ?? 'no reply'}`);
   return reply.value;
 }

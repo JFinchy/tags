@@ -59,14 +59,14 @@
       "ticket": [
         "tags-smwq"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/search-when.ts"
     },
     {
       "screen": "Tabs: Everything about this page (⌥J)",
       "ticket": [
         "tags-7e00"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/about.ts"
     },
     {
       "screen": "Tabs: Save a quote",
@@ -80,7 +80,7 @@
       "ticket": [
         "tags-teus"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/paste-pile.ts"
     },
     {
       "screen": "Tabs: What I did today",
@@ -94,7 +94,7 @@
       "ticket": [
         "tags-bqyu"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/snooze-until.ts"
     },
     {
       "screen": "Tabs: Peek without opening (space)",
@@ -277,14 +277,14 @@
       "ticket": [
         "tags-ymcc"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/project-by-kind.ts"
     },
     {
       "screen": "Workspaces: Steps, for a push to production",
       "ticket": [
         "tags-bazv"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/push-steps.ts"
     },
     {
       "screen": "Workspaces: Welcome back, with your note",
@@ -454,14 +454,14 @@
       "ticket": [
         "tags-70ck"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/present-choose.ts"
     },
     {
       "screen": "Your day: While you present",
       "ticket": [
         "tags-70ck"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/presenting.ts"
     },
     {
       "screen": "When something happens: After a crash",
@@ -510,14 +510,14 @@
       "ticket": [
         "tags-bqyu"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/news-waited.ts"
     },
     {
       "screen": "When something happens: A push is under way",
       "ticket": [
         "tags-bazv"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/news-push.ts"
     },
     {
       "screen": "When something happens: Your week, on Mondays",
@@ -625,7 +625,7 @@
       "ticket": [
         "tags-70ck"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-present.ts"
     },
     {
       "screen": "What to try: End of day",
@@ -649,7 +649,7 @@
       "ticket": [
         "tags-7e00"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-about.ts"
     },
     {
       "screen": "What to try: A bigger project",
@@ -657,7 +657,7 @@
       "ticket": [
         "tags-ymcc"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-project.ts"
     },
     {
       "screen": "What to try: Steps for a production push",
@@ -665,7 +665,7 @@
       "ticket": [
         "tags-bazv"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-push.ts"
     },
     {
       "screen": "What to try: Snooze until something happens",
@@ -673,7 +673,7 @@
       "ticket": [
         "tags-bqyu"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-until.ts"
     },
     {
       "screen": "What to try: Search by when",
@@ -681,7 +681,7 @@
       "ticket": [
         "tags-smwq"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-when.ts"
     },
     {
       "screen": "What to try: Save a quote",
@@ -705,7 +705,7 @@
       "ticket": [
         "tags-teus"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-pile.ts"
     },
     {
       "screen": "What to try: Pick up where you left off",

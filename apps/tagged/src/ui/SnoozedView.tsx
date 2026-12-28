@@ -142,7 +142,9 @@ export function SnoozedView({
                     ? 'could not wake'
                     : s.wakeAt <= t
                       ? 'waking soon'
-                      : `wakes ${formatWake(s.wakeAt, t)}`}
+                      : s.until
+                        ? `until ${s.until}, or ${formatWake(s.wakeAt, t)}`
+                        : `wakes ${formatWake(s.wakeAt, t)}`}
                 </span>
                 <div className="flex gap-1 shrink-0">
                   <button

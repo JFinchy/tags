@@ -1,0 +1,19 @@
+/* Over `.form label`, which is for a label above its field. */
+.tagged-next .form label.pickline {
+  display: flex;
+  gap: 10px;
+  max-width: none;
+  font-weight: 500;
+  cursor: pointer;
+}
+.tagged-next .pickline small {
+  font-weight: 400;
+  color: var(--soft);
+}
+/* The space above comes from the form. */
+.tagged-next .form h3.kind {
+  margin-top: 0;
+}
+.tagged-next .form .none {
+  display: none;
+}

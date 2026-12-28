@@ -6,9 +6,11 @@
 import { LATER_KEY } from '../domain/context/news-later';
 import type { TaggedDb } from '../domain/db';
 import { readGithubSettings } from '../domain/github/settings';
+import { readRunning } from '../domain/project/run';
 import { UI_MOVED_KEY } from '../domain/settings/ui-next';
 import { cyrb53 } from '../domain/snapshots/capture';
-import { BACK_BADGE_KEY } from '../domain/snooze/snooze';
+import { BACK_BADGE_KEY, BACK_WHY_KEY } from '../domain/snooze/snooze';
+import { happenedText, spaceNames } from '../domain/snooze/until';
 import { readPresentingState } from '../domain/visibility/filter';
 import { pendingRenames } from '../domain/workspaces/links';
 import type { ChromeApi } from '../platform/chrome-api';
@@ -32,6 +34,7 @@ export const NEWS_ORDER = [
   'setup',
   'learned',
   'nested',
+  'run',
 ] as const;
 export type NewsKind = (typeof NEWS_ORDER)[number];
 
@@ -45,6 +48,8 @@ export interface NewsItem {
   go?: FullSpot | 'tags';
   /** This place may not do it: the button opens the full page, where the line is as well. */
   full?: true;
+  /** The steps that are going (`tags-bazv`). `step` is the next one, if any is left. */
+  steps?: { id: string; name: string; done: number; total: number; step?: string; next?: string };
 }
 
 type None = Record<string, never>;
@@ -95,6 +100,19 @@ const isLater = (later: Later, id: string, now: number) => {
   return l !== undefined && (l.until === undefined || now < l.until);
 };
 
+/** "Pull request 482 was merged. “X” is back, as you asked." Not when others came back as well. */
+async function askedFor({ api, db }: NewsDeps, n: number): Promise<string | undefined> {
+  const why = (await db.meta.get(BACK_WHY_KEY))?.value;
+  // Everything back since the last look has to be this one snooze.
+  if (!Array.isArray(why) || why.length !== 1 || (await readPresentingState(api)).on) return;
+  const row = await db.snoozes.get(String(why[0]));
+  if (!row || row.reopened !== n) return;
+  const what = happenedText(row, await spaceNames(db));
+  const it =
+    row.items.length === 1 ? `“${row.items[0]?.title}” is` : count(n, 'tab is', 'tabs are');
+  return what && `${what}. ${it} back, as you asked.`;
+}
+
 const SOURCES: Record<
   NewsKind,
   (deps: NewsDeps, call: Call) => Promise<Found | Found[] | undefined>
@@ -144,14 +162,15 @@ const SOURCES: Record<
     };
   },
 
-  async back({ db }) {
+  async back(deps) {
+    const { db } = deps;
     const n = (await db.meta.get(BACK_BADGE_KEY))?.value;
     if (typeof n !== 'number' || n <= 0) return undefined;
     return {
       id: `back:${n}`,
       quietFor: 0,
-      text: `${count(n, 'tab is', 'tabs are')} back from snooze.`,
-      drop: () => db.meta.delete(BACK_BADGE_KEY),
+      text: (await askedFor(deps, n)) ?? `${count(n, 'tab is', 'tabs are')} back from snooze.`,
+      drop: () => db.meta.bulkDelete([BACK_BADGE_KEY, BACK_WHY_KEY]),
     };
   },
 
@@ -283,6 +302,32 @@ const SOURCES: Record<
       drop: () => call('tags.dismissNote', {}),
     };
   },
+
+  async run({ db, isPrivate }, call) {
+    const running = await readRunning(db, isPrivate);
+    if (!running) return undefined;
+    const { run, workspace, steps, done, next } = running;
+    const { id, name } = workspace;
+    return {
+      // One id for each step, so that a second press does not tick the one after it.
+      id: `run:${run.at}:${next?.id ?? 'done'}`,
+      text: `${name}: ${done} of ${steps.length}. ${next ? `Next: ${next.text}` : 'Every step is done.'}`,
+      steps: {
+        id,
+        name,
+        done,
+        total: steps.length,
+        ...(next ? { step: next.id, next: next.text } : {}),
+      },
+      ...(next
+        ? {
+            yes: 'Done',
+            inDialog: true,
+            run: async () => (await call('project.tick', { id, step: next.id, on: true })).summary,
+          }
+        : {}),
+    };
+  },
 };
 
 export function createNewsHandlers<D extends NewsDeps, C extends { place?: Place }>(wire: {
@@ -334,7 +379,7 @@ export function createNewsHandlers<D extends NewsDeps, C extends { place?: Place
           console.error(`[tagged] news: ${kind}`, e);
         }
         if (!found) continue;
-        const { id, text, yes, go, inDialog } = found;
+        const { id, text, yes, go, inDialog, steps } = found;
         const full = here.place === 'dialog' && yes !== undefined && !inDialog;
         return {
           item: {
@@ -344,6 +389,7 @@ export function createNewsHandlers<D extends NewsDeps, C extends { place?: Place
             ...(yes ? { yes } : {}),
             ...(go ? { go } : {}),
             ...(full ? { full: true } : {}),
+            ...(steps ? { steps } : {}),
           },
         };
       }

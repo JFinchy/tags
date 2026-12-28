@@ -26,6 +26,7 @@ import { LAYOUT_UNDO_KEY } from '../layouts/tile';
 import { clearFolderTagState } from '../onboarding/folder-tags';
 import { SETUP_KEY } from '../onboarding/setup-state';
 import { LOW_POWER_LOG_KEY } from '../performance/low-power';
+import { RUN_KEY } from '../project/run';
 import { READING_PREFS_KEY } from '../reading/prefs';
 import { READING_UNDO_KEY } from '../reading/store';
 import { RETRIEVAL_META_KEY } from '../retrieval/counter';
@@ -36,6 +37,7 @@ import { UI_NEXT_KEY } from '../settings/ui-next';
 import { LAST_SWEEP_KEY } from '../shelf/activity';
 import { GROUP_TRIM_PREFIX } from '../shelf/group-shelf';
 import { ROUTE_STATE_KEY } from '../sites/routing';
+import { OPENED_WORKSPACE_KEY } from '../snooze/until';
 import { NOTE_KEY } from '../tags/finish';
 import { PENDING_KEY, UNDO_KEY } from '../tags/subtree';
 import { isHttpUrl, normalisedKey, stripCredentials } from '../url-key';
@@ -185,6 +187,7 @@ export function resetData(deps: ResetDeps): Promise<ResetResult> {
             READING_UNDO_KEY,
             SETUP_KEY,
             LATER_KEY,
+            RUN_KEY,
           ]);
           await db.meta.where('key').startsWith(GROUP_TRIM_PREFIX).delete();
           // A page still asking "Leave site?" would bring its tags and its group back once it
@@ -211,13 +214,13 @@ export function resetData(deps: ResetDeps): Promise<ResetResult> {
           TAG_OFFERS_KEY,
           LAYOUT_UNDO_KEY,
           ROUTE_STATE_KEY,
-          PRESENTING_STATE_KEY,
           AUTO_USERS_KEY,
           DUPLICATE_CLOSED_KEY,
           LINK_HOLDS_KEY,
           ACTIVE_WORKSPACE_KEY,
+          OPENED_WORKSPACE_KEY,
         ]);
-        await api.storage.local.remove(CRASH_KEY);
+        await api.storage.local.remove([CRASH_KEY, PRESENTING_STATE_KEY]);
         await api.storage.local.remove([
           RECORDS_KEY,
           ADOPTED_KEY,

@@ -296,12 +296,14 @@ export async function mergeIntoDb(
       groups: await keysOf(db.stashedGroups),
     };
     // ---- workspaces: local wins; the file fills a missing emoji or note ----
-    for (const w of data.workspaces) {
+    for (const { kinds, steps, lastRun, ...w } of data.workspaces) {
       const mine = await findByName(db, w.name);
       if (mine) {
         const gaps = {
           ...(!mine.emoji && w.emoji ? { emoji: w.emoji } : {}),
           ...(!mine.note && w.note ? { note: w.note } : {}),
+          ...(mine.kinds === undefined && kinds ? { kinds } : {}),
+          ...(!mine.steps && steps ? { steps, ...(lastRun ? { lastRun } : {}) } : {}),
         };
         if (Object.keys(gaps).length > 0) await db.workspaces.update(mine.id, gaps);
         out.workspacesKept += 1;
@@ -311,7 +313,12 @@ export async function mergeIntoDb(
         out.workspacesOverLimit += 1;
         continue;
       }
-      await saveWorkspace(db, w, Date.now());
+      const added = await saveWorkspace(db, w, Date.now());
+      await db.workspaces.update(added.id, {
+        ...(kinds ? { kinds } : {}),
+        ...(steps ? { steps } : {}),
+        ...(steps && lastRun ? { lastRun } : {}),
+      });
       out.workspacesAdded += 1;
     }
     // ---- tags ----
@@ -638,6 +645,10 @@ export async function importExport(
     await deps.sites.ready();
     data.reading = data.reading.filter((r) => !deps.sites.isPrivateUrl(r.key));
     data.refusals = data.refusals.filter((r) => !deps.sites.isPrivateUrl(r.key));
+    data.workspaces = data.workspaces.map(({ steps, lastRun, ...w }) => {
+      const kept = steps?.filter((s) => !deps.sites.isPrivateUrl(s.url)) ?? [];
+      return kept.length > 0 ? { ...w, steps: kept, ...(lastRun ? { lastRun } : {}) } : w;
+    });
     // Addresses and presets say where Tagged takes a tab and what it adds there: settings.
     const skipped: Pick<ImportReport, 'environmentsSkipped' | 'presetsSkipped'> = {};
     if (!options.includeSettings) {

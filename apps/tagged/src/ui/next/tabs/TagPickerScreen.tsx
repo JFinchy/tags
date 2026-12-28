@@ -8,7 +8,7 @@ import { tagNamesFromInput } from './helpers';
 
 interface TagPickerScreenProps {
   transport: PaletteTransport;
-  targets: readonly TabListItem[];
+  targets: ReadonlyArray<Pick<TabListItem, 'url' | 'title' | 'tags'>>;
   onBack: () => void;
   onDone: (summary: string) => void;
 }

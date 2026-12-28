@@ -11,10 +11,13 @@ export function NewsLine({
   transport,
   onGo,
   onSaid,
+  onSteps,
 }: {
   transport: PaletteTransport;
   onGo: (where: FullSpot | 'tags') => void;
   onSaid: (text: string, step?: string | undefined) => void;
+  /** All steps of the workspace that is going, or straight to the page of one (`tags-bazv`). */
+  onSteps: (id: string, step?: string) => void;
 }) {
   const { value, load } = useLoad(transport, 'news.get', ['groups', 'saved', 'settings']);
   const { busy, run } = useRun();
@@ -25,6 +28,7 @@ export function NewsLine({
   }, [load]);
 
   const item = value?.item;
+  const steps = item?.steps;
   const send = (work: (item: NewsItem) => Promise<void>) =>
     run(async () => {
       if (!item) return undefined;
@@ -51,26 +55,44 @@ export function NewsLine({
     <div aria-live="polite">
       {item ? (
         <div className="offer" data-part="offer">
-          <span>{item.text}</span>
+          {steps ? (
+            <span>
+              <b>
+                {steps.name}: {steps.done} of {steps.total}.
+              </b>{' '}
+              {steps.next ? `Next: ${steps.next}` : 'Every step is done.'}
+            </span>
+          ) : (
+            <span>{item.text}</span>
+          )}
+          {steps?.step ? (
+            <Button onClick={() => onSteps(steps.id, steps.step)}>Open it</Button>
+          ) : null}
           {/* Keyed by the item: the next one is another button, which a double click must not press. */}
           {item.yes ? (
             <Button key={item.id} disabled={busy} {...pressOnce(yes)}>
               {item.yes}
             </Button>
           ) : null}
-          <LinkButton
-            key={`${item.id} later`}
-            className="small"
-            disabled={busy}
-            {...pressOnce(
-              () =>
-                void send(async ({ id }) => {
-                  await transport.send('news.later', { id });
-                })
-            )}
-          >
-            {item.yes ? 'Not now' : 'OK'}
-          </LinkButton>
+          {steps ? (
+            <LinkButton className="small" onClick={() => onSteps(steps.id)}>
+              {steps.step ? 'All steps' : 'Finish'}
+            </LinkButton>
+          ) : (
+            <LinkButton
+              key={`${item.id} later`}
+              className="small"
+              disabled={busy}
+              {...pressOnce(
+                () =>
+                  void send(async ({ id }) => {
+                    await transport.send('news.later', { id });
+                  })
+              )}
+            >
+              {item.yes ? 'Not now' : 'OK'}
+            </LinkButton>
+          )}
         </div>
       ) : null}
     </div>

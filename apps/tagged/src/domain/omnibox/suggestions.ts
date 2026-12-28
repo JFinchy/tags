@@ -1,5 +1,6 @@
 import type { OmniboxSuggestResult } from '../../platform/chrome-api';
 import { parse, type RankedResult } from '../palette';
+import type { SeenPage } from '../tabs/list';
 
 /**
  * Omnibox suggestions for the keyword `t` (reset proposal §7.1, §7.8): a PURE function from the
@@ -19,6 +20,14 @@ import { parse, type RankedResult } from '../palette';
  *
  * Text is truncated by code point, so a surrogate pair is never cut in half.
  */
+
+/** A page from an earlier session, found by its day (`tags-smwq`): neither open nor saved. */
+export interface SeenResult {
+  kind: 'seen';
+  key: string;
+  page: Pick<SeenPage, 'id' | 'windowId' | 'tabIndex' | 'url' | 'title'>;
+}
+export type OmniboxResult = RankedResult | SeenResult;
 
 /** Chrome shows about eight rows; more are wasted work. */
 export const OMNIBOX_LIMIT = 8;
@@ -124,7 +133,13 @@ function highlight(text: string, terms: readonly string[]): string {
 export const tabToken = (tabId: number): string => `tab:${tabId}`;
 export const pageToken = (key: string): string => `page:${key}`;
 
-export type OmniboxToken = { kind: 'tab'; tabId: number } | { kind: 'page'; key: string };
+export const seenToken = (p: SeenResult['page']): string =>
+  `seen:${p.id}:${p.windowId}:${p.tabIndex}`;
+
+export type OmniboxToken =
+  | { kind: 'tab'; tabId: number }
+  | { kind: 'page'; key: string }
+  | { kind: 'seen'; id: string; windowId: number; tabIndex: number };
 
 /**
  * Reads a `content` string back into a token, or `undefined` for anything else (which the worker
@@ -136,6 +151,15 @@ export function parseToken(content: string): OmniboxToken | undefined {
   if (tab) {
     const tabId = Number(tab[1]);
     return Number.isSafeInteger(tabId) ? { kind: 'tab', tabId } : undefined;
+  }
+  const seen = /^seen:([\w-]{1,100}):(\d{1,15}):(\d{1,6})$/.exec(content);
+  if (seen) {
+    return {
+      kind: 'seen',
+      id: seen[1] as string,
+      windowId: Number(seen[2]),
+      tabIndex: Number(seen[3]),
+    };
   }
   if (content.startsWith('page:') && content.length > 5 && content.length <= MAX_TOKEN) {
     return { kind: 'page', key: content.slice(5) };
@@ -182,7 +206,7 @@ function row(
  */
 export function omniboxSuggestions(
   text: string,
-  ranked: readonly RankedResult[],
+  ranked: readonly OmniboxResult[],
   limit = OMNIBOX_LIMIT
 ): OmniboxSuggestResult[] {
   const terms = parse(text).terms.filter((t) => t.length > 0);
@@ -215,6 +239,8 @@ export function omniboxSuggestions(
           r.shelved ? 'shelved' : undefined
         )
       );
+    } else if (r.kind === 'seen') {
+      out.push(row(seenToken(r.page), 'Not saved', r.page.title, r.page.url, [], terms));
     }
   }
   return out;

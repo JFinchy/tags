@@ -23,8 +23,9 @@ function setup(items: Array<NewsItem | null>, more: Record<string, unknown> = {}
   });
   const onGo = vi.fn();
   const onSaid = vi.fn();
-  render(<NewsLine transport={f.transport} onGo={onGo} onSaid={onSaid} />);
-  return { ...f, onGo, onSaid };
+  const onSteps = vi.fn();
+  render(<NewsLine transport={f.transport} onGo={onGo} onSaid={onSaid} onSteps={onSteps} />);
+  return { ...f, onGo, onSaid, onSteps };
 }
 const button = (name: string) => screen.findByRole('button', { name });
 
@@ -50,6 +51,24 @@ describe('the line for news', () => {
     fireEvent.click(await button('OK'));
     await waitFor(() => expect(document.querySelector('.offer')).toBeNull());
     expect(argsOf('news.later')).toEqual([{ id: 'crash:1' }, { id: 'back:2' }]);
+  });
+
+  it('shows the next step with its page, Done and all steps, and no “Not now”', async () => {
+    const steps = { id: 'w', name: 'Push', done: 1, total: 6, step: 's2', next: 'Sign in' };
+    const next: NewsItem = { id: 'run:1:s2', kind: 'run', text: 'Push', yes: 'Done', steps };
+    const last = { id: 'w', name: 'Push', done: 6, total: 6 };
+    const over: NewsItem = { id: 'run:1:done', kind: 'run', text: 'Push', steps: last };
+    const { onSteps, argsOf } = setup([next, over]);
+    await screen.findByText('Next: Sign in');
+    expect(screen.queryByRole('button', { name: 'Not now' })).toBeNull();
+    fireEvent.click(await button('Open it'));
+    fireEvent.click(await button('All steps'));
+    expect(onSteps.mock.calls).toEqual([['w', 's2'], ['w']]);
+    fireEvent.click(await button('Done'));
+    await screen.findByText('Every step is done.');
+    expect(argsOf('news.do')).toEqual([{ id: 'run:1:s2' }]);
+    await button('Finish');
+    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
   });
 
   it('the rest of a double click answers nothing', async () => {

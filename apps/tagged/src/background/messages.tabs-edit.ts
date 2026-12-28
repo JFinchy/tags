@@ -891,7 +891,9 @@ export function createTabsEditHandlers<Ctx>(guards: {
         site: mySite,
         private: false,
         ...(note !== undefined ? { note } : {}),
-        ...(!presenting && excerpt?.text ? { description: excerpt.text.slice(0, 420) } : {}),
+        ...(!visibility.isPresenting && excerpt?.text
+          ? { description: excerpt.text.slice(0, 420) }
+          : {}),
         tags: tagItems,
         related,
         ...(reading

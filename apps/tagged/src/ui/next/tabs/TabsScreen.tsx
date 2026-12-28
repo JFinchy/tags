@@ -21,11 +21,13 @@ import type {
   TabListSort,
   TabsListResult,
 } from '../../../domain/tabs/list';
+import { whenOf, withoutDates } from '../../../domain/tabs/when';
 import type { PaletteTransport } from '../../runtime-client';
 import type { PaletteSurface } from '../../TaggedApp';
 import { Icon } from '../icons';
 import { captureRowRects, glideRows, MotionController, swingTag } from '../motion';
 import { Button, EmptyState, Fav, Menu, type MenuItem, Tag } from '../parts';
+import { Held } from '../presenting/Held';
 import type { PageScreens } from '../settings/kit';
 import type { SiteTab } from '../site/SiteScreen';
 import { useLoad } from '../use-rpc';
@@ -53,6 +55,7 @@ import { PeekPanel } from './PeekPanel';
 import { SelectionBar } from './SelectionBar';
 import { TagRack } from './TagRack';
 import { VirtualList } from './VirtualList';
+import { resultCount, seenDetail, WhenLine } from './WhenLine';
 import './tabs.css';
 
 import type { SubModal } from './modals';
@@ -65,22 +68,37 @@ const LAYOUT_KEYS: readonly TabsLayout[] = ['big', 'short', 'grid'];
 const openTabIds = (list: readonly TabListItem[]) =>
   list.filter((t) => t.open && t.tabId !== undefined).map((t) => t.tabId as number);
 
+export type TagTarget = Pick<TabListItem, 'url' | 'title' | 'tags'>;
+
 export interface TabsScreenProps {
   surface: PaletteSurface;
   transport: PaletteTransport;
   look?: LookSettings;
   onLook?: (next: LookSettings) => void;
   onOpenFull?: (spot: FullSpot) => Promise<void>;
+  /** A screen of this view covers the list, so that no view is the current one. */
+  onCovered?: (covered: boolean) => void;
   onSite?: (tab?: SiteTab) => void;
   loadPages?: () => Promise<PageScreens>;
   onAsk?: (text: string) => void;
+  /** Opens the screen that chooses what to show, or starts and stops right away. */
+  onPresent?: (choose: boolean) => void;
+  /** Everything about a page; without one, about the page Tagged was opened over. */
+  onAbout?: (url?: string) => void;
+  /** The steps of a workspace. */
+  onSteps?: (id: string) => void;
+  /** The page to tag at once: Tagged was opened with the key for that. */
+  tagNow?: TagTarget | undefined;
+  /** Taken: coming back to this view must not ask again. */
+  onTagNow?: () => void;
   /** The one line for news, above the list. */
   news?: ReactNode;
   onOpenShortcuts: () => void;
   onOpenSettings: () => void;
   onCloseDialog: () => Promise<void>;
   onSwitchWorkspace?: (wsId: string, wsName: string) => Promise<void>;
-  onSaid: (message: string) => void;
+  /** `step`: the one in History that Undo takes back. */
+  onSaid: (message: string, step?: string) => void;
   onProblem: (message: string) => void;
 }
 
@@ -102,10 +120,16 @@ export function TabsScreen({
   transport,
   look,
   onLook,
+  onCovered,
   onOpenFull,
   onSite,
   loadPages,
   onAsk,
+  onPresent,
+  onAbout,
+  onSteps,
+  tagNow,
+  onTagNow,
   news,
   onOpenShortcuts,
   onCloseDialog,
@@ -138,6 +162,8 @@ export function TabsScreen({
   const [filter, setFilter] = useState<TabListFilter>(initialHash.filter ?? 'all');
   const [query, setQuery] = useState(initialHash.query ?? '');
   const [chips, setChips] = useState<SearchChip[]>([]);
+  /** Date words that are meant as words, for as long as they are in the search. */
+  const [plainWords, setPlainWords] = useState<string[]>([]);
   const [includedTag, setIncludedTag] = useState<string | undefined>(initialHash.tag);
   const [excludedTags, setExcludedTags] = useState<string[]>([]);
   const [workspaceId, setWorkspaceId] = useState<string | undefined>(initialHash.workspaceId);
@@ -150,6 +176,11 @@ export function TabsScreen({
   const [peekOpen, setPeekOpen] = useState(false);
   const [hoverTag, setHoverTag] = useState<string | undefined>();
   const [sub, setSub] = useState<SubModal | { kind: 'addlinks' }>({ kind: 'none' });
+  useEffect(() => {
+    if (!tagNow) return;
+    setSub({ kind: 'tags', targets: [tagNow as TabListItem] });
+    onTagNow?.();
+  }, [tagNow, onTagNow]);
   const [rowMenu, setRowMenu] = useState<{ item: TabListItem; x: number; y: number } | null>(null);
   const [dragId, setDragId] = useState<string | undefined>();
   const [dropTarget, setDropTarget] = useState<{ id: string; after: boolean } | null>(null);
@@ -168,7 +199,13 @@ export function TabsScreen({
   const [prefixRows, setPrefixRows] = useState<PrefixRow[]>([]);
   const [meaningRows, setMeaningRows] = useState<TabListItem[]>([]);
   const [workspaces, setWorkspaces] = useState<
-    Array<{ id: string; name: string; color?: TagColor; count: number }>
+    Array<{
+      id: string;
+      name: string;
+      color?: TagColor;
+      count: number;
+      steps?: { total: number; done?: number };
+    }>
   >([]);
 
   const searchRef = useRef<HTMLInputElement>(null);
@@ -235,13 +272,15 @@ export function TabsScreen({
   }, [filter, includeSaved, includedTag, isFull, query, workspaceId]);
 
   const isPrefix = /^[>@!]/.test(query);
+  const searched = withoutDates(query, plainWords);
+  const dated = !isPrefix && whenOf(searched, 0) !== undefined;
   const chipArgs = useMemo(() => chips.map(chipToQueryArg), [chips]);
 
   const listArgs = useMemo(
     () => ({
       filter,
       sort,
-      ...(query && !isPrefix ? { query } : {}),
+      ...(searched && !isPrefix ? { query: searched } : {}),
       ...(chipArgs.length > 0 ? { chips: chipArgs } : {}),
       ...(includedTag ? { tag: includedTag } : {}),
       ...(excludedTags.length > 0 ? { excludeTags: excludedTags } : {}),
@@ -257,8 +296,8 @@ export function TabsScreen({
       includeSaved,
       includedTag,
       isPrefix,
-      query,
       savedLimit,
+      searched,
       sort,
       workspaceId,
     ]
@@ -272,6 +311,8 @@ export function TabsScreen({
   );
   const data: TabsListResult | undefined = loaded.value;
   const reload = loaded.load;
+  const presenting = data?.presenting === true;
+  const when = dated ? whenOf(searched, data?.now ?? Date.now()) : undefined;
 
   // Load workspace names for sidebar & @ prefix.
   useEffect(() => {
@@ -285,6 +326,7 @@ export function TabsScreen({
             name: w.name,
             color: w.color,
             count: w.preview.matched.length,
+            ...(w.steps ? { steps: w.steps } : {}),
           }))
         );
       },
@@ -321,6 +363,40 @@ export function TabsScreen({
                   },
                 ]
               : []),
+            ...(onPresent
+              ? [
+                  {
+                    id: 'local:present',
+                    title: presenting ? 'Stop presenting' : 'Start presenting',
+                    shortcut: '⌥K',
+                    run: async () => onPresent(false),
+                  },
+                  {
+                    id: 'local:present-choose',
+                    title: 'Choose what to show while presenting',
+                    run: async () => onPresent(true),
+                  },
+                ]
+              : []),
+            ...(onAbout
+              ? [
+                  {
+                    id: 'local:about',
+                    title: 'Everything about this page',
+                    shortcut: '⌥J',
+                    run: async () => onAbout(),
+                  },
+                ]
+              : []),
+            ...(onSteps && !presenting
+              ? workspaces
+                  .filter((w) => w.steps)
+                  .map((w) => ({
+                    id: `local:steps:${w.id}`,
+                    title: `${w.steps?.done === undefined ? 'Start' : 'Continue'} ${w.name}`,
+                    run: async () => onSteps(w.id),
+                  }))
+              : []),
             {
               id: 'local:reading',
               title: 'Show to read',
@@ -334,6 +410,14 @@ export function TabsScreen({
               title: 'Earlier sessions',
               run: async () => {
                 setSub({ kind: 'sessions' });
+                setQuery('');
+              },
+            },
+            {
+              id: 'local:pile',
+              title: 'Paste a pile of links',
+              run: async () => {
+                setSub({ kind: 'pile', text: '' });
                 setQuery('');
               },
             },
@@ -426,7 +510,7 @@ export function TabsScreen({
     }
 
     setPrefixRows([]);
-    if (query.trim().length >= 3) {
+    if (query.trim().length >= 3 && !dated) {
       transport.send('meaning.query', { input: query, chips: chipArgs }).then(
         (res) => {
           if (seq !== seqRef.current) return;
@@ -467,11 +551,16 @@ export function TabsScreen({
     }
   }, [
     chipArgs,
+    dated,
     isDialog,
     isFull,
     onCloseDialog,
     onOpenFull,
+    onAbout,
+    onSteps,
     onAsk,
+    onPresent,
+    presenting,
     onSaid,
     onSwitchWorkspace,
     query,
@@ -522,8 +611,27 @@ export function TabsScreen({
   }, [activeItem, visibleSelected]);
 
   // Create offers when typing non-prefix text (`tags-pukj`).
-  const canCreate = Boolean(query.trim()) && !isPrefix && !query.trim().startsWith('-');
+  const seen = useMemo(() => (dated ? (data?.seen ?? []) : []), [data, dated]);
+  const canCreate = !dated && Boolean(query.trim()) && !isPrefix && !query.trim().startsWith('-');
   const createOffers = useMemo(() => {
+    if (dated)
+      return seen.map((p) => ({
+        id: `seen:${p.key}`,
+        title: p.title,
+        sub: seenDetail(p, data?.now ?? 0),
+        run: async () => {
+          const { id, windowId, tabIndex } = p;
+          try {
+            onSaid(
+              (await transport.send('snapshots.restoreTab', { id, windowId, tabIndex })).summary
+            );
+            if (isDialog) await onCloseDialog();
+            else await reload();
+          } catch {
+            onProblem('Could not open that page.');
+          }
+        },
+      }));
     if (!canCreate) return [];
     const raw = query.trim();
     const label = raw.replace(/^#+/, '');
@@ -583,7 +691,21 @@ export function TabsScreen({
       });
     }
     return offers;
-  }, [canCreate, onAsk, onSaid, query, reload, targets, transport]);
+  }, [
+    canCreate,
+    data,
+    dated,
+    isDialog,
+    onAsk,
+    onCloseDialog,
+    onProblem,
+    onSaid,
+    query,
+    reload,
+    seen,
+    targets,
+    transport,
+  ]);
 
   const openItem = useCallback(
     async (item: TabListItem) => {
@@ -697,6 +819,11 @@ export function TabsScreen({
     [onProblem, onSaid, reload]
   );
 
+  const covered = sub.kind !== 'none';
+  useEffect(() => {
+    onCovered?.(covered);
+    return () => onCovered?.(false);
+  }, [covered, onCovered]);
   const closeSub = () => setSub({ kind: 'none' });
 
   const saveAndClose = useCallback(
@@ -865,7 +992,7 @@ export function TabsScreen({
           if (slot) {
             e.preventDefault();
             void toggleTagOnTargets(slot.name);
-          }
+          } else if (presenting) onSaid('Not shown while you present.');
           return;
         }
         const stop = (fn: () => void) => {
@@ -889,6 +1016,8 @@ export function TabsScreen({
           return stop(() => persistLook({ layout: cycleValue(LAYOUT_KEYS, layout) }));
         if (e.code === 'KeyA') return stop(() => setSelectedIds(items.map((it) => it.id)));
         const first = targets[0];
+        if (e.code === 'KeyJ' && onAbout)
+          return stop(() => onAbout(isPrefix ? undefined : first?.url));
         if (!first) return;
         if (e.code === 'KeyL') return stop(() => setSub({ kind: 'tags', targets }));
         if (e.code === 'KeyG')
@@ -931,6 +1060,7 @@ export function TabsScreen({
     items,
     layout,
     nudgeRow,
+    onAbout,
     onSaid,
     openItem,
     peekOpen,
@@ -943,6 +1073,7 @@ export function TabsScreen({
     saveAndClose,
     selectedIds.length,
     sort,
+    presenting,
     sub.kind,
     targets,
     toggleReading,
@@ -953,7 +1084,7 @@ export function TabsScreen({
     focusSearch,
   ]);
 
-  const words = useMemo(() => searchWordsForHighlight(query), [query]);
+  const words = useMemo(() => (dated ? [] : searchWordsForHighlight(query)), [dated, query]);
   const tagColors = data?.tagColors ?? {};
   const counts = data?.counts ?? {
     all: 0,
@@ -982,7 +1113,7 @@ export function TabsScreen({
     const ageText = item.snooze
       ? item.snooze.failed
         ? 'Could not wake'
-        : `Until ${formatWakeTime(item.snooze.wakeAt)}`
+        : `Until ${item.snooze.until ?? formatWakeTime(item.snooze.wakeAt)}`
       : formatAge(item, data?.now ?? Date.now());
 
     return (
@@ -1172,6 +1303,9 @@ export function TabsScreen({
     );
   };
 
+  if ((sub.kind === 'sessions' || sub.kind === 'pile') && presenting)
+    return <Held onBack={closeSub} />;
+
   // Sub-screens (single lazy chunk keeps the dialog small)
   if (sub.kind === 'addlinks') {
     const AddLinks = pageTools?.AddLinksScreen;
@@ -1201,10 +1335,10 @@ export function TabsScreen({
     );
   }
   if (sub.kind !== 'none') {
-    const done = (msg: string, clear = false) => {
+    const done = (msg: string, clear = false, step?: string) => {
       closeSub();
       if (clear) setSelectedIds([]);
-      onSaid(msg);
+      onSaid(msg, step);
       void reload();
     };
     return (
@@ -1214,6 +1348,8 @@ export function TabsScreen({
           transport={transport}
           onBack={closeSub}
           onDone={done}
+          onSaid={onSaid}
+          onGithub={() => void onOpenFull?.('github')}
           onGroupOrSpace={async (mode, name, color, list) => {
             if (mode === 'group') {
               const res = await transport.send('tabs.group', {
@@ -1258,6 +1394,7 @@ export function TabsScreen({
     ? [
         mi('open', 'Open', '↵', () => void openItem(rm)),
         mi('peek', 'Peek', 'space', () => setPeekOpen(true)),
+        ...(onAbout ? [mi('about', 'Everything about this', 'J', () => onAbout(rm.url))] : []),
         mi('tags', 'Add tags', 'L', () => setSub({ kind: 'tags', targets: [rm] })),
         mi(
           'read',
@@ -1395,6 +1532,22 @@ export function TabsScreen({
     ) : null;
 
   const newsNode = query ? null : news;
+  const whenLine =
+    when || searched !== query ? (
+      <WhenLine
+        when={when}
+        onWord={(word) => {
+          setPlainWords((p) => [...p, word.toLowerCase()]);
+          setActiveIndex(0);
+          focusSearch();
+        }}
+        onDate={() => {
+          setPlainWords([]);
+          setActiveIndex(0);
+          focusSearch();
+        }}
+      />
+    ) : null;
   const mainColumn = (
     <div className="tabs-main">
       {isFull ? newsNode : null}
@@ -1427,6 +1580,8 @@ export function TabsScreen({
             const next = e.target.value;
             typingRef.current = true;
             setQuery(next);
+            // Set aside for this word only: once it is gone, the next one is a date again.
+            if (plainWords.length > 0 && withoutDates(next, plainWords) === next) setPlainWords([]);
             setActiveIndex(0);
             setMeaningRows([]);
             if (!/^[>@!]/.test(next)) setPrefixRows([]);
@@ -1436,6 +1591,12 @@ export function TabsScreen({
             }, 150);
           }}
           onKeyDown={handleKeyPress}
+          onPaste={(e) => {
+            const text = e.clipboardData.getData('text');
+            if (new Set(text.match(/https?:\/\/[^\s<>"'`,;)\]]+/gi)).size < 2) return;
+            e.preventDefault();
+            setSub({ kind: 'pile', text });
+          }}
         />
       </div>
       {isFull ? null : newsNode}
@@ -1508,12 +1669,28 @@ export function TabsScreen({
           <strong>
             {items.length} {items.length === 1 ? 'page' : 'pages'}
           </strong>
+          {whenLine}
           {listActionLabel ? (
             <button type="button" className="link" data-part="link" onClick={openListAction}>
               {listActionLabel}
             </button>
           ) : null}
           {sortLayoutControls}
+        </div>
+      ) : null}
+
+      {!isFull && !isPrefix && whenLine ? (
+        <div className="list-head" data-part="list-head">
+          {items.length + seen.length > 0 ? (
+            <strong>{resultCount(items.length, seen.length)}</strong>
+          ) : (
+            <span className="soft">
+              {when
+                ? 'Nothing open or saved from then'
+                : 'Nothing found. Name something new below.'}
+            </span>
+          )}
+          {whenLine}
         </div>
       ) : null}
 
@@ -1585,15 +1762,19 @@ export function TabsScreen({
             Loading…
           </p>
         ) : items.length === 0 && createOffers.length === 0 ? (
-          <EmptyState
-            message={
-              query || chips.length > 0 || workspaceId || includedTag
-                ? 'Nothing matches.'
-                : (EMPTY_FILTER_TEXT[filter] ?? 'Nothing here.')
-            }
-            actionLabel={listActionLabel}
-            onAction={listActionLabel ? openListAction : undefined}
-          />
+          when && !isFull ? null : (
+            <EmptyState
+              message={
+                when
+                  ? 'Nothing open or saved from then.'
+                  : query || chips.length > 0 || workspaceId || includedTag
+                    ? 'Nothing matches.'
+                    : (EMPTY_FILTER_TEXT[filter] ?? 'Nothing here.')
+              }
+              actionLabel={listActionLabel}
+              onAction={listActionLabel ? openListAction : undefined}
+            />
+          )
         ) : isToRead && pageTools?.ToReadView ? (
           <pageTools.ToReadView
             items={items}

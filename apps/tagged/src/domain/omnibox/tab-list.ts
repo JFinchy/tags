@@ -1,7 +1,7 @@
 import type { RankedResult } from '../palette';
 import { readLookSettings } from '../settings/look-settings';
 import { buildTabList, type TabListDeps, type TabListItem } from '../tabs/list';
-import { OMNIBOX_LIMIT } from './suggestions';
+import { OMNIBOX_LIMIT, type OmniboxResult } from './suggestions';
 
 function resultOf(t: TabListItem): RankedResult {
   const { key, url, title, tags: tagNames } = t;
@@ -22,12 +22,20 @@ function resultOf(t: TabListItem): RankedResult {
 /**
  * What the address bar finds in the new interface (`tags-qqed`): the dialog's own list for the
  * same words, in the dialog's order, without what is private or put away while presenting.
+ * A day in the words ("yesterday") finds what was used then, earlier sessions included.
  * `>`, `@` and `!` are for the dialog, which Enter opens with them.
  */
-export async function searchLikeDialog(deps: TabListDeps, text: string): Promise<RankedResult[]> {
+export async function searchLikeDialog(deps: TabListDeps, text: string): Promise<OmniboxResult[]> {
   const query = text.trim();
   if (!query || /^[>@!]/.test(query)) return [];
   const { sort } = await readLookSettings(deps.api);
-  const { open, saved } = await buildTabList(deps, { query, sort, savedLimit: OMNIBOX_LIMIT });
-  return [...open, ...saved].map(resultOf);
+  const {
+    open,
+    saved,
+    seen = [],
+  } = await buildTabList(deps, { query, sort, savedLimit: OMNIBOX_LIMIT });
+  return [
+    ...[...open, ...saved].map(resultOf),
+    ...seen.map((page): OmniboxResult => ({ kind: 'seen', key: page.key, page })),
+  ];
 }

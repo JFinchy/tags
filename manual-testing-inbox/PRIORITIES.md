@@ -2,6 +2,7 @@
 
 ## Critical
 
+- [ ] Tagged UI-7 Presenting: nothing private shows while you present; and the key for tagging the page you are on - see `tagged-ui7-presenting.md`
 - [ ] Tagged UI-6 the new interface by default: update your own profile, key, going back and forth - see `tagged-ui6-turn-on.md`
 - [ ] Tagged UI-1 & UI-2 Tabs view: tab list, filters, layouts, search/commands, Peek, full page, To read, bulk actions, tag rack, Snooze/sessions, drag reorder, group/workspace, pin/rename/note, side by side (compare with Tabs screens) - see `tagged-ui1-tabs.md`
 - [ ] Tagged UI-3 Tags & Workspaces: nested tags, drag-drop, rename/merge/delete preview, emoji picker, suggested tags, inline workspace rules, safe switch with warning & mood bar, `@` and `⌥⇧1–9` (compare with Tags & Workspaces screens) - see `tagged-ui3-tags-workspaces.md`
@@ -29,6 +30,11 @@
 
 ## Important
 
+- [ ] Tagged UI-8 Steps for a push to production: write, start, follow and finish, with a restart in between - see `tagged-ui8-steps.md`
+- [ ] Tagged UI-8 Everything about this page: what goes with a pull request, with GitHub and without - see `tagged-ui8-about.md`
+- [ ] Tagged release 2, search by when: yesterday, last week, tuesday, in the dialog, full page and address bar - see `tagged-r2-search-when.md`
+- [ ] Tagged release 2, paste a pile of links: save, open, workspace, copy, one Undo - see `tagged-r2-pile.md`
+- [ ] Tagged release 2, snooze until something happens: a merge, a workspace, a website, and the 2-week limit - see `tagged-r2-snooze-until.md`
 - [ ] Tagged UI-6 accessibility: VoiceOver, keyboard, 200% zoom and contrast themes in History, Settings, Site, Ask and News (compare with Settings: All settings) - see `tagged-ui6-accessibility.md`
 - [ ] Closing a page that asks "Leave site?", after a reload - see `tagged-close-notes-after-reload.md`
 - [ ] Tagged UI-1 History screen (compare with Tabs: History, undo any step) - see `tagged-ui1-history.md`
@@ -78,6 +84,7 @@
 
 ## Minor
 
+- [ ] Tagged UI-8 A project sorted by kind: a workspace under pull requests, issues, decisions and more - see `tagged-ui8-project-by-kind.md`
 - [ ] Tagged UI-5 theme picker and workspace tint (compare with Settings: Color themes) - see `tagged-ui5-colors.md`
 - [ ] Tagged UI-0 prototype as the test reference: what `?release=1` hides - see `tagged-ui0-prototype-reference.md`
 - [ ] Memory experiment: one command, about an hour on a quiet computer - see `memory-experiment.md`

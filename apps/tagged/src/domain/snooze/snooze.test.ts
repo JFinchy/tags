@@ -7,12 +7,14 @@ import { createSiteRegistry, type SiteRegistry } from '../sites';
 import { setCommitPolls } from '../snapshots';
 import { replayJournal } from '../stash';
 import { normalisedKey } from '../url-key';
+import { writePresentingState } from '../visibility/filter';
 import {
   cancelSnooze,
   createSnooze,
   listSnoozes,
   MAX_WAKE_ATTEMPTS,
   recoverPendingSnoozes,
+  registerSnooze,
   registerSnoozeNotifications,
   SNOOZE_ALARM,
   type SnoozeDeps,
@@ -1229,5 +1231,37 @@ describe('a wake that keeps failing gives up (attempt cap, backoff)', () => {
     expect(r.woken).toBe(1);
     expect(first.id).not.toBe(second.id);
     expect(await openUrls()).not.toContain(url('b'));
+  });
+});
+
+describe('while presenting (tags-70ck)', () => {
+  const presenting = (on: boolean) =>
+    writePresentingState(env.api, { on, mode: 'except', hideIds: [] });
+
+  it('a snooze that comes due waits, also over a restart, and opens when presenting stops', async () => {
+    const t = add('a');
+    await createSnooze(deps, { tabIds: [t.id], wakeAt: clock + HOUR_MS });
+    await presenting(true);
+    clock += 2 * HOUR_MS;
+    // The worker starts with it due.
+    const first = registerSnooze({ ...deps, api: env.api });
+    await first.ready;
+    expect(await openUrls()).not.toContain(url('a'));
+    first.stop();
+    const second = registerSnooze({ ...deps, api: env.api });
+    await second.ready;
+    expect((await env.db.snoozes.toArray())[0]).toMatchObject({ status: 'sleeping' });
+
+    await presenting(false);
+    await vi.waitFor(async () => expect(await openUrls()).toContain(url('a')));
+    second.stop();
+  });
+
+  it('"Wake now" still works', async () => {
+    const t = add('b');
+    const made = await createSnooze(deps, { tabIds: [t.id], wakeAt: clock + HOUR_MS });
+    await presenting(true);
+    await wakeDueSnoozes(deps, { ids: [(made as { id: string }).id] });
+    expect(await openUrls()).toContain(url('b'));
   });
 });

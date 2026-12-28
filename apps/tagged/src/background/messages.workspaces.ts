@@ -1,4 +1,5 @@
 import type { TagColor, TaggedDb } from '../domain/db';
+import { readRunning } from '../domain/project/run';
 import type { SiteLookup } from '../domain/sites/registry';
 import type { tagPage } from '../domain/tags';
 import { effectiveColors, tagCovers } from '../domain/tags/match';
@@ -61,7 +62,9 @@ export interface WorkspacePreview {
   truncated: boolean;
 }
 
-export interface WorkspaceView extends Workspace {
+export interface WorkspaceView extends Omit<Workspace, 'steps' | 'lastRun'> {
+  /** It has steps: how many, and how many are done of the run that is going. */
+  steps?: { total: number; done?: number };
   preview: WorkspacePreview;
   /** It has a tab group right now. */
   grouped: boolean;
@@ -171,11 +174,16 @@ export function createWorkspaceHandlers<C extends { senderTabId?: number; place?
       ]);
       const [groups, links] = await Promise.all([ownGroups(deps.api), readLinks(deps.api)]);
       const workspaces: WorkspaceView[] = [];
-      for (const w of all) {
+      const isPrivate = (url: string) => deps.sites.isPrivateUrl(url);
+      const running = await readRunning(deps.db, isPrivate);
+      for (const { steps, lastRun: _, ...w } of all) {
+        const total = steps?.filter((s) => !isPrivate(s.url)).length ?? 0;
+        const done = running?.workspace.id === w.id ? { done: running.done } : {};
         const m = matchWorkspace(w, pages);
         const group = await groupOfWorkspace(deps, w);
         workspaces.push({
           ...w,
+          ...(total > 0 ? { steps: { total, ...done } } : {}),
           preview: previewOf(w, m, tags),
           grouped: group !== undefined,
           linkable: group

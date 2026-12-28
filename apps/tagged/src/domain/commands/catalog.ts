@@ -658,6 +658,8 @@ export const EXTRA_ACTION_IDS = [
   'open-menu',
   'undo-last',
   'open-history',
+  'present',
+  'about',
 ] as const;
 export type ExtraActionId = (typeof EXTRA_ACTION_IDS)[number];
 export type ActionId = StaticCommandId | ExtraActionId;
@@ -740,6 +742,20 @@ export const ACTION_TABLE: readonly ActionEntry[] = [
     label: 'History: undo any step',
     group: 'Views',
     key: k('KeyH', { alt: true }),
+    where: ['shortcut'],
+  },
+  {
+    id: 'present',
+    label: 'Start or stop presenting',
+    group: 'Views',
+    key: k('KeyK', { alt: true }),
+    where: ['shortcut'],
+  },
+  {
+    id: 'about',
+    label: 'Everything about this page',
+    group: 'Views',
+    key: k('KeyJ', { alt: true }),
     where: ['shortcut'],
   },
 

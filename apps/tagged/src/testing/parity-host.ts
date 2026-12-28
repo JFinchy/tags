@@ -9,6 +9,7 @@ import { GITHUB_ORIGIN } from '../domain/github/client';
 import { createGithubService } from '../domain/github/service';
 import { recordHistoryInTx } from '../domain/history/store';
 import { createMruTracker } from '../domain/mru';
+import { RUN_KEY, type Run } from '../domain/project/run';
 import { updateShelfSettings } from '../domain/settings';
 import { UI_NEXT_KEY } from '../domain/settings/ui-next';
 import { saveActivity } from '../domain/shelf/activity';
@@ -22,6 +23,7 @@ import { createInMemoryLockManager } from '../platform/locks';
 import { getOrCreateSessionId } from '../platform/session';
 import { fakeGithub } from '../test-support/github-fake';
 import type { PaletteTransport } from '../ui/runtime-client';
+import { addLater, waitForMerge } from './parity-later';
 
 /** The prototype's fixed "today": 2026-12-24T14:00:00Z. */
 export const PARITY_NOW = Date.UTC(2026, 11, 24, 14);
@@ -130,12 +132,19 @@ export async function createParityHost(options: ParityHostOptions = {}): Promise
   }
   await saveWorkspace(
     db,
-    { name: 'Client site', color: 'blue', include: ['work'], exclude: ['research'] },
+    {
+      name: 'Client site',
+      color: 'blue',
+      include: ['work'],
+      exclude: ['research'],
+      ...(/^present$|presenting|you present/i.test(options.given ?? '') ? { emoji: '🏗️' } : {}),
+    },
     PARITY_NOW
   );
 
   if (options.given === 'history') await addHistory(db);
   await addSamples(api, db);
+  await addLater(options.given ?? '', db, PARITY_NOW, api);
   // Deterministic 1–9 rack slots matching the prototype (Alt+Digit2 toggles #auth).
   const fixedSlots: Record<string, number> = { work: 1, auth: 2, research: 3 };
   for (const tag of await db.tags.toArray()) {
@@ -163,8 +172,12 @@ export async function createParityHost(options: ParityHostOptions = {}): Promise
   // Neither may reach the network: an answer would differ from day to day.
   const noFetch = () => Promise.reject(new Error('The test page asks nobody.'));
   const ai = createAiService({ api, db, sites, now, fetch: noFetch, builtin: {} });
+  const waiting = /^until$|something happens|you waited for/i.test(options.given ?? '');
   const merged =
-    options.given === 'offers' || options.given === mapState('A pull request was merged');
+    waiting ||
+    options.given === 'offers' ||
+    options.given === mapState('A pull request was merged');
+  const about = ABOUT.includes(options.given ?? '');
   const gh = fakeGithub();
   const github = createGithubService({
     api,
@@ -172,7 +185,7 @@ export async function createParityHost(options: ParityHostOptions = {}): Promise
     locks,
     now,
     sites,
-    fetch: merged ? gh.fetch : noFetch,
+    fetch: merged || about ? gh.fetch : noFetch,
   });
 
   const router = createMessageRouter(
@@ -206,7 +219,8 @@ export async function createParityHost(options: ParityHostOptions = {}): Promise
   };
   if (merged) {
     await api.permissions.request({ origins: [GITHUB_ORIGIN] });
-    gh.set('acme/tags#482', { state: 'MERGED', mergedAt: new Date(PARITY_NOW).toISOString() });
+    const done = { state: 'MERGED', mergedAt: new Date(PARITY_NOW).toISOString() } as const;
+    gh.set('acme/tags#482', waiting ? {} : done);
     // Not the page the dialog is over: that one is in use.
     const other = api.fake.addTab({
       windowId: win.id,
@@ -216,7 +230,32 @@ export async function createParityHost(options: ParityHostOptions = {}): Promise
     });
     api.fake.setLastAccessed(other.id, PARITY_NOW - 3_600_000);
     await ask('github.connect', { token: `github_pat_${'x'.repeat(40)}` });
+    if (options.given === mapState('Something you waited for')) {
+      const deps = { api, db, locks, now, sites };
+      await waitForMerge(
+        deps,
+        () => gh.set('acme/tags#482', done),
+        () => github.sweep(true)
+      );
+    }
   }
+  if (about) {
+    await api.permissions.request({ origins: [GITHUB_ORIGIN] });
+    await addLinked(api, db, gh);
+    await ask('github.connect', { token: `github_pat_${'x'.repeat(40)}` });
+    // Read earlier, when it was open. Connecting starts with an empty list.
+    await db.githubItems.put({
+      key: 'acme/tags#477',
+      url: 'https://github.com/acme/tags/pull/477',
+      repo: 'acme/tags',
+      number: 477,
+      kind: 'pr',
+      state: 'merged',
+      links: ['https://github.com/acme/tags/issues/471'],
+      fetchedAt: PARITY_NOW,
+    });
+  }
+  if (PUSH.includes(options.given ?? '')) await addPush(db);
   const news = NEWS[options.given ?? ''];
   await news?.set?.({ api, db, locks, sites, now });
   // The samples hold things to say: each state shows the one it is about, the others none.
@@ -236,6 +275,67 @@ export async function createParityHost(options: ParityHostOptions = {}): Promise
   };
 }
 
+/** The states about what goes with a pull request. */
+const ABOUT = [
+  'about',
+  'project',
+  mapState('Everything about this page (⌥J)'),
+  mapState('A project, sorted by kind'),
+];
+/** What the sample pull request links to, as in the prototype. */
+async function addLinked(api: Api, db: TaggedDb, gh: ReturnType<typeof fakeGithub>) {
+  const repo = 'https://github.com/acme/tags';
+  const decision = `${repo}/blob/main/docs/adr/0014-sessions.md`;
+  const preview = 'https://pr-482.staging.example.com/';
+  gh.set('acme/tags#482', {
+    body: `Fixes #471\n\n${decision}`,
+    previews: [{ state: 'SUCCESS', environmentUrl: preview }],
+  });
+  for (const [url, title] of [
+    [decision, 'Decision 14: where sessions live'],
+    [preview, 'Preview of pull request 482'],
+    [`${repo}/pull/477`, 'Login session checks, pull request 477'],
+  ] as const) {
+    const { id } = await api.bookmarks.create({ url, title });
+    await tagPage(db, { url, title, bookmarkId: id }, [], { now: () => PARITY_NOW });
+  }
+}
+
+/** The states with the steps for a push, as in the prototype. */
+const PUSH = ['push', mapState('Steps, for a push to production'), mapState('A push is under way')];
+async function addPush(db: TaggedDb) {
+  const release = 'https://github.com/acme/app/pull/490';
+  const pages = [
+    [release, 'Release 2.8, pull request 490'],
+    ['https://staging.example.com/', 'Staging'],
+    ['https://github.com/acme/app/actions/deploy', 'Deploy to production'],
+    ['https://grafana.example.com/d/errors', 'Error rate, last hour'],
+    ['https://app.example.com/', 'Production'],
+  ] as const;
+  const now = () => PARITY_NOW;
+  for (const [url, title] of pages) await tagPage(db, { url, title }, ['push'], { now });
+  const { id } = await saveWorkspace(
+    db,
+    { name: 'Push to production', emoji: '🚀', color: 'red', include: ['push'], exclude: [] },
+    PARITY_NOW
+  );
+  const words = [
+    'Release pull request is approved',
+    'Sign in and check out on staging',
+    'Run the deploy',
+    'Watch the error rate for 10 minutes',
+    'Sign in on production',
+    'Post the release notes',
+  ];
+  await db.workspaces.update(id, {
+    steps: words.map((text, i) => {
+      const [url, title] = pages[i] ?? pages[0];
+      return { id: `s${i + 1}`, url, title, text };
+    }),
+    lastRun: { at: PARITY_NOW - 3 * 86_400_000, done: 6, total: 6 },
+  });
+}
+
 type Api = ReturnType<typeof createFakeChromeApi>;
 interface NewsState {
   kind: string;
@@ -251,6 +351,7 @@ interface NewsState {
 const NEWS: Record<string, NewsState> = {
   offers: { kind: 'merged' },
   [mapState('A pull request was merged')]: { kind: 'merged' },
+  [mapState('Something you waited for')]: { kind: 'back' },
   [mapState('A habit it noticed')]: { kind: 'learned' },
   [mapState('You renamed a tab group')]: {
     kind: 'renamed',
@@ -278,6 +379,15 @@ const NEWS: Record<string, NewsState> = {
           tags: ['travel'],
         }))
       );
+    },
+  },
+  [mapState('A push is under way')]: {
+    kind: 'run',
+    async set({ db }) {
+      const [w] = await db.workspaces.filter((s) => s.steps !== undefined).toArray();
+      const done = w?.steps?.slice(0, 2).map((s) => s.id) ?? [];
+      const run: Run = { workspaceId: w?.id as string, at: PARITY_NOW, done, tabs: [] };
+      await db.meta.put({ key: RUN_KEY, value: run });
     },
   },
   [mapState('After a crash')]: {

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { WorkspaceView } from '../../../background/messages.workspaces';
+import { byKind } from '../../../domain/about/kinds';
 import type { ActiveWorkspaceState } from '../../../domain/workspaces/switch';
 import type { PaletteTransport } from '../../runtime-client';
 import { Icon } from '../icons';
@@ -14,8 +15,12 @@ type WsSub = { kind: 'none' } | { kind: 'new' } | { kind: 'edit'; ws: WorkspaceV
 interface WorkspacesScreenProps {
   transport: PaletteTransport;
   activeWorkspace?: ActiveWorkspaceState;
+  /** The workspace to scroll to: it was just made. */
+  goTo?: string | undefined;
+  /** The steps of a workspace, or to write some (`tags-bazv`). */
+  onSteps?: (id: string) => void;
   onActiveChange: (ws: ActiveWorkspaceState | undefined) => void;
-  onSaid: (text: string) => void;
+  onSaid: (text: string, step?: string) => void;
   onProblem: (text: string) => void;
 }
 
@@ -29,6 +34,8 @@ const PAGE_SLICE = 50;
 export function WorkspacesScreen({
   transport,
   activeWorkspace,
+  goTo,
+  onSteps,
   onActiveChange,
   onSaid,
   onProblem,
@@ -92,6 +99,11 @@ export function WorkspacesScreen({
       }
     }
   }, [loaded.value]);
+
+  const there = workspaces.some((w) => w.id === goTo);
+  useEffect(() => {
+    if (there) document.querySelector(`[data-space="${goTo}"]`)?.scrollIntoView({ block: 'start' });
+  }, [there, goTo]);
 
   const updateRule = useCallback(
     (
@@ -184,6 +196,16 @@ export function WorkspacesScreen({
     [onActiveChange, onProblem, onSaid, reload, transport]
   );
 
+  const handleKinds = async (ws: WorkspaceView) => {
+    try {
+      const { summary, step } = await transport.send('project.kinds', { id: ws.id, on: !ws.kinds });
+      onSaid(summary, step);
+      await reload();
+    } catch {
+      onProblem('Could not change how that workspace is shown.');
+    }
+  };
+
   const handleDelete = async (ws: WorkspaceView) => {
     try {
       const res = await transport.send('workspaces.delete', { id: ws.id });
@@ -259,6 +281,20 @@ export function WorkspacesScreen({
                       return reload();
                     })
                     .catch(() => onProblem('Could not link that group.')),
+              },
+            ]
+          : []),
+        {
+          id: 'kinds',
+          label: menu.ws.kinds ? 'Show as one list' : 'Sort by kind of page',
+          onSelect: () => void handleKinds(menu.ws),
+        },
+        ...(onSteps && (menu.ws.steps || menu.ws.preview.matched.length > 0)
+          ? [
+              {
+                id: 'steps',
+                label: menu.ws.steps ? 'Steps' : 'Add steps, for a push or a routine',
+                onSelect: () => onSteps(menu.ws.id),
               },
             ]
           : []),
@@ -419,7 +455,15 @@ export function WorkspacesScreen({
         ) : (
           workspaces.map((ws, idx) => {
             const shut = folded.has(ws.id);
-            const matched = ws.preview.matched;
+            const { matched } = ws.preview;
+            const limit = limits[ws.id] ?? PAGE_SLICE;
+            const groups: [string, typeof matched][] = ws.kinds ? byKind(matched) : [['', matched]];
+            let left = limit;
+            const shown = groups.flatMap(([kind, pages]) => {
+              const some = pages.slice(0, left);
+              left -= some.length;
+              return some.length > 0 ? [{ kind, pages: some }] : [];
+            });
             const openCount = matched.filter((p) => p.open).length;
             const isHere = activeWorkspace?.id === ws.id;
             const incVal = incInputs[ws.id] ?? '';
@@ -478,6 +522,16 @@ export function WorkspacesScreen({
                     </span>
                   </button>
                   <span className="right" />
+                  {ws.steps && onSteps ? (
+                    <Button
+                      of={ws.steps.done === undefined ? ws.name : undefined}
+                      onClick={() => onSteps(ws.id)}
+                    >
+                      {ws.steps.done === undefined
+                        ? 'Start'
+                        : `${ws.steps.done} of ${ws.steps.total} steps`}
+                    </Button>
+                  ) : null}
                   <Button onClick={() => void handleOpen(ws.id)}>Open as group</Button>
                   {ws.linkable.length > 0 ? (
                     <Button
@@ -575,39 +629,53 @@ export function WorkspacesScreen({
 
                 {!shut ? (
                   <>
-                    <ul className="ws-pages" aria-label={ws.name}>
-                      {matched.length === 0 ? (
-                        <li className="soft small ws-empty-line">
-                          {ws.include.length > 0
-                            ? 'No page has these tags yet.'
-                            : 'Add a tag above to fill this workspace.'}
-                        </li>
-                      ) : (
-                        matched.slice(0, limits[ws.id] ?? PAGE_SLICE).map((p) => (
-                          <li key={p.url} className="row" data-part="row">
-                            <span className="what">
-                              <b dir="auto">{p.title}</b>
-                              <small>{p.open ? 'open' : 'saved'}</small>
-                            </span>
-                            {/* Omit repeating the single tag on every row when include.length === 1. */}
-                            {ws.include.length > 1 ? (
-                              <span className="soft small">{ws.include.length} tags</span>
-                            ) : null}
+                    {shown.map(({ kind, pages }) => (
+                      <Fragment key={kind}>
+                        {kind ? <h3 className="soft small kind">{kind}</h3> : null}
+                        <ul
+                          className="ws-pages"
+                          aria-label={kind ? `${ws.name}, ${kind}` : ws.name}
+                        >
+                          {pages.map((p) => (
+                            <li key={p.url} className="row" data-part="row">
+                              <span className="what">
+                                <b dir="auto">{p.title}</b>
+                                <small>{p.open ? 'open' : 'saved'}</small>
+                              </span>
+                              {/* Omit repeating the single tag on every row when include.length === 1. */}
+                              {ws.include.length > 1 ? (
+                                <span className="soft small">{ws.include.length} tags</span>
+                              ) : null}
+                            </li>
+                          ))}
+                        </ul>
+                      </Fragment>
+                    ))}
+                    {matched.length === 0 || ws.preview.bumped.length > 0 ? (
+                      <ul
+                        className="ws-pages"
+                        aria-label={matched.length === 0 ? ws.name : `Left out of ${ws.name}`}
+                      >
+                        {matched.length === 0 ? (
+                          <li className="soft small ws-empty-line">
+                            {ws.include.length > 0
+                              ? 'No page has these tags yet.'
+                              : 'Add a tag above to fill this workspace.'}
                           </li>
-                        ))
-                      )}
-                      {ws.preview.bumped.map((b) => (
-                        <li key={`bump:${b.url}`} className="row ws-bumped" data-part="row">
-                          <span className="what">
-                            <b dir="auto">{b.title}</b>
-                            <small>
-                              Left out because of {b.because.map((x) => `#${x}`).join(', ')}
-                            </small>
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                    {matched.length > (limits[ws.id] ?? PAGE_SLICE) ? (
+                        ) : null}
+                        {ws.preview.bumped.map((b) => (
+                          <li key={`bump:${b.url}`} className="row ws-bumped" data-part="row">
+                            <span className="what">
+                              <b dir="auto">{b.title}</b>
+                              <small>
+                                Left out because of {b.because.map((x) => `#${x}`).join(', ')}
+                              </small>
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                    {matched.length > limit ? (
                       <Button
                         onClick={() =>
                           setLimits((prev) => ({
@@ -616,7 +684,7 @@ export function WorkspacesScreen({
                           }))
                         }
                       >
-                        Show more ({matched.length - (limits[ws.id] ?? PAGE_SLICE)} remaining)
+                        Show more ({matched.length - limit} remaining)
                       </Button>
                     ) : null}
                   </>

@@ -361,6 +361,7 @@ export default defineBackground(() => {
     now,
     sites,
     fetch: (url, init) => fetch(url, init),
+    onItems: () => void snooze.check(),
   });
   void github.register().ready;
   const router = createMessageRouter(

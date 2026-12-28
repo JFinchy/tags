@@ -16,9 +16,10 @@ In this order:
 10. Setup that is not finished
 11. A habit it noticed: make it a rule
 12. Tags with a “/”: what changed about them
+13. [Steps](steps.md) that are going: the next one, with its page
 
 **Not now** is remembered until there is something new to say. For paused extensions it holds for a day. A habit you put off is still under Settings, Learned habits.
 
 **Limits**
-- Over a website, the line can rename a workspace. The other buttons open the full page, where the same line does it.
+- Over a website, the line can rename a workspace and tick a step. The other buttons open the full page, where the same line does it.
 - The line is hidden while you search. While presenting it only says things that name no page, group or site.

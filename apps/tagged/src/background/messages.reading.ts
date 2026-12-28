@@ -159,7 +159,7 @@ function addSummary(r: { added: number; already: number; private: number; other:
 }
 
 /** Keys open in private windows and in no normal one: those addresses came from a private window. */
-async function privateOnlyKeys(api: ChromeApi): Promise<Set<string>> {
+export async function privateOnlyKeys(api: ChromeApi): Promise<Set<string>> {
   const tabs = await api.tabs.query({ includePrivate: true });
   const keysOf = (incognito: boolean) =>
     tabs.flatMap((t) => {

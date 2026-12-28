@@ -1,4 +1,5 @@
 import type { TagColor } from '../db';
+import type { LastRun, WorkspaceStep } from '../project/steps';
 
 /**
  * A workspace (§3.8, §7.11) is a saved query, not a folder: pages with any `include` tag, minus
@@ -20,6 +21,11 @@ export interface Workspace {
   emoji?: string;
   /** What the person wrote for themselves about where they left it (UI-0). */
   note?: string;
+  /** A project: its pages are shown sorted by what they are (`tags-ymcc`). */
+  kinds?: boolean;
+  /** What to do on its pages, in order, and how that went last time (`tags-bazv`). */
+  steps?: WorkspaceStep[];
+  lastRun?: LastRun;
 }
 
 export interface WorkspaceInput {

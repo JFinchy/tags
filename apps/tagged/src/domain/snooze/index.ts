@@ -27,3 +27,4 @@ export {
   type WakeResult,
   wakeDueSnoozes,
 } from './snooze';
+export { checkWaits, UNTIL_LIMIT_MS } from './until';

@@ -21,6 +21,10 @@ export interface GithubItem {
   preview?: string;
   /** Ticket keys named by the branch, title or description. */
   tickets?: string[];
+  /** Pages its description links to, https only: issues, decisions, designs. */
+  links?: string[];
+  /** Those of `links` it says it closes. */
+  closes?: string[];
   /** Waiting on the person's review. */
   queue?: boolean;
   /** When a search last listed it for review. */

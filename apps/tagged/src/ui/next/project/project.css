@@ -1,0 +1,17 @@
+.tagged-next .steps {
+  display: flex;
+  gap: 5px;
+}
+.tagged-next .steps i {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--press);
+  transition: background-color 0.3s;
+}
+.tagged-next .steps i.on {
+  background: var(--ink);
+}
+.tagged-next .say.do {
+  grid-template-columns: auto 1fr auto;
+}

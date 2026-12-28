@@ -82,7 +82,10 @@ export async function purgePrivateGithub(db: TaggedDb, isPrivate: (url: string) 
   const off = isPrivate('https://github.com/') || isPrivate('https://api.github.com/');
   await db.githubItems
     .filter(
-      (r) => off || privateItem(r, isPrivate) || (r.preview !== undefined && isPrivate(r.preview))
+      (r) =>
+        off ||
+        privateItem(r, isPrivate) ||
+        [r.preview, ...(r.links ?? [])].some((url) => url !== undefined && isPrivate(url))
     )
     .delete();
 }

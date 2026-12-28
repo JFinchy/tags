@@ -18,6 +18,7 @@ import { purgePrivatePairs } from '../layouts/pairs';
 import type { MruTracker } from '../mru';
 import { purgePrivateFolderTags } from '../onboarding/folder-tags';
 import { purgePrivateOpenings as purgePrivateOpeningTimes } from '../openings/store';
+import { purgePrivateSteps } from '../project/run';
 import { purgePrivateReading } from '../reading/store';
 import { purgePrivateRefusals } from '../refusals/store';
 import { purgePrivateRecent } from '../retrieval/counter';
@@ -81,7 +82,8 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   'db:devEnvironments': own,
   'db:queryPresets': own,
   'db:authProfiles': own,
-  'db:workspaces': own,
+  // The steps of a routine, each about a page, and the ticks of the one that is going.
+  'db:workspaces': { purge: (c) => purgePrivateSteps(c.db, c.isPrivate) },
   'db:learned': { purge: (c) => purgePrivateLearned(c.db, c.isPrivate) },
   'db:embeddings': { purge: derived },
   'db:excerpts': { purge: derived },
@@ -116,12 +118,14 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   'meta:tags.pending': { exempt: 'Tag names, site-rule ids and hashes of page keys.' },
   'meta:tags.nestedNote': none,
   'meta:news.later': { exempt: 'Ids and hashes of what was put off: no URL, title or note.' },
+  'meta:workspaces.run': { purge: (c) => purgePrivateSteps(c.db, c.isPrivate) },
   'meta:notice': { exempt: 'Fixed sentences with counts: no URL, title or note.' },
   'meta:taggedFolderId': none,
   'meta:shelfFolderId': none,
   'meta:shelfGroupTrim|': none,
   'meta:shelfGroupsNoticeDismissed': none,
   'meta:snoozeBackBadge': none,
+  'meta:snoozeBackWhy': { exempt: 'Ids of snoozes, which are purged themselves.' },
 
   'session:tagged.autoUsers': { purge: (c) => purgePrivateAutoUsers(c, c.isPrivate) },
   'local:tagged.mru.local': { purge: mru },
@@ -150,6 +154,7 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
     exempt: 'Active workspace id, name, colour, emoji and window id only: no page data.',
   },
 
+  'session:tagged.openedWorkspace': { exempt: 'A workspace id and a time: no page data.' },
   'session:tagged.tagOffers': { purge: (c) => purgePrivateTagOffers(c.api, c.isPrivate) },
   'session:tagged.dup.closed': { purge: (c) => purgePrivateClosedDuplicate(c.api, c.isPrivate) },
   'session:tagged.dup.opening': { purge: (c) => purgePrivateOpenings(c.api, c.isPrivate) },
@@ -204,7 +209,7 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   'session:tagged.e2e.toolbarPopupReply': {
     exempt: 'Written only by the e2e build; the production build drops it.',
   },
-  'session:tagged.presenting': {
+  'local:tagged.presenting': {
     exempt: 'Presenting mode toggle and workspace id filter only; no URLs, titles or notes.',
   },
 

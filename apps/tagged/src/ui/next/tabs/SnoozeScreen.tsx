@@ -1,30 +1,35 @@
 import { useEffect, useState } from 'react';
+import type { UntilArg, UntilMessages } from '../../../background/messages.until';
 import type { SnoozePreset } from '../../../domain/snooze';
 import type { TabListItem } from '../../../domain/tabs/list';
 import type { PaletteTransport } from '../../runtime-client';
-import { Button } from '../parts';
+import { Button, LinkButton } from '../parts';
 import { Screen } from '../Screen';
+import './snooze.css';
 
 interface SnoozeScreenProps {
   transport: PaletteTransport;
   targets: readonly TabListItem[];
   onBack: () => void;
   onDone: (summary: string) => void;
+  /** To the GitHub settings, in the full page. */
+  onGithub: () => void;
 }
 
 /**
  * Snooze picker (`tags-ydi2`): keys 1–5 choose presets, custom date/time input checks future time.
  * Pinned tabs are left untouched.
  */
-export function SnoozeScreen({ transport, targets, onBack, onDone }: SnoozeScreenProps) {
+export function SnoozeScreen({ transport, targets, onBack, onDone, onGithub }: SnoozeScreenProps) {
   const [presets, setPresets] = useState<SnoozePreset[]>([]);
   const [custom, setCustom] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const tabIds = targets
-    .filter((t) => t.open && !t.pinned && t.tabId !== undefined)
-    .map((t) => t.tabId as number);
+  const movable = targets.filter((t) => t.open && !t.pinned && t.tabId !== undefined);
+  const tabIds = movable.map((t) => t.tabId as number);
+  const ids = tabIds.join();
+  const [waits, setWaits] = useState<UntilMessages['snooze.waits']['result']>();
 
   useEffect(() => {
     transport.send('snooze.presets', {}).then(
@@ -32,6 +37,15 @@ export function SnoozeScreen({ transport, targets, onBack, onDone }: SnoozeScree
       () => undefined
     );
   }, [transport]);
+
+  useEffect(() => {
+    if (!ids) return;
+    // Refused while presenting: it names workspaces and sites. The times are still there.
+    transport.send('snooze.waits', { tabIds: ids.split(',').map(Number) }).then(
+      (r) => setWaits(r.choices ? r : undefined),
+      () => undefined
+    );
+  }, [transport, ids]);
 
   const snoozeAt = async (wakeAt: number) => {
     if (busy) return;
@@ -43,11 +57,18 @@ export function SnoozeScreen({ transport, targets, onBack, onDone }: SnoozeScree
       setError('Pick a time that is still to come.');
       return;
     }
+    await snooze({ wakeAt });
+  };
+
+  const snooze = async (when: { wakeAt: number } | { until: UntilArg }) => {
+    if (busy) return;
     setBusy(true);
     setError('');
     try {
-      const res = await transport.send('snooze.create', { tabIds, wakeAt });
-      onDone(res.summary);
+      const res = await transport.send('snooze.create', { tabIds, ...when });
+      // Nothing closed: the reason is said here, beside the other choices.
+      if (res.result?.status && res.result.status !== 'snoozed') setError(res.summary);
+      else onDone(res.summary);
     } catch {
       setError('Could not snooze those tabs.');
     } finally {
@@ -69,65 +90,94 @@ export function SnoozeScreen({ transport, targets, onBack, onDone }: SnoozeScree
     return () => window.removeEventListener('keydown', onKey);
   });
 
+  const name = tabIds.length === 1 ? `“${movable[0]?.title}”` : `${tabIds.length} tabs`;
   return (
     <Screen title="Snooze" onBack={onBack}>
-      <div className="tabs-form">
-        <p className="soft">
-          {tabIds.length === 0
-            ? 'Pinned tabs stay put. Unpin it first.'
-            : `Close ${tabIds.length === 1 ? 'this tab' : `${tabIds.length} tabs`} and bring ${tabIds.length === 1 ? 'it' : 'them'} back later.`}
-        </p>
+      <p className="soft">
+        {tabIds.length === 0
+          ? 'Pinned tabs stay put. Unpin it first.'
+          : tabIds.length === 1
+            ? `${name} closes now and comes back by itself.`
+            : `${name} close now and come back by themselves.`}
+      </p>
 
-        <div className="tabs-form">
-          {presets.slice(0, 5).map((p, idx) => (
-            <button
-              key={p.id}
-              type="button"
-              className="set-item"
-              data-part="choice"
-              disabled={busy || tabIds.length === 0}
-              onClick={() => {
-                if (p.at !== undefined) void snoozeAt(p.at);
-              }}
-            >
-              <span>
-                <kbd className="kbd" data-part="kbd">
-                  {idx + 1}
-                </kbd>{' '}
-                <b>{p.label}</b>
-              </span>
-              <span className="soft small">{p.detail}</span>
-            </button>
-          ))}
-        </div>
-
-        <form
-          className="tabs-form-row"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const parsed = new Date(custom).getTime();
-            void snoozeAt(parsed);
-          }}
-        >
-          <input
-            type="datetime-local"
-            className="sel"
-            data-part="input"
-            aria-label="Choose a time"
-            value={custom}
-            onChange={(e) => setCustom(e.target.value)}
-          />
-          <Button type="submit" variant="go" disabled={busy || !custom || tabIds.length === 0}>
-            Snooze until then
-          </Button>
-        </form>
-
-        {error ? (
-          <p className="small" role="alert">
-            {error}
-          </p>
-        ) : null}
+      <div className="two">
+        {presets.slice(0, 5).map((p, idx) => (
+          <button
+            key={p.id}
+            type="button"
+            className="choice"
+            data-part="choice"
+            disabled={busy || tabIds.length === 0}
+            onClick={() => {
+              if (p.at !== undefined) void snoozeAt(p.at);
+            }}
+          >
+            <b>{p.label}</b>
+            <span className="soft small">{p.detail}</span>
+            <kbd className="kbd" data-part="kbd">
+              {idx + 1}
+            </kbd>
+          </button>
+        ))}
       </div>
+
+      <form
+        className="line"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const parsed = new Date(custom).getTime();
+          void snoozeAt(parsed);
+        }}
+      >
+        <input
+          type="datetime-local"
+          className="text snooze-when"
+          data-part="input"
+          aria-label="Another time"
+          value={custom}
+          onChange={(e) => setCustom(e.target.value)}
+        />
+        <Button type="submit" disabled={busy || tabIds.length === 0}>
+          Snooze until then
+        </Button>
+      </form>
+
+      {error ? (
+        <p className="small" role="alert">
+          {error}
+        </p>
+      ) : null}
+
+      {waits && tabIds.length > 0 ? (
+        <>
+          <h3 className="snooze-until">Or until something happens</h3>
+          <div className="two">
+            {waits.choices.map((c) => (
+              <button
+                key={c.label}
+                type="button"
+                className="choice"
+                data-part="choice"
+                disabled={busy}
+                onClick={() => void snooze({ until: c.until })}
+              >
+                <b>{c.label}</b>
+                <span className="soft small">{c.detail}</span>
+              </button>
+            ))}
+          </div>
+          {waits.github ? null : (
+            <p className="soft small">
+              With <LinkButton onClick={onGithub}>GitHub connected</LinkButton>, also when a pull
+              request is merged.
+            </p>
+          )}
+          <p className="soft small">
+            If it never happens, the page comes back in 2 weeks anyway, so nothing gets lost.
+          </p>
+        </>
+      ) : null}
     </Screen>
   );
 }

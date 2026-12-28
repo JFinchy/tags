@@ -101,6 +101,7 @@ import { withPartners } from '../domain/layouts/pairs';
 import { canSwap, splitIdOf } from '../domain/layouts/panes';
 import { copiedUrl, formatMarkdownLink, formatMarkdownLinks } from '../domain/markdown';
 import { focusTab, type MruTracker } from '../domain/mru';
+import type { OmniboxResult } from '../domain/omnibox/suggestions';
 import { searchLikeDialog } from '../domain/omnibox/tab-list';
 import {
   ArchiveIndex,
@@ -206,9 +207,11 @@ import {
   sleepingKeys,
   snoozePresets,
   takeBackBadge,
+  UNTIL_LIMIT_MS,
   validWakeAt,
   wakeDueSnoozes,
 } from '../domain/snooze';
+import { spaceNames, untilText } from '../domain/snooze/until';
 import { restoreStashedGroup, stashGroup, stashTabs, stashWindow } from '../domain/stash';
 import { removeTab } from '../domain/stash/remove';
 import {
@@ -222,7 +225,11 @@ import { siteOf, suggestTags, suggestTagsForUrl, tagPage } from '../domain/tags'
 import { ancestorNames, effectiveColors, sameTag } from '../domain/tags/match';
 import { colorForName, fold } from '../domain/tags/names';
 import { matchKeyOf, normalisedKey, pageIdentityKeys, webScheme } from '../domain/url-key';
-import { createVisibilityFilter, readPresentingState } from '../domain/visibility/filter';
+import {
+  createVisibilityFilter,
+  frontTabId,
+  readPresentingState,
+} from '../domain/visibility/filter';
 import { chipOf } from '../domain/work/chip';
 import { chatLink } from '../domain/work/copy';
 import { workOptions } from '../domain/work/options';
@@ -266,6 +273,7 @@ import { describeAsking, jumpToPreviousTab, stashSummaryDetails, summariseStash 
 import { type FullSpot, fullHash, isFullSpot } from './full-spots';
 import { bridgeLegacyUndo, recordHistorySafe, shownRow, stepLeftBy } from './history-wire';
 import { meaningRows } from './meaning';
+import { type AboutMessages, createAboutHandlers } from './messages.about';
 import { type AiMessages, createAiHandlers } from './messages.ai';
 import { type CalmMessages, createCalmHandlers } from './messages.calm';
 import { type ContextMessages, createContextHandlers } from './messages.context';
@@ -282,6 +290,8 @@ import { createLayoutHandlers, type LayoutMessages } from './messages.layouts';
 import { createNewsHandlers, type NewsMessages } from './messages.news';
 import { createOnboardingHandlers, type OnboardingMessages } from './messages.onboarding';
 import { createPathsHandlers, type PathsMessages } from './messages.paths';
+import { createPileHandlers, type PileMessages } from './messages.pile';
+import { createProjectHandlers, type ProjectMessages } from './messages.project';
 import {
   addTabsAndKeys,
   createReadingHandlers,
@@ -296,6 +306,13 @@ import {
   type TabsEditMessages,
 } from './messages.tabs-edit';
 import { createTagHandlers, type TagMessages } from './messages.tags';
+import {
+  createUntilHandlers,
+  parseUntil,
+  saidUntil,
+  type UntilArg,
+  type UntilMessages,
+} from './messages.until';
 import { createUsersHandlers, type UsersMessages } from './messages.users';
 import { createWorkspaceHandlers, type WorkspaceMessages } from './messages.workspaces';
 import { openArchivePage } from './open';
@@ -309,6 +326,12 @@ import {
   revokePopoverCapability,
   revokePopoverCapabilityIfHashMatches,
 } from './popover';
+import {
+  cleanAnswer,
+  createPresentingHandlers,
+  type PresentingMessages,
+  shownWhilePresenting,
+} from './presenting';
 import { MESSAGE_TYPE, sendMessage } from './send';
 import {
   deleteSnapshot,
@@ -353,7 +376,10 @@ export interface MessageMap
     OnboardingMessages,
     CalmMessages,
     TagMessages,
+    PresentingMessages,
     WorkspaceMessages,
+    AboutMessages,
+    ProjectMessages,
     AiMessages,
     ContextMessages,
     NewsMessages,
@@ -364,6 +390,8 @@ export interface MessageMap
     TabsMessages,
     TabsEditMessages,
     PathsMessages,
+    PileMessages,
+    UntilMessages,
     UsersMessages {
   /** Meaning search (M4). `query` answers any palette page; the rest only the full tab. */
   'meaning.query': {
@@ -593,8 +621,8 @@ export interface MessageMap
     result: { presets: SnoozePreset[]; badge: number };
   };
   'snooze.create': {
-    /** Exactly one of `tabIds` and `scope` (the palette's own tab or its group), plus `wakeAt`. */
-    args: { tabIds?: number[]; scope?: 'tab' | 'group'; wakeAt: number };
+    /** One of `tabIds` and `scope` (the palette's own tab or its group), and of `wakeAt` and `until`. */
+    args: { tabIds?: number[]; scope?: 'tab' | 'group'; wakeAt?: number; until?: UntilArg };
     result: { summary: string; result: SnoozeResult };
   };
   'snooze.list': { args: Record<string, never>; result: { snoozes: SnoozeView[] } };
@@ -706,6 +734,8 @@ export interface SnoozeView {
   createdAt: number;
   group?: { title: string; color: string };
   items: Array<{ url: string; title: string }>;
+  /** What it waits for, to come after "until"; `wakeAt` is then the limit. */
+  until?: string;
   /** The wake gave up after repeated errors: it stays here with its bookmark, "Wake now" retries. */
   failed?: boolean;
 }
@@ -723,7 +753,14 @@ export type MessageResponse<K extends MessageOp = MessageOp> =
   | { ok: true; value: MessageMap[K]['result'] }
   | {
       ok: false;
-      error: 'rejected' | 'unknown-op' | 'bad-request' | 'failed' | 'not-found' | 'private-window';
+      error:
+        | 'rejected'
+        | 'unknown-op'
+        | 'bad-request'
+        | 'failed'
+        | 'not-found'
+        | 'private-window'
+        | 'presenting';
     };
 
 export const DEFAULT_ALLOWED_PAGES = ['/tagged.html', '/popup.html', '/popover.html'] as const;
@@ -2137,12 +2174,11 @@ export async function runPaletteQuery(
       listWorkspaces(deps.db),
       readPresentingState(deps.api),
     ]);
-  const activeTab = tabs.find((t) => t.active && t.incognito !== true);
   const visibility = createVisibilityFilter({
     isPrivate: deps.isPrivate,
     presenting,
     workspaces,
-    activeTabId: activeTab?.id,
+    activeTabId: await frontTabId(deps.api),
   });
   const dups = await flaggedDuplicateIds(deps.api, tabs);
   const flagged = await flaggedTabIds(deps.api, tabs);
@@ -2249,6 +2285,16 @@ const workspaceHandlers = createWorkspaceHandlers<HandlerContext>({
   windowOf: async (deps, ctx) => (await resolveCommandTarget(deps as FullDeps, ctx)).windowId,
 });
 
+const projectHandlers = createProjectHandlers<HandlerContext, FullDeps>({
+  bad: () => new BadRequest(),
+});
+
+const aboutHandlers = createAboutHandlers<HandlerContext, FullDeps>({
+  bad: () => new BadRequest(),
+  current: async (deps, ctx) => (await resolveCommandTarget(deps, ctx)).targetTab,
+  fromPrivate: privatelyAsked,
+});
+
 const aiHandlers = createAiHandlers<HandlerContext, FullDeps>({
   bad: () => new BadRequest(),
   requireFullTab: requireShelfPage,
@@ -2307,6 +2353,13 @@ const usersHandlers = createUsersHandlers<HandlerContext, FullDeps>({
   view: profileView,
   runProfile: (deps, profile, tab) => runProfile(deps, profile, tab),
   front: async (deps, ctx) => (await resolveCommandTarget(deps, ctx)).targetTab,
+});
+
+const pileHandlers = createPileHandlers<HandlerContext, FullDeps>({
+  bad: () => new BadRequest(),
+  requirePage: requireShelfPage,
+  placeOf: (ctx) => ctx?.place,
+  fromPrivate: inPrivateWindow,
 });
 
 const tabsHandlers = createTabsHandlers<HandlerContext>({
@@ -2490,11 +2543,17 @@ async function readSections(api: ChromeApi): Promise<Sections> {
 }
 
 const handlers: Handlers = {
+  ...(createPresentingHandlers<FullDeps>(() => new BadRequest()) as unknown as Pick<
+    Handlers,
+    keyof PresentingMessages
+  >),
   ...(importerHandlers as unknown as Pick<Handlers, keyof ImporterMessages>),
   ...(onboardingHandlers as unknown as Pick<Handlers, keyof OnboardingMessages>),
   ...(readingHandlers as unknown as Pick<Handlers, keyof ReadingMessages>),
   ...(pathsHandlers as unknown as Pick<Handlers, keyof PathsMessages>),
   ...(usersHandlers as unknown as Pick<Handlers, keyof UsersMessages>),
+  ...(pileHandlers as unknown as Pick<Handlers, keyof PileMessages>),
+  ...createUntilHandlers<FullDeps>(() => new BadRequest()),
   ...(tabsHandlers as unknown as Pick<Handlers, keyof TabsMessages>),
   ...(tabsEditHandlers as unknown as Pick<Handlers, keyof TabsEditMessages>),
   ...(tagHandlers as unknown as Pick<Handlers, keyof TagMessages>),
@@ -2505,6 +2564,8 @@ const handlers: Handlers = {
   ...newsHandlers,
   ...(contextHandlers as unknown as Pick<Handlers, keyof ContextMessages>),
   ...(workspaceHandlers as unknown as Pick<Handlers, keyof WorkspaceMessages>),
+  ...(aboutHandlers as unknown as Pick<Handlers, keyof AboutMessages>),
+  ...(projectHandlers as unknown as Pick<Handlers, keyof ProjectMessages>),
   ...(layoutHandlers as unknown as Pick<Handlers, keyof LayoutMessages>),
   async 'meaning.query'(raw, deps) {
     const args = raw as Partial<MessageMap['meaning.query']['args']> | null;
@@ -3598,10 +3659,14 @@ const handlers: Handlers = {
   },
 
   async 'snooze.create'(raw, deps, ctx) {
-    if (!isPlainObject(raw) || !Object.hasOwn(raw, 'wakeAt')) throw new BadRequest();
-    if (Object.keys(raw).some((k) => !['tabIds', 'scope', 'wakeAt'].includes(k)))
+    if (!isPlainObject(raw)) throw new BadRequest();
+    if (Object.keys(raw).some((k) => !['tabIds', 'scope', 'wakeAt', 'until'].includes(k)))
       throw new BadRequest();
-    const { tabIds, scope, wakeAt } = raw;
+    const { tabIds, scope } = raw;
+    if ((raw.wakeAt === undefined) === (raw.until === undefined)) throw new BadRequest();
+    const until = raw.until === undefined ? undefined : await parseUntil(deps.db, raw.until);
+    if (raw.until !== undefined && !until) throw new BadRequest();
+    const wakeAt = until ? deps.now() + UNTIL_LIMIT_MS : raw.wakeAt;
     if (typeof wakeAt !== 'number' || !validWakeAt(wakeAt, deps.now())) throw new BadRequest();
     if ((tabIds === undefined) === (scope === undefined)) throw new BadRequest();
     let request: SnoozeRequest;
@@ -3638,7 +3703,7 @@ const handlers: Handlers = {
           .map((t) => t.id)
       );
       snoozeFallbacks = await ensureLastWindowTab(deps.api, snoozeEligibleIds);
-      request = { tabIds, wakeAt };
+      request = { tabIds, wakeAt, until };
     } else {
       if (scope !== 'tab' && scope !== 'group') throw new BadRequest();
       const resolved = await resolveCommandTarget(deps, ctx);
@@ -3647,16 +3712,21 @@ const handlers: Handlers = {
       if (tab.incognito) {
         return snoozeReply({ status: 'refused', error: PRIVATE_WINDOW_MESSAGE });
       }
-      if (scope === 'tab') request = { tabIds: [tab.id], wakeAt };
+      if (scope === 'tab') request = { tabIds: [tab.id], wakeAt, until };
       else if (tab.groupId === undefined || tab.groupId === TAB_GROUP_ID_NONE) {
         return snoozeReply({ status: 'refused', error: 'This tab is not in a tab group.' });
-      } else request = { groupId: tab.groupId, wakeAt };
+      } else request = { groupId: tab.groupId, wakeAt, until };
     }
     const created = await createSnooze(deps, request);
     if (created.status !== 'snoozed' && snoozeFallbacks.length > 0) {
       for (const fid of snoozeFallbacks) await removeTab(deps.api, fid).catch(() => undefined);
     }
     await recordSnooze(deps, ctx, created, 'groupId' in request ? request.groupId : undefined);
+    if (until && created.status === 'snoozed') {
+      // What is stored may be half an hour old: it may have happened already.
+      if (until.kind === 'pr') void deps.github?.refresh([until.url]).catch(() => undefined);
+      return { summary: await saidUntil(deps.db, until, created), result: created };
+    }
     return snoozeReply(created);
   },
 
@@ -3664,17 +3734,19 @@ const handlers: Handlers = {
     requireShelfPage(ctx);
     if (!isPlainEmptyObject(raw)) throw new BadRequest();
     await deps.sites.ready();
-    const rows = await listSnoozes(deps.db);
+    const [rows, names] = await Promise.all([listSnoozes(deps.db), spaceNames(deps.db)]);
     return {
       snoozes: rows.flatMap((r) => {
         const items = r.items
           .filter((i) => !deps.isPrivate(i.url))
           .map((i) => ({ url: i.url, title: i.title }));
         if (items.length === 0) return [];
+        const until = r.happened ? undefined : untilText(r.until, names);
         return [
           {
             id: r.id,
             wakeAt: r.wakeAt,
+            ...(until ? { until } : {}),
             createdAt: r.createdAt,
             ...(r.group ? { group: r.group } : {}),
             ...(r.status === 'failed' ? { failed: true } : {}),
@@ -4214,7 +4286,7 @@ const handlers: Handlers = {
 export interface MessageRouter {
   warm(): Promise<void>;
   /** For the address bar: what the interface that is on lists for `input`, in its order. */
-  search(input: string): Promise<RankedResult[]>;
+  search(input: string): Promise<OmniboxResult[]>;
   handle(message: unknown, sender: SenderLike | undefined): Promise<MessageResponse> | undefined;
 }
 
@@ -4393,6 +4465,10 @@ export function createMessageRouter(deps: MessageDeps, policy: SenderPolicy): Me
           const win = await full.api.windows.get(tab.windowId).catch(() => undefined);
           if (!win?.focused) return { ok: false, error: 'bad-request' };
         }
+        const presenting = await readPresentingState(full.api);
+        if (presenting.on && shownWhilePresenting(op as MessageOp) === 'held') {
+          return { ok: false, error: 'presenting' };
+        }
         if (op === 'popover.close') {
           const reopen = isReopen(request.args);
           if (pathname !== '/popover.html' || !(reopen || isPlainEmptyObject(request.args))) {
@@ -4420,7 +4496,14 @@ export function createMessageRouter(deps: MessageDeps, policy: SenderPolicy): Me
               ctx?: HandlerContext
             ) => Promise<unknown>
           )(request.args, full, handlerCtx);
-          return { ok: true, value } as MessageResponse;
+          // Asked again: it may have been turned on while this was being answered.
+          const after = await readPresentingState(full.api);
+          if (!after.on) return { ok: true, value } as MessageResponse;
+          if (shownWhilePresenting(op as MessageOp) === 'held') {
+            return { ok: false, error: 'presenting' };
+          }
+          const shown = await cleanAnswer(full, after, op as MessageOp, value);
+          return { ok: true, value: shown } as MessageResponse;
         } catch (e) {
           if (e instanceof BadRequest) return { ok: false, error: 'bad-request' };
           if (e instanceof NotFound) return { ok: false, error: 'not-found' };

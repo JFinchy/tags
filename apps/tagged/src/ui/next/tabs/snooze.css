@@ -1,0 +1,23 @@
+.tagged-next .two {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 6px 8px;
+}
+.tagged-next .two .choice {
+  position: relative;
+  margin: 0;
+}
+.tagged-next .two .kbd {
+  position: absolute;
+  right: 13px;
+  top: 13px;
+}
+.tagged-next .snooze-until {
+  margin: -2px 0 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: -0.012em;
+}
+.tagged-next .snooze-when {
+  width: auto;
+}

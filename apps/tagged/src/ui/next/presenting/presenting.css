@@ -1,0 +1,32 @@
+.tagged-next .present-spaces {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+/* Over `.form label`, which is for a label above its field. */
+.tagged-next .form .present-spaces label.sort {
+  display: flex;
+  gap: 10px;
+  max-width: none;
+  font-weight: 500;
+  cursor: pointer;
+}
+.tagged-next .form .present-spaces small {
+  font-weight: 400;
+  color: var(--soft);
+}
+.tagged-next .rb {
+  appearance: none;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border-radius: 50%;
+  background: var(--well);
+  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--ink) 34%, var(--b1));
+  cursor: pointer;
+}
+.tagged-next .rb:checked {
+  box-shadow: inset 0 0 0 5px var(--ink);
+}

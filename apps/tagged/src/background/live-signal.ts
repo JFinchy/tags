@@ -22,6 +22,7 @@ export interface LiveSignalHandle {
   dispose(): void;
 }
 
+const EVERY: readonly ChangeArea[] = ['tabs', 'groups', 'saved', 'sites', 'settings', 'history'];
 const DEFAULT_INTERVAL_MS = 250;
 
 /**
@@ -84,7 +85,10 @@ export function registerLiveSignal(deps: LiveSignalDeps): LiveSignalHandle {
       for (const key of Object.keys(changes)) {
         if (key.startsWith('site:') || key === 'tagged.sites.mirror') {
           notify('sites');
-        } else if (key === 'tagged.settings' || key === 'tagged.presenting' || key === 'ui.next') {
+        } else if (key === 'tagged.presenting') {
+          // Every open list must be read again, or it goes on showing what is hidden now.
+          for (const area of EVERY) notify(area);
+        } else if (key === 'tagged.settings' || key === 'ui.next') {
           notify('settings');
         }
       }

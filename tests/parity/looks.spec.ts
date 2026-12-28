@@ -26,6 +26,8 @@ interface Look {
   column?: true;
   /** The prototype shows it in the page itself, as high as the window. */
   big?: true;
+  /** Compare only this part: the rest of the screen is the Tabs view's. */
+  only?: string;
   /** How many words must be on both sides, so that the comparison cannot become empty. */
   shared: number;
 }
@@ -33,6 +35,8 @@ interface Look {
  * Finished screens that are not held against the prototype, and why.
  * - `try-data` (Back up, import and reset in the full page): the prototype has rows that lead on,
  *   here each part is done on the screen itself. The user has not said which it should be.
+ * - `project-by-kind`: the Workspaces view around the kinds differs from the prototype since before.
+ * - `about`, `push-steps`: only the drawn GitHub logo differs, which the test page has no icon for.
  * - `site-pages`, `worth-keeping`, `suggest-tab-groups`: still waiting, see extension-starts.ts.
  */
 const toPage: Step[] = [{ click: 'button:"Open the full page"' }];
@@ -50,6 +54,12 @@ const SCREENS: Record<string, Look> = {
   'settings-github': { column: true, after: toPage, shared: 85 },
   'settings-health': { column: true, shared: 16 },
   setup: { column: true, shared: 51 },
+  'present-choose': { shared: 5 },
+  presenting: { shared: 5 },
+  'news-push': { shared: 12 },
+  'search-when': { only: 'list-head', shared: 5 },
+  'paste-pile': { shared: 30 },
+  'snooze-until': { shared: 30 },
   'site-rules': { shared: 78 },
   'site-paths': { column: true, big: true, shared: 29 },
   'site-users': { after: toPage, shared: 36 },
@@ -113,6 +123,7 @@ async function lookAt(
       ...scenario,
       steps,
       ...(isNews(name) && { root: 'offer', parts: ['offer'], steps: [] }),
+      ...(look.only && { root: look.only, parts: [look.only] }),
     },
     env,
     allowed: [],

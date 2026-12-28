@@ -43,6 +43,69 @@ function makeTransport(
   };
 }
 
+describe('sorted by kind of page (tags-ymcc)', () => {
+  const page = (url: string, title: string) => ({ url, title, open: false });
+  const show = (matched: ReturnType<typeof page>[], kinds: boolean) => {
+    const ws = makeWs({ id: 'w', name: 'Login' });
+    const transport = makeTransport((op) =>
+      op === 'workspaces.list'
+        ? { workspaces: [{ ...ws, kinds, preview: { ...ws.preview, matched } }], tagColors: {} }
+        : op === 'project.kinds'
+          ? { summary: 'Sorted', step: 's' }
+          : []
+    );
+    const onSaid = vi.fn();
+    render(
+      <WorkspacesScreen
+        transport={transport}
+        onActiveChange={vi.fn()}
+        onSaid={onSaid}
+        onProblem={vi.fn()}
+      />
+    );
+    return { transport, onSaid };
+  };
+
+  it('stands each page once, under the first kind that fits', async () => {
+    show(
+      [
+        page('https://a.example/', 'Notes'),
+        page('https://github.com/a/b/pull/1', 'Decision 14: sessions'),
+        page('https://github.com/a/b/issues/2', 'Bug'),
+      ],
+      true
+    );
+    const kinds = await screen.findAllByRole('heading', { level: 3 });
+    expect(kinds.map((h) => h.textContent)).toEqual([
+      'Pull requests',
+      'Issues and tickets',
+      'Pages',
+    ]);
+    expect(screen.getAllByRole('listitem')).toHaveLength(3);
+    within(screen.getByRole('list', { name: 'Login, Pull requests' })).getByText(/Decision 14/);
+  });
+
+  it('shows 50 of 200 pages at a time, without a heading above nothing', async () => {
+    const many = Array.from({ length: 199 }, (_, i) =>
+      page(`https://github.com/a/b/pull/${i + 1}`, `PR ${i + 1}`)
+    );
+    show([page('https://a.example/', 'Notes'), ...many], true);
+    await screen.findByText('Pull requests');
+    expect(screen.getAllByRole('listitem')).toHaveLength(50);
+    expect(screen.queryByText('Pages')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Show more \(150/ }));
+    expect(screen.getAllByRole('listitem')).toHaveLength(100);
+  });
+
+  it('is switched in the menu, with Undo', async () => {
+    const { transport, onSaid } = show([page('https://a.example/', 'Notes')], false);
+    fireEvent.click(await screen.findByRole('button', { name: 'More for Login' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Sort by kind of page/ }));
+    await waitFor(() => expect(onSaid).toHaveBeenCalledWith('Sorted', 's'));
+    expect(transport.send).toHaveBeenCalledWith('project.kinds', { id: 'w', on: true });
+  });
+});
+
 describe('WorkspacesScreen (tags-4f94, tags-yft3)', () => {
   it('shows conflicts, empty excludes, 0-tag empty message, truncated 200+ count, and omits single-tag repeat', async () => {
     const ws1 = makeWs({

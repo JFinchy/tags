@@ -1,6 +1,8 @@
 import { focusTab } from '../domain/mru';
 import { DEFAULT_SUGGESTION_DESCRIPTION, omniboxSuggestions, parseToken } from '../domain/omnibox';
-import type { RankedResult } from '../domain/palette';
+import type { OmniboxResult } from '../domain/omnibox/suggestions';
+import { getSnapshot } from '../domain/snapshots';
+import { isHttpUrl, normalisedKey } from '../domain/url-key';
 import type {
   ChromeApi,
   OmniboxDisposition,
@@ -35,7 +37,7 @@ export const OMNIBOX_DEBOUNCE_MS = 40;
 
 export interface OmniboxDeps extends OpenDeps {
   /** The palette's ranked results for a typed input. */
-  search(input: string): Promise<RankedResult[]>;
+  search(input: string): Promise<OmniboxResult[]>;
   /** `browser.runtime.getURL`: the extension's own page URLs. */
   runtimeUrl(path: string): string;
   /** Wait before searching a keystroke; a newer keystroke cancels it. Default 40 ms; tests pass 0. */
@@ -124,8 +126,35 @@ export function createOmniboxHandlers(deps: OmniboxDeps): OmniboxHandlers {
     });
   }
 
+  /** A page from an earlier session. The address comes from the stored session, not the caller. */
+  async function openSeen(
+    at: { id: string; windowId: number; tabIndex: number },
+    disposition: OmniboxDisposition
+  ): Promise<OmniboxOutcome | undefined> {
+    const windows = (await getSnapshot(deps.db, at.id))?.windows;
+    const url = windows?.find((w) => w.windowId === at.windowId)?.tabs[at.tabIndex]?.url;
+    await deps.ready?.();
+    if (!url || !isHttpUrl(url) || deps.isPrivate(url)) return undefined;
+    const key = normalisedKey(url);
+    const tabs = await api.tabs.query({});
+    const live = tabs.find((t) => {
+      const open = t.url || t.pendingUrl || '';
+      return !t.incognito && isHttpUrl(open) && normalisedKey(open) === key;
+    });
+    if (live) return openTab(live.id, disposition);
+    const [current] =
+      disposition === 'currentTab'
+        ? await api.tabs.query({ active: true, lastFocusedWindow: true })
+        : [];
+    const tab =
+      current && isNewTabPage(current)
+        ? await api.tabs.update(current.id, { url })
+        : await api.tabs.create({ url, active: disposition !== 'newBackgroundTab' });
+    return { action: 'opened', tabId: tab.id, counted: false };
+  }
+
   async function openResult(
-    result: RankedResult,
+    result: OmniboxResult,
     disposition: OmniboxDisposition
   ): Promise<OmniboxOutcome | undefined> {
     if (result.kind === 'tab') {
@@ -142,6 +171,7 @@ export function createOmniboxHandlers(deps: OmniboxDeps): OmniboxHandlers {
       }
       if (opened.status === 'jumped') return openTab(opened.tabId, disposition);
     }
+    if (result.kind === 'seen') return openSeen(result.page, disposition);
     return undefined;
   }
 
@@ -184,6 +214,9 @@ export function createOmniboxHandlers(deps: OmniboxDeps): OmniboxHandlers {
         }
         if (opened.status === 'jumped') return openTab(opened.tabId, disposition);
         // Unknown key or unsupported URL: whatever it was, it is not a page of ours. Treat it as text.
+      } else if (token?.kind === 'seen') {
+        const opened = await openSeen(token, disposition);
+        if (opened) return opened;
       }
       // Free text, or an unresolvable token: the same query, and its top result.
       if (text.trim()) {

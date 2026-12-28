@@ -4,6 +4,7 @@ import { withCopiesLeft } from '../domain/history/adapters/tabs-adapters';
 import { HISTORY_LOCK } from '../domain/history/store';
 import { readingStep } from '../domain/reading/again';
 import type { ShelvedTabs } from '../domain/shelf';
+import { noteWorkspaceOpened } from '../domain/snooze/until';
 import type { StashResult } from '../domain/stash';
 import { isHttpUrl, normalisedKey } from '../domain/url-key';
 import { openWorkspace } from '../domain/workspaces';
@@ -260,6 +261,9 @@ export async function openRecorded(
     },
     thread
   );
+  if (!thread && ['opened', 'partial', 'jumped'].includes(result.status)) {
+    await noteWorkspaceOpened(deps.api, id, deps.now());
+  }
   if (opened.length > 0) {
     const name =
       thread?.workspace.name ?? (await deps.db.workspaces.get(id).catch(() => undefined))?.name;

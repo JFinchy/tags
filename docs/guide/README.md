@@ -7,9 +7,15 @@ One page for each part.
 **The old interface** stays for two weeks. In Settings, choose **Use the old interface**; in the old one, Settings has **Use the new interface** at the bottom. Your tabs, tags and settings are the same in both, and changes you make in either are in History. Each device chooses for itself.
 
 - [Tabs](tabs.md)
+- [Search by when](search-by-when.md)
+- [Paste a pile of links](pile-of-links.md)
+- [Snooze until something happens](snooze-until.md)
 - [Tags](tags.md)
 - [Workspaces](workspaces.md)
+- [Everything about this page](about-this-page.md)
+- [Steps, for a push or a routine](steps.md)
 - [Say what you want done](own-words.md)
+- [Presenting](presenting.md)
 - [Search from the address bar](address-bar.md)
 - [One line for news](news.md)
 - [First-time setup](setup.md)

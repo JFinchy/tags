@@ -352,7 +352,8 @@
 .tagged-next .panel > .link,
 .tagged-next .form > .link,
 .tagged-next .line > .link,
-.tagged-next .list-head > .link {
+.tagged-next .list-head > .link,
+.tagged-next .whenline .link {
   text-decoration: underline;
   text-decoration-color: color-mix(in oklab, currentColor 45%, transparent);
   text-underline-offset: 3px;

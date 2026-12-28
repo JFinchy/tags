@@ -2,6 +2,7 @@ import { type StashedGroup, TAG_COLORS, type TagColor } from '../db';
 import { type Environment, normaliseOrigin, normaliseSite } from '../dev/environments';
 import type { QueryPreset } from '../dev/presets';
 import { parsePreset } from '../dev/store';
+import { type LastRun, readLastRun, readSteps, type WorkspaceStep } from '../project/steps';
 import { READING_STATUSES } from '../reading/types';
 import { MAX_REFUSALS, type RefusalRow } from '../refusals/store';
 import { parseYmd } from '../retrieval/weeks';
@@ -74,6 +75,13 @@ export const ERROR_TEXT: Record<ParseError, string> = {
   malformed: 'That file is damaged: its contents are not in the expected shape.',
 };
 
+/** A workspace, and what only its own screen changes: how it is shown and its steps. */
+export type ImportedWorkspace = WorkspaceInput & {
+  kinds?: boolean;
+  steps?: WorkspaceStep[];
+  lastRun?: LastRun;
+};
+
 export interface ImportRejects {
   tags: number;
   pages: number;
@@ -109,7 +117,7 @@ export interface ValidatedExport {
   adoptedFolderCount: number;
   /** Validated site rules (descriptions included). Absent from a v1 file written before M2b. */
   sites: ValidatedSite[];
-  workspaces: WorkspaceInput[];
+  workspaces: ImportedWorkspace[];
   reading: ExportedReading[];
   environments: Environment[];
   queryPresets: QueryPreset[];
@@ -358,14 +366,21 @@ export function parseExport(text: unknown, colorForName: (n: string) => TagColor
   }
 
   // ---- workspaces (optional) ----
-  const workspaces: WorkspaceInput[] = [];
+  const workspaces: ImportedWorkspace[] = [];
   const rawWorkspaces = own(root, 'workspaces');
   if (rawWorkspaces !== undefined) {
     if (!Array.isArray(rawWorkspaces)) rejected.workspaces += 1;
     else {
       for (const row of rawWorkspaces.slice(0, MAX_WORKSPACES)) {
         try {
-          workspaces.push(validateWorkspaceInput(isObj(row) ? withGoodExtras(row) : row));
+          const input = validateWorkspaceInput(isObj(row) ? withGoodExtras(row) : row);
+          const steps = isObj(row) ? readSteps(own(row, 'steps')) : [];
+          const lastRun = isObj(row) ? readLastRun(own(row, 'lastRun')) : undefined;
+          workspaces.push({
+            ...input,
+            ...(isObj(row) && own(row, 'kinds') === true ? { kinds: true } : {}),
+            ...(steps.length > 0 ? { steps, ...(lastRun ? { lastRun } : {}) } : {}),
+          });
         } catch {
           rejected.workspaces += 1;
         }

@@ -6,7 +6,7 @@ import {
 } from '../../platform/chrome-api';
 import { type LockManager, STASH_LOCK } from '../../platform/locks';
 import { getOrCreateSessionId } from '../../platform/session';
-import type { Snooze, SnoozeItem, TaggedDb } from '../db';
+import type { Snooze, SnoozeItem, SnoozeUntil, TaggedDb } from '../db';
 import { reopenInNormalWindow } from '../groups/reopen';
 import { inSharedGroup, isGrouped, sharedGroupIdsOrUnknown } from '../groups/shared';
 import { resplit } from '../layouts/pairs';
@@ -25,6 +25,7 @@ import {
 } from '../stash/stash';
 import { normalisedKey } from '../url-key';
 import { validWakeAt } from './presets';
+import { refuseUntil, seenNow } from './until';
 
 /**
  * Snooze (§7.13): close tabs now, have them come back at a set time.
@@ -48,6 +49,8 @@ import { validWakeAt } from './presets';
 export const SNOOZE_ALARM = 'snooze';
 export const SNOOZE_LOCK = 'tagged-snooze';
 export const BACK_BADGE_KEY = 'snoozeBackBadge';
+/** Beside the badge: the ids of the snoozes that are back because of what they waited for. */
+export const BACK_WHY_KEY = 'snoozeBackWhy';
 const NOTIFICATION_PREFIX = 'snooze|';
 const MAX_ITEMS = 200;
 /** A wake that keeps failing is tried this many times, then marked `failed` ("Wake now" retries). */
@@ -89,7 +92,9 @@ export interface SnoozeRequest {
   tabIds?: readonly number[];
   /** Snooze every tab of this group and recreate the group on wake. */
   groupId?: number;
+  /** With `until`: the limit. */
   wakeAt: number;
+  until?: SnoozeUntil;
 }
 
 /** The earliest wake time among snoozes that are not finished, or undefined. */
@@ -130,6 +135,8 @@ export async function createSnooze(deps: SnoozeDeps, req: SnoozeRequest): Promis
 async function createLocked(deps: SnoozeDeps, req: SnoozeRequest): Promise<SnoozeResult> {
   const { api, db, now } = deps;
   await deps.sites.ready();
+  const no = req.until && (await refuseUntil(deps, req.until));
+  if (no) return { status: 'refused', error: no };
   const shared = await sharedGroupIdsOrUnknown(api);
   if (shared === undefined) {
     return {
@@ -191,6 +198,7 @@ async function createLocked(deps: SnoozeDeps, req: SnoozeRequest): Promise<Snooz
   // snooze (or drops it when nothing closed). A journal row with no snooze row is never closed.
   const sessionId = await getOrCreateSessionId(api);
   const id = globalThis.crypto.randomUUID();
+  const seen = await seenNow(api, req.until);
   const toItem = (t: Tab, url: string, title: string): SnoozeItem => ({
     url,
     title,
@@ -207,6 +215,8 @@ async function createLocked(deps: SnoozeDeps, req: SnoozeRequest): Promise<Snooz
     windowId: tabs[0]?.windowId as number,
     sessionId,
     status,
+    ...(req.until ? { until: req.until } : {}),
+    ...(seen ? { seen } : {}),
   });
   try {
     await db.snoozes.put(
@@ -400,6 +410,7 @@ export async function wakeDueSnoozes(
         )
         .sort((a, b) => a.wakeAt - b.wakeAt);
       const windows = new Set<number>();
+      const why: string[] = [];
       for (const row of due) {
         let r: WakeOne;
         try {
@@ -408,6 +419,7 @@ export async function wakeDueSnoozes(
           r = { finished: false, opened: 0, windows: [], error: message(e) };
         }
         if (r.finished) {
+          if (row.happened && r.opened > 0) why.push(row.id);
           result.woken += 1;
           result.reopened += r.opened;
           for (const w of r.windows) windows.add(w);
@@ -416,7 +428,7 @@ export async function wakeDueSnoozes(
         }
       }
       if (result.reopened > 0)
-        result.notified = await announce(deps, result.reopened, [...windows][0]);
+        result.notified = await announce(deps, result.reopened, [...windows][0], why);
       await syncSnoozeAlarm(deps);
       return result;
     });
@@ -480,10 +492,12 @@ async function wakeOne(deps: SnoozeDeps, row: Snooze, manual: boolean): Promise<
   // attempt. With the old window gone: the focused normal window, else a new one.
   const open = await openKeys(api);
   const sessionId = await getOrCreateSessionId(api);
-  const sameSession = row.sessionId === sessionId;
+  // Back beside what it waited for, else where it was.
+  const back = current.back?.sessionId === sessionId ? current.back : undefined;
+  const oldWindow = back?.windowId ?? (row.sessionId === sessionId ? row.windowId : undefined);
   let windowId: number | undefined;
-  if (sameSession && row.windowId !== undefined) {
-    windowId = await api.windows.get(row.windowId).then(
+  if (oldWindow !== undefined) {
+    windowId = await api.windows.get(oldWindow).then(
       (w) => w.id,
       () => undefined
     );
@@ -515,7 +529,10 @@ async function wakeOne(deps: SnoozeDeps, row: Snooze, manual: boolean): Promise<
       tab = await reopenInNormalWindow(api, {
         url: item.url,
         pinned: item.pinned,
-        ...(windowId === undefined ? {} : { windowId, index: item.index }),
+        ...(windowId === undefined ? {} : { windowId }),
+        ...(windowId === undefined || (back && back.index === undefined)
+          ? {}
+          : { index: back?.index === undefined ? item.index : back.index + made.size }),
       });
     } catch (e) {
       if (windowId === undefined) {
@@ -600,7 +617,8 @@ async function wakeOne(deps: SnoozeDeps, row: Snooze, manual: boolean): Promise<
 async function announce(
   deps: SnoozeDeps,
   count: number,
-  windowId: number | undefined
+  windowId: number | undefined,
+  why: readonly string[]
 ): Promise<boolean> {
   const { api, db } = deps;
   const text = `${count} ${count === 1 ? 'tab is' : 'tabs are'} back`;
@@ -625,6 +643,11 @@ async function announce(
     const prev = await db.meta.get(BACK_BADGE_KEY);
     const n = typeof prev?.value === 'number' ? prev.value : 0;
     await db.meta.put({ key: BACK_BADGE_KEY, value: n + count });
+    if (why.length > 0) {
+      const old = n > 0 ? (await db.meta.get(BACK_WHY_KEY))?.value : undefined;
+      const value = [...(Array.isArray(old) ? old : []), ...why];
+      await db.meta.put({ key: BACK_WHY_KEY, value });
+    } else if (n === 0) await db.meta.delete(BACK_WHY_KEY);
   } catch {
     // The tabs are open; the badge is a courtesy.
   }
@@ -635,7 +658,7 @@ async function announce(
 export async function takeBackBadge(db: TaggedDb): Promise<number> {
   const row = await db.meta.get(BACK_BADGE_KEY);
   const n = typeof row?.value === 'number' ? row.value : 0;
-  if (n > 0) await db.meta.delete(BACK_BADGE_KEY);
+  if (n > 0) await db.meta.bulkDelete([BACK_BADGE_KEY, BACK_WHY_KEY]);
   return n;
 }
 

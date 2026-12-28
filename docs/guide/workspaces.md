@@ -9,6 +9,12 @@ Open **Workspaces** from the top bar to group pages by tag rules.
 - Single-tag workspaces omit repeating that tag on every row.
 - Workspaces with more than 200 matching pages show a `+` count.
 
+## Sorted by kind
+**What it is for:** a project with many pages. The same workspace, with its pages under what they are.
+- Choose **Sort by kind of page** in the **⋯** menu, and **Show as one list** to go back. A workspace made from [Everything about this page](about-this-page.md) starts sorted.
+- The kinds are Pull requests, Issues and tickets, Decisions, Design, Sites and dashboards, and Pages. Tagged goes by the address and title. A page that fits two stands under the first.
+- When a sorted workspace has one tag, and no other workspace names it, that tag gets no number key by itself. To give it one, choose a number for the tag in **Tags**.
+
 ## Opening and linking
 - Click **Open as group** (or choose **Open in its own window** from the **⋯** menu). Opening more than 20 tabs asks for confirmation first.
 - If a matching tab group is already open, you can click **Link to workspace** to connect it.

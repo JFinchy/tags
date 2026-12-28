@@ -38,3 +38,5 @@ The **Tabs** view is the first screen of the new interface (`ui.next`). It lists
 - Closing more than 10 tabs without saving asks for confirmation first.
 - Restoring more than 50 tabs from an earlier session asks for confirmation first.
 - Peek is text-only; Chrome does not expose screenshots of background tabs.
+
+**Tag the page you are on from anywhere:** give “Tag current tab” a key at `chrome://extensions/shortcuts`. It opens Tagged at **Add tags** for that page.

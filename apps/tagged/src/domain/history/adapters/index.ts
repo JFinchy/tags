@@ -1,9 +1,11 @@
+import { createPileAdapter } from '../../pile/history';
 import type { HistoryAdapter } from '../store';
 import {
   createGroupsChangeAdapter,
   createLayoutsChangeAdapter,
   createTidyApplyAdapter,
 } from './groups-layouts-adapters';
+import { createWorkspaceChangeAdapter } from './project-adapters';
 import {
   createArchiveMergeAdapter,
   createDevProfileAdapter,
@@ -39,10 +41,12 @@ export const HISTORY_KINDS = [
   'tags.change',
   'tags.subtree',
   'reading.change',
+  'links.pile',
   'shelf.shelve',
   'archive.merge',
   'workspaces.delete',
   'workspaces.switch',
+  'workspaces.change',
   'sites.delete',
   'sites.private',
   'import.run',
@@ -69,10 +73,12 @@ export function createHistoryAdapters(
     'tags.change': createTagsChangeAdapter(deps),
     'tags.subtree': createTagsSubtreeAdapter(deps),
     'reading.change': createReadingChangeAdapter(deps),
+    'links.pile': createPileAdapter(deps),
     'shelf.shelve': createShelfShelveAdapter(deps),
     'archive.merge': createArchiveMergeAdapter(deps),
     'workspaces.delete': createWorkspaceDeleteAdapter(),
     'workspaces.switch': createWorkspaceSwitchAdapter(deps),
+    'workspaces.change': createWorkspaceChangeAdapter(deps),
     'sites.delete': createSiteRuleDeleteAdapter(deps),
     'sites.private': createSitePrivateAdapter(deps),
     'import.run': createImportRunAdapter(deps),

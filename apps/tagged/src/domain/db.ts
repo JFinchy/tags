@@ -312,6 +312,12 @@ export interface SnoozeItem {
   openedSessionId?: string;
 }
 
+/** What a snooze waits for (`tags-bqyu`). A workspace is named by its id: its name may change. */
+export type SnoozeUntil =
+  | { kind: 'pr'; key: string; url: string; number: number }
+  | { kind: 'workspace'; id: string }
+  | { kind: 'site'; site: string };
+
 /**
  * A tab, a selection or a group closed until a set time (§7.13, M2b-2). The pages are bookmarked in
  * the Tagged folder like any stash, so they stay searchable and survive uninstalling. `waking` is
@@ -345,6 +351,14 @@ export interface Snooze {
   wokenAt?: number;
   /** How many tabs the last wake opened (for the "3 tabs are back" line). */
   reopened?: number;
+  /** Also wakes when this happens; `wakeAt` is then the limit, or when it happened. */
+  until?: SnoozeUntil;
+  /** Set, together with `wakeAt`, when it happened. */
+  happened?: { at: number; as?: 'merged' | 'closed' };
+  /** For a website: its tabs that were already open, and when a new session began to count. */
+  seen?: { sessionId: string; tabIds: number[]; since?: number };
+  /** Where it comes back: with the workspace, or beside the website's new tab. */
+  back?: { sessionId: string; windowId: number; index?: number };
 }
 
 /**

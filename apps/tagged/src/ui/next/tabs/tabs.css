@@ -13,6 +13,7 @@
 .tagged-next .ask input{flex:1;min-width:140px;height:28px;border:0;outline:0;background:none;color:var(--ink);font:inherit;font-size:14px}
 .tagged-next .ask .chips{display:contents}
 .tagged-next .list-head{padding:4px 8px 6px}
+.tagged-next .whenline{order:9;flex:1 1 100%;display:flex;align-items:center;gap:10px;font-size:12.5px}
 .tagged-next .pills,.tagged-next .keys-row{display:flex;flex-wrap:wrap;gap:4px}
 .tagged-next .pill,.tagged-next .quiet{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 9px;border:0;border-radius:99px;background:none;color:var(--soft);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
 .tagged-next .quiet{padding:0 6px;border-radius:7px}

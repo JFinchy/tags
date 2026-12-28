@@ -1,3 +1,4 @@
+import { lazy } from 'react';
 import type { TagColor } from '../../../domain/db';
 import type { TabListItem } from '../../../domain/tabs/list';
 import type { PaletteTransport } from '../../runtime-client';
@@ -7,9 +8,15 @@ import { SessionsScreen } from './SessionsScreen';
 import { SnoozeScreen } from './SnoozeScreen';
 import { TagPickerScreen } from './TagPickerScreen';
 
+// Only when it is used: the dialog stays small.
+const PileScreen = lazy(() =>
+  import('../pile/PileScreen').then((m) => ({ default: m.PileScreen }))
+);
+
 export type SubModal =
   | { kind: 'none' }
   | { kind: 'sessions' }
+  | { kind: 'pile'; text: string }
   | { kind: 'snooze'; targets: TabListItem[] }
   | { kind: 'tags'; targets: TabListItem[] }
   | { kind: 'group' | 'space'; targets: TabListItem[]; initialName?: string }
@@ -20,12 +27,16 @@ export default function TabsModalHost({
   transport,
   onBack,
   onDone,
+  onSaid,
+  onGithub,
   onGroupOrSpace,
 }: {
   sub: Exclude<SubModal, { kind: 'none' }>;
   transport: PaletteTransport;
   onBack: () => void;
-  onDone: (msg: string, clear?: boolean) => void;
+  onDone: (msg: string, clear?: boolean, step?: string) => void;
+  onSaid: (msg: string, step?: string) => void;
+  onGithub: () => void;
   onGroupOrSpace: (
     mode: 'group' | 'space',
     name: string,
@@ -36,12 +47,23 @@ export default function TabsModalHost({
   switch (sub.kind) {
     case 'sessions':
       return <SessionsScreen transport={transport} onBack={onBack} onDone={(m) => onDone(m)} />;
+    case 'pile':
+      return (
+        <PileScreen
+          transport={transport}
+          text={sub.text}
+          onBack={onBack}
+          onDone={(m, step) => onDone(m, false, step)}
+          onSaid={onSaid}
+        />
+      );
     case 'snooze':
       return (
         <SnoozeScreen
           transport={transport}
           targets={sub.targets}
           onBack={onBack}
+          onGithub={onGithub}
           onDone={(m) => onDone(m, true)}
         />
       );

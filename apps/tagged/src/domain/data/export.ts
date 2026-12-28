@@ -75,15 +75,25 @@ async function exportSites(api: ChromeApi, db: TaggedDb): Promise<ExportedSite[]
   }));
 }
 
-async function exportWorkspaces(db: TaggedDb): Promise<ExportedWorkspace[]> {
-  return (await listWorkspaces(db)).map(({ name, color, include, exclude, emoji, note }) => ({
-    name,
-    color,
-    include,
-    exclude,
-    ...(emoji ? { emoji } : {}),
-    ...(note ? { note } : {}),
-  }));
+async function exportWorkspaces(
+  db: TaggedDb,
+  isPrivate: (url: string) => boolean
+): Promise<ExportedWorkspace[]> {
+  return (await listWorkspaces(db)).map((w) => {
+    const { name, color, include, exclude, emoji, note, kinds, lastRun } = w;
+    const steps = w.steps?.filter((s) => !isPrivate(s.url)) ?? [];
+    return {
+      name,
+      color,
+      include,
+      exclude,
+      ...(emoji ? { emoji } : {}),
+      ...(note ? { note } : {}),
+      ...(kinds ? { kinds } : {}),
+      ...(steps.length > 0 ? { steps } : {}),
+      ...(steps.length > 0 && lastRun ? { lastRun } : {}),
+    };
+  });
 }
 
 /** Addresses, query presets, saved paths and refusals, without anything on a private site. */
@@ -235,9 +245,10 @@ export async function buildExport(
   if (queue.length > 0) file.reading = queue;
   const sites = await exportSites(api, db);
   if (sites.length > 0) file.sites = sites;
-  const workspaces = await exportWorkspaces(db);
+  const isPrivate = (url: string) => options.sites.isPrivateUrl(url);
+  const workspaces = await exportWorkspaces(db, isPrivate);
   if (workspaces.length > 0) file.workspaces = workspaces;
-  Object.assign(file, await exportExtras(db, (url) => options.sites.isPrivateUrl(url)));
+  Object.assign(file, await exportExtras(db, isPrivate));
   const adopted = await adoptedFolderPaths(api);
   if (adopted.length > 0) file.adoptedFolders = adopted;
   return {

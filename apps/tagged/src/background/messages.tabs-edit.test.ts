@@ -281,6 +281,16 @@ describe('tabs edit & peek RPCs', () => {
     expect(await env.db.pages.get('https://other.example/secret')).toBeUndefined();
   });
 
+  it('Peek shows the start of the page text, but not while presenting', async () => {
+    const url = 'https://a.example/1';
+    await env.db.excerpts.put({ key: url, url, text: 'How to bake bread', updatedAt: 1 } as never);
+    expect(await call('tabs.peek', { key: url, url })).toMatchObject({
+      description: 'How to bake bread',
+    });
+    await env.api.storage.local.set({ 'tagged.presenting': { on: true, mode: 'except' } });
+    expect(await call('tabs.peek', { key: url, url })).not.toHaveProperty('description');
+  });
+
   it('rejects tabs.peek when key does not match url', async () => {
     const reply = await router.handle(
       {

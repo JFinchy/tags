@@ -5,14 +5,22 @@ import type { MruTracker } from '../mru';
 import type { ReadingRow, ReadingStatus } from '../reading/types';
 import { workCollapseOptions } from '../settings';
 import type { SiteLookup } from '../sites/registry';
+import { untilText } from '../snooze/until';
 import { effectiveColors, tagCovers } from '../tags/match';
 import { fold } from '../tags/names';
 import { siteOf } from '../tags/site';
 import { isHttpUrl, matchKeyOf, normalisedKey } from '../url-key';
-import { createVisibilityFilter, readPresentingState } from '../visibility/filter';
+import {
+  createVisibilityFilter,
+  frontTabId,
+  type PresentingState,
+  readPresentingState,
+} from '../visibility/filter';
 import { chipOf } from '../work/chip';
 import { matchWorkspace } from '../workspaces/match';
+import { projectTags } from '../workspaces/project-tags';
 import type { Workspace } from '../workspaces/types';
+import { splitQuery, type When, whenOf } from './when';
 
 export const TAB_LIST_FILTERS = [
   'all',
@@ -83,7 +91,21 @@ export interface TabListItem {
     addedAt: number;
     keptAt?: number;
   };
-  snooze?: { id: string; wakeAt: number; failed?: boolean };
+  /** `until`: what it waits for, to come after the word; `wakeAt` is then the limit. */
+  snooze?: { id: string; wakeAt: number; failed?: boolean; until?: string };
+}
+
+/** A page from an earlier session that is neither open nor saved. */
+export interface SeenPage {
+  /** Where it is, for `snapshots.restoreTab`. */
+  id: string;
+  windowId: number;
+  tabIndex: number;
+  key: string;
+  url: string;
+  title: string;
+  site: string;
+  takenAt: number;
 }
 
 export interface TabListWindowInfo {
@@ -112,6 +134,10 @@ export interface TabsListResult {
   windows: TabListWindowInfo[];
   presenting: boolean;
   now: number;
+  /** The search has a date in it. */
+  when?: Pick<When, 'word' | 'label'>;
+  /** Only with a date: what was open then and is not in the lists above, newest first. */
+  seen?: SeenPage[];
 }
 
 export interface TabListDeps {
@@ -121,14 +147,18 @@ export interface TabListDeps {
   sites: Pick<SiteLookup, 'ready' | 'isPrivateUrl'>;
   now: () => number;
   isPrivate: (url: string) => boolean;
+  /** Asks what a choice would show, before it is made. */
+  presenting?: PresentingState;
 }
 
 const IDLE_MS = 24 * 3_600_000;
 const DEFAULT_SAVED_LIMIT = 50;
 const MAX_SAVED_LIMIT = 500;
+const MAX_SEEN = 50;
 
 interface InternalItem {
   item: TabListItem;
+  page?: PageMeta | undefined;
   foldedTitle: string;
   foldedSite: string;
   foldedSpace: string;
@@ -200,9 +230,10 @@ function parseSearch(query: string | undefined, chips: readonly string[] | undef
   const repoFilters: string[] = [];
   const keyFilters: string[] = [];
   if (query) {
-    for (const raw of query.toLowerCase().split(/\s+/)) {
+    for (const { text: raw, quoted } of splitQuery(query.toLowerCase())) {
       if (!raw) continue;
-      if (raw.startsWith('-is:') && raw.length > 4) notIsFlags.push(raw.slice(4));
+      if (quoted) (quoted === 'without' ? minus : words).push(raw);
+      else if (raw.startsWith('-is:') && raw.length > 4) notIsFlags.push(raw.slice(4));
       else if (raw.startsWith('is:') && raw.length > 3) isFlags.push(raw.slice(3));
       else if (raw.startsWith('=#') && raw.length > 2) exactTags.push(raw.slice(2));
       else if (raw.startsWith('repo:') && raw.length > 5) repoFilters.push(raw.slice(5));
@@ -278,6 +309,46 @@ function matchesIsFlag(item: TabListItem, flag: string): boolean {
   }
 }
 
+/** Whether a page has every word, tag and flag that was asked for. */
+function matchesSearch(
+  entry: InternalItem,
+  parsed: ReturnType<typeof parseSearch>,
+  includeNote: boolean
+): boolean {
+  const it = entry.item;
+  if (parsed.isFlags.some((f) => !matchesIsFlag(it, f))) return false;
+  if (parsed.notIsFlags.some((f) => matchesIsFlag(it, f))) return false;
+  if (parsed.exactTags.some((et) => !it.tags.some((t) => t.toLowerCase() === et))) return false;
+  if (
+    parsed.repoFilters.some(
+      (rf) => !it.url.toLowerCase().includes(rf) && !entry.foldedSite.includes(rf)
+    )
+  ) {
+    return false;
+  }
+  if (
+    parsed.keyFilters.some(
+      (kf) =>
+        !(it.workLabel?.toLowerCase().includes(kf) ?? false) && !entry.foldedTitle.includes(kf)
+    )
+  ) {
+    return false;
+  }
+  if (parsed.hash.some((h) => !it.tags.some((t) => t.toLowerCase().startsWith(h)))) return false;
+  if (parsed.words.length + parsed.minus.length + parsed.chipFilters.length === 0) return true;
+  const hay = buildHaystack(entry, includeNote);
+  return (
+    parsed.words.every((w) => hay.includes(w)) &&
+    !parsed.minus.some((m) => hay.includes(m)) &&
+    parsed.chipFilters.every((chip) => {
+      const hit = chip.isTag
+        ? it.tags.some((t) => tagCovers(chip.text, t))
+        : hay.includes(chip.text);
+      return hit !== chip.neg;
+    })
+  );
+}
+
 function safeNormalisedKey(url: string): string {
   try {
     return normalisedKey(url);
@@ -333,16 +404,15 @@ export async function buildTabList(
     deps.db.snoozes.where('status').anyOf(['sleeping', 'waking', 'failed']).toArray(),
     deps.db.openings.toArray(),
     deps.mru.order().catch(() => [] as number[]),
-    readPresentingState(deps.api),
+    deps.presenting ?? readPresentingState(deps.api),
     workCollapseOptions(deps.api),
   ]);
 
-  const activeTab = tabs.find((t) => t.active && t.incognito !== true);
   const visibility = createVisibilityFilter({
     isPrivate: deps.isPrivate,
     presenting,
     workspaces,
-    activeTabId: activeTab?.id,
+    activeTabId: await frontTabId(deps.api),
   });
 
   // Pre-build lookup maps for O(1) enrichment.
@@ -363,9 +433,11 @@ export async function buildTabList(
 
   const snoozeByKey = new Map<
     string,
-    { id: string; wakeAt: number; url: string; title: string; failed?: boolean }
+    { id: string; wakeAt: number; url: string; title: string; failed?: boolean; until?: string }
   >();
+  const names = new Map(workspaces.map((w) => [w.id, w.name]));
   for (const s of activeSnoozes as Snooze[]) {
+    const until = s.happened ? undefined : untilText(s.until, names);
     for (const item of s.items) {
       if (!isHttpUrl(item.url)) continue;
       const k = safeNormalisedKey(item.url);
@@ -377,6 +449,8 @@ export async function buildTabList(
           url: item.url,
           title: item.title,
           ...(s.status === 'failed' ? { failed: true } : {}),
+          // It can name a workspace that is hidden while presenting.
+          ...(until && !presenting.on ? { until } : {}),
         });
       }
     }
@@ -542,6 +616,7 @@ export async function buildTabList(
               id: snooze.id,
               wakeAt: snooze.wakeAt,
               ...(snooze.failed ? { failed: true } : {}),
+              ...(snooze.until ? { until: snooze.until } : {}),
             },
           }
         : {}),
@@ -549,6 +624,7 @@ export async function buildTabList(
 
     visibleEntries.push({
       item,
+      page,
       foldedTitle: title.toLowerCase(),
       foldedSite: site.toLowerCase(),
       foldedSpace: ws.firstName ? ws.firstName.toLowerCase() : '~',
@@ -614,6 +690,7 @@ export async function buildTabList(
               id: snooze.id,
               wakeAt: snooze.wakeAt,
               ...(snooze.failed ? { failed: true } : {}),
+              ...(snooze.until ? { until: snooze.until } : {}),
             },
           }
         : {}),
@@ -621,6 +698,7 @@ export async function buildTabList(
 
     visibleEntries.push({
       item,
+      page,
       foldedTitle: title.toLowerCase(),
       foldedSite: site.toLowerCase(),
       foldedSpace: ws.firstName ? ws.firstName.toLowerCase() : '~',
@@ -663,7 +741,19 @@ export async function buildTabList(
 
   // 4. Filter across ALL visible items (filter pill + tag + workspace + query/chips).
   const hasQuery = Boolean(args.query?.trim()) || Boolean(args.chips?.length);
-  const parsed = hasQuery ? parseSearch(args.query, args.chips) : undefined;
+  const when = args.query ? whenOf(args.query, now) : undefined;
+  const parsed = hasQuery ? parseSearch(when ? when.rest : args.query, args.chips) : undefined;
+  const inTime = (at: number | undefined) =>
+    when !== undefined && at !== undefined && at >= when.from && at < when.to;
+  const openedAt = new Map(when ? openings.map((o) => [o.key, o.entries.map((e) => e.at)]) : []);
+  /** Every moment Tagged knows this page was used or saved. */
+  const timesOf = ({ item, page }: InternalItem) => [
+    item.lastUsed,
+    ...(openedAt.get(item.key) ?? []),
+    page?.createdAt,
+    item.reading?.addedAt,
+    readingByKey.get(item.key)?.openedAt,
+  ];
   const tagFilter = args.tag?.trim();
   const excludeTags = (args.excludeTags ?? []).map((t) => t.trim()).filter(Boolean);
   const wsFilter = args.workspaceId?.trim();
@@ -682,66 +772,75 @@ export async function buildTabList(
       continue;
     }
     if (wsFilter && !it.workspaceIds.includes(wsFilter)) continue;
-    if (parsed) {
-      if (parsed.isFlags.some((f) => !matchesIsFlag(it, f))) continue;
-      if (parsed.notIsFlags.some((f) => matchesIsFlag(it, f))) continue;
-      if (parsed.exactTags.some((et) => !it.tags.some((t) => t.toLowerCase() === et))) continue;
-      if (
-        parsed.repoFilters.some(
-          (rf) => !it.url.toLowerCase().includes(rf) && !entry.foldedSite.includes(rf)
-        )
-      ) {
-        continue;
-      }
-      if (
-        parsed.keyFilters.some(
-          (kf) =>
-            !(it.workLabel?.toLowerCase().includes(kf) ?? false) && !entry.foldedTitle.includes(kf)
-        )
-      ) {
-        continue;
-      }
-      if (parsed.hash.length > 0) {
-        let allHash = true;
-        for (const h of parsed.hash) {
-          if (!it.tags.some((t) => t.toLowerCase().startsWith(h))) {
-            allHash = false;
-            break;
-          }
-        }
-        if (!allHash) continue;
-      }
-      if (parsed.words.length > 0 || parsed.minus.length > 0 || parsed.chipFilters.length > 0) {
-        const hay = buildHaystack(entry, includeNote);
-        let ok = true;
-        for (const w of parsed.words) {
-          if (!hay.includes(w)) {
-            ok = false;
-            break;
-          }
-        }
-        if (!ok) continue;
-        for (const m of parsed.minus) {
-          if (hay.includes(m)) {
-            ok = false;
-            break;
-          }
-        }
-        if (!ok) continue;
-        for (const chip of parsed.chipFilters) {
-          const hit = chip.isTag
-            ? it.tags.some((t) => tagCovers(chip.text, t))
-            : hay.includes(chip.text);
-          if (hit === chip.neg) {
-            ok = false;
-            break;
-          }
-        }
-        if (!ok) continue;
-      }
-    }
+    if (parsed && !matchesSearch(entry, parsed, includeNote)) continue;
+    if (when && !timesOf(entry).some(inTime)) continue;
     if (it.open) matchedOpen.push(entry);
     else matchedSaved.push(entry);
+  }
+
+  // Earlier sessions, for what was neither kept nor open any more. They know no tags or workspaces.
+  const seen: SeenPage[] = [];
+  if (
+    when &&
+    parsed &&
+    includeSaved &&
+    filter === 'all' &&
+    !tagFilter &&
+    !wsFilter &&
+    parsed.isFlags.length === 0 &&
+    !visibility.isPresenting
+  ) {
+    const sessions = await deps.db.snapshots
+      .where('takenAt')
+      .between(when.from, when.to, true, false)
+      .toArray();
+    sessions.sort((a, b) => b.takenAt - a.takenAt);
+    const known = new Set(openKeysSet);
+    for (const s of sessions) {
+      for (const w of s.windows) {
+        for (const [tabIndex, t] of w.tabs.entries()) {
+          if (seen.length >= MAX_SEEN || !isHttpUrl(t.url)) continue;
+          const key = safeNormalisedKey(t.url);
+          if (known.has(key) || pageByKey.has(key) || snoozeByKey.has(key)) continue;
+          known.add(key);
+          if (!visibility.isPageVisible({ url: t.url, tagNames: [], workspaceIds: [] })) continue;
+          const title = t.title || t.url;
+          const site = safeSiteOf(t.url);
+          const entry: InternalItem = {
+            item: {
+              id: key,
+              kind: 'saved',
+              key,
+              url: t.url,
+              title,
+              site,
+              open: false,
+              tags: [],
+              workspaceIds: [],
+              lastUsed: s.takenAt,
+            },
+            foldedTitle: title.toLowerCase(),
+            foldedSite: site.toLowerCase(),
+            foldedSpace: '~',
+            foldedTags: '',
+            foldedGroup: '',
+            foldedNote: '',
+            mruRank: Number.MAX_SAFE_INTEGER,
+          };
+          if (!matchesSearch(entry, parsed, false)) continue;
+          seen.push({
+            id: s.id,
+            windowId: w.windowId,
+            tabIndex,
+            key,
+            url: t.url,
+            title,
+            site,
+            takenAt: s.takenAt,
+          });
+        }
+      }
+    }
   }
 
   // 5. Sort ALL matching items before slicing saved pages.
@@ -839,8 +938,9 @@ export async function buildTabList(
       });
     }
   }
+  const oneProject = projectTags(workspaces);
   const unslotted = tags
-    .filter((t) => !slotted.some((s) => s.name === t.name))
+    .filter((t) => !slotted.some((s) => s.name === t.name) && !oneProject.has(fold(t.name)))
     .sort(
       (a, b) =>
         (tagPageCounts.get(b.name) ?? 0) - (tagPageCounts.get(a.name) ?? 0) ||
@@ -875,5 +975,6 @@ export async function buildTabList(
     windows,
     presenting: visibility.isPresenting,
     now,
+    ...(when ? { when: { word: when.word, label: when.label }, seen } : {}),
   };
 }

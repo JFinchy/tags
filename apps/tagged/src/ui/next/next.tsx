@@ -11,9 +11,12 @@ import { Icon } from './icons';
 import { NewsLine } from './news/NewsLine';
 import { Button, MessageBar } from './parts';
 import { useKeyboardFocusRing } from './parts/use-keyboard-focus';
+import { type Choice, lastChoice } from './presenting/choice';
+import { Held, StopPresenting } from './presenting/Held';
 import { detectPlatform, ShortcutsScreen } from './ShortcutsScreen';
 import { type PageScreens, type ScreenId, undoStep } from './settings/kit';
 import type { SiteTab } from './site/SiteScreen';
+import type { TagTarget } from './tabs/TabsScreen';
 import type { ThemeId } from './themes/catalog';
 import { useLook } from './themes/use-look';
 import { useNextTheme } from './themes/use-theme';
@@ -42,6 +45,15 @@ const SettingsScreen = lazy(() =>
 );
 const AskScreen = lazy(() => import('./ask/AskScreen').then((m) => ({ default: m.AskScreen })));
 const SiteScreen = lazy(() => import('./site/SiteScreen').then((m) => ({ default: m.SiteScreen })));
+const PresentScreen = lazy(() =>
+  import('./presenting/PresentScreen').then((m) => ({ default: m.PresentScreen }))
+);
+const AboutScreen = lazy(() =>
+  import('./about/AboutScreen').then((m) => ({ default: m.AboutScreen }))
+);
+const StepsScreen = lazy(() =>
+  import('./project/StepsScreen').then((m) => ({ default: m.StepsScreen }))
+);
 const TabsScreen = lazy(() => import('./tabs/TabsScreen').then((m) => ({ default: m.TabsScreen })));
 const TagsScreen = lazy(() => import('./tags/TagsScreen').then((m) => ({ default: m.TagsScreen })));
 const WorkspacesScreen = lazy(() =>
@@ -51,6 +63,9 @@ const WorkspacesScreen = lazy(() =>
 type SubScreen =
   | { kind: 'none' }
   | { kind: 'shortcuts' | 'history'; inSettings?: boolean }
+  | { kind: 'present' }
+  | { kind: 'about'; url?: string | undefined }
+  | { kind: 'steps'; id: string }
   | { kind: 'ask'; text: string }
   | { kind: 'settings'; screen?: ScreenId };
 
@@ -64,6 +79,23 @@ export interface Place {
   /** The address of the list it stands for. */
   hash?: string;
 }
+
+/** The settings that name no page, site or habit. The worker answers nothing for the others. */
+const SHOWN_SETTINGS: ReadonlySet<ScreenId | undefined> = new Set([
+  undefined,
+  'look',
+  'habits',
+  'tags',
+]);
+/** Screens left out while presenting. */
+const isHeld = (sub: SubScreen, view: NextView): boolean =>
+  sub.kind === 'none'
+    ? view === 'site'
+    : sub.kind === 'history' ||
+      sub.kind === 'ask' ||
+      sub.kind === 'about' ||
+      sub.kind === 'steps' ||
+      (sub.kind === 'settings' && !SHOWN_SETTINGS.has(sub.screen));
 
 /** Where Back and Escape lead: what was opened from Settings goes back there. */
 const outOf = (sub: SubScreen): SubScreen =>
@@ -144,6 +176,8 @@ export function NextApp({
       ? undefined
       : (activeWsOverride ?? activeWsLoaded.value?.active ?? undefined);
   const wsListLoaded = useLoad(transport, 'workspaces.list', ['saved', 'history'], {});
+  const presentingLoaded = useLoad(transport, 'presenting.get', ['settings']);
+  const presenting = presentingLoaded.value;
   const [switchWarn, setSwitchWarn] = useState<{ id: string; name: string; summary: string }>();
   const [preview, setPreview] = useState<ThemeId>();
   const activeTheme = useNextTheme(preview ?? theme ?? look?.theme);
@@ -153,8 +187,11 @@ export function NextApp({
   const [siteTab, setSiteTab] = useState(first?.site);
   const [view, setView] = useState<NextView>(first?.view ?? (siteTab ? 'site' : 'tabs'));
   const [subScreen, setSubScreen] = useState<SubScreen>(first?.sub ?? NONE);
+  const [covered, setCovered] = useState(false);
   const [said, say] = useState<{ text: string; step?: string | undefined }>({ text: '' });
-  const setSaid = useCallback((text: string) => say({ text }), []);
+  const setSaid = useCallback((text: string, step?: string) => say({ text, step }), []);
+  /** The workspace that was just made: Workspaces goes to it. */
+  const [madeSpace, setMadeSpace] = useState<string>();
   const [problem, setProblem] = useState('');
   const box = useRef<HTMLElement>(null);
 
@@ -274,6 +311,97 @@ export function NextApp({
     [activeWsLoaded, setSaid, transport]
   );
 
+  // Opened with the key for tagging: straight to the tags of the page behind.
+  const [tagNow, setTagNow] = useState<TagTarget>();
+  useEffect(() => {
+    // The dialog's address says so; the popup has to ask.
+    if (surface === 'full-tab') return;
+    if (isDialog && new URLSearchParams(window.location.search).get('mode') !== 'tag') return;
+    let alive = true;
+    transport.send('palette.query', { input: '' }).then(
+      ({ popoverContext: asked }) => {
+        if (!alive || asked?.mode !== 'tag') return;
+        const { target, refusal } = asked;
+        if (target) setTagNow({ url: target.url, title: target.title, tags: target.tagNames });
+        else setProblem(refusal ?? 'This page cannot be tagged.');
+      },
+      () => undefined
+    );
+    return () => {
+      alive = false;
+    };
+  }, [isDialog, surface, transport]);
+
+  const tagTaken = useCallback(() => setTagNow(undefined), []);
+
+  const turning = useRef(false);
+  /** Starts with a choice, or stops. Nothing (`undefined`) while another press is at work. */
+  const present = useCallback(
+    async (choice: Choice | { on: false }) => {
+      if (turning.current) return undefined;
+      turning.current = true;
+      try {
+        const next = await transport.send('presenting.set', choice);
+        // Before anything is drawn again: these name workspaces.
+        await Promise.all([activeWsLoaded.load(), wsListLoaded.load()]);
+        presentingLoaded.set(next);
+        setSwitchWarn(undefined);
+        setTagNow(undefined);
+        setProblem('');
+        // The red mark says that it is on.
+        setSaid(next.on ? '' : 'Stopped presenting.');
+        return true;
+      } catch {
+        return false;
+      } finally {
+        turning.current = false;
+      }
+    },
+    [activeWsLoaded, presentingLoaded, setSaid, transport, wsListLoaded]
+  );
+  // Also when it was started in another window: what was said here may name a page.
+  useEffect(() => {
+    if (!presenting?.on) return;
+    say({ text: '' });
+    setSwitchWarn(undefined);
+  }, [presenting?.on]);
+  const startPresenting = async (choice: Choice) => {
+    const done = await present(choice);
+    if (done) goTabs();
+    else if (done === false) setProblem('Could not start presenting. Nothing is hidden.');
+  };
+  const stopPresenting = useCallback(async () => {
+    const done = await present({ on: false });
+    if (done) goTabs();
+    else if (done === false) setProblem('Could not stop presenting. Try again.');
+  }, [goTabs, present]);
+  /** The key: stops, or starts the same way as last time. The first time, it asks. */
+  const flipPresenting = useCallback(async () => {
+    const now = await transport.send('presenting.get', {}).catch(() => undefined);
+    if (!now) return setProblem('Tagged did not answer. Try again.');
+    if (now.on) return stopPresenting();
+    const same = lastChoice(now);
+    // A workspace of the last choice may be gone by now.
+    const done = same ? await present(same) : false;
+    if (done) goTabs();
+    else if (done === false) setSubScreen({ kind: 'present' });
+  }, [goTabs, present, stopPresenting, transport]);
+
+  /** The steps of a workspace, or the page of one step. */
+  const goSteps = useCallback(
+    (id: string, step?: string) => {
+      if (step === undefined) return setSubScreen({ kind: 'steps', id });
+      transport.send('project.open', { id, step }).then(
+        ({ ok, summary }) => {
+          if (!ok) say({ text: summary });
+          else if (isDialog) void closeDialog(false);
+        },
+        () => setProblem('Could not open that page.')
+      );
+    },
+    [closeDialog, isDialog, transport]
+  );
+
   const flip = useCallback(
     (back: boolean) => {
       flipLatest(transport, back).then(setSaid, () => setProblem('That did not work.'));
@@ -325,6 +453,12 @@ export function NextApp({
       if (event.altKey && event.shiftKey && !event.metaKey && !event.ctrlKey && !fieldFocused) {
         const digitMatch = /^Digit([1-9])$/.exec(event.code);
         if (digitMatch) {
+          if (presenting?.on) {
+            // Its number would give away how many are hidden, or lead to another one.
+            event.preventDefault();
+            setSaid('While you present, choose a workspace by name.');
+            return;
+          }
           const targetWs = wsListLoaded.value?.workspaces?.[Number(digitMatch[1]) - 1];
           if (targetWs) {
             event.preventDefault();
@@ -354,6 +488,13 @@ export function NextApp({
       } else if (action?.id === 'open-history') {
         event.preventDefault();
         setSubScreen({ kind: 'history' });
+      } else if (action?.id === 'present') {
+        event.preventDefault();
+        void flipPresenting();
+      } else if (action?.id === 'about') {
+        event.preventDefault();
+        // The list knows which row is meant, and opens it itself.
+        if (view !== 'tabs' || subScreen.kind !== 'none') setSubScreen({ kind: 'about' });
       } else if (action?.id === 'open-tagged-tab' && surface !== 'full-tab') {
         event.preventDefault();
         void openFullSpot('news');
@@ -374,12 +515,15 @@ export function NextApp({
   }, [
     closeDialog,
     flip,
+    flipPresenting,
     flipScreen,
     goTabs,
     handleSwitchWorkspace,
     isDialog,
     openFullSpot,
     platform,
+    presenting?.on,
+    setSaid,
     subScreen,
     surface,
     view,
@@ -414,7 +558,7 @@ export function NextApp({
             type="button"
             className="nav"
             data-part="nav-tab"
-            aria-current={subScreen.kind === 'none' && view === id ? 'page' : undefined}
+            aria-current={subScreen.kind === 'none' && !covered && view === id ? 'page' : undefined}
             onClick={() => {
               if (id === 'tabs') goTabs();
               else {
@@ -429,6 +573,16 @@ export function NextApp({
           </button>
         ))}
         <span className="right" />
+        {presenting?.on ? (
+          <button
+            type="button"
+            className="live"
+            title={`Stop presenting (${platform === 'mac' ? '⌥K' : 'Alt+K'})`}
+            onClick={() => void stopPresenting()}
+          >
+            Presenting
+          </button>
+        ) : null}
         {activeWs ? (
           <span className={`ws-mood c-${activeWs.color}`} data-part="ws-mood">
             {activeWs.emoji ? <span aria-hidden="true">{activeWs.emoji}</span> : null}
@@ -489,126 +643,187 @@ export function NextApp({
         ) : null}
       </nav>
 
-      <div className="full-body">
-        {subScreen.kind === 'shortcuts' ? (
-          <ShortcutsScreen platform={platform} onBack={() => setSubScreen(outOf(subScreen))} />
-        ) : subScreen.kind === 'history' ? (
-          <Suspense>
-            <HistoryScreen transport={transport} onBack={() => setSubScreen(outOf(subScreen))} />
-          </Suspense>
-        ) : subScreen.kind === 'ask' ? (
-          <Suspense>
-            <AskScreen
-              transport={transport}
-              start={subScreen.text}
-              onBack={() => setSubScreen(NONE)}
-              onDone={({ text, step, close }) => {
-                if (close && isDialog) {
-                  void closeDialog(false);
-                  return;
-                }
-                goTabs();
-                say({ text, step });
-              }}
-            />
-          </Suspense>
-        ) : subScreen.kind === 'settings' ? (
-          <Suspense>
-            <SettingsScreen
-              surface={surface}
-              transport={transport}
-              screen={subScreen.screen}
-              look={look}
-              onLook={setLook}
-              onPreview={setPreview}
-              onScreen={(screen) => setSubScreen({ kind: 'settings', screen })}
-              onBack={() => setSubScreen(NONE)}
-              onHistory={() => setSubScreen({ kind: 'history', inSettings: true })}
-              onShortcuts={() => setSubScreen({ kind: 'shortcuts', inSettings: true })}
-              onSite={goSite}
-              onOpenFull={openFullSpot}
-              onHome={(text) => {
-                goTabs();
-                setSaid(text);
-              }}
-              onUseOld={handleUseOld}
-              loadPages={pageScreens}
-            />
-          </Suspense>
-        ) : view === 'site' ? (
-          <Suspense>
-            <SiteScreen
-              key={siteTab}
-              start={siteTab}
-              loadPages={pageScreens}
-              transport={transport}
-              surface={surface}
-              onOpenFull={openFullSpot}
-              onOpened={() => {
-                if (isDialog) void closeDialog(false);
-              }}
-            />
-          </Suspense>
-        ) : view === 'tags' ? (
-          <Suspense>
-            <TagsScreen
-              transport={transport}
-              onGoWorkspaces={() => {
-                setView('spaces');
-                setSubScreen({ kind: 'none' });
-                setProblem('');
-              }}
-              onSaid={setSaid}
-              onProblem={setProblem}
-            />
-          </Suspense>
-        ) : view === 'spaces' ? (
-          <Suspense>
-            <WorkspacesScreen
-              transport={transport}
-              activeWorkspace={activeWs}
-              onActiveChange={(ws) => setActiveWsOverride(ws ?? null)}
-              onSaid={setSaid}
-              onProblem={setProblem}
-            />
-          </Suspense>
-        ) : view === 'tabs' ? (
-          <Suspense>
-            <TabsScreen
-              key={visit}
-              surface={surface}
-              transport={transport}
-              look={look}
-              onLook={setLook}
-              onOpenFull={openFullSpot}
-              onSite={goSite}
-              loadPages={pageScreens}
-              news={
-                <NewsLine
-                  transport={transport}
-                  onGo={goNews}
-                  onSaid={(text, step) => say({ text, step })}
-                />
+      <StopPresenting.Provider value={() => void stopPresenting()}>
+        {/* A new body each time: no search, selection or preview from before stays on screen. */}
+        <div className="full-body" key={presenting?.on ? 'presenting' : 'all'}>
+          {presenting?.on && isHeld(subScreen, view) ? (
+            <Held
+              onBack={() =>
+                subScreen.kind === 'settings' ? setSubScreen(outOf(subScreen)) : goTabs()
               }
-              onAsk={(text) => setSubScreen({ kind: 'ask', text })}
-              onOpenShortcuts={() => setSubScreen({ kind: 'shortcuts' })}
-              onOpenSettings={() => setSubScreen({ kind: 'settings' })}
-              onCloseDialog={() => closeDialog(false)}
-              onSwitchWorkspace={handleSwitchWorkspace}
-              onSaid={setSaid}
-              onProblem={setProblem}
             />
-          </Suspense>
-        ) : (
-          <section className="panel" data-part="panel" aria-label={view}>
-            <div data-part="panel-head">
-              <h1 data-part="panel-title">{VIEWS.find(([id]) => id === view)?.[1] ?? 'Tabs'}</h1>
-            </div>
-            <p className="soft">This view arrives in a later UI milestone.</p>
-            <Button onClick={handleUseOld}>Use the old interface</Button>
-          </section>
-        )}
-      </div>
+          ) : subScreen.kind === 'present' ? (
+            <Suspense>
+              <PresentScreen
+                transport={transport}
+                state={presenting}
+                onStart={(choice) => void startPresenting(choice)}
+                onBack={() => setSubScreen(outOf(subScreen))}
+              />
+            </Suspense>
+          ) : subScreen.kind === 'shortcuts' ? (
+            <ShortcutsScreen platform={platform} onBack={() => setSubScreen(outOf(subScreen))} />
+          ) : subScreen.kind === 'history' ? (
+            <Suspense>
+              <HistoryScreen transport={transport} onBack={() => setSubScreen(outOf(subScreen))} />
+            </Suspense>
+          ) : subScreen.kind === 'ask' ? (
+            <Suspense>
+              <AskScreen
+                transport={transport}
+                start={subScreen.text}
+                onBack={() => setSubScreen(NONE)}
+                onDone={({ text, step, close }) => {
+                  if (close && isDialog) {
+                    void closeDialog(false);
+                    return;
+                  }
+                  goTabs();
+                  say({ text, step });
+                }}
+              />
+            </Suspense>
+          ) : subScreen.kind === 'about' ? (
+            <Suspense>
+              <AboutScreen
+                key={subScreen.url}
+                transport={transport}
+                url={subScreen.url}
+                onBack={() => setSubScreen(NONE)}
+                onGithub={() => setSubScreen({ kind: 'settings', screen: 'github' })}
+                onOpened={(text, step) => {
+                  goTabs();
+                  say({ text, step });
+                }}
+                onMade={(id, text, step) => {
+                  setMadeSpace(id);
+                  setView('spaces');
+                  setSubScreen(NONE);
+                  say({ text, step });
+                }}
+              />
+            </Suspense>
+          ) : subScreen.kind === 'steps' ? (
+            <Suspense>
+              <StepsScreen
+                transport={transport}
+                id={subScreen.id}
+                onBack={() => setSubScreen(NONE)}
+                onSaid={(text, step) => say({ text, step })}
+                onLeft={() => isDialog && void closeDialog(false)}
+                onEnded={goTabs}
+              />
+            </Suspense>
+          ) : subScreen.kind === 'settings' ? (
+            <Suspense>
+              <SettingsScreen
+                surface={surface}
+                transport={transport}
+                screen={subScreen.screen}
+                look={look}
+                onLook={setLook}
+                onPreview={setPreview}
+                onScreen={(screen) => setSubScreen({ kind: 'settings', screen })}
+                onBack={() => setSubScreen(NONE)}
+                onHistory={() => setSubScreen({ kind: 'history', inSettings: true })}
+                onShortcuts={() => setSubScreen({ kind: 'shortcuts', inSettings: true })}
+                onSite={goSite}
+                onOpenFull={openFullSpot}
+                onHome={(text) => {
+                  goTabs();
+                  setSaid(text);
+                }}
+                onUseOld={handleUseOld}
+                loadPages={pageScreens}
+              />
+            </Suspense>
+          ) : view === 'site' ? (
+            <Suspense>
+              <SiteScreen
+                key={siteTab}
+                start={siteTab}
+                loadPages={pageScreens}
+                transport={transport}
+                surface={surface}
+                onOpenFull={openFullSpot}
+                onOpened={() => {
+                  if (isDialog) void closeDialog(false);
+                }}
+              />
+            </Suspense>
+          ) : view === 'tags' ? (
+            <Suspense>
+              <TagsScreen
+                transport={transport}
+                onGoWorkspaces={() => {
+                  setView('spaces');
+                  setSubScreen({ kind: 'none' });
+                  setProblem('');
+                }}
+                onSaid={setSaid}
+                onProblem={setProblem}
+              />
+            </Suspense>
+          ) : view === 'spaces' ? (
+            <Suspense>
+              <WorkspacesScreen
+                transport={transport}
+                activeWorkspace={activeWs}
+                onSteps={goSteps}
+                goTo={madeSpace}
+                onActiveChange={(ws) => setActiveWsOverride(ws ?? null)}
+                onSaid={(text, step) => say({ text, step })}
+                onProblem={setProblem}
+              />
+            </Suspense>
+          ) : view === 'tabs' ? (
+            <Suspense>
+              <TabsScreen
+                key={visit}
+                surface={surface}
+                transport={transport}
+                look={look}
+                onLook={setLook}
+                onOpenFull={openFullSpot}
+                onCovered={setCovered}
+                onSite={goSite}
+                loadPages={pageScreens}
+                news={
+                  <NewsLine
+                    transport={transport}
+                    onGo={goNews}
+                    onSaid={(text, step) => say({ text, step })}
+                    onSteps={goSteps}
+                  />
+                }
+                onAsk={(text) => setSubScreen({ kind: 'ask', text })}
+                tagNow={tagNow}
+                onTagNow={tagTaken}
+                onPresent={(choose) => {
+                  if (choose) setSubScreen({ kind: 'present' });
+                  else void flipPresenting();
+                }}
+                onSteps={goSteps}
+                onAbout={(url) => setSubScreen({ kind: 'about', url })}
+                onOpenShortcuts={() => setSubScreen({ kind: 'shortcuts' })}
+                onOpenSettings={() => setSubScreen({ kind: 'settings' })}
+                onCloseDialog={() => closeDialog(false)}
+                onSwitchWorkspace={handleSwitchWorkspace}
+                onSaid={setSaid}
+                onProblem={setProblem}
+              />
+            </Suspense>
+          ) : (
+            <section className="panel" data-part="panel" aria-label={view}>
+              <div data-part="panel-head">
+                <h1 data-part="panel-title">{VIEWS.find(([id]) => id === view)?.[1] ?? 'Tabs'}</h1>
+              </div>
+              <p className="soft">This view arrives in a later UI milestone.</p>
+              <Button onClick={handleUseOld}>Use the old interface</Button>
+            </section>
+          )}
+        </div>
+      </StopPresenting.Provider>
 
       {switchWarn ? (
         <div

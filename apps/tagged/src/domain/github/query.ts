@@ -87,13 +87,58 @@ function previewOf(commit: Obj, isPrivate: (url: string) => boolean): string | u
   return undefined;
 }
 
+const MAX_LINKS = 20;
+/** Written by the repository's template, not by a person: comments, and pictures. */
+const NOT_SAID = /<!--[\s\S]*?-->|!\[[^\]]*\]\([^)]*\)|<img[^>]*>/g;
+const CLOSES = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+$/i;
+
+/** The pages a description links to, and which of them it says it closes. */
+export function linksIn(
+  body: string,
+  repo: string,
+  isPrivate: (url: string) => boolean
+): { links: string[]; closes: string[] } {
+  const said = body.replace(NOT_SAID, ' ');
+  const links = new Set<string>();
+  const closes = new Set<string>();
+  const found =
+    /https:\/\/[^\s<>()[\]"'`|]+|(?<![\w/#&])((?:[\w.-]+\/[\w.-]+)?)#(\d{1,9})(?![\w-])/g;
+  for (const m of said.matchAll(found)) {
+    if (links.size >= MAX_LINKS) break;
+    const named = m[1] || repo;
+    if (m[2] !== undefined && !validRepo(named)) continue;
+    try {
+      const url = new URL(
+        m[2] === undefined
+          ? m[0].replace(/[.,;:!?*_~]+$/, '')
+          : itemUrl(named, Number(m[2]), 'issue')
+      );
+      // A signed address would be a secret, and a picture is not a page.
+      if (url.username || url.password || /(^|\.)githubusercontent\.com$/.test(url.hostname))
+        continue;
+      if (/^\/user-attachments\//.test(url.pathname) || isPrivate(url.href)) continue;
+      if (url.href.length > 2000) continue;
+      links.add(url.href);
+      if (CLOSES.test(said.slice(Math.max(0, m.index - 20), m.index))) closes.add(url.href);
+    } catch {
+      // Not an address.
+    }
+  }
+  return { links: [...links], closes: [...closes] };
+}
+
 export interface ParseContext {
   now: number;
   prefixes: readonly string[];
   isPrivate: (url: string) => boolean;
 }
 
-function pullRequest(node: Obj, errors: GraphqlError[], c: ParseContext): Partial<GithubItem> {
+function pullRequest(
+  node: Obj,
+  errors: GraphqlError[],
+  c: ParseContext,
+  repo: string
+): Partial<GithubItem> {
   const state: ItemState =
     node.state === 'MERGED'
       ? 'merged'
@@ -112,10 +157,9 @@ function pullRequest(node: Obj, errors: GraphqlError[], c: ParseContext): Partia
   const preview = head && !refused('deployments') ? previewOf(head, c.isPrivate) : undefined;
   // Branches are usually lower-case (`eng-142-fix`); ticket keys are not.
   const branch = text(node.headRefName).replace(/[/_]/g, ' ').toUpperCase();
-  const tickets = extractTicketKeys(
-    [branch, text(node.title), text(node.body).slice(0, 20_000)].join('\n'),
-    c.prefixes
-  );
+  const body = text(node.body).slice(0, 20_000);
+  const { links, closes } = linksIn(body, repo, c.isPrivate);
+  const tickets = extractTicketKeys([branch, text(node.title), body].join('\n'), c.prefixes);
   const mergedAt = time(node.mergedAt);
   const closedAt = time(node.closedAt);
   return {
@@ -126,6 +170,8 @@ function pullRequest(node: Obj, errors: GraphqlError[], c: ParseContext): Partia
     ...(checks && (state === 'open' || state === 'draft') ? { checks } : {}),
     ...(preview ? { preview } : {}),
     ...(tickets.length > 0 ? { tickets: tickets.slice(0, 10) } : {}),
+    ...(links.length > 0 ? { links } : {}),
+    ...(closes.length > 0 ? { closes } : {}),
   };
 }
 
@@ -163,7 +209,7 @@ export function parseItems(
       return privateItem(next, c.isPrivate) ? bare : next;
     }
     if (node?.__typename === 'PullRequest') {
-      const pr = pullRequest(node, errors, c);
+      const pr = pullRequest(node, errors, c, ref.repo);
       return { ...bare, ...queuedBefore(old.get(ref.key), pr), ...pr };
     }
     if (node?.__typename === 'Issue') {

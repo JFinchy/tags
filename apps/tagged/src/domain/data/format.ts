@@ -1,6 +1,7 @@
 import type { PageMeta, StashedGroup, Tag, TagColor } from '../db';
 import type { Environment } from '../dev/environments';
 import type { QueryPreset } from '../dev/presets';
+import type { LastRun, WorkspaceStep } from '../project/steps';
 import type { ReadingRow } from '../reading/types';
 import type { RefusalRow } from '../refusals/store';
 import type { SavedPath } from '../sites/saved-paths';
@@ -84,6 +85,9 @@ export interface ExportedWorkspace {
   exclude: string[];
   emoji?: string;
   note?: string;
+  kinds?: boolean;
+  steps?: WorkspaceStep[];
+  lastRun?: LastRun;
 }
 
 export type ExportedReading = Omit<ReadingRow, 'suggested'>;

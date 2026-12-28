@@ -8,6 +8,7 @@ import { inSharedGroup, sharedGroupIdsOrUnknown } from '../../groups/shared';
 import type { SiteRule } from '../../sites/types';
 import { openCounts } from '../../snapshots/restore';
 import { SNOOZE_LOCK, syncSnoozeAlarm } from '../../snooze/snooze';
+import { seenNow } from '../../snooze/until';
 import { getStoredTaggedFolderId } from '../../stash/folder';
 import { removeTab } from '../../stash/remove';
 import { loadFolderState, STASH_MODE, stashOne } from '../../stash/stash';
@@ -293,6 +294,8 @@ export function createSnoozeAdapter(deps: HistoryAdapterDeps): HistoryAdapter {
       // Avoid STASH_LOCK inside HISTORY_LOCK (lock order: STASH -> DATA -> HISTORY).
       const row = await deps.db.snoozes.get(p.snoozeId);
       if (!row) return { status: 'skipped', note: 'Snooze record no longer exists.' };
+      // It waits anew: what happened before does not count again.
+      const seen = await seenNow(deps.api, row.until);
       const outcome = await removeTab(deps.api, match.id);
       if (outcome !== 'closed') {
         return { status: 'skipped', note: 'Tab could not be closed yet.' };
@@ -303,6 +306,10 @@ export function createSnoozeAdapter(deps: HistoryAdapterDeps): HistoryAdapter {
         attempts: undefined,
         nextAttemptAt: undefined,
         wokenAt: undefined,
+        wakeAt: p.wakeAt,
+        happened: undefined,
+        back: undefined,
+        seen,
       });
       await syncSnoozeAlarm({ api: deps.api, db: deps.db, now: () => now }).catch(() => undefined);
       return { status: 'ok' };

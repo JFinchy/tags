@@ -24,6 +24,7 @@ const KEPT: Record<string, string> = {
   'meta:taggedFolderId': FOLDER,
   'meta:shelfFolderId': FOLDER,
   'meta:shelfGroupsNoticeDismissed': 'The notice is about an old version; it was read.',
+  'meta:snoozeBackWhy': 'Beside the badge: which of those snoozes, by id.',
   'meta:snoozeBackBadge': 'Snoozed pages stay, and so does their badge.',
   'local:closeAsked:': 'Closing that tab again would throw away unsaved work.',
   'session:closeAsked:': 'Closing that tab again would throw away unsaved work.',

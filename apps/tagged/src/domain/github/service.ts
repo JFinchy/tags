@@ -49,6 +49,8 @@ export interface GithubDeps {
   now: () => number;
   sites: Pick<SiteLookup, 'ready' | 'isPrivateUrl'>;
   fetch: GithubFetch;
+  /** GitHub answered, and the cache is new. */
+  onItems?: () => void;
 }
 
 export type Outcome = 'sent' | 'off' | 'low-power' | 'too-soon' | 'blocked' | 'failed';
@@ -158,6 +160,16 @@ export function createGithubService(deps: GithubDeps) {
     return { open, saved };
   }
 
+  /** Pull requests a snooze waits for: a page is closed until GitHub answers about them. */
+  async function waited(work: RecogniseOptions) {
+    const refs = new Map<string, ItemRef>();
+    for (const { until } of await db.snoozes.where('status').equals('sleeping').toArray()) {
+      const ref = until?.kind === 'pr' ? lookupRef(until.url, work, isPrivate) : undefined;
+      if (ref) refs.set(ref.key, ref);
+    }
+    return refs;
+  }
+
   /**
    * Sends one query for `refs` and stores the answer. The token is read again right before
    * sending, and nothing is stored if the connection ended while GitHub was answering.
@@ -214,6 +226,7 @@ export function createGithubService(deps: GithubDeps) {
         blockedUntil: reply.holdMs === undefined ? undefined : now() + reply.holdMs,
         lastOkAt: now(),
       });
+      deps.onItems?.();
       return 'sent';
     });
   }
@@ -240,6 +253,7 @@ export function createGithubService(deps: GithubDeps) {
       }
       await writeLive(session, { ...state, lastBatchAt: now() });
       const { open, saved } = await candidates(work);
+      const first = await waited(work);
       const rows = new Map((await db.githubItems.toArray()).map((r) => [r.key, r]));
       const age = (ref: ItemRef) => rows.get(ref.key)?.fetchedAt ?? 0;
       const oldestFirst = (a: ItemRef, b: ItemRef) => age(a) - age(b);
@@ -248,15 +262,17 @@ export function createGithubService(deps: GithubDeps) {
         const ref = r.queue && r.queueUnsure ? lookupRef(r.url, work, isPrivate) : undefined;
         return ref && !open.has(ref.key) && !saved.has(ref.key) ? [ref] : [];
       });
-      const refs = [
+      const all = [
+        ...[...first.values()].sort(oldestFirst),
         ...[...open.values()].sort(oldestFirst),
         ...doubted.sort(oldestFirst),
         // A merged saved page will not change again.
         ...[...saved.values()].filter((r) => rows.get(r.key)?.state !== 'merged').sort(oldestFirst),
-      ].slice(0, MAX_BATCH);
+      ];
+      const refs = [...new Map(all.map((r) => [r.key, r])).values()].slice(0, MAX_BATCH);
       const { reviewQueue } = await readGithubSettings(api);
       if (refs.length === 0 && !reviewQueue) return 'off';
-      const keep = new Set([...open.keys(), ...saved.keys()]);
+      const keep = new Set([...first.keys(), ...open.keys(), ...saved.keys()]);
       return ask(token, refs, work, { queue: reviewQueue, keep });
     });
   }

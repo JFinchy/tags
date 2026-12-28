@@ -2,7 +2,10 @@ import type { ChromeApi, Tab } from '../../platform/chrome-api';
 import { matchWorkspace } from '../workspaces/match';
 import type { Workspace } from '../workspaces/types';
 
-/** Stored in `api.storage.session`: never persisted across restarts or exported. */
+/**
+ * Kept in `storage.local`, so that a restart in the middle of a call does not show everything again.
+ * Never exported.
+ */
 export const PRESENTING_STATE_KEY = 'tagged.presenting';
 
 export interface PresentingState {
@@ -10,6 +13,8 @@ export interface PresentingState {
   mode: 'only' | 'except';
   keepId?: string | null;
   hideIds: string[];
+  /** When it was turned on. */
+  since?: number | undefined;
 }
 
 export const DEFAULT_PRESENTING_STATE: PresentingState = {
@@ -30,16 +35,26 @@ function parsePresentingState(raw: unknown): PresentingState {
   const hideIds = Array.isArray(obj.hideIds)
     ? obj.hideIds.filter((id): id is string => typeof id === 'string')
     : [];
-  return { on, mode, ...(keepId === undefined ? {} : { keepId }), hideIds };
+  const since = on && typeof obj.since === 'number' ? { since: obj.since } : {};
+  return { on, mode, ...(keepId === undefined ? {} : { keepId }), hideIds, ...since };
 }
 
 export async function readPresentingState(api: ChromeApi): Promise<PresentingState> {
-  const stored = await api.storage.session.get(PRESENTING_STATE_KEY);
+  const stored = await api.storage.local.get(PRESENTING_STATE_KEY);
   return parsePresentingState(stored[PRESENTING_STATE_KEY]);
 }
 
 export async function writePresentingState(api: ChromeApi, state: PresentingState): Promise<void> {
-  await api.storage.session.set({ [PRESENTING_STATE_KEY]: parsePresentingState(state) });
+  await api.storage.local.set({ [PRESENTING_STATE_KEY]: parsePresentingState(state) });
+}
+
+/**
+ * The page the person is on, which always shows. Every window has an active tab: the ones in other
+ * windows are as hidden as any.
+ */
+export async function frontTabId(api: ChromeApi): Promise<number | undefined> {
+  const [tab] = await api.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+  return tab && !tab.incognito ? tab.id : undefined;
 }
 
 export interface VisibilityFilterOptions {
