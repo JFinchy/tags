@@ -61,6 +61,10 @@ export interface Cookie {
   sameSite: 'lax' | 'strict' | 'no_restriction' | 'unspecified';
   /** Seconds since epoch. Absent: until the browser closes. */
   expirationDate?: number;
+  /** The host it belongs to; with a dot in front when its subdomains get it too. */
+  domain?: string;
+  /** Only that exact host gets it. */
+  hostOnly?: boolean;
 }
 
 /** `tabs.SPLIT_VIEW_ID_NONE`: a tab that is not in a split view. */
@@ -499,7 +503,13 @@ export interface ChromeApi {
   cookies: {
     /** The cookies a page at `url` is sent, HttpOnly ones too. Needs access to that host. */
     getAll(props: { url: string }): Promise<Cookie[]>;
-    /** `domain`/`path` default to the ones `url` implies, as in Chrome. */
+    /** Every cookie of `domain` and of its subdomains that Tagged may see, whatever their path. */
+    getAll(props: { domain: string }): Promise<Cookie[]>;
+    /**
+     * `domain`/`path` default to the ones `url` implies, as in Chrome. A date in the past deletes
+     * exactly that cookie (Chrome then rejects, having stored nothing); `remove` takes every
+     * cookie of that name a page at `url` is sent.
+     */
     set(props: {
       url: string;
       name: string;

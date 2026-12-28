@@ -1,6 +1,7 @@
 import type { ChromeApi, Tab } from '../../platform/chrome-api';
 import { getOrCreateSessionId } from '../../platform/session';
 import type { Snooze, SnoozeUntil, TaggedDb } from '../db';
+import { broughtBack } from '../presenting/put-away';
 import { siteOf } from '../tags/site';
 import { isHttpUrl } from '../url-key';
 import { readActiveWorkspace } from '../workspaces/switch';
@@ -69,7 +70,7 @@ interface World {
   tabs: Tab[];
   active: Awaited<ReturnType<typeof readActiveWorkspace>>;
   opened?: { id: string; at: number };
-  /** Tabs that woken snoozes opened: Tagged opened those, not the person. */
+  /** Tabs that woken snoozes or the end of presenting opened: Tagged did that, not the person. */
   ours: ReadonlySet<number>;
   replaced: ReadonlyMap<number, number>;
 }
@@ -155,6 +156,7 @@ export function checkWaits(
           }
         }
       });
+      for (const id of await broughtBack(deps, tabs)) ours.add(id);
     }
     const opened = (await api.storage.session.get(OPENED_WORKSPACE_KEY))[OPENED_WORKSPACE_KEY];
     const world: World = {

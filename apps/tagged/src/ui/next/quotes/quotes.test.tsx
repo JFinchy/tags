@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { type ComponentProps, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PaletteTransport } from '../../runtime-client';
 import { PeekQuotes } from './PeekQuotes';
@@ -14,6 +15,19 @@ const answering = (answers: Record<string, unknown>) => {
   return { send, transport: { send } as unknown as PaletteTransport };
 };
 const URL = 'https://a.example/';
+/** As the frame does: what was answered is remembered there, not in the line. */
+function Offer(props: Pick<ComponentProps<typeof QuoteOffer>, 'surface' | 'transport' | 'onSaid'>) {
+  const [answered, setAnswered] = useState<string>();
+  const [shown, setShown] = useState(true);
+  return (
+    <>
+      <button type="button" onClick={() => setShown(!shown)}>
+        Type
+      </button>
+      {shown ? <QuoteOffer {...props} answered={answered} onAnswer={setAnswered} /> : null}
+    </>
+  );
+}
 
 describe('the line about a selection (tags-6hbg)', () => {
   it('shortens a long one on screen and saves all of it', async () => {
@@ -23,7 +37,7 @@ describe('the line about a selection (tags-6hbg)', () => {
       'quotes.save': { summary: 'Saved', step: 's1' },
     });
     const said = vi.fn();
-    render(<QuoteOffer surface="popover" transport={transport} onSaid={said} />);
+    render(<Offer surface="popover" transport={transport} onSaid={said} />);
     const line = await screen.findByText(/^You selected/);
     expect(line.textContent?.length).toBeLessThan(260);
     expect(line.textContent).toContain('only the start is kept');
@@ -35,14 +49,27 @@ describe('the line about a selection (tags-6hbg)', () => {
 
   it('never asks in the full page, and stays quiet when refused', async () => {
     const full = answering({});
-    render(<QuoteOffer surface="full-tab" transport={full.transport} onSaid={vi.fn()} />);
+    render(<Offer surface="full-tab" transport={full.transport} onSaid={vi.fn()} />);
     expect(full.send).not.toHaveBeenCalled();
     const held = answering({ 'quotes.offer': new Error('presenting') });
     const { container } = render(
-      <QuoteOffer surface="popover" transport={held.transport} onSaid={vi.fn()} />
+      <Offer surface="popover" transport={held.transport} onSaid={vi.fn()} />
     );
     await waitFor(() => expect(held.send).toHaveBeenCalled());
-    expect(container.textContent).toBe('');
+    expect(container.textContent).toBe('Type');
+  });
+
+  it('is not offered again after “Not now”, though the line went away meanwhile', async () => {
+    const { send, transport } = answering({
+      'quotes.offer': { text: 'One', url: URL, title: 'A' },
+    });
+    render(<Offer surface="popover" transport={transport} onSaid={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Not now' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Type' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Type' }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    await Promise.resolve();
+    expect(screen.queryByText(/^You selected/)).toBeNull();
   });
 
   it('says so when it could not be saved', async () => {
@@ -51,7 +78,7 @@ describe('the line about a selection (tags-6hbg)', () => {
       'quotes.save': new Error('not-found'),
     });
     const said = vi.fn();
-    render(<QuoteOffer surface="popup" transport={transport} onSaid={said} />);
+    render(<Offer surface="popup" transport={transport} onSaid={said} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Save this quote' }));
     await waitFor(() => expect(said).toHaveBeenCalledOnce());
     expect(said.mock.calls[0]?.[0]).toMatch(/did not work/i);

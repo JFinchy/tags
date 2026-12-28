@@ -2,7 +2,8 @@
 import type { SiteTools } from '../rule';
 import { AddressTools } from './AddressTools';
 import { ClearSite } from './ClearSite';
+import { Stored } from './Stored';
 import { UserPick } from './UserPick';
 import { Users } from './Users';
 
-export const siteTools: SiteTools = { AddressTools, ClearSite, UserPick, Users };
+export const siteTools: SiteTools = { AddressTools, ClearSite, Stored, UserPick, Users };

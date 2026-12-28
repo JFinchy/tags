@@ -476,6 +476,7 @@ export function TagsScreen({ transport, onGoWorkspaces, onSaid, onProblem }: Tag
             <Icon name="search" />
             <input
               ref={searchRef}
+              data-part="search-input"
               type="text"
               aria-label="Search tags and pages"
               placeholder="Search tags and pages"

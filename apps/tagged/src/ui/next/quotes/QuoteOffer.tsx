@@ -15,10 +15,15 @@ export function QuoteOffer({
   surface,
   transport,
   onSaid,
+  answered,
+  onAnswer,
 }: {
   surface: PaletteSurface;
   transport: PaletteTransport;
   onSaid: (text: string, step?: string) => void;
+  /** The text that was saved or refused while Tagged is open. */
+  answered: string | undefined;
+  onAnswer: (text: string | undefined) => void;
 }) {
   const [offer, setOffer] = useState<Offer | null>(null);
   useEffect(() => {
@@ -36,12 +41,15 @@ export function QuoteOffer({
     };
   }, [surface, transport]);
 
-  if (!offer) return null;
+  if (!offer || offer.text === answered) return null;
   const save = () => {
-    setOffer(null);
+    onAnswer(offer.text);
     transport.send('quotes.save', { url: offer.url, text: offer.text }).then(
       ({ summary, step }) => onSaid(summary, step),
-      () => onSaid(FAILED)
+      () => {
+        onAnswer(undefined);
+        onSaid(FAILED);
+      }
     );
   };
   return (
@@ -51,7 +59,7 @@ export function QuoteOffer({
         {offer.cut ? ' It is long: only the start is kept.' : null}
       </span>
       <Button {...pressOnce(save)}>Save this quote</Button>
-      <LinkButton className="small" onClick={() => setOffer(null)}>
+      <LinkButton className="small" onClick={() => onAnswer(offer.text)}>
         Not now
       </LinkButton>
     </output>

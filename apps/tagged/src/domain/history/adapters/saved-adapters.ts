@@ -5,9 +5,11 @@ import { syncTitlesForPages } from '../../bookmarks/title-sync';
 import type { ClosedTab } from '../../bulk/close';
 import { type MergeUndo, undoMergeRecord } from '../../context/duplicates';
 import { DATA_LOCK, type ImportMade } from '../../data/import';
-import type { PageMeta, ShelfLogEntry, Tag, TagColor } from '../../db';
+import type { PageMeta, ShelfLogEntry, Tag, TagColor, TaggedDb } from '../../db';
 import type { AuthProfile } from '../../dev/profiles';
 import { undoImportLocked } from '../../import/job';
+import { bringBackLocked, PUT_AWAY_LOCK } from '../../presenting/put-away';
+import { mergeQuotes } from '../../quotes/quotes';
 import { doAgain, type ReadingStep } from '../../reading/again';
 import { takeBack } from '../../reading/store';
 import type { ReadingRow } from '../../reading/types';
@@ -33,6 +35,7 @@ import {
   undoChange,
 } from '../../tags/subtree';
 import { normalisedKey } from '../../url-key';
+import { readPresentingState, writePresentingState } from '../../visibility/filter';
 import type { Workspace } from '../../workspaces/types';
 import type { HistoryAdapter, PartOutcome } from '../store';
 import { tagHistoryAdapter } from '../tags-adapter';
@@ -306,6 +309,7 @@ export function createReadingChangeAdapter(deps: HistoryAdapterDeps): HistoryAda
                   tagIds: [...new Set([...beforePage.tagIds, ...page.tagIds])],
                   createdAt: Math.min(beforePage.createdAt, page.createdAt),
                   retrievals: Math.max(beforePage.retrievals, page.retrievals),
+                  quotes: mergeQuotes(beforePage.quotes, page.quotes),
                 }
               : beforePage
           );
@@ -515,6 +519,41 @@ export function createWorkspaceDeleteAdapter(): HistoryAdapter {
       await db.workspaces.delete(ws.id);
       return { status: 'ok' };
     },
+  };
+}
+
+export interface WorkspaceNotePayload {
+  id: string;
+  before?: string;
+  after?: string;
+}
+
+/** The note you left yourself. One that was written since is not taken away. */
+export function createWorkspaceNoteAdapter(deps: HistoryAdapterDeps): HistoryAdapter {
+  const put = (
+    part: HistoryPart,
+    db: TaggedDb,
+    from: 'before' | 'after',
+    to: 'before' | 'after'
+  ): Promise<PartOutcome> =>
+    db.transaction('rw', db.workspaces, async (): Promise<PartOutcome> => {
+      if (!isObj(part.payload) || typeof part.payload.id !== 'string') {
+        return { status: 'failed', note: 'Malformed workspace note entry.' };
+      }
+      const p = part.payload as unknown as WorkspaceNotePayload;
+      const row = await db.workspaces.get(p.id);
+      if (!row) return { status: 'skipped', note: 'That workspace no longer exists.' };
+      if ((row.note ?? '') !== (p[from] ?? '')) {
+        return { status: 'skipped', note: 'Left alone: the note was changed since.' };
+      }
+      const { note: _, ...rest } = row;
+      const note = p[to];
+      await db.workspaces.put({ ...rest, ...(note ? { note } : {}), updatedAt: deps.now() });
+      return { status: 'ok' };
+    });
+  return {
+    undoPart: (part, db) => put(part, db, 'after', 'before'),
+    redoPart: (part, db) => put(part, db, 'before', 'after'),
   };
 }
 
@@ -797,3 +836,21 @@ export function createSiteStorageAdapter(): HistoryAdapter {
 
 // Re-export helpers used by tests/migration.
 export { getOrCreateSessionId, openKeys, normalisedKey };
+
+/** Undoing the start is stopping: every tab that was put away comes back (`tags-70ck`). */
+export function createPresentingAdapter(deps: HistoryAdapterDeps): HistoryAdapter {
+  return {
+    locks: [PUT_AWAY_LOCK],
+    async undoPart(): Promise<PartOutcome> {
+      const state = await readPresentingState(deps.api);
+      await writePresentingState(deps.api, { ...state, on: false, since: undefined });
+      const { failed } = await bringBackLocked(deps);
+      return failed
+        ? { status: 'failed', note: 'Some tabs could not be opened yet.' }
+        : { status: 'ok' };
+    },
+    async redoPart(): Promise<PartOutcome> {
+      return { status: 'failed', note: 'Start presenting again with its own key.' };
+    },
+  };
+}

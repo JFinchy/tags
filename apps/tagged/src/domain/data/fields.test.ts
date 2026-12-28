@@ -21,6 +21,7 @@ import type { AuthProfile } from '../dev/profiles';
 import type { GithubItem } from '../github/types';
 import type { HistoryRow } from '../history/types';
 import type { OpeningRow } from '../openings/store';
+import type { PutAwayRow } from '../presenting/put-away';
 import type { ReadingRow } from '../reading/types';
 import type { RefusalRow } from '../refusals/store';
 import type { EmbeddingRow, ExcerptRow, SummaryRow } from '../search/store';
@@ -42,6 +43,7 @@ import { UI_MOVED_KEY, UI_NEXT_KEY } from '../settings/ui-next';
 import { PRIVATE_STORES } from '../sites/private-stores';
 import type { SavedPath } from '../sites/saved-paths';
 import type { SiteRule } from '../sites/types';
+import type { LeftRow } from '../workspaces/left';
 import type { Workspace } from '../workspaces/types';
 import { buildExport, importExport, resetData } from './index';
 
@@ -169,12 +171,20 @@ const authProfile: Fields<AuthProfile> = {
 const whole = <T>(line: Line, keys: Record<keyof Required<T>, 1>) =>
   Object.fromEntries(Object.keys(keys).map((k) => [k, line])) as Fields<T>;
 
+const workspaceLeft: Fields<LeftRow> = {
+  id: left('Travels inside its workspace, which gets a new id on import.'),
+  at: x,
+  url: x,
+  title: x,
+};
+
 const TABLES: Record<string, Record<string, Line>> = {
   tags: tag,
   pages: page,
   reading,
   stashedGroups: stashedGroup,
   workspaces: workspace,
+  workspaceLeft,
   devEnvironments: environment,
   savedPaths: savedPath,
   refusals: refusal,
@@ -247,6 +257,28 @@ const TABLES: Record<string, Record<string, Line>> = {
     seq: 1,
     restorable: 1,
   }),
+  putAway: whole<PutAwayRow>(
+    left(
+      'Tabs of this browser that are out of the way while presenting: they open again when it stops.'
+    ),
+    {
+      id: 1,
+      at: 1,
+      sessionId: 1,
+      tabId: 1,
+      state: 1,
+      had: 1,
+      place: 1,
+      url: 1,
+      title: 1,
+      windowId: 1,
+      index: 1,
+      groupId: 1,
+      group: 1,
+      pinned: 1,
+      left: 1,
+    }
+  ),
   snoozes: whole<Snooze>(left('A wake-up set in this browser; the pages are saved pages.'), {
     id: 1,
     wakeAt: 1,
@@ -473,6 +505,9 @@ const STORED: Record<string, Line> = {
   'session:tagged.autoUsers': SESSION,
   'session:tagged.activeWorkspace': SESSION,
   'session:tagged.openedWorkspace': SESSION,
+  'session:tagged.pickup': SESSION,
+  'session:tagged.putAside': SESSION,
+  'session:tagged.putBack': SESSION,
   'session:tagged.tagOffers': SESSION,
   'session:tagged.dup.closed': SESSION,
   'session:tagged.dup.opening': SESSION,
@@ -490,6 +525,7 @@ const STORED: Record<string, Line> = {
   'session:taggedSessionId': SESSION,
   'session:closeAsked:': SESSION,
   'session:tagged.popupTagAt': SESSION,
+  'session:tagged.storedUndo.': SESSION,
   'session:tagged.crash.session': SESSION,
   'session:tagged.lastGroup': SESSION,
   'session:tagged.groups.collapsed': SESSION,
@@ -634,6 +670,7 @@ const SEED = {
     createdAt: 12,
     updatedAt: 13,
   },
+  workspaceLeft: { id: 'w', at: 12, url: P, title: 'Real title' },
   devEnvironments: {
     id: 'e',
     label: 'staging',

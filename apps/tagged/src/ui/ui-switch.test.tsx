@@ -1,9 +1,12 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { type ReactNode, useContext, useEffect } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { GoNew } from './go-new';
 import { startUi } from './ui-switch';
+
+// Loaded once before, so that the first test does not wait for all of them.
+beforeAll(() => import('./next/small').then(() => undefined));
 
 afterEach(cleanup);
 

@@ -21,6 +21,7 @@ import {
   textOf,
 } from '../text-fields';
 import { isHttpUrl, normalisedKey, stripCredentials } from '../url-key';
+import type { LeftRow } from '../workspaces/left';
 import { validateWorkspaceInput } from '../workspaces/store';
 import { MAX_WORKSPACES, type WorkspaceInput } from '../workspaces/types';
 import {
@@ -82,6 +83,8 @@ export type ImportedWorkspace = WorkspaceInput & {
   kinds?: boolean;
   steps?: WorkspaceStep[];
   lastRun?: LastRun;
+  /** The page that was used last in it (`workspaces/left.ts`). */
+  left?: Omit<LeftRow, 'id'>;
 };
 
 export interface ImportRejects {
@@ -382,10 +385,12 @@ export function parseExport(text: unknown, colorForName: (n: string) => TagColor
           const input = validateWorkspaceInput(isObj(row) ? withGoodExtras(row) : row);
           const steps = isObj(row) ? readSteps(own(row, 'steps')) : [];
           const lastRun = isObj(row) ? readLastRun(own(row, 'lastRun')) : undefined;
+          const left = isObj(row) ? readLeft(own(row, 'left')) : undefined;
           workspaces.push({
             ...input,
             ...(isObj(row) && own(row, 'kinds') === true ? { kinds: true } : {}),
             ...(steps.length > 0 ? { steps, ...(lastRun ? { lastRun } : {}) } : {}),
+            ...(left ? { left } : {}),
           });
         } catch {
           rejected.workspaces += 1;
@@ -552,6 +557,17 @@ function readPreset(row: Record<string, unknown>): QueryPreset | undefined {
 function readSavedPath(row: Record<string, unknown>): SavedPath | undefined {
   const path = parseSavedPath(row);
   return path && { ...path, createdAt: clampDate(own(row, 'createdAt')) ?? 0 };
+}
+
+/** Where a workspace was left. A page that cannot be one costs itself, not the time. */
+function readLeft(raw: unknown): Omit<LeftRow, 'id'> | undefined {
+  if (!isObj(raw)) return undefined;
+  const at = clampDate(own(raw, 'at'));
+  if (at === undefined) return undefined;
+  const url = str(own(raw, 'url'), MAX_URL);
+  if (url === undefined || !isHttpUrl(url)) return { at };
+  const title = str(own(raw, 'title'), MAX_TITLE);
+  return { at, url: stripCredentials(url), ...(title ? { title } : {}) };
 }
 
 function readRefusal(row: Record<string, unknown>): RefusalRow | undefined {

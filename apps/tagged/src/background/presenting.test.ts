@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { type OmniboxResult, omniboxSuggestions } from '../domain/omnibox/suggestions';
 import { UI_NEXT_KEY } from '../domain/settings/ui-next';
 import { type Env, makeEnv } from '../test-support/env';
 import { ACCESS } from './access';
@@ -155,6 +156,44 @@ describe('while presenting', () => {
     });
   }
 
+  it('the address bar finds a shown page, without the name of a hidden tag', async () => {
+    const shown = (found: OmniboxResult[]) => omniboxSuggestions('work', found);
+    for (const next of [true, false]) {
+      await env.api.storage.local.set({ [UI_NEXT_KEY]: next });
+      await ask('presenting.set', { on: false });
+      expect(JSON.stringify(shown(await router.search('work')))).toContain(SECRET);
+      for (const state of [only, except]) {
+        await ask('presenting.set', state);
+        const found = JSON.stringify(shown(await router.search('work')));
+        expect(found).toMatch(/Work.{0,20}page/);
+        expect(found).not.toContain(SECRET);
+      }
+    }
+  });
+
+  it('Closing idle tabs and Memory: only shown tabs, and no numbers about the others', async () => {
+    const old = env.now() - 40 * 24 * 3_600_000;
+    for (const t of await env.api.tabs.query({})) env.api.fake.setLastAccessed(t.id, old);
+    const [hidden] = (await env.api.tabs.query({})).filter((t) => t.url === HOME);
+    env.api.fake.setAudible(hidden?.id as number, true);
+    await ask('shelf.settings.set', { patch: { enabled: true } });
+    await ask('shelf.keep', { tabId: hidden?.id, on: true });
+    const log = { url: HOME, title: `Plan ${SECRET}`, bookmarkId: 'b', shelvedAt: env.now() };
+    await env.db.shelfLog.put({ ...log, id: 1, normalisedUrl: HOME } as never);
+    // There before, or the rest proves nothing.
+    expect(JSON.stringify(await ask('performance.get'))).toContain(SECRET);
+    const idle = await ask<{ recent: unknown[]; kept: unknown[] }>('shelf.state');
+    expect([idle.recent.length, idle.kept.length]).toEqual([1, 1]);
+    await ask('presenting.set', only);
+    expect(JSON.stringify(await ask('performance.get'))).not.toContain(SECRET);
+    expect(await ask('performance.get')).toMatchObject({ view: { kept: {}, duplicates: 0 } });
+    expect(JSON.stringify(await ask('shelf.state'))).not.toContain(SECRET);
+    // What acts on tabs that are not shown stays shut.
+    for (const op of ['performance.flagged', 'shelf.sweep', 'shelf.shelve', 'shelf.undo']) {
+      expect(await send(op), op).toEqual({ ok: false, error: 'presenting' });
+    }
+  });
+
   it('still shows what may be seen', async () => {
     await ask('presenting.set', only);
     const list = await ask<{ open: Array<{ title: string; tags: string[] }> }>('tabs.list');
@@ -235,8 +274,17 @@ describe('while presenting', () => {
   it('says how many pages a choice hides, before it hides them', async () => {
     const { on: _, ...choice } = only;
     // The page of the other workspace, one in none, and two New Tab pages.
-    expect(await ask('presenting.preview', only)).toEqual({ pages: 4, open: 3 });
-    expect(await ask('presenting.preview', except)).toEqual({ pages: 1, open: 1 });
+    expect(await ask('presenting.preview', only)).toEqual({
+      pages: 4,
+      open: 3,
+      // The two New Tab pages cannot be saved.
+      away: { go: 3, aside: 2, stay: 0 },
+    });
+    expect(await ask('presenting.preview', except)).toEqual({
+      pages: 1,
+      open: 1,
+      away: { go: 1, aside: 0, stay: 0 },
+    });
     expect(await send('presenting.preview', choice)).toMatchObject({ ok: false });
     expect(await ask('presenting.get')).toMatchObject({ on: false });
     await ask('presenting.set', only);

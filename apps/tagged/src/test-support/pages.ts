@@ -1,11 +1,27 @@
 import type { Env } from './env';
 
+const storageOf = (store: Map<string, string>, failKeys: ReadonlySet<string>) => ({
+  setItem: (key: string, value: string) => {
+    if (failKeys.has(key)) throw new Error(`quota: ${value}`);
+    store.set(key, value);
+  },
+  getItem: (key: string) => store.get(key) ?? null,
+  removeItem: (key: string) => void store.delete(key),
+  clear: () => store.clear(),
+  key: (i: number) => [...store.keys()][i] ?? null,
+  get length() {
+    return store.size;
+  },
+});
+
 /**
  * Runs injected profile functions for real against a per-origin fake `localStorage`, so tests see
  * what a page would get. A throwing function resolves `result: null`, as Chromium does.
  */
 export function fakePages(e: Env) {
   const stores = new Map<string, Map<string, string>>();
+  /** `sessionStorage`, by tab and origin. */
+  const sessions = new Map<string, Map<string, string>>();
   const controls = {
     /** Keys whose `setItem` throws (quota, SecurityError). */
     failKeys: new Set<string>(),
@@ -16,6 +32,13 @@ export function fakePages(e: Env) {
     calls: 0,
     storage: (origin: string): Record<string, string> =>
       Object.fromEntries(stores.get(origin) ?? []),
+    session: (tabId: number, origin: string): Record<string, string> =>
+      Object.fromEntries(sessions.get(`${tabId} ${origin}`) ?? []),
+    fillSession: (tabId: number, origin: string, values: Record<string, string>) =>
+      void sessions.set(`${tabId} ${origin}`, new Map(Object.entries(values))),
+    /** One key, also one an object literal cannot hold, such as `__proto__`. */
+    put: (origin: string, key: string, value: string) =>
+      void stores.set(origin, new Map([...(stores.get(origin) ?? []), [key, value]])),
     fill: (origin: string, values: Record<string, string>) =>
       void stores.set(origin, new Map(Object.entries(values))),
   };
@@ -38,19 +61,13 @@ export function fakePages(e: Env) {
     const origin = new URL(url).origin;
     const store = stores.get(origin) ?? new Map<string, string>();
     stores.set(origin, store);
+    const sessionKey = `${target.tabId} ${origin}`;
+    const session = sessions.get(sessionKey) ?? new Map<string, string>();
+    sessions.set(sessionKey, session);
     const page = {
       location: { origin },
-      localStorage: {
-        setItem: (key: string, value: string) => {
-          if (controls.failKeys.has(key)) throw new Error(`quota: ${value}`);
-          store.set(key, value);
-        },
-        getItem: (key: string) => store.get(key) ?? null,
-        key: (i: number) => [...store.keys()][i] ?? null,
-        get length() {
-          return store.size;
-        },
-      },
+      localStorage: storageOf(store, controls.failKeys),
+      sessionStorage: storageOf(session, controls.failKeys),
     };
     const global = globalThis as { window?: unknown };
     const previous = global.window;

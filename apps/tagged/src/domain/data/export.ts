@@ -80,9 +80,12 @@ async function exportWorkspaces(
   db: TaggedDb,
   isPrivate: (url: string) => boolean
 ): Promise<ExportedWorkspace[]> {
+  const left = new Map((await db.workspaceLeft.toArray()).map((row) => [row.id, row]));
   return (await listWorkspaces(db)).map((w) => {
-    const { name, color, include, exclude, emoji, note, kinds, lastRun } = w;
+    const { id, name, color, include, exclude, emoji, note, kinds, lastRun } = w;
     const steps = w.steps?.filter((s) => !isPrivate(s.url)) ?? [];
+    const { at, url, title } = left.get(id) ?? {};
+    const page = url && !isPrivate(url) ? { url, ...(title ? { title } : {}) } : {};
     return {
       name,
       color,
@@ -93,6 +96,7 @@ async function exportWorkspaces(
       ...(kinds ? { kinds } : {}),
       ...(steps.length > 0 ? { steps } : {}),
       ...(steps.length > 0 && lastRun ? { lastRun } : {}),
+      ...(at === undefined ? {} : { left: { at, ...page } }),
     };
   });
 }

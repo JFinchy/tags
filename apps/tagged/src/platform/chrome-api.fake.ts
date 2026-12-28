@@ -1615,31 +1615,53 @@ export function createFakeChromeApi(
 
   const cookieStore = new Map<string, Cookie & { url: string }>();
   const cookiesApi: ChromeApi['cookies'] = {
-    getAll: async ({ url }) => {
+    getAll: async (props: { url: string } | { domain: string }) => {
       if (!granted.has('cookies')) throw new Error('The cookies permission is not granted');
-      const at = new URL(url);
+      const at = 'url' in props ? new URL(props.url) : undefined;
+      const host = 'domain' in props ? props.domain : (at as URL).hostname;
       // Cookies ignore ports. Longer paths first, as Chrome sorts them.
       return [...cookieStore.values()]
-        .filter((c) => new URL(c.url).hostname === at.hostname && at.pathname.startsWith(c.path))
+        .filter((c) => {
+          const own = (c.domain as string).replace(/^\./, '');
+          if (!at) return own === host || own.endsWith(`.${host}`);
+          const sent = own === host || (!c.hostOnly && host.endsWith(`.${own}`));
+          return sent && at.pathname.startsWith(c.path);
+        })
         .sort((a, b) => b.path.length - a.path.length)
         .map(({ url: _, ...c }) => c);
     },
     set: async (props) => {
       if (!granted.has('cookies')) throw new Error('The cookies permission is not granted');
-      cookieStore.set(`${props.url}|${props.name}`, {
+      const domain = props.domain
+        ? `.${props.domain.replace(/^\./, '')}`
+        : new URL(props.url).hostname;
+      const path = props.path ?? '/';
+      const key = `${domain}|${path}|${props.name}`;
+      if (props.expirationDate !== undefined && props.expirationDate < 1_000) {
+        // Chrome deletes the one there and answers with nothing.
+        cookieStore.delete(key);
+        throw new Error('cookies.set did not store the cookie');
+      }
+      cookieStore.set(key, {
         url: props.url,
         name: props.name,
         value: props.value,
-        path: props.path ?? '/',
+        path,
         secure: props.secure ?? false,
         httpOnly: props.httpOnly ?? false,
         sameSite: props.sameSite ?? 'unspecified',
+        domain,
+        hostOnly: props.domain === undefined,
         ...(props.expirationDate === undefined ? {} : { expirationDate: props.expirationDate }),
       });
     },
     remove: async (props) => {
       if (!granted.has('cookies')) throw new Error('The cookies permission is not granted');
-      return { removed: cookieStore.delete(`${props.url}|${props.name}`) };
+      // As Chrome: every cookie of that name a page at `url` is sent.
+      const sent = await cookiesApi.getAll({ url: props.url });
+      const gone = sent.filter((c) => c.name === props.name);
+      for (const c of gone) cookieStore.delete(`${c.domain}|${c.path}|${c.name}`);
+      return { removed: gone.length > 0 };
     },
   };
 

@@ -62,6 +62,23 @@ describe('the new interface is separate files', () => {
     }
   });
 
+  it('has nothing in the dialog that asks for or shows what a site has stored', () => {
+    const chunks = readdirSync(join(OUTPUT, 'chunks')).map((f) => `chunks/${f}`);
+    // The table of who may ask what (`access.ts`) is in every place, and names each message.
+    const later = popoverFiles.filter((f) => !atStart.has(f));
+    for (const [mark, files] of [
+      ['stored.list', later],
+      ['stored.clear', later],
+      ['Find a key or value', popoverFiles],
+      ['Clear stored data?', popoverFiles],
+    ] as const) {
+      const holds = (f: string) => /\.js$/.test(f) && read(f).includes(mark);
+      // Looked for where it must be too, or a renamed one would pass for a missing one.
+      expect(chunks.filter(holds), mark).not.toEqual([]);
+      expect(files.filter(holds), mark).toEqual([]);
+    }
+  });
+
   it('styles nothing outside itself: its stylesheets stay loaded after the way back', () => {
     const later = popoverFiles.filter((f) => f.endsWith('.css') && !atStart.has(f));
     expect(later.length).toBeGreaterThan(0);

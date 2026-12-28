@@ -101,6 +101,8 @@ describe('History adapters, audit, migration, and place rules (tags-2c32)', () =
       'workspaces.delete': 'dialog',
       'workspaces.switch': 'dialog',
       'workspaces.change': 'dialog',
+      'workspaces.note': 'dialog',
+      'presenting.start': 'dialog',
       'sites.delete': 'dialog',
       'sites.private': 'page',
       'import.run': 'page',
@@ -108,6 +110,7 @@ describe('History adapters, audit, migration, and place rules (tags-2c32)', () =
       'site.storage': 'page',
       'quotes.change': 'dialog',
       'day.change': 'dialog',
+      'stored.change': 'page',
     };
     const rank: Record<Place, number> = { dialog: 0, popup: 1, page: 2 };
 

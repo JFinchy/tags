@@ -27,3 +27,6 @@ export interface HistoryRow {
   undoneAt?: number;
   redoneAt?: number;
 }
+
+/** A step as a list shows it. `gone`: what it would take to undo it is not there (any more). */
+export type ListedStep = HistoryRow & { gone?: true };

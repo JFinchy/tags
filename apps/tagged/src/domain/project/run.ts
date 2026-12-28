@@ -390,7 +390,8 @@ export function tickStep(
     await db.meta.put({ key: RUN_KEY, value: { ...run, done } });
     const all = steps.every((s) => done.includes(s.id));
     return {
-      parts: [{ do: 'tick', at: run.at, step: stepId, on }],
+      // With its page, so that the entry goes when that site turns private.
+      parts: [{ do: 'tick', at: run.at, step: stepId, on, url: step.url }],
       label: `${on ? 'Done' : 'Not done'}: ${step.text}`,
       urls: [step.url],
       ...(all ? { summary: 'Every step is done. Finish when you are ready.' } : {}),

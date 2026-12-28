@@ -1,6 +1,7 @@
 import { createDayAdapter } from '../../day/history';
 import { createPileAdapter } from '../../pile/history';
 import { createQuotesAdapter } from '../../quotes/history';
+import { createStoredChangeAdapter } from '../../stored/undo';
 import type { HistoryAdapter } from '../store';
 import {
   createGroupsChangeAdapter,
@@ -12,6 +13,7 @@ import {
   createArchiveMergeAdapter,
   createDevProfileAdapter,
   createImportRunAdapter,
+  createPresentingAdapter,
   createReadingChangeAdapter,
   createShelfShelveAdapter,
   createSitePrivateAdapter,
@@ -20,6 +22,7 @@ import {
   createTagsChangeAdapter,
   createTagsSubtreeAdapter,
   createWorkspaceDeleteAdapter,
+  createWorkspaceNoteAdapter,
 } from './saved-adapters';
 import {
   createBulkCloseAdapter,
@@ -49,6 +52,8 @@ export const HISTORY_KINDS = [
   'workspaces.delete',
   'workspaces.switch',
   'workspaces.change',
+  'workspaces.note',
+  'presenting.start',
   'sites.delete',
   'sites.private',
   'import.run',
@@ -56,6 +61,7 @@ export const HISTORY_KINDS = [
   'site.storage',
   'quotes.change',
   'day.change',
+  'stored.change',
 ] as const;
 
 export type HistoryKind = (typeof HISTORY_KINDS)[number];
@@ -83,6 +89,8 @@ export function createHistoryAdapters(
     'workspaces.delete': createWorkspaceDeleteAdapter(),
     'workspaces.switch': createWorkspaceSwitchAdapter(deps),
     'workspaces.change': createWorkspaceChangeAdapter(deps),
+    'workspaces.note': createWorkspaceNoteAdapter(deps),
+    'presenting.start': createPresentingAdapter(deps),
     'sites.delete': createSiteRuleDeleteAdapter(deps),
     'sites.private': createSitePrivateAdapter(deps),
     'import.run': createImportRunAdapter(deps),
@@ -90,5 +98,6 @@ export function createHistoryAdapters(
     'site.storage': createSiteStorageAdapter(),
     'quotes.change': createQuotesAdapter(deps),
     'day.change': createDayAdapter(deps),
+    'stored.change': createStoredChangeAdapter(deps),
   };
 }

@@ -1,10 +1,13 @@
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { TAB_GROUP_ID_NONE } from '../../platform/chrome-api';
+import { STASH_LOCK } from '../../platform/locks';
 import { makeEnv } from '../../test-support/env';
 import { TAG_COLORS } from '../db';
 import { createSiteRegistry, type SiteRegistry } from '../sites';
 import { tagPage } from '../tags';
+import { WORKSPACE_LOCK } from '../workspaces/links';
+import { saveWorkspace } from '../workspaces/store';
 import {
   type ArrangeDeps,
   colorForSite,
@@ -435,4 +438,24 @@ describe('Group tabs by site', () => {
       expect(ops.has(bad)).toBe(false);
     }
   });
+});
+
+it('by workspace while End of day or a switch waits: neither blocks the other for ever', async () => {
+  const input = { name: 'Work', color: 'blue' as const, include: ['work'], exclude: [] };
+  await saveWorkspace(env.db, input, clock);
+  for (const url of ['https://a.test/', 'https://b.test/']) {
+    tab(url);
+    await tagIt(url, 'work');
+  }
+  // As both do: the workspace lock first, and the stash lock a moment later.
+  const other = env.locks.request(WORKSPACE_LOCK, async () => {
+    await new Promise((r) => setTimeout(r, 5));
+    return env.locks.request(STASH_LOCK, async () => 'done');
+  });
+  const grouping = groupUngroupedTabs(deps, await win(), 'workspace');
+  const late = new Promise((r) => setTimeout(() => r('blocked'), 1000));
+  expect(await Promise.race([Promise.all([other, grouping]), late])).toMatchObject([
+    'done',
+    { status: 'grouped', tabs: 2 },
+  ]);
 });

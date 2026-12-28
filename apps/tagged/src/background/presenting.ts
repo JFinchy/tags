@@ -1,5 +1,13 @@
 import { listCommands, parseOpenWorkspaceId } from '../domain/commands/catalog';
 import type { TaggedDb } from '../domain/db';
+import {
+  asideCount,
+  awayCount,
+  bringBack,
+  type PutAwayDeps,
+  planPutAway,
+  putAway,
+} from '../domain/presenting/put-away';
 import { buildTabList, type TabListDeps } from '../domain/tabs/list';
 import { tagCovers } from '../domain/tags/match';
 import {
@@ -39,8 +47,10 @@ const PLAIN = [
   'groups.settings.set',
   'duplicates.get',
   'duplicates.set',
-  'performance.get',
   'performance.set',
+  'shelf.settings.set',
+  'shelf.keep',
+  'shelf.groupsNotice.dismiss',
   'performance.status',
   'performance.lowPower',
   'meaning.status',
@@ -106,9 +116,15 @@ interface Hidden {
   count(name: string): number;
   /** When presenting began. */
   since: number;
+  /** Whether an open tab may be seen. Only for the messages in `ASKS_TABS`. */
+  shows(tabId: number): boolean;
 }
 
-async function hiddenNow(deps: Deps, state: PresentingState): Promise<Hidden> {
+async function hiddenNow(
+  deps: Deps,
+  state: PresentingState,
+  tabs: ReadonlySet<number>
+): Promise<Hidden> {
   const [workspaces, tags] = await Promise.all([listWorkspaces(deps.db), deps.db.tags.toArray()]);
   const filter = createVisibilityFilter({
     isPrivate: deps.isPrivate,
@@ -135,6 +151,7 @@ async function hiddenNow(deps: Deps, state: PresentingState): Promise<Hidden> {
   const shown = workspaces.filter((w) => isShown(w.id));
   const away = workspaces.filter((w) => !isShown(w.id));
   return {
+    shows: (tabId) => tabs.has(tabId),
     since: state.since ?? Number.POSITIVE_INFINITY,
     workspace: (id) => !isShown(id),
     count: (name) => counts.get(name) ?? 0,
@@ -205,6 +222,30 @@ const CLEAN = {
       tagSlots: tagsOnly(r.tagSlots, h).map((s) => ({ ...s, count: h.count(s.name) })),
     };
   },
+  // Counts go too: they would say how many are hidden.
+  'performance.get': ({ view }: Result<'performance.get'>, h: Hidden) => {
+    const seen = <T extends { tabId: number }>(rows: T[]) => rows.filter((t) => h.shows(t.tabId));
+    return {
+      view: {
+        ...view,
+        flagged: seen(view.flagged),
+        idleOverDay: seen(view.idleOverDay),
+        audio: seen(view.audio),
+        overBudget: [],
+        duplicates: 0,
+        kept: {},
+      },
+    };
+  },
+  // What was closed is not an open tab: whether it was hidden is not known.
+  'shelf.state': (r: Result<'shelf.state'>, h: Hidden) => ({
+    ...r,
+    upcoming: r.upcoming
+      .filter((t) => h.shows(t.tabId))
+      .map(({ group: _, ...t }) => ({ ...t, tagNames: t.tagNames.filter((n) => !h.tag(n)) })),
+    kept: r.kept.filter((t) => h.shows(t.tabId)),
+    recent: [],
+  }),
   'tabs.peek': (r: Result<'tabs.peek'>, h: Hidden) => ({ ...r, tags: tagsOnly(r.tags, h) }),
   // Undo with the key: only what was done since, and not in words, which name pages.
   'history.list': (r: Result<'history.list'>, h: Hidden) => ({
@@ -262,59 +303,109 @@ const CLEAN = {
   }),
 };
 
+const ASKS_TABS: ReadonlySet<MessageOp> = new Set(['performance.get', 'shelf.state']);
+
 /** Takes what is hidden out of an answer. */
 export async function cleanAnswer(
-  deps: Deps,
+  deps: Deps & TabListDeps,
   state: PresentingState,
   op: MessageOp,
   value: unknown
 ): Promise<unknown> {
   if (!Object.hasOwn(CLEAN, op)) return value;
   const clean = CLEAN[op as FilteredOp] as (v: unknown, h: Hidden) => unknown;
-  return clean(value, await hiddenNow(deps, state));
+  const tabs = ASKS_TABS.has(op) ? (await inView(deps, state)).ids : new Set<number>();
+  return clean(value, await hiddenNow(deps, state, tabs));
+}
+
+/** The address bar asks without a message: its answers lose the names of hidden tags here. */
+export async function cleanSearch<T extends object>(deps: Deps, results: T[]): Promise<T[]> {
+  const state = await readPresentingState(deps.api);
+  if (!state.on) return results;
+  const h = await hiddenNow(deps, state, new Set());
+  return results.map((r) =>
+    'tagNames' in r && Array.isArray(r.tagNames)
+      ? { ...r, tagNames: r.tagNames.filter((name: string) => !h.tag(name)) }
+      : r
+  );
 }
 
 /** For the test: every message, whether or not it has a rule here. */
 export const ALL_OPS = Object.keys(ACCESS) as MessageOp[];
 
-type Choice = { on: true; mode: 'only' | 'except'; keepId?: string; hideIds?: string[] };
+type Choice = {
+  on: true;
+  mode: 'only' | 'except';
+  keepId?: string;
+  hideIds?: string[];
+  /** Hidden tabs leave Chrome's strip until it stops. */
+  away?: boolean;
+};
+
+export interface PresentingPreview {
+  pages: number;
+  open: number;
+  /** If hidden tabs are put away: how many go, how many of them only to a minimized window, and how many stay. */
+  away: { go: number; aside: number; stay: number };
+}
+
+/** What a start or a stop did with the tabs, said once to the person who pressed. */
+export interface PresentingDone extends PresentingState {
+  /** Tabs that are back. */
+  back?: number;
+  /** Tabs that did not go, or are not back, though they should. */
+  refused?: number;
+}
 
 export interface PresentingMessages {
   'presenting.get': { args: Record<string, never>; result: PresentingState };
   /** How many pages a choice would hide, before it is made. */
-  'presenting.preview': { args: Choice; result: { pages: number; open: number } };
+  'presenting.preview': { args: Choice; result: PresentingPreview };
   'presenting.set': {
     args: { on: false } | Choice;
-    result: PresentingState;
+    result: PresentingDone;
   };
 }
 
 /** Nothing when the choice would hide nothing, or everything, without a word. */
 function chosen(a: Record<string, unknown>, ids: ReadonlySet<string>): PresentingState | object {
-  const { on, mode, keepId, hideIds = [] } = a;
+  const { on, mode, keepId, hideIds = [], away } = a;
   if (on !== true || !Array.isArray(hideIds) || !hideIds.every((id) => ids.has(id))) return {};
-  if (mode === 'except') return { on, mode, keepId: null, hideIds };
-  return mode === 'only' && ids.has(keepId as string) ? { on, mode, keepId, hideIds } : {};
+  if (away !== undefined && typeof away !== 'boolean') return {};
+  const rest = { on, mode, hideIds, ...(away === undefined ? {} : { away }) };
+  if (mode === 'except') return { ...rest, keepId: null };
+  return mode === 'only' && ids.has(keepId as string) ? { ...rest, keepId } : {};
 }
 
-export function createPresentingHandlers<D extends Deps & TabListDeps>(bad: () => Error) {
+/** The open tabs that a choice leaves in view. */
+const inView = async (deps: TabListDeps, presenting: PresentingState) => {
+  const list = await buildTabList({ ...deps, presenting });
+  return { list, ids: new Set(list.open.flatMap((t) => (t.tabId === undefined ? [] : [t.tabId]))) };
+};
+
+export function createPresentingHandlers<D extends PutAwayDeps & TabListDeps>(bad: () => Error) {
   return {
     async 'presenting.get'(_raw: unknown, deps: D): Promise<PresentingState> {
       return readPresentingState(deps.api);
     },
-    async 'presenting.preview'(raw: unknown, deps: D): Promise<{ pages: number; open: number }> {
+    async 'presenting.preview'(raw: unknown, deps: D): Promise<PresentingPreview> {
       const ids = new Set((await listWorkspaces(deps.db)).map((w) => w.id));
       const next = chosen((raw ?? {}) as Record<string, unknown>, ids);
       if (!('hideIds' in next)) throw bad();
       const count = async (on: boolean) => {
         const presenting = { ...(next as PresentingState), on };
-        const { totalOpen, totalSaved } = await buildTabList({ ...deps, presenting });
-        return { open: totalOpen, pages: totalOpen + totalSaved };
+        const { list, ids: shown } = await inView(deps, presenting);
+        return { open: list.totalOpen, pages: list.totalOpen + list.totalSaved, shown };
       };
       const [all, seen] = await Promise.all([count(false), count(true)]);
-      return { pages: all.pages - seen.pages, open: all.open - seen.open };
+      const plan = await planPutAway(deps, seen.shown);
+      return {
+        pages: all.pages - seen.pages,
+        open: all.open - seen.open,
+        away: { go: awayCount(plan), aside: asideCount(plan), stay: plan.stay },
+      };
     },
-    async 'presenting.set'(raw: unknown, deps: D): Promise<PresentingState> {
+    async 'presenting.set'(raw: unknown, deps: D): Promise<PresentingDone> {
       const a = (raw ?? {}) as Record<string, unknown>;
       const before = await readPresentingState(deps.api);
       // What was chosen stays, so that the key starts it again the same way.
@@ -326,8 +417,20 @@ export function createPresentingHandlers<D extends Deps & TabListDeps>(bad: () =
               since: deps.now(),
             };
       if (!('hideIds' in next)) throw bad();
+      // First: from here on Tagged hides, whatever happens to the tabs.
       await writePresentingState(deps.api, next as PresentingState);
-      return readPresentingState(deps.api);
+      const state = await readPresentingState(deps.api);
+      if (!state.on) {
+        const { back, failed } = await bringBack(deps);
+        return { ...state, back, refused: failed };
+      }
+      if (!state.away) return state;
+      const { ids } = await inView(deps, state);
+      const { refused } = await putAway(deps, ids, state.since).catch((e) => {
+        console.error('[tagged] could not put the hidden tabs away', e);
+        return { refused: -1 };
+      });
+      return { ...state, refused };
     },
   };
 }

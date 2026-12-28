@@ -26,9 +26,9 @@ export async function flipStep(
 export async function flipLatest(transport: PaletteTransport, back: boolean): Promise<string> {
   const { entries } = await transport.send('history.list', { limit: 200 });
   const step = back
-    ? entries.find((e) => e.status !== 'undone')
+    ? entries.find((e) => e.status !== 'undone' && !e.gone)
     : entries
-        .filter((e) => e.status === 'undone')
+        .filter((e) => e.status === 'undone' && !e.gone)
         .sort((a, b) => (b.undoneAt ?? 0) - (a.undoneAt ?? 0))[0];
   if (!step) return back ? 'Nothing left to undo.' : 'Nothing to put back.';
   return flipStep(transport, step, back);

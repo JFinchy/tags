@@ -20,9 +20,11 @@ import { UI_NEXT_KEY } from '../domain/settings/ui-next';
 import { saveActivity } from '../domain/shelf/activity';
 import { createSiteRegistry } from '../domain/sites';
 import { takeSnapshot } from '../domain/snapshots';
+import { readStored, type StorageChange, writeStored } from '../domain/stored/page';
 import { newTag, tagPage } from '../domain/tags/tags';
 import { normalisedKey } from '../domain/url-key';
 import { KEY_TIPS_KEY } from '../domain/week/key-tips';
+import { writePickup } from '../domain/workspaces/left';
 import { handleGroupUpdated, linkGroup } from '../domain/workspaces/links';
 import { saveWorkspace } from '../domain/workspaces/store';
 import { createFakeChromeApi } from '../platform/chrome-api.fake';
@@ -78,7 +80,7 @@ export async function createParityHost(options: ParityHostOptions = {}): Promise
   // Seed representative sample tabs, tags, and workspaces for parity rendering.
   const win = api.fake.addWindow({ focused: true });
   // These states are about the person's own site.
-  const onLocal = ['paths', 'profiles', 'site'].includes(options.given ?? '');
+  const onLocal = ['paths', 'profiles', 'secret', 'site', 'store'].includes(options.given ?? '');
   const webTab = api.fake.addTab({
     windowId: win.id,
     url: onLocal ? 'http://localhost:3000/dashboard' : PR,
@@ -152,6 +154,7 @@ export async function createParityHost(options: ParityHostOptions = {}): Promise
   );
 
   if (options.given === 'history') await addHistory(db);
+  await addPickup(api, db, options.given ?? '');
   await addSamples(api, db);
   await addLater(options.given ?? '', db, PARITY_NOW, api);
   // Deterministic 1–9 rack slots matching the prototype (Alt+Digit2 toggles #auth).
@@ -162,6 +165,7 @@ export async function createParityHost(options: ParityHostOptions = {}): Promise
   }
   api.fake.grantActiveTab(webTab.id);
   api.fake.setPermission('http://localhost/*', true);
+  if (options.given === 'store') await addStored(api);
   if (options.given === 'idle') {
     // Two tabs nobody used for a month: past their time, tagged or not.
     const at = PARITY_NOW - 30 * 24 * 3_600_000;
@@ -571,6 +575,59 @@ async function addTrail(api: Api, db: TaggedDb, windowId: number) {
       ],
     });
   }
+}
+
+/** What the prototype's made-up site has stored. No page is really asked: these answer for it. */
+async function addStored(api: Api) {
+  const stored: Record<'local' | 'session', Map<string, string>> = {
+    local: new Map([
+      ['debug_mode', 'true'],
+      ['feature_flags', '{"newUI":true,"mockAPI":true}'],
+      ['theme', 'dark'],
+      ['api_endpoint', 'http://localhost:3001/api'],
+      ['sidebar_collapsed', 'false'],
+    ]),
+    session: new Map([['build_time', '1703123456789']]),
+  };
+  api.fake.setPermission('cookies', true);
+  const answer = (func: unknown, args: readonly unknown[]) => {
+    if (func === readStored) return JSON.stringify([[...stored.local], [...stored.session]]);
+    if (func !== writeStored) return { pageChanged: false, failed: [] };
+    for (const c of JSON.parse(args[1] as string) as StorageChange[]) {
+      if (c.to === null) stored[c.type].delete(c.key);
+      else stored[c.type].set(c.key, c.to);
+    }
+    return 'ok';
+  };
+  api.fake.setInjectionHandler(async ({ func, args }) => [
+    { documentId: 'page', result: answer(func, (args ?? []) as unknown[]) },
+  ]);
+}
+
+/** Back in a workspace that was left yesterday, or just out of it. */
+async function addPickup(
+  api: ReturnType<typeof createFakeChromeApi>,
+  db: TaggedDb,
+  given: string
+): Promise<void> {
+  const back = given === 'pickup' || given === mapState('Welcome back, with your note');
+  if (!back && given !== mapState('Leave yourself a note')) return;
+  const [w] = await db.workspaces.toArray();
+  if (!w) return;
+  await db.workspaces.put({ ...w, note: 'Waiting on Sam’s review' });
+  if (!back) return writePickup(api, { ask: { id: w.id } });
+  const since = new Date(PARITY_NOW - 86_400_000).setHours(17, 40, 0, 0);
+  await db.githubItems.put({
+    key: 'acme/tags#482',
+    url: PR,
+    repo: 'acme/tags',
+    number: 482,
+    kind: 'pr',
+    state: 'merged',
+    mergedAt: since + 1,
+    fetchedAt: PARITY_NOW,
+  });
+  await writePickup(api, { back: { id: w.id, since, until: PARITY_NOW } });
 }
 
 /** One step to undo. The other states start with none, as the prototype does. */

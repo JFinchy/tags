@@ -1,0 +1,11 @@
+.tagged-next .jot label {
+  flex: 1 1 100%;
+}
+.tagged-next .jot .text {
+  flex: 1 1 200px;
+  width: auto;
+}
+/* 12px from the edge, as in the prototype: the body keeps 20px for itself. */
+.tagged-next:not(.tagged-next-full-tab) .offer.pickup {
+  margin-inline: -8px;
+}

@@ -38,6 +38,10 @@ describe('placeAt', () => {
     }
   });
 
+  it('leads from the dialog’s Stored data to the full page’s', () => {
+    expect(placeAt(fullHash('stored-data'))).toEqual({ site: 'stored' });
+  });
+
   it('keeps a search as it was typed', () => {
     const at = (hash: string) => parseTabsHash(placeAt(hash)?.hash ?? '').query;
     expect(at('#search?q=a%20%26%20b%23c')).toBe('a & b#c');

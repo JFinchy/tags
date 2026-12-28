@@ -69,9 +69,19 @@ export interface SiteTools {
     origin: string;
     /** The full page: only there are values shown, or read from a page. */
     full: boolean;
+    /** Starts with what is stored now, as a new test user. */
+    fromStored: boolean;
     bar: ReturnType<typeof useRun>;
     onOpenFull: (spot: FullSpot) => Promise<void>;
     onOpened: () => void;
+  }>;
+  /** What the site has stored. Only the full page may ask the worker for it. */
+  Stored: ComponentType<{
+    transport: PaletteTransport;
+    perms: Perms;
+    origin: string;
+    bar: ReturnType<typeof useRun>;
+    onSaveAsUser: () => void;
   }>;
   ClearSite: ComponentType<{
     transport: PaletteTransport;

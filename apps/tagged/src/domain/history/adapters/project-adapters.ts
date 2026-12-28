@@ -1,6 +1,6 @@
 import type { Tag } from '../../db';
 import { RUN_KEY, type Run, storedRun } from '../../project/run';
-import { fold } from '../../tags/names';
+import { fold, isPersonalised } from '../../tags/names';
 import { WORKSPACE_LOCK } from '../../workspaces/links';
 import type { Workspace } from '../../workspaces/types';
 import type { HistoryAdapter, PartOutcome } from '../store';
@@ -19,7 +19,7 @@ export type ProjectPart =
   /** The steps that are going: started, stopped or finished. */
   | { do: 'run'; before: Run | null; after: Run | null }
   /** One step ticked or not, in the run that started `at`. */
-  | { do: 'tick'; at: number; step: string; on: boolean }
+  | { do: 'tick'; at: number; step: string; on: boolean; url?: string }
   /** A tab opened or moved, or the active workspace: as in `workspaces.switch`. */
   | { do: 'tab'; action: 'open' | 'move' | 'state'; [key: string]: unknown };
 
@@ -28,6 +28,19 @@ type Fields = { [K in 'kinds' | 'steps' | 'lastRun']?: Workspace[K] | null };
 const GONE: PartOutcome = { status: 'skipped', note: 'That workspace is no longer there.' };
 
 /** Undo of making a workspace, opening its pages, and changing how it is kept. */
+/** All that a person can put on a workspace, to tell whether it is still as it was made. */
+const written = (w: Workspace) =>
+  JSON.stringify([
+    w.name,
+    w.color,
+    w.emoji ?? '',
+    w.note ?? '',
+    w.kinds ?? false,
+    w.steps ?? [],
+    w.include,
+    w.exclude,
+  ]);
+
 export function createWorkspaceChangeAdapter(deps: HistoryAdapterDeps): HistoryAdapter {
   const { db } = deps;
   const tabs = createWorkspaceSwitchAdapter(deps);
@@ -50,6 +63,9 @@ export function createWorkspaceChangeAdapter(deps: HistoryAdapterDeps): HistoryA
             if (!same) await db.tags.put(tag);
             return { status: 'ok' };
           }
+          const kept = await db.tags.get(tag.id);
+          // What was written about it since is worth keeping, also when nothing has the tag.
+          if (!kept || isPersonalised(kept)) return { status: 'ok' };
           const used =
             (await db.pages.filter((page) => page.tagIds.includes(tag.id)).count()) +
             (await db.workspaces
@@ -62,7 +78,12 @@ export function createWorkspaceChangeAdapter(deps: HistoryAdapterDeps): HistoryA
         return db.transaction('rw', db.workspaces, async () => {
           const { workspace } = p;
           if (back) {
-            if (!(await db.workspaces.get(workspace.id))) return GONE;
+            const now = await db.workspaces.get(workspace.id);
+            if (!now) return GONE;
+            // Not `updatedAt`: undoing a later change leaves that one as it is.
+            if (written(now) !== written(workspace)) {
+              return { status: 'skipped', note: `Kept “${now.name}”: it was changed since.` };
+            }
             await db.workspaces.delete(workspace.id);
             return { status: 'ok' };
           }

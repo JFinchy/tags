@@ -16,12 +16,13 @@ import './site.css';
 
 type Pages = MessageMap['tabs.list']['result'];
 type Page = Pages['open'][number];
-export type SiteTab = 'rules' | 'pages' | 'paths' | 'users';
+export type SiteTab = 'rules' | 'pages' | 'paths' | 'stored' | 'users';
 
 const TABS: ReadonlyArray<readonly [SiteTab, string]> = [
   ['rules', 'Rules'],
   ['pages', 'Pages'],
   ['paths', 'Paths'],
+  ['stored', 'Stored data'],
   ['users', 'Test users'],
 ];
 
@@ -63,6 +64,7 @@ export function SiteScreen({
   const store = useRules(transport);
   const [tab, setTab] = useState<SiteTab>(start);
   last = tab;
+  const [fromStored, setFromStored] = useState(false);
   const [tools, setTools] = useState<SiteTools>();
   useEffect(() => {
     let alive = true;
@@ -149,14 +151,37 @@ export function SiteScreen({
             type="button"
             data-part="segment"
             aria-pressed={tab === id}
-            onClick={() => setTab(id)}
+            onClick={() => {
+              setTab(id);
+              setFromStored(false);
+            }}
           >
             {label}
             {id === 'pages' ? ` ${list.length}` : ''}
           </button>
         ))}
       </fieldset>
-      {tab === 'users' ? (
+      {tab === 'stored' ? (
+        surface !== 'full-tab' ? (
+          <FullPageGate
+            spot="stored-data"
+            reason="Stored data and test users open in the full page only. This dialog sits on top of other websites, so private values stay out of it."
+            onOpenFull={onOpenFull}
+          />
+        ) : tools && origin ? (
+          <tools.Stored
+            key={origin}
+            transport={transport}
+            perms={perms}
+            origin={origin}
+            bar={store.bar}
+            onSaveAsUser={() => {
+              setFromStored(true);
+              setTab('users');
+            }}
+          />
+        ) : null
+      ) : tab === 'users' ? (
         surface === 'popover' ? (
           <FullPageGate
             spot="test-users"
@@ -171,6 +196,7 @@ export function SiteScreen({
             host={shown}
             origin={origin}
             full={surface === 'full-tab'}
+            fromStored={fromStored}
             bar={store.bar}
             onOpenFull={onOpenFull}
             onOpened={onOpened}

@@ -7,6 +7,7 @@ import type { AuthProfile } from './dev/profiles';
 import type { GithubItem } from './github/types';
 import type { HistoryRow } from './history/types';
 import { type OpeningRow, purgeOpeningsWithPages } from './openings/store';
+import type { PutAwayRow } from './presenting/put-away';
 import type { ReadingRow } from './reading/types';
 import type { RefusalRow } from './refusals/store';
 import {
@@ -16,6 +17,7 @@ import {
   type SummaryRow,
 } from './search/store';
 import type { SavedPath } from './sites/saved-paths';
+import type { LeftRow } from './workspaces/left';
 import type { Workspace } from './workspaces/types';
 
 /**
@@ -400,6 +402,8 @@ export class TaggedDb extends Dexie {
   githubItems!: Table<GithubItem, string>;
   reading!: Table<ReadingRow, string>;
   openings!: Table<OpeningRow, string>;
+  workspaceLeft!: Table<LeftRow, string>;
+  putAway!: Table<PutAwayRow, string>;
 
   constructor(name = 'tagged', options?: DexieOptions) {
     super(name, options);
@@ -576,6 +580,9 @@ export class TaggedDb extends Dexie {
     // v21 (tags-doek): per-page opening times and opener URL/key (last 20 per page).
     // Cleared on reset, private-site purge, and page deletion.
     this.version(21).stores({ openings: 'key' });
+    // v23 (tags-qza8, tags-70ck; 22 belongs to another release 2 ticket): where you were when you
+    // left a workspace, and the tabs that are put away while presenting.
+    this.version(23).stores({ workspaceLeft: 'id', putAway: 'id' });
     purgeWithPages(this);
     purgeOpeningsWithPages(this);
   }

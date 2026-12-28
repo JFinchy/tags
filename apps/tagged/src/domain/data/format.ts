@@ -6,6 +6,7 @@ import type { LastRun, WorkspaceStep } from '../project/steps';
 import type { ReadingRow } from '../reading/types';
 import type { RefusalRow } from '../refusals/store';
 import type { SavedPath } from '../sites/saved-paths';
+import type { LeftRow } from '../workspaces/left';
 
 /**
  * The `tagged-export` v1 file (reset proposal §7.9 Data).
@@ -90,6 +91,8 @@ export interface ExportedWorkspace {
   kinds?: boolean;
   steps?: WorkspaceStep[];
   lastRun?: LastRun;
+  /** When it was left last, and the page (UI-7). */
+  left?: Omit<LeftRow, 'id'>;
 }
 
 export type ExportedReading = Omit<ReadingRow, 'suggested'>;

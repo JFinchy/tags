@@ -130,6 +130,8 @@ export const STARTS: Record<string, (page: Page) => Promise<void>> = {
   rules: site(),
   site: site(),
   paths: site('Paths'),
+  store: site('Stored data'),
+  secret: site('Stored data'),
   profiles: site('Test users'),
   ask: async (page) => {
     await page.locator('[data-part="row"]').first().waitFor();

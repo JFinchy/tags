@@ -25,6 +25,7 @@ export const Users: SiteTools['Users'] = ({
   host,
   origin,
   full,
+  fromStored,
   bar,
   onOpenFull,
   onOpened,
@@ -78,6 +79,16 @@ export const Users: SiteTools['Users'] = ({
     loan.current = undefined;
   };
 
+  // “Save as a test user” in Stored data: the press there counts as the one here.
+  const readFirst = useRef(fromStored);
+  const readNowRef = useRef<() => void>(undefined);
+  const isReady = users !== undefined;
+  useEffect(() => {
+    if (!isReady || !readFirst.current) return;
+    readFirst.current = false;
+    readNowRef.current?.();
+  }, [isReady]);
+
   if (!users) return <Waiting failed={failed} load={load} />;
 
   const save = async (input: UserInput): Promise<string> => {
@@ -130,6 +141,8 @@ export const Users: SiteTools['Users'] = ({
       return undefined;
     }, 'That page could not be read.');
   };
+
+  readNowRef.current = readNow;
 
   const allow = (u: ProfileView) => {
     const asked = perms.request(accessOf(u));

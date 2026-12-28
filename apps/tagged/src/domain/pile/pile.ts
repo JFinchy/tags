@@ -175,6 +175,7 @@ const untouched = (page: PageMeta, mine: ReadonlySet<string>) =>
   page.tagIds.every((id) => mine.has(id)) &&
   !page.note &&
   !page.name &&
+  !page.quotes?.length &&
   page.bookmarkId === undefined &&
   page.retrievals === 0;
 

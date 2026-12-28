@@ -5,6 +5,7 @@
 - [ ] Tagged UI-7 Presenting: nothing private shows while you present; and the key for tagging the page you are on - see `tagged-ui7-presenting.md`
 - [ ] Tagged UI-7 What I did today: the list is what you used, without mail or private sites, and pastes well - see `tagged-ui7-today.md`
 - [ ] Tagged UI-7 End of day and the next morning: closes real tabs and gives all of them back, also after a restart - see `tagged-ui7-end-of-day.md`
+- [ ] Tagged UI-8 Stored data: see, change and clear what a site has stored; cookies stay on Clear all - see `tagged-ui8-stored-data.md`
 - [ ] Tagged UI-6 the new interface by default: update your own profile, key, going back and forth - see `tagged-ui6-turn-on.md`
 - [ ] Tagged UI-1 & UI-2 Tabs view: tab list, filters, layouts, search/commands, Peek, full page, To read, bulk actions, tag rack, Snooze/sessions, drag reorder, group/workspace, pin/rename/note, side by side (compare with Tabs screens) - see `tagged-ui1-tabs.md`
 - [ ] Tagged UI-3 Tags & Workspaces: nested tags, drag-drop, rename/merge/delete preview, emoji picker, suggested tags, inline workspace rules, safe switch with warning & mood bar, `@` and `⌥⇧1–9` (compare with Tags & Workspaces screens) - see `tagged-ui3-tags-workspaces.md`
@@ -40,6 +41,7 @@
 - [ ] Tagged UI-9 Why is this open: the trail of a page, opening times, close what it led to (compare with Tabs: Why is this open?) - see `tagged-ui9-why-open.md`
 - [ ] Tagged UI-10 Save a quote: select text, open Tagged, save, find and jump to it (compare with What to try: Save a quote) - see `tagged-ui10-quotes.md`
 - [ ] Tagged UI-11 You saved this before: a dot on the button and one line (compare with What to try: You have been here before) - see `tagged-ui11-saved-before.md`
+- [ ] Tagged UI-7 Pick up where you left off: the page you left, your note and what changed - see `tagged-ui7-pick-up.md`
 - [ ] Tagged UI-6 accessibility: VoiceOver, keyboard, 200% zoom and contrast themes in History, Settings, Site, Ask and News (compare with Settings: All settings) - see `tagged-ui6-accessibility.md`
 - [ ] Closing a page that asks "Leave site?", after a reload - see `tagged-close-notes-after-reload.md`
 - [ ] Tagged UI-1 History screen (compare with Tabs: History, undo any step) - see `tagged-ui1-history.md`

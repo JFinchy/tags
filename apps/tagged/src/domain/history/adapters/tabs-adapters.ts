@@ -14,6 +14,7 @@ import { getStoredTaggedFolderId } from '../../stash/folder';
 import { removeTab } from '../../stash/remove';
 import { loadFolderState, STASH_MODE, stashOne } from '../../stash/stash';
 import { normalisedKey } from '../../url-key';
+import { PICKUP_KEY } from '../../workspaces/left';
 import { ACTIVE_WORKSPACE_KEY, type ActiveWorkspaceState } from '../../workspaces/switch';
 import type { HistoryAdapter, PartOutcome } from '../store';
 import type { HistoryPart } from '../types';
@@ -444,6 +445,8 @@ export function createWorkspaceSwitchAdapter(deps: HistoryAdapterDeps): HistoryA
       return { status: 'failed', note: 'Malformed workspace switch entry.' };
     }
     if (p.action === 'state') {
+      // What it asked and told was about the switch.
+      await deps.api.storage.session.remove(PICKUP_KEY).catch(() => undefined);
       if (p.before === undefined || p.before === null) {
         await deps.api.storage.session.remove(ACTIVE_WORKSPACE_KEY);
         return { status: 'ok' };

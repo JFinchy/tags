@@ -66,14 +66,16 @@ const SCREENS: Record<string, Look> = {
   'snooze-until': { shared: 30 },
   'end-of-day': { shared: 52 },
   'news-morning': { shared: 17 },
+  'pickup-back': { shared: 5 },
+  'pickup-note': { shared: 5 },
   'site-rules': { shared: 78 },
   'site-paths': { column: true, big: true, shared: 29 },
+  'site-stored': { after: toPage, shared: 20 },
   'site-users': { after: toPage, shared: 36 },
   'try-ask': { shared: 18 },
   'save-quote': { shared: 10 },
   'saved-before': { shared: 10 },
   'news-week': { shared: 5 },
-  'your-week': { shared: 5 },
   'news-crash': { shared: 13 },
   'news-merged': { shared: 14 },
   'news-habit': { shared: 2 },
@@ -84,7 +86,7 @@ const THEMES: Theme[] = ['dark', 'light'];
 
 /** One line above the list. */
 const isNews = (name: string) =>
-  name.startsWith('news-') || ['save-quote', 'saved-before'].includes(name);
+  /^(news|pickup)-/.test(name) || ['save-quote', 'saved-before'].includes(name);
 const load = (name: string): Scenario =>
   require(path.join(__dirname, 'scenarios', `${name}.ts`)).scenario;
 

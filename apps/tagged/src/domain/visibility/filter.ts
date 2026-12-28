@@ -15,6 +15,8 @@ export interface PresentingState {
   hideIds: string[];
   /** When it was turned on. */
   since?: number | undefined;
+  /** Hidden tabs leave Chrome's strip too (`domain/presenting/put-away.ts`). */
+  away?: boolean;
 }
 
 export const DEFAULT_PRESENTING_STATE: PresentingState = {
@@ -36,7 +38,8 @@ function parsePresentingState(raw: unknown): PresentingState {
     ? obj.hideIds.filter((id): id is string => typeof id === 'string')
     : [];
   const since = on && typeof obj.since === 'number' ? { since: obj.since } : {};
-  return { on, mode, ...(keepId === undefined ? {} : { keepId }), hideIds, ...since };
+  const away = typeof obj.away === 'boolean' ? { away: obj.away } : {};
+  return { on, mode, ...(keepId === undefined ? {} : { keepId }), hideIds, ...since, ...away };
 }
 
 export async function readPresentingState(api: ChromeApi): Promise<PresentingState> {

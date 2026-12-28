@@ -95,7 +95,7 @@ import {
   redoHistoryStep,
   undoHistoryStep,
 } from '../domain/history/store';
-import type { HistoryRow } from '../domain/history/types';
+import type { ListedStep } from '../domain/history/types';
 import { isLayoutCommand, runLayoutCommand } from '../domain/layouts/commands';
 import { withPartners } from '../domain/layouts/pairs';
 import { canSwap, splitIdOf } from '../domain/layouts/panes';
@@ -214,6 +214,7 @@ import {
 import { spaceNames, untilText } from '../domain/snooze/until';
 import { restoreStashedGroup, stashGroup, stashTabs, stashWindow } from '../domain/stash';
 import { removeTab } from '../domain/stash/remove';
+import { cannotUndo, dropKept, STORED_LOCK } from '../domain/stored/kept';
 import {
   keptByRule,
   type SuspendSkipReason,
@@ -292,6 +293,7 @@ import { createLayoutHandlers, type LayoutMessages } from './messages.layouts';
 import { createNewsHandlers, type NewsMessages } from './messages.news';
 import { createOnboardingHandlers, type OnboardingMessages } from './messages.onboarding';
 import { createPathsHandlers, type PathsMessages } from './messages.paths';
+import { createPickupHandlers, type PickupMessages } from './messages.pickup';
 import { createPileHandlers, type PileMessages } from './messages.pile';
 import { createProjectHandlers, type ProjectMessages } from './messages.project';
 import { createQuotesHandlers, type QuotesMessages } from './messages.quotes';
@@ -302,6 +304,7 @@ import {
   runReadingUndo,
 } from './messages.reading';
 import { createRequestHandlers, type RequestMessages } from './messages.request';
+import { createStoredHandlers, type StoredMessages } from './messages.stored';
 import { createTabsHandlers, type TabsMessages } from './messages.tabs';
 import {
   createTabsEditHandlers,
@@ -333,6 +336,7 @@ import {
 } from './popover';
 import {
   cleanAnswer,
+  cleanSearch,
   createPresentingHandlers,
   type PresentingMessages,
   shownWhilePresenting,
@@ -385,6 +389,7 @@ export interface MessageMap
     WorkspaceMessages,
     AboutMessages,
     ProjectMessages,
+    PickupMessages,
     AiMessages,
     ContextMessages,
     NewsMessages,
@@ -402,6 +407,7 @@ export interface MessageMap
     QuotesMessages,
     BeenMessages,
     WeekMessages,
+    StoredMessages,
     UsersMessages {
   /** Meaning search (M4). `query` answers any palette page; the rest only the full tab. */
   'meaning.query': {
@@ -437,7 +443,7 @@ export interface MessageMap
   /** `reopen`: the palette lost the keyboard right after opening; try the toolbar popup. */
   'full.open': { args: { spot: FullSpot }; result: { opened: true } };
   'history.clear': { args: Record<string, never>; result: { cleared: number } };
-  'history.list': { args: { limit?: number }; result: { entries: HistoryRow[] } };
+  'history.list': { args: { limit?: number }; result: { entries: ListedStep[] } };
   'history.undo': { args: { id: string }; result: HistoryStepResult };
   'history.redo': { args: { id: string }; result: HistoryStepResult };
   'popover.close': { args: { reopen?: true }; result: { closed: true } };
@@ -2372,6 +2378,13 @@ const pileHandlers = createPileHandlers<HandlerContext, FullDeps>({
   fromPrivate: inPrivateWindow,
 });
 
+const storedHandlers = createStoredHandlers<HandlerContext, FullDeps>({
+  bad: () => new BadRequest(),
+  notPrivately: async (deps, ctx) => {
+    if (await inPrivateWindow(deps, ctx)) throw new PrivateWindow();
+  },
+});
+
 const tabsHandlers = createTabsHandlers<HandlerContext>({
   bad: () => new BadRequest(),
   requirePage: requireShelfPage,
@@ -2591,6 +2604,7 @@ const handlers: Handlers = {
   ...(usersHandlers as unknown as Pick<Handlers, keyof UsersMessages>),
   ...(pileHandlers as unknown as Pick<Handlers, keyof PileMessages>),
   ...createUntilHandlers<FullDeps>(() => new BadRequest()),
+  ...(storedHandlers as unknown as Pick<Handlers, keyof StoredMessages>),
   ...(tabsHandlers as unknown as Pick<Handlers, keyof TabsMessages>),
   ...(tabsEditHandlers as unknown as Pick<Handlers, keyof TabsEditMessages>),
   ...(tagHandlers as unknown as Pick<Handlers, keyof TagMessages>),
@@ -2604,6 +2618,10 @@ const handlers: Handlers = {
   ...(workspaceHandlers as unknown as Pick<Handlers, keyof WorkspaceMessages>),
   ...(aboutHandlers as unknown as Pick<Handlers, keyof AboutMessages>),
   ...(projectHandlers as unknown as Pick<Handlers, keyof ProjectMessages>),
+  ...(createPickupHandlers<FullDeps, HandlerContext>(() => new BadRequest()) as unknown as Pick<
+    Handlers,
+    keyof PickupMessages
+  >),
   ...(layoutHandlers as unknown as Pick<Handlers, keyof LayoutMessages>),
   async 'meaning.query'(raw, deps) {
     const args = raw as Partial<MessageMap['meaning.query']['args']> | null;
@@ -2877,17 +2895,22 @@ const handlers: Handlers = {
           : undefined;
     if (limit === undefined) throw new BadRequest();
     await deps.sites.ready();
+    const rows = await listHistory(deps.db, ctx!.place!, deps.now(), limit, deps.isPrivate);
+    const gone = await cannotUndo(deps.api, rows);
     return {
-      entries: (await listHistory(deps.db, ctx!.place!, deps.now(), limit, deps.isPrivate)).map(
-        shownRow
-      ),
+      entries: rows.map((r) => ({
+        ...shownRow(r),
+        ...(gone.has(r.id) ? { gone: true as const } : {}),
+      })),
     };
   },
 
   async 'history.clear'(raw, deps, ctx) {
     requireShelfPage(ctx);
     if (!isPlainEmptyObject(raw)) throw new BadRequest();
-    return { cleared: await clearHistory(deps.db, deps.locks, ctx!.place!) };
+    const cleared = await clearHistory(deps.db, deps.locks, ctx!.place!);
+    await deps.locks.request(STORED_LOCK, () => dropKept(deps.api, deps.db));
+    return { cleared };
   },
   async 'history.undo'(raw, deps, ctx) {
     requireShelfPage(ctx);
@@ -4427,8 +4450,10 @@ export function createMessageRouter(deps: MessageDeps, policy: SenderPolicy): Me
   return {
     async search(input) {
       await sites.ready();
-      if (await readUiNext(full.api.storage.local)) return searchLikeDialog(full, input);
-      return (await runPaletteQuery(full, input)).results;
+      const found: OmniboxResult[] = (await readUiNext(full.api.storage.local))
+        ? await searchLikeDialog(full, input)
+        : (await runPaletteQuery(full, input)).results;
+      return cleanSearch(full, found);
     },
     async warm() {
       try {

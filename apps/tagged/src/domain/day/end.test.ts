@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Tab } from '../../platform/chrome-api';
+import { getOrCreateSessionId } from '../../platform/session';
 import { type Env, makeEnv, tabExists, taggedFolderChildren } from '../../test-support/env';
 import { createHistoryAdapters, type HistoryAdapterDeps } from '../history/adapters';
-import { RUN_KEY } from '../project/run';
 import { listHistory, undoHistoryStep } from '../history/store';
-import { getOrCreateSessionId } from '../../platform/session';
+import { RUN_KEY } from '../project/run';
 import { setCommitPolls } from '../snapshots/lazy';
 import { CLOSE_WAIT } from '../stash/remove';
 import { ACTIVE_WORKSPACE_KEY, readActiveWorkspace } from '../workspaces/switch';

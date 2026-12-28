@@ -64,6 +64,9 @@ const KEPT: Record<string, string> = {
   'session:tagged.lowpower.battery': LIVE,
   'session:tagged.lowpower.muted': 'Tabs Tagged muted and still has to unmute.',
   'session:tagged.offscreen.reasons': LIVE,
+  // Without it, tabs in the minimized window would not go back.
+  'session:tagged.putAside': TABS,
+  'session:tagged.putBack': TABS,
   'session:tagged.e2e.toolbarPopupReply': 'Only in the test build.',
 };
 

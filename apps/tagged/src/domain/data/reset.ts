@@ -39,11 +39,13 @@ import { LAST_SWEEP_KEY } from '../shelf/activity';
 import { GROUP_TRIM_PREFIX } from '../shelf/group-shelf';
 import { ROUTE_STATE_KEY } from '../sites/routing';
 import { OPENED_WORKSPACE_KEY } from '../snooze/until';
+import { STORED_UNDO_PREFIX } from '../stored/kept';
 import { NOTE_KEY } from '../tags/finish';
 import { PENDING_KEY, UNDO_KEY } from '../tags/subtree';
 import { isHttpUrl, normalisedKey, stripCredentials } from '../url-key';
 import { PRESENTING_STATE_KEY } from '../visibility/filter';
 import { KEY_TIPS_KEY } from '../week/key-tips';
+import { PICKUP_KEY } from '../workspaces/left';
 import { LINKS_KEY, RECORDS_KEY, RENAMES_KEY, UNGROUPED_KEY } from '../workspaces/links';
 import { ACTIVE_WORKSPACE_KEY, SWITCH_WARNED_KEY } from '../workspaces/switch';
 import { DATA_LOCK } from './import';
@@ -90,8 +92,16 @@ export const RESET_CLEARED = [
   'refusals',
   'history',
   'openings',
+  'workspaceLeft',
 ] as const;
-export const RESET_KEPT = ['meta', 'pendingClose', 'snapshots', 'siteNotes', 'snoozes'] as const;
+export const RESET_KEPT = [
+  'meta',
+  'pendingClose',
+  'snapshots',
+  'siteNotes',
+  'snoozes',
+  'putAway',
+] as const;
 
 export type ResetResult =
   | { status: 'reset'; pages: number; tags: number; extensionsStillOff?: number }
@@ -222,6 +232,7 @@ export function resetData(deps: ResetDeps): Promise<ResetResult> {
           LINK_HOLDS_KEY,
           ACTIVE_WORKSPACE_KEY,
           OPENED_WORKSPACE_KEY,
+          PICKUP_KEY,
         ]);
         await api.storage.local.remove([CRASH_KEY, PRESENTING_STATE_KEY]);
         await api.storage.local.remove([
@@ -246,7 +257,11 @@ export function resetData(deps: ResetDeps): Promise<ResetResult> {
         await restoreCalm(deps);
         await api.storage.local.remove(PICKED_KEY);
         const session = Object.keys(await api.storage.session.get());
-        await api.storage.session.remove(session.filter((k) => k.startsWith(PRESET_MEMORY_PREFIX)));
+        await api.storage.session.remove(
+          session.filter((k) =>
+            [PRESET_MEMORY_PREFIX, STORED_UNDO_PREFIX].some((prefix) => k.startsWith(prefix))
+          )
+        );
         await reindexTaggedTree(deps, deps.now ?? Date.now);
         const extensionsStillOff = (await readPaused(api)).length;
         return {

@@ -261,3 +261,20 @@
 .tagged-next .panel h3.kind {
   margin-inline: 0;
 }
+/* In a form both are as small as its other labels. */
+.tagged-next :is(.day, .present) .tick {
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.tagged-next .present .tick {
+  max-width: 460px;
+}
+.tagged-next :is(.day, .present) .tick b {
+  font-size: inherit;
+}
+.tagged-next :is(.day, .present) .tick small {
+  font-weight: 400;
+}
+.tagged-next :is(.day, .present) .cb:checked::after {
+  clip-path: inset(0);
+}

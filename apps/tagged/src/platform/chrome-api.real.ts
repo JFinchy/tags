@@ -499,15 +499,17 @@ export function createRealChromeApi(): ChromeApi {
       ),
     },
     cookies: {
-      getAll: async ({ url }) => {
+      getAll: async (props: { url: string } | { domain: string }) => {
         if (!browser.cookies) throw new Error('The cookies permission is not granted');
-        return (await browser.cookies.getAll({ url })).map((c) => ({
+        return (await browser.cookies.getAll(props)).map((c) => ({
           name: c.name,
           value: c.value,
           path: c.path,
           secure: c.secure,
           httpOnly: c.httpOnly,
           sameSite: c.sameSite,
+          domain: c.domain,
+          hostOnly: c.hostOnly,
           ...(c.expirationDate === undefined ? {} : { expirationDate: c.expirationDate }),
         }));
       },

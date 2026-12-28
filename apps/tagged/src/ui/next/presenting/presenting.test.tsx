@@ -1,8 +1,11 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PaletteTransport } from '../../runtime-client';
 import { NextApp } from '../next';
+
+// Loaded once before, so that the first test does not wait for all of them.
+beforeAll(() => import('../small').then(() => undefined));
 
 const spaces = [
   { id: 'w1', name: 'Client site', color: 'blue', preview: { matched: [1, 2] } },
@@ -11,6 +14,8 @@ const spaces = [
 let state: Record<string, unknown>;
 let sent: Array<[string, unknown]>;
 let refuse: string[];
+/** What a start or a stop did with the tabs. */
+let done: { back?: number; refused?: number };
 
 const transport: PaletteTransport = {
   send: vi.fn(async (op: string, args: Record<string, unknown>) => {
@@ -19,11 +24,13 @@ const transport: PaletteTransport = {
     if (op === 'presenting.get') return state;
     if (op === 'presenting.set') {
       state = args.on ? { hideIds: [], ...args } : { ...state, on: false };
-      return state;
+      return { ...state, ...done };
     }
-    if (op === 'presenting.preview') return { pages: 7, open: 3 };
+    if (op === 'presenting.preview')
+      return { pages: 7, open: 3, away: { go: 2, aside: 1, stay: 1 } };
     if (op === 'workspaces.list') return { workspaces: spaces, tagColors: {}, renames: [] };
     if (op === 'workspaces.active') return {};
+    if (op === 'about.get') return { status: 'none', why: 'Nothing goes with it.' };
     return {};
   }) as unknown as PaletteTransport['send'],
 };
@@ -41,6 +48,7 @@ const start = (surface: 'popover' | 'popup' | 'full-tab' = 'popup') =>
 beforeEach(() => {
   sent = [];
   refuse = [];
+  done = {};
   state = { on: false, mode: 'except', hideIds: [] };
 });
 afterEach(() => {
@@ -57,13 +65,39 @@ describe('presenting (tags-70ck)', () => {
     fireEvent.click(screen.getByRole('radio', { name: /Holiday/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Start presenting' }));
     await waitFor(() => expect(mark()).toBeTruthy());
-    expect(sets()).toEqual([{ on: true, mode: 'only', keepId: 'w2' }]);
+    expect(sets()).toEqual([{ on: true, mode: 'only', keepId: 'w2', away: true }]);
 
     await optionK();
     await waitFor(() => expect(mark()).toBeNull());
     await optionK();
     await waitFor(() => expect(mark()).toBeTruthy());
-    expect(sets().slice(1)).toEqual([{ on: false }, { on: true, mode: 'only', keepId: 'w2' }]);
+    expect(sets().slice(1)).toEqual([
+      { on: false },
+      { on: true, mode: 'only', keepId: 'w2', away: true },
+    ]);
+  });
+
+  it('says what happens to the tabs, and leaves them if asked', async () => {
+    start();
+    await optionK();
+    const text = /2 will be put away, 1 of them in a minimized window. 1 stays in the tab strip/;
+    expect(await screen.findByText(text)).toBeTruthy();
+    fireEvent.click(screen.getByRole('checkbox', { name: /put the hidden tabs away/ }));
+    expect(screen.queryByText(/minimized window/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Start presenting' }));
+    await waitFor(() => expect(mark()).toBeTruthy());
+    expect(sets()).toEqual([{ on: true, mode: 'only', keepId: 'w1', away: false }]);
+  });
+
+  it('says which tabs Chrome kept, and how many are back', async () => {
+    state = { on: false, mode: 'only', keepId: 'w1', hideIds: [], away: true };
+    done = { refused: 1 };
+    start();
+    await optionK();
+    expect(await screen.findByText(/Chrome kept 1 tab in the tab strip/)).toBeTruthy();
+    done = { back: 3, refused: 0 };
+    await optionK();
+    expect(await screen.findByText('Stopped presenting. 3 tabs are back.')).toBeTruthy();
   });
 
   it('two quick presses are one', async () => {
@@ -158,4 +192,30 @@ describe('the key for tagging the page behind (tags-ozo1)', () => {
     expect(await screen.findByRole('textbox', { name: 'Search tabs' })).toBeTruthy();
     expect(screen.queryByText('To “Page A”')).toBeNull();
   });
+});
+
+it('the keys of screens do nothing in a field, where they would take what is written', async () => {
+  start();
+  await optionK();
+  await screen.findByRole('button', { name: 'Start presenting' });
+  const field = document.body.appendChild(document.createElement('textarea'));
+  field.focus();
+  await key({ key: '˙', code: 'KeyH', altKey: true });
+  await key({ key: '∆', code: 'KeyJ', altKey: true });
+  await optionK();
+  expect(screen.getByRole('button', { name: 'Start presenting' })).toBeTruthy();
+  field.remove();
+});
+
+it('Option and J in the list opens everything about the marked page, also after moving the mark', async () => {
+  start();
+  const box = await screen.findByRole('textbox', { name: 'Search tabs' });
+  await waitFor(() => expect(sent.some(([op]) => op === 'tabs.list')).toBe(true));
+  box.focus();
+  await key({ key: 'ArrowDown', code: 'ArrowDown' });
+  act(() => {
+    fireEvent.change(box, { target: { value: 'x' } });
+  });
+  await key({ key: '∆', code: 'KeyJ', altKey: true });
+  expect(await screen.findByText('Nothing goes with it.')).toBeTruthy();
 });

@@ -6,7 +6,7 @@ import { purgePrivateLinkHolds } from '../context/dead-links';
 import { purgePrivateMergeUndo } from '../context/duplicates';
 import { purgePrivateTagOffers } from '../context/group-watch';
 import { purgePrivateLearned } from '../context/learned';
-import { purgePrivateLeft } from '../day/left';
+import { purgePrivateLeft as purgePrivateDay } from '../day/left';
 import type { TaggedDb } from '../db';
 import { purgePrivateAutoUsers } from '../dev/auto-user';
 import { purgePrivatePresetMemory } from '../dev/presets';
@@ -19,6 +19,7 @@ import { purgePrivatePairs } from '../layouts/pairs';
 import type { MruTracker } from '../mru';
 import { purgePrivateFolderTags } from '../onboarding/folder-tags';
 import { purgePrivateOpenings as purgePrivateOpeningTimes } from '../openings/store';
+import { releasePrivate } from '../presenting/put-away';
 import { purgePrivateSteps } from '../project/run';
 import { purgePrivateReading } from '../reading/store';
 import { purgePrivateRefusals } from '../refusals/store';
@@ -28,6 +29,8 @@ import { purgePrivateActivity } from '../shelf/activity';
 import { purgePrivateShelfUndo } from '../shelf/purge';
 import { purgePrivateSnapshots } from '../snapshots/purge';
 import { purgePrivateSnoozes } from '../snooze/purge';
+import { purgePrivateKept } from '../stored/kept';
+import { purgePrivateLeft } from '../workspaces/left';
 import { purgePrivateClaims } from './memory';
 import { purgePrivateRouting } from './routing';
 
@@ -85,6 +88,9 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   'db:authProfiles': own,
   // The steps of a routine, each about a page, and the ticks of the one that is going.
   'db:workspaces': { purge: (c) => purgePrivateSteps(c.db, c.isPrivate) },
+  'db:workspaceLeft': { purge: (c) => purgePrivateLeft(c.db, c.isPrivate) },
+  // The tab opens again, out of view: an address may not stay, and a tab may not be lost.
+  'db:putAway': { purge: (c) => releasePrivate(c) },
   'db:learned': { purge: (c) => purgePrivateLearned(c.db, c.isPrivate) },
   'db:embeddings': { purge: derived },
   'db:excerpts': { purge: derived },
@@ -121,7 +127,7 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   'meta:tags.nestedNote': none,
   'meta:news.later': { exempt: 'Ids and hashes of what was put off: no URL, title or note.' },
   'meta:workspaces.run': { purge: (c) => purgePrivateSteps(c.db, c.isPrivate) },
-  'meta:day.left': { purge: (c) => purgePrivateLeft(c.db, c.isPrivate) },
+  'meta:day.left': { purge: (c) => purgePrivateDay(c.db, c.isPrivate) },
   'meta:notice': { exempt: 'Fixed sentences with counts: no URL, title or note.' },
   'meta:taggedFolderId': none,
   'meta:shelfFolderId': none,
@@ -158,6 +164,13 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   },
 
   'session:tagged.openedWorkspace': { exempt: 'A workspace id and a time: no page data.' },
+  'session:tagged.storedUndo.': { purge: (c) => purgePrivateKept(c.api, c.isPrivate) },
+  'session:tagged.pickup': none,
+  'session:tagged.putBack': { exempt: 'Ids of tabs and when they came back, and nothing else.' },
+  'session:tagged.putAside': {
+    exempt: 'Ids and places of tabs, and the names the person gave their groups.',
+  },
+
   'session:tagged.tagOffers': { purge: (c) => purgePrivateTagOffers(c.api, c.isPrivate) },
   'session:tagged.dup.closed': { purge: (c) => purgePrivateClosedDuplicate(c.api, c.isPrivate) },
   'session:tagged.dup.opening': { purge: (c) => purgePrivateOpenings(c.api, c.isPrivate) },
@@ -242,6 +255,7 @@ export const SOURCE_ALIASES: Record<string, string> = {
   'domain/onboarding/folder-tags.ts#batchKey(job.batches)': 'meta:folderTags.batch.',
   'domain/onboarding/folder-tags.ts#batchKey(i)': 'meta:folderTags.batch.',
   'domain/onboarding/folder-tags.ts#found.key': 'meta:folderTags.batch.',
+  'domain/stored/kept.ts#keyOf(id)': 'session:tagged.storedUndo.',
   'domain/dev/presets.ts#key': 'session:devPreset:',
   'domain/sites/store.ts#key': 'sync:site:',
   'domain/sites/store.ts#`${SITE_KEY_PREFIX}${id}`': 'sync:site:',

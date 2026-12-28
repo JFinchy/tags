@@ -5,6 +5,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -63,9 +64,7 @@ import './tabs.css';
 import type { SubModal } from './modals';
 
 const TabsModalHost = lazy(() => import('./modals'));
-const TrailScreen = lazy(() =>
-  import('../trail/TrailScreen').then((m) => ({ default: m.TrailScreen }))
-);
+const TrailScreen = lazy(() => import('../small').then((m) => ({ default: m.TrailScreen })));
 
 const SAVED_PAGE_SIZE = 50;
 const LAYOUT_KEYS: readonly TabsLayout[] = ['big', 'short', 'grid'];
@@ -109,6 +108,8 @@ export interface TabsScreenProps {
   onOpenWeek?: () => void;
   /** Open Peek on this tab's row. */
   peekAt?: { tabId: number };
+  /** It is open: not again when this screen comes back. */
+  onPeeked?: () => void;
   onProblem: (message: string) => void;
 }
 
@@ -146,6 +147,7 @@ export function TabsScreen({
   onSwitchWorkspace,
   onSaid,
   onInside,
+  onPeeked,
   onOpenWeek,
   peekAt,
   onProblem,
@@ -640,15 +642,21 @@ export function TabsScreen({
   const listLen = isPrefix ? prefixRows.length : items.length;
   const safeActiveIndex = listLen === 0 ? 0 : Math.max(0, Math.min(activeIndex, listLen - 1));
   const activeItem = items[safeActiveIndex];
-  const peeked = useRef<typeof peekAt>(undefined);
   useEffect(() => {
-    if (!peekAt || peekAt === peeked.current) return;
+    if (!peekAt) return;
     const at = items.findIndex((it) => it.tabId === peekAt.tabId);
     if (at < 0) return;
-    peeked.current = peekAt;
     setActiveIndex(at);
     setPeekOpen(true);
-  }, [peekAt, items]);
+    onPeeked?.();
+  }, [peekAt, items, onPeeked]);
+  // The mark goes along with a tab that is moved by keys, in the same step as the new list.
+  const moved = useRef<number>(undefined);
+  const moving = useRef(false);
+  useLayoutEffect(() => {
+    const at = items.findIndex((it) => it.open && it.tabId === moved.current);
+    if (at >= 0) setActiveIndex(at);
+  }, [items]);
   const targets = useMemo<TabListItem[]>(() => {
     if (visibleSelected.length > 0) return visibleSelected;
     if (activeItem) return [activeItem];
@@ -870,6 +878,18 @@ export function TabsScreen({
     return () => onInside?.(false);
   }, [inside, onInside]);
   const closeSub = useCallback(() => setSub({ kind: 'none' }), []);
+  useEffect(() => {
+    if (!inside) return;
+    // Before the frame, which would close the whole dialog, and after the fields and lists.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      closeSub();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [inside, closeSub]);
   const showTrail = useCallback(
     (it?: TabListItem) =>
       setSub({
@@ -938,82 +958,75 @@ export function TabsScreen({
   );
 
   const nudgeRow = useCallback(
-    async (delta: -1 | 1) => {
+    async (step: number) => {
+      const next = items[safeActiveIndex + step];
       if (
+        moving.current ||
         sort !== 'order' ||
         filter === 'reading' ||
         !activeItem?.open ||
-        activeItem.tabId === undefined
-      ) {
+        activeItem.tabId === undefined ||
+        // Past the ends of its window, or of the pinned tabs, there is nowhere to go.
+        !next?.open ||
+        next.windowId !== activeItem.windowId ||
+        !next.pinned !== !activeItem.pinned
+      )
         return;
-      }
-      const nextIdx = Math.max(0, (activeItem.index ?? 0) + delta);
+      moving.current = true;
+      moved.current = activeItem.tabId;
       await transport
         .send('tabs.reorder', {
           tabIds: [activeItem.tabId],
           windowId: activeItem.windowId ?? 0,
-          index: nextIdx,
+          index: next.index ?? 0,
         })
+        .then(reload)
         .catch(() => undefined);
-      await reload();
+      moving.current = false;
     },
-    [activeItem, filter, reload, sort, transport]
+    [activeItem, filter, items, reload, safeActiveIndex, sort, transport]
   );
 
   // Keyboard navigation across the Tabs list.
   useEffect(() => {
     if (sub.kind !== 'none') return;
     const onKeyDown = (e: KeyboardEvent) => {
+      // A menu has moved to its next item, for example.
+      if (e.defaultPrevented) return;
+      const { altKey, code, key } = e;
+      if (!altKey) moved.current = undefined;
       const target = e.target as HTMLElement | null;
       const inSearch = target === searchRef.current;
-      const otherField =
-        !inSearch &&
-        target !== null &&
-        ((target instanceof HTMLInputElement && target.type !== 'checkbox') ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT');
-      if (otherField) return;
+      const on = (what: string) => !inSearch && target?.closest?.(what);
+      if (on('input:not([type="checkbox"]), textarea, select')) return;
+      // A button that has the focus is pressed by these keys, and a box is ticked by Space.
+      const button = on('button, a, summary, [role="menuitem"]');
+      if (!altKey && (button ? /^(Enter| )$/.test(key) : key === ' ' && on('input'))) return;
 
-      if (e.key === 'Escape') {
-        if (rowMenu) {
-          e.preventDefault();
-          e.stopPropagation();
-          setRowMenu(null);
-          focusSearch();
-        } else if (peekOpen) {
-          e.preventDefault();
-          e.stopPropagation();
-          setPeekOpen(false);
-          focusSearch();
-        } else if (selectedIds.length > 0) {
-          e.preventDefault();
-          e.stopPropagation();
-          setSelectedIds([]);
-        }
+      if (key === 'Escape') {
+        if (!rowMenu && !peekOpen && selectedIds.length === 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (rowMenu) setRowMenu(null);
+        else if (peekOpen) setPeekOpen(false);
+        else return setSelectedIds([]);
+        focusSearch();
         return;
       }
 
-      if (e.key === 'ArrowDown') {
+      const step = { ArrowDown: 1, ArrowUp: -1 }[key];
+      if (step && !altKey) {
         e.preventDefault();
+        // On from a button too, so that Enter then opens a page.
+        if (button) focusSearch();
         const max = isPrefix ? prefixRows.length - 1 : items.length + createOffers.length - 1;
-        setActiveIndex((i) => Math.max(0, Math.min(max, i + 1)));
-        return;
-      }
-      if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        setActiveIndex((i) => Math.max(0, i - 1));
+        setActiveIndex((i) => Math.max(0, Math.min(max, i + step)));
         return;
       }
 
       // Space toggles Peek when search is empty (or focus is outside the search field).
       // When typing inside a non-empty search box, Space still types a normal space.
-      if (
-        e.code === 'Space' &&
-        !e.altKey &&
-        !e.metaKey &&
-        !e.ctrlKey &&
-        (!inSearch || query === '')
-      ) {
+      if (code === 'Space' && !altKey && !e.metaKey && !e.ctrlKey && (!inSearch || query === '')) {
         if (!isPrefix && activeItem) {
           e.preventDefault();
           setPeekOpen((o) => !o);
@@ -1021,27 +1034,20 @@ export function TabsScreen({
         return;
       }
 
-      if (e.key === 'Enter' && !e.altKey && !e.shiftKey) {
-        if (isPrefix && prefixRows[safeActiveIndex]) {
-          e.preventDefault();
-          void prefixRows[safeActiveIndex]!.run();
-        } else if (
-          !isPrefix &&
-          activeIndex >= items.length &&
-          createOffers[activeIndex - items.length]
-        ) {
-          e.preventDefault();
-          void createOffers[activeIndex - items.length]!.run();
-        } else if (!isPrefix && items[safeActiveIndex]) {
-          e.preventDefault();
-          void openItem(items[safeActiveIndex]!);
-        }
+      if (key === 'Enter' && !altKey && !e.shiftKey) {
+        const row = isPrefix
+          ? prefixRows[safeActiveIndex]
+          : createOffers[activeIndex - items.length];
+        const item = !isPrefix && activeItem;
+        if (row || item) e.preventDefault();
+        if (row) void row.run();
+        else if (item) void openItem(item);
         return;
       }
 
-      if (e.altKey && !e.metaKey && !e.ctrlKey) {
-        if (/^Digit[1-9]$/.test(e.code)) {
-          const slot = tagSlots.find((s) => s.slot === Number(e.code[5]));
+      if (altKey && !e.metaKey && !e.ctrlKey) {
+        if (/^Digit[1-9]$/.test(code)) {
+          const slot = tagSlots.find((s) => s.slot === Number(code[5]));
           if (slot) {
             e.preventDefault();
             void toggleTagOnTargets(slot.name);
@@ -1052,43 +1058,42 @@ export function TabsScreen({
           e.preventDefault();
           fn();
         };
-        if (e.code === 'Enter' && activeItem)
+        if (code === 'Enter' && activeItem)
           return stop(() => {
             toggleSelect(activeItem, activeIndex, false);
             setActiveIndex((i) => Math.min(items.length - 1, i + 1));
           });
-        if (e.code === 'ArrowUp') return stop(() => void nudgeRow(-1));
-        if (e.code === 'ArrowDown') return stop(() => void nudgeRow(1));
-        if (e.code === 'KeyO')
+        if (step) return stop(() => void nudgeRow(step));
+        if (code === 'KeyO')
           return stop(() => {
             const next = cycleValue(SORT_KEYS, sort);
             persistLook({ sort: next });
             onSaid(`Sorted by ${sortLabel(next, filter).toLowerCase()}`);
           });
-        if (e.code === 'KeyV')
+        if (code === 'KeyV')
           return stop(() => persistLook({ layout: cycleValue(LAYOUT_KEYS, layout) }));
-        if (e.code === 'KeyA') return stop(() => setSelectedIds(items.map((it) => it.id)));
+        if (code === 'KeyA') return stop(() => setSelectedIds(items.map((it) => it.id)));
         const first = targets[0];
-        if (e.code === 'KeyJ' && onAbout)
+        if (code === 'KeyJ' && onAbout)
           return stop(() => onAbout(isPrefix ? undefined : first?.url));
-        if (e.code === 'KeyY') return stop(() => showTrail(first));
+        if (code === 'KeyY') return stop(() => showTrail(first));
         if (!first) return;
-        if (e.code === 'KeyL') return stop(() => setSub({ kind: 'tags', targets }));
-        if (e.code === 'KeyG')
+        if (code === 'KeyL') return stop(() => setSub({ kind: 'tags', targets }));
+        if (code === 'KeyG')
           return stop(() => setSub({ kind: 'group', targets: targets.filter((t) => t.open) }));
-        if (e.code === 'KeyS') return stop(() => void saveAndClose(targets));
-        if (e.code === 'KeyZ') return stop(() => setSub({ kind: 'snooze', targets }));
-        if (e.code === 'KeyR') return stop(() => void toggleReading(targets));
-        if (e.code === 'KeyF') return stop(() => void toggleSleep(targets));
-        if (e.code === 'KeyN') return stop(() => setSub({ kind: 'meta', item: first }));
-        if (e.code === 'KeyP' && first.open && first.tabId !== undefined)
+        if (code === 'KeyS') return stop(() => void saveAndClose(targets));
+        if (code === 'KeyZ') return stop(() => setSub({ kind: 'snooze', targets }));
+        if (code === 'KeyR') return stop(() => void toggleReading(targets));
+        if (code === 'KeyF') return stop(() => void toggleSleep(targets));
+        if (code === 'KeyN') return stop(() => setSub({ kind: 'meta', item: first }));
+        if (code === 'KeyP' && first.open && first.tabId !== undefined)
           return stop(() =>
             runRpc(
               transport.send('tabs.pin', { tabId: first.tabId!, pinned: !first.pinned }),
               'Could not update pin state.'
             )
           );
-        if (e.code === 'KeyB')
+        if (code === 'KeyB')
           return stop(() =>
             runRpc(
               transport.send(
@@ -1535,7 +1540,8 @@ export function TabsScreen({
   const handleKeyPress = (e: { key: string; preventDefault: () => void }) => {
     if (e.key === ' ' && query.trim()) {
       const last = query.trim().split(/\s+/).at(-1) ?? '';
-      const chip = chipFromWord(last);
+      // Quoted words stay as they are typed, and so does a space between quotes.
+      const chip = query.includes('"') ? undefined : chipFromWord(last);
       if (chip) {
         e.preventDefault();
         setChips((p) => [...p, chip]);

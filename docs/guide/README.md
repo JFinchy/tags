@@ -18,6 +18,7 @@ One page for each part.
 - [Workspaces](workspaces.md)
 - [Everything about this page](about-this-page.md)
 - [Steps, for a push or a routine](steps.md)
+- [Pick up where you left off](pick-up.md)
 - [Say what you want done](own-words.md)
 - [Presenting](presenting.md)
 - [What I did today](what-i-did-today.md)
@@ -32,4 +33,4 @@ One page for each part.
 - [Back up, import, reset and check saved pages](your-data.md)
 - [GitHub](github.md)
 - [Colors](colors.md)
-- [Site: rules, pages, paths and test users](site.md)
+- [Site: rules, pages, paths, stored data and test users](site.md)

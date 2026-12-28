@@ -3,11 +3,9 @@
  * verbatim (`tags-d0t7`). Pure React SVG elements: zero downloads and zero raw HTML injection.
  */
 export const ICON_NAMES = [
-  'home',
   'more',
   'gear',
   'grow',
-  'shrink',
   'x',
   'back',
   'pin',
@@ -19,11 +17,8 @@ export const ICON_NAMES = [
   'short',
   'grid',
   'search',
-  'think',
   'plus',
-  'check',
   'empty',
-  'play',
 ] as const;
 
 export type IconName = (typeof ICON_NAMES)[number];
@@ -34,11 +29,9 @@ export type IconName = (typeof ICON_NAMES)[number];
  * has a size limit, and an element for each line took five times the room.
  */
 const SHAPES: Record<IconName, string> = {
-  home: 'M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8|M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   more: 'c12 12 1|c19 12 1|c5 12 1',
   gear: 'M14 17H5|M19 7h-9|c17 17 3|c7 7 3',
   grow: 'M15 3h6v6|m21 3-7 7|m3 21 7-7|M9 21H3v-6',
-  shrink: 'm14 10 7-7|M20 10h-6V4|m3 21 7-7|M4 14h6v6',
   x: 'M18 6 6 18|m6 6 12 12',
   back: 'm12 19-7-7 7-7|M19 12H5',
   pin: 'M12 17v5|M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z',
@@ -51,13 +44,9 @@ const SHAPES: Record<IconName, string> = {
   short: 'r18 18 3 3 2|M21 9H3|M21 15H3',
   grid: 'r7 7 3 3 1|r7 7 14 3 1|r7 7 14 14 1|r7 7 3 14 1',
   search: 'm21 21-4.34-4.34|c11 11 8',
-  think:
-    'M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z|M20 2v4|M22 4h-4|c4 20 2',
   plus: 'M5 12h14|M12 5v14',
-  check: 'M20 6 9 17l-5-5',
   empty:
     'p22 12 16 12 14 15 10 15 8 12 2 12|M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11',
-  play: 'M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z',
 };
 
 function shape(text: string) {

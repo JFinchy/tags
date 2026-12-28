@@ -1,8 +1,9 @@
 import { useContext, useEffect, useState } from 'react';
+import type { PresentingPreview } from '../../../background/presenting';
 import type { PresentingState } from '../../../domain/visibility/filter';
 import type { PaletteTransport } from '../../runtime-client';
 import { Button } from '../parts';
-import { many, Screen, Waiting } from '../Screen';
+import { many, Screen, Tick, Waiting } from '../Screen';
 import { useLoad } from '../use-rpc';
 import { type Choice, lastChoice } from './choice';
 import { StopPresenting } from './Held';
@@ -42,6 +43,15 @@ export function PresentScreen({
   return <Choose transport={transport} was={state} onStart={onStart} onBack={onBack} />;
 }
 
+function awayWords({ go, aside, stay }: PresentingPreview['away']): string {
+  return [
+    go ? ` ${go} will be put away${aside ? `, ${aside} of them in a minimized window` : ''}.` : '',
+    stay
+      ? ` ${stay} ${stay === 1 ? 'stays' : 'stay'} in the tab strip: pinned, playing sound, or in a shared group you still show.`
+      : '',
+  ].join('');
+}
+
 function Choose({
   transport,
   was,
@@ -59,7 +69,9 @@ function Choose({
   const [mode, setMode] = useState<Choice['mode']>();
   const [keep, setKeep] = useState<string>();
   const [hide, setHide] = useState<string[]>();
-  const [count, setCount] = useState<{ pages: number; open: number }>();
+  const [count, setCount] = useState<PresentingPreview>();
+  const [put, setPut] = useState<boolean>();
+  const away = put ?? was?.away ?? true;
 
   const has = (id: string | null | undefined) => spaces?.some((s) => s.id === id);
   const how = mode ?? (spaces?.length === 0 ? 'except' : (lastChoice(was)?.mode ?? 'only'));
@@ -69,9 +81,9 @@ function Choose({
   const choice: Choice | undefined =
     how === 'only'
       ? kept
-        ? { on: true, mode: 'only', keepId: kept }
+        ? { on: true, mode: 'only', keepId: kept, away }
         : undefined
-      : { on: true, mode: 'except', hideIds: hidden };
+      : { on: true, mode: 'except', hideIds: hidden, away };
   const asked = spaces && choice ? JSON.stringify(choice) : '';
 
   useEffect(() => {
@@ -89,7 +101,7 @@ function Choose({
   return (
     <Screen title="Presenting" onBack={onBack}>
       {spaces ? (
-        <div className="form">
+        <div className="form present">
           <p className="soft">
             For when people can see your screen. Tagged hides pages, notes and suggestions until you
             stop.
@@ -146,14 +158,24 @@ function Choose({
               </p>
             )}
           </fieldset>
+          <Tick
+            label="Also put the hidden tabs away until I stop"
+            hint="Chrome’s own tab strip still shows them otherwise. Tagged cannot hide that."
+            checked={away}
+            onChange={setPut}
+          />
+          {away ? (
+            <p className="soft small">
+              Private sites, shared groups and pages that are not websites are never saved or
+              closed. They wait in a minimized window. If Chrome refuses, they stay in the tab
+              strip. Private windows are left alone.
+            </p>
+          ) : null}
           <output>
             {count
-              ? `${many(count.pages, 'page')} hidden${count.open ? `, ${count.open} of them open in Chrome now` : ''}. The page you are on always shows. Private sites never do.`
+              ? `${many(count.pages, 'page')} hidden${count.open ? `, ${count.open} of them open in Chrome now` : ''}. The page you are on always shows. Private sites never do.${away ? awayWords(count.away) : ''}`
               : ''}
           </output>
-          <p className="soft small">
-            Chrome’s own tab strip still shows every open tab. Tagged cannot hide that.
-          </p>
           <div className="line">
             <Button variant="go" disabled={!choice} onClick={() => choice && onStart(choice)}>
               Start presenting

@@ -1,7 +1,7 @@
 {
   "about": "Every screen of the prototype, the ticket that builds it, and the shared test that compares both. Checked by 2026-12-ui-screens.check.mjs.",
   "prototype": "2026-12-ui-v2.html",
-  "sha256": "b6a23fbadf3c8c6d36b952a78ba57c349bee82cca4adfbcf6f41171744914181",
+  "sha256": "48de5f7236c40d29138631b1b94311ba8301c4bd5522f9cee91e495d595811a6",
   "allowedDifferences": [],
   "screens": [
     {
@@ -291,14 +291,14 @@
       "ticket": [
         "tags-qza8"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/pickup-back.ts"
     },
     {
       "screen": "Workspaces: Leave yourself a note",
       "ticket": [
         "tags-qza8"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/pickup-note.ts"
     },
     {
       "screen": "Workspaces: @ to jump to one",
@@ -335,7 +335,7 @@
         "tags-4mpm",
         "tags-92i9"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/site-stored.ts"
     },
     {
       "screen": "Site: Test users",
@@ -713,7 +713,7 @@
       "ticket": [
         "tags-qza8"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-pickup.ts"
     },
     {
       "screen": "What to try: History",
@@ -833,7 +833,7 @@
       "ticket": [
         "tags-4mpm"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-secret.ts"
     },
     {
       "screen": "What to try: Search from the address bar",
@@ -997,7 +997,7 @@
       "ticket": [
         "tags-4mpm"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-store.ts"
     },
     {
       "screen": "What to try: Site: test users",

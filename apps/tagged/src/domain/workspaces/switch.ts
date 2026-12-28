@@ -10,6 +10,7 @@ import { takeSnapshot } from '../snapshots/store';
 import { removeTab } from '../stash/remove';
 import { stashTabs } from '../stash/stash';
 import { isHttpUrl, normalisedKey } from '../url-key';
+import { pageLeft, readPickup, rememberLeft, writePickup } from './left';
 import { WORKSPACE_LOCK } from './links';
 import { matchWorkspace } from './match';
 import { collectPages } from './pages';
@@ -164,6 +165,19 @@ export function switchWorkspace(
     const allPages = await collectPages(deps.api, deps.db, deps.sites);
     const matched = matchWorkspace(workspace, allPages).matched;
     const matchedKeys = new Set(matched.map((p) => p.key));
+
+    // Where you are now and where you were last time. Neither may ever hold up the switch.
+    const from = prevActive && prevActive.id !== workspace.id ? prevActive : undefined;
+    const left =
+      prevActive?.id === workspace.id
+        ? undefined
+        : await deps.db.workspaceLeft.get(workspace.id).catch(() => undefined);
+    const lastPage = await pageLeft(left, matched, deps.api).catch(() => undefined);
+    if (from) {
+      await rememberLeft(deps, from.id, from.windowId ?? targetWinId, allPages).catch(
+        () => undefined
+      );
+    }
 
     const winTabs = (await deps.api.tabs.query({ windowId: targetWinId })).sort(
       (a, b) => a.index - b.index
@@ -380,8 +394,16 @@ export function switchWorkspace(
       }
     }
 
-    if (firstWsTabId !== undefined) {
-      await focusTab(deps.api, firstWsTabId).catch(() => undefined);
+    // The page you were on, if it is here now: in this window all along, moved, or opened.
+    const lastTab = lastPage?.tab;
+    const lastTabId = lastTab
+      ? lastTab.windowId === targetWinId || movedTabs.some((t) => t.tabId === lastTab.id)
+        ? lastTab.id
+        : undefined
+      : openedTabs.find((t) => t.url === lastPage?.url)?.tabId;
+    const focusId = lastTabId ?? firstWsTabId;
+    if (focusId !== undefined) {
+      await focusTab(deps.api, focusId).catch(() => undefined);
     }
 
     const active: ActiveWorkspaceState = {
@@ -393,6 +415,17 @@ export function switchWorkspace(
     };
     await deps.api.storage.session.set({ [ACTIVE_WORKSPACE_KEY]: active });
     completedIds.push('ws-state');
+    if (prevActive?.id !== workspace.id) {
+      const until = deps.now();
+      const back = left ? { back: { id: workspace.id, since: left.at, until } } : {};
+      const ask = from
+        ? { ask: { id: from.id } }
+        : // Left without a switch, and not answered yet.
+          await readPickup(deps.api).then(({ ask }) =>
+            ask && ask.id !== workspace.id ? { ask } : {}
+          );
+      await writePickup(deps.api, { ...back, ...ask }).catch(() => undefined);
+    }
 
     if (started) {
       await finishHistoryStep(

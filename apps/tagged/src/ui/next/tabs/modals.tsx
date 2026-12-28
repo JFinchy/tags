@@ -9,9 +9,7 @@ import { SnoozeScreen } from './SnoozeScreen';
 import { TagPickerScreen } from './TagPickerScreen';
 
 // Only when it is used: the dialog stays small.
-const PileScreen = lazy(() =>
-  import('../pile/PileScreen').then((m) => ({ default: m.PileScreen }))
-);
+const PileScreen = lazy(() => import('../small').then((m) => ({ default: m.PileScreen })));
 
 export type SubModal =
   | { kind: 'none' }

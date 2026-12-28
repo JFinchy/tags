@@ -315,9 +315,19 @@ export function groupUngroupedTabs(
   windowId: number,
   by: GroupBy
 ): Promise<GroupResult> {
-  return deps.locks
-    .request(STASH_LOCK, () => groupLocked(deps, windowId, by))
-    .catch((e): GroupResult => ({ status: 'failed', error: message(e) }));
+  const { locks } = deps;
+  const group = (held: ArrangeDeps) =>
+    locks.request(STASH_LOCK, () => groupLocked(held, windowId, by));
+  // Links to workspaces are written on the way. Their lock comes first, as in a switch of workspace
+  // and End of day: the other way around, the two would wait for each other for ever.
+  const free: LockManager = {
+    request: (name, fn) => (name === WORKSPACE_LOCK ? fn() : locks.request(name, fn)),
+  };
+  return (
+    by === 'workspace'
+      ? locks.request(WORKSPACE_LOCK, () => group({ ...deps, locks: free }))
+      : group(deps)
+  ).catch((e): GroupResult => ({ status: 'failed', error: message(e) }));
 }
 
 async function groupLocked(deps: ArrangeDeps, windowId: number, by: GroupBy): Promise<GroupResult> {

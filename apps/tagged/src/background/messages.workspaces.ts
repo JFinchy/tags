@@ -31,6 +31,8 @@ import {
   type WorkspaceInput,
   type WorkspacePage,
 } from '../domain/workspaces';
+import { noteLeaving } from '../domain/workspaces/left';
+import { WORKSPACE_LOCK } from '../domain/workspaces/links';
 import {
   type ActiveWorkspaceState,
   clearActiveWorkspace,
@@ -309,8 +311,13 @@ export function createWorkspaceHandlers<C extends { senderTabId?: number; place?
       const active = await readActiveWorkspace(deps.api);
       return active ? { active } : {};
     },
-    async 'workspaces.leave'(_raw: unknown, deps: WorkspaceHandlerDeps) {
-      await clearActiveWorkspace(deps.api);
+    async 'workspaces.leave'(_raw: unknown, deps: WorkspaceHandlerDeps, ctx?: C) {
+      const windowId = await windowOf(deps, ctx).catch(() => undefined);
+      await deps.locks.request(WORKSPACE_LOCK, async () => {
+        const active = await readActiveWorkspace(deps.api);
+        await clearActiveWorkspace(deps.api);
+        if (active) await noteLeaving(deps, active.id, active.windowId ?? windowId);
+      });
       return { active: undefined };
     },
   };

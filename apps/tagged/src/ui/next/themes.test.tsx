@@ -185,11 +185,12 @@ describe('themes, tokens, font, and icons (tags-d0t7)', () => {
     });
   });
 
-  it('bundles every Lucide icon from the prototype and renders SVG elements cleanly', () => {
+  it('draws only icons the prototype has, and renders SVG elements cleanly', () => {
     const match = prototypeHtml.match(/const ICONS = (\{[\s\S]*?\});/);
     expect(match).not.toBeNull();
     const protoIcons = JSON.parse(match?.[1] as string) as Record<string, string>;
-    expect([...ICON_NAMES].sort()).toEqual(Object.keys(protoIcons).sort());
+    // Those nothing draws yet are left out: the dialog over websites has a size limit.
+    expect(Object.keys(protoIcons)).toEqual(expect.arrayContaining([...ICON_NAMES]));
 
     const { container } = render(
       <div>

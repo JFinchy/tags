@@ -63,6 +63,7 @@ export interface AboutDeps {
 }
 
 const MAX_PAGES = 50;
+const NO_PAGE = 'Open a website first: there is no page to look at here.';
 const PRIVATE = 'Tagged keeps nothing about private sites and windows, so it cannot look here.';
 const count = (n: number) => `${n} ${n === 1 ? 'page' : 'pages'}`;
 const isPage = (v: unknown): v is string =>
@@ -124,10 +125,10 @@ export function createAboutHandlers<C extends { place?: Place }, D extends About
         if (tab?.incognito) return { status: 'none', why: PRIVATE };
         url = tab?.url || tab?.pendingUrl;
         title = tab?.title;
-        if (!isPage(url)) {
-          return { status: 'none', why: 'Open a website first: there is no page to look at here.' };
-        }
+        if (!isPage(url)) return { status: 'none', why: NO_PAGE };
       }
+      // A row of the list can be a page of Chrome or of Tagged.
+      if (typeof url === 'string' && !isPage(url)) return { status: 'none', why: NO_PAGE };
       if (!isPage(url)) throw wire.bad();
       await deps.sites.ready();
       if (deps.isPrivate(url) || (await wire.fromPrivate(deps, ctx, url))) {

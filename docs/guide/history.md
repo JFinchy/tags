@@ -12,6 +12,7 @@
 - Tabs that Tagged closes by itself while you are away are not steps, so ⌘Z never brings back something you did not just do. Find them under Settings, Closing idle tabs.
 - An import from another tool can be undone until you start another one.
 - Renames, merges and deletes of tags are undone newest first.
+- A change to what a site has stored can be undone until Chrome closes; clearing a site cannot be undone. Such steps say so and have no **Undo**.
 - Undoing "open a workspace" closes the tabs it opened, but not one that shows another page now.
 - Steps are kept for 7 days, on this computer. The latest 200 are listed.
 - If something was changed since, that part is left alone and the message says why.

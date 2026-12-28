@@ -41,6 +41,7 @@ const PAGES: PageScreens = {
   CalmPart: () => <p>calm part</p>,
   AddressTools: () => null,
   ClearSite: () => null,
+  Stored: () => null,
   UserPick: () => null,
   Users: () => null,
 };

@@ -10,6 +10,7 @@
   font-size: 13px;
 }
 .tagged-next .site > .seg {
+  flex-wrap: wrap;
   margin-bottom: 10px;
 }
 .tagged-next .site > .line > .sel {
@@ -107,4 +108,62 @@
   .tagged-next .site .on-screen {
     margin-right: -16px;
   }
+}
+.tagged-next .stored-head {
+  gap: 10px;
+}
+.tagged-next .stored {
+  width: 100%;
+  margin-top: -2px;
+  border-collapse: collapse;
+}
+/* Set, so that showing a value moves nothing. Between what fits the fonts of macOS and Linux. */
+.tagged-next .stored th:nth-child(1) {
+  width: 16.9%;
+}
+.tagged-next .stored th:nth-child(2) {
+  width: 20.32%;
+}
+.tagged-next .stored th:nth-child(3) {
+  width: 33.58%;
+}
+.tagged-next .stored code {
+  overflow-wrap: anywhere;
+}
+.tagged-next .stored :is(th, td) {
+  height: 40px;
+  padding: 0 10px 0 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+.tagged-next .stored th {
+  color: var(--soft);
+  font-size: 12px;
+  font-weight: 550;
+}
+.tagged-next .stored td:last-child {
+  text-align: right;
+  white-space: nowrap;
+}
+.tagged-next .stored td + td .link + .link,
+.tagged-next .stored code + .link,
+.tagged-next .stored td small {
+  margin-left: 12px;
+}
+.tagged-next .stored .kind {
+  display: inline-flex;
+  align-items: center;
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: var(--hover);
+  color: var(--soft-2);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+}
+.tagged-next .stored-value {
+  height: auto;
+  padding: 9px 11px;
+  line-height: 1.5;
 }

@@ -191,3 +191,16 @@ it('takes a time or something that happens, not both and not neither', async () 
   expect(await call('snooze.create', both)).toMatchObject({ error: 'bad-request' });
   expect(await call('snooze.create', { tabIds: [id] })).toMatchObject({ error: 'bad-request' });
 });
+
+it('the news does not name a page whose site turned private meanwhile', async () => {
+  const id = add('https://bank.test/1', 'My account');
+  add(PR);
+  await connect();
+  await until(id, { kind: 'pr', key: 'acme/tags#7' });
+  await e.sites.create({ pattern: 'bank.test', private: true });
+  await e.db.githubItems.update('acme/tags#7', { state: 'merged' });
+  const deps = { api: e.api, db: e.db, locks: e.locks, now: () => clock, sites: e.sites };
+  await checkWaits(deps);
+  await wakeDueSnoozes(deps);
+  expect(await news()).toBe('1 tab is back from snooze.');
+});

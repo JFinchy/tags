@@ -158,6 +158,14 @@ describe('one Undo takes back all of it', () => {
     expect(await counts()).toEqual([1, 1, 1]);
   });
 
+  it('keeps a page with a quote saved since', async () => {
+    const r = await run(TEXT, 'save', ['trip']);
+    const quotes = [{ text: 'Go early', at: 1 }];
+    await e.db.pages.update('https://stay.example/lisbon', { quotes });
+    expect((await undo(r.step)).notes).toEqual(['Kept 1 that you used or changed since.']);
+    expect((await e.db.pages.toArray()).map((p) => p.quotes)).toEqual([quotes]);
+  });
+
   it('opening: unloaded, in the background, without what is open; Undo closes only those', async () => {
     const mine = e.api.fake.addTab({ url: 'https://stay.example/lisbon', active: true });
     const r = await run(TEXT, 'open', ['trip']);

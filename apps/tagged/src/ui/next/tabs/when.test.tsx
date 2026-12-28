@@ -7,6 +7,11 @@ import { sessionTime } from './WhenLine';
 
 afterEach(cleanup);
 const NOW = new Date(2026, 11, 24, 14).getTime();
+const LINKS = ['https://a.test/1', 'https://a.test/2'].map((url) => ({
+  url,
+  title: url,
+  site: 'a.test',
+}));
 const seen = {
   id: 's1',
   windowId: 7,
@@ -18,7 +23,10 @@ const seen = {
   takenAt: new Date(2026, 11, 23, 17, 41).getTime(),
 };
 
-function setup(surface: 'popover' | 'full-tab') {
+function setup(
+  surface: 'popover' | 'full-tab',
+  more: Partial<Parameters<typeof TabsScreen>[0]> = {}
+) {
   const queries: string[] = [];
   const send = vi.fn(async (op: string, args: { query?: string }) => {
     if (op === 'tabs.list') {
@@ -39,6 +47,7 @@ function setup(surface: 'popover' | 'full-tab') {
         ...(q === 'metro yesterday' ? { when: {}, seen: [seen] } : {}),
       };
     }
+    if (op === 'pile.look') return { links: LINKS, private: 0 };
     if (op === 'workspaces.list') return { workspaces: [] };
     if (op === 'snapshots.restoreTab') return { status: 'opened', summary: 'Opened the tab' };
     return { results: [] };
@@ -53,6 +62,7 @@ function setup(surface: 'popover' | 'full-tab') {
       onCloseDialog={vi.fn(async () => undefined)}
       onSaid={onSaid}
       onProblem={vi.fn()}
+      {...more}
     />
   );
   const type = (value: string) =>
@@ -106,4 +116,31 @@ it('names the day of an earlier session', () => {
   expect(sessionTime(at(23, 23, 59), at(24, 0, 1))).toBe('yesterday, 11:59 PM');
   expect(sessionTime(at(21, 11, 20), NOW)).toBe('Monday, 11:20 AM');
   expect(sessionTime(at(17, 9), NOW)).toBe('Dec 17, 9:00 AM');
+});
+
+it('a space between quotes makes no filter of the words, also after a minus', () => {
+  const { type } = setup('popover');
+  const box = screen.getByRole('textbox', { name: 'Search tabs' });
+  for (const text of ['-"usa', '"fix #471', '-"today"']) {
+    type(text);
+    // Not stopped: the space is typed as any other.
+    expect(fireEvent.keyDown(box, { key: ' ' })).toBe(true);
+    expect((box as HTMLInputElement).value).toBe(text);
+  }
+  type('#trip');
+  expect(fireEvent.keyDown(box, { key: ' ' })).toBe(false);
+});
+
+it('Escape on a screen over the list goes back to it, and does not reach the frame', async () => {
+  const frame = vi.fn();
+  window.addEventListener('keydown', frame);
+  setup('popover');
+  const box = await screen.findByRole('textbox', { name: 'Search tabs' });
+  const clipboardData = { getData: () => LINKS.map((l) => l.url).join(' '), types: ['text/plain'] };
+  fireEvent.paste(box, { clipboardData });
+  const text = await screen.findByRole('textbox', { name: 'Text with links' });
+  fireEvent.keyDown(text, { key: 'Escape' });
+  expect(await screen.findByRole('textbox', { name: 'Search tabs' })).toBeTruthy();
+  expect(frame).not.toHaveBeenCalled();
+  window.removeEventListener('keydown', frame);
 });

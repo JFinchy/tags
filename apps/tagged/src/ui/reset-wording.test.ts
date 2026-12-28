@@ -29,12 +29,16 @@ const NAMED: Record<Table, string | null> = {
   snapshots: 'snapshots',
   siteNotes: 'site rules and their notes',
   snoozes: 'snoozed tabs',
+  // Only while presenting, when nobody can reset; what a crash left opens by itself.
+  putAway: null,
   reading: 'your reading list',
   savedPaths: 'saved site paths',
   // Only the new interface writes these two; neither holds anything the person made by hand.
   refusals: null,
   history: null,
   openings: null,
+  // Goes with the workspaces.
+  workspaceLeft: null,
 };
 
 const [oldDeletes = '', oldKeeps = ''] = RESET_WARNING.split('It keeps ');

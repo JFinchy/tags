@@ -108,3 +108,13 @@ describe('⌘Z and ⌘⇧Z', () => {
     expect(await flipLatest(t.transport, false)).toBe('Nothing to put back.');
   });
 });
+
+it('a step that can no longer be undone says so, and ⌘Z goes past it', async () => {
+  const gone = step('a', NOW, { gone: true });
+  const t = open([gone, step('b', NOW - 1)], {
+    'history.undo': { ok: true, status: 'undone', notes: [] },
+  });
+  expect(await screen.findByText('This can no longer be undone.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Undo: Step a' })).toBeNull();
+  expect(await flipLatest(t.transport, true)).toBe('Undone: Step b');
+});

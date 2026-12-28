@@ -510,3 +510,150 @@ describe('TabsScreen', () => {
     });
   });
 });
+
+it('opens Peek on the page that was asked for once, and tells that it did', async () => {
+  const items = [makeItem({ id: 't1', title: 'One' }), makeItem({ id: 't2', title: 'Two' })];
+  const send = vi.fn(async (op: string) => {
+    if (op === 'tabs.peek') return new Promise(() => undefined);
+    if (op === 'tabs.list') return makeListResult(items);
+    return op === 'workspaces.list' ? { workspaces: [] } : {};
+  });
+  const onPeeked = vi.fn();
+  render(
+    <TabsScreen
+      surface="popover"
+      transport={{ send } as unknown as PaletteTransport}
+      peekAt={{ tabId: 2 }}
+      onPeeked={onPeeked}
+      onOpenShortcuts={vi.fn()}
+      onOpenSettings={vi.fn()}
+      onCloseDialog={vi.fn(async () => undefined)}
+      onSaid={vi.fn()}
+      onProblem={vi.fn()}
+    />
+  );
+  await waitFor(() => expect(onPeeked).toHaveBeenCalled());
+  await waitFor(() => expect(send.mock.calls.some(([op]) => op === 'tabs.peek')).toBe(true));
+});
+
+it('Enter and Space press the button that has the focus; after an arrow, Enter opens a page', async () => {
+  const items = [makeItem({ id: 't1', title: 'One' }), makeItem({ id: 't2', title: 'Two' })];
+  const send = vi.fn(async (op: string) => {
+    if (op === 'tabs.list') return makeListResult(items);
+    return op === 'workspaces.list' ? { workspaces: [] } : {};
+  });
+  render(
+    <TabsScreen
+      surface="popover"
+      transport={{ send } as unknown as PaletteTransport}
+      onOpenShortcuts={vi.fn()}
+      onOpenSettings={vi.fn()}
+      onCloseDialog={vi.fn(async () => undefined)}
+      onSaid={vi.fn()}
+      onProblem={vi.fn()}
+    />
+  );
+  await screen.findByText('Two');
+  const did = () =>
+    send.mock.calls.map(([op]) => op).filter((op) => !/list|meaning|peek$/.test(op));
+  const before = did();
+  const button = document.querySelector('.tagged-next button, button') as HTMLButtonElement;
+  const box = screen.getByRole('checkbox', { name: 'Select all' });
+  // Not stopped: the browser then presses it.
+  for (const [el, key, code] of [
+    [button, 'Enter', 'Enter'],
+    [button, ' ', 'Space'],
+    [box, ' ', 'Space'],
+  ] as const) {
+    el.focus();
+    expect(fireEvent.keyDown(el, { key, code })).toBe(true);
+  }
+  expect(did()).toEqual(before);
+  button.focus();
+  fireEvent.keyDown(button, { key: 'ArrowDown', code: 'ArrowDown' });
+  const search = screen.getByRole('textbox', { name: 'Search tabs' });
+  await waitFor(() => expect(document.activeElement).toBe(search));
+  fireEvent.keyDown(search, { key: 'Enter', code: 'Enter' });
+  await waitFor(() => expect(did().length).toBeGreaterThan(before.length));
+});
+
+it('Option and an arrow move the tab itself, and it stays the marked one', async () => {
+  let items = [0, 1, 2, 3].map((index) =>
+    makeItem({ id: `t${index + 1}`, title: `T${index}`, index, pinned: index === 0 })
+  );
+  let slow = 0;
+  const moves: unknown[] = [];
+  const send = vi.fn(async (op: string, args: { tabIds: number[]; index: number }) => {
+    if (op === 'tabs.list') {
+      const now = items;
+      await new Promise((done) => setTimeout(done, slow));
+      return makeListResult(now);
+    }
+    if (op === 'tabs.reorder') {
+      moves.push([args.tabIds[0], args.index]);
+      const rest = items.filter((it) => it.tabId !== args.tabIds[0]);
+      const moved = items.find((it) => it.tabId === args.tabIds[0]) as TabListItem;
+      items = [...rest.slice(0, args.index), moved, ...rest.slice(args.index)].map((it, index) => ({
+        ...it,
+        index,
+      }));
+    }
+    return op === 'workspaces.list' ? { workspaces: [] } : {};
+  });
+  render(
+    <TabsScreen
+      surface="popover"
+      transport={{ send } as unknown as PaletteTransport}
+      onOpenShortcuts={vi.fn()}
+      onOpenSettings={vi.fn()}
+      onCloseDialog={vi.fn(async () => undefined)}
+      onSaid={vi.fn()}
+      onProblem={vi.fn()}
+    />
+  );
+  await screen.findByText('T2');
+  const box = screen.getByRole('textbox', { name: 'Search tabs' });
+  const press = async (key: string) => {
+    await act(async () => {
+      fireEvent.keyDown(box, { key, code: key, altKey: true });
+    });
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+  };
+  // The only pinned tab has nowhere to go, and the one after it stays below.
+  await press('ArrowUp');
+  await press('ArrowDown');
+  expect(moves).toEqual([]);
+  fireEvent.keyDown(box, { key: 'ArrowDown', code: 'ArrowDown' });
+  await press('ArrowUp');
+  expect(moves).toEqual([]);
+  // Held down, while the new list is still on its way: only the marked tab ever moves.
+  slow = 60;
+  for (let i = 0; i < 12; i++) await press('ArrowDown');
+  expect(moves).toEqual([
+    [2, 2],
+    [2, 3],
+  ]);
+});
+
+it('the arrows go through an open row menu, not to the search box', async () => {
+  const send = vi.fn(async (op: string) =>
+    op === 'tabs.list' ? makeListResult([makeItem({ id: 't1', title: 'One' })]) : { workspaces: [] }
+  );
+  render(
+    <TabsScreen
+      surface="popover"
+      transport={{ send } as unknown as PaletteTransport}
+      onOpenShortcuts={vi.fn()}
+      onOpenSettings={vi.fn()}
+      onCloseDialog={vi.fn(async () => undefined)}
+      onSaid={vi.fn()}
+      onProblem={vi.fn()}
+    />
+  );
+  fireEvent.contextMenu(await screen.findByText('One'));
+  const choices = await screen.findAllByRole('menuitem');
+  choices[0]?.focus();
+  fireEvent.keyDown(choices[0] as HTMLElement, { key: 'ArrowDown', code: 'ArrowDown' });
+  await act(async () => new Promise((r) => setTimeout(r, 30)));
+  expect(document.activeElement).toBe(choices[1]);
+});

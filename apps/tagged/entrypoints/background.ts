@@ -39,6 +39,7 @@ import {
   parseBatteryMessage,
   readBattery,
 } from '@/src/domain/performance';
+import { registerPutAway } from '@/src/domain/presenting/put-away';
 import { createCapture, setBeforeClose } from '@/src/domain/search/capture';
 import { createFakeHost } from '@/src/domain/search/fake-host';
 import { MODEL_MESSAGE_TYPE, type ModelStatus, OFFSCREEN_TARGET } from '@/src/domain/search/model';
@@ -106,6 +107,8 @@ export default defineBackground(() => {
     ready: () => sites.ready(),
   };
   registerHeldCloses({ api, db, locks, now, ...heldRules });
+  // Tabs that are out of the way while presenting (`tags-70ck`).
+  registerPutAway({ api, db, locks, now, sites, isPrivate: (url) => sites.isPrivateUrl(url) });
   registerPrivatePurge({ api, sites, mru, db, locks });
   // Snooze (§7.13) and collapsed-group suspend (§7.11): listeners are registered here,
   // synchronously. Both recompute from stored state at every worker start.

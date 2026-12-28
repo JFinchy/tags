@@ -103,14 +103,23 @@ export function HistoryScreen({
                             : 'This did not finish.'}
                         </small>
                       ) : null}
+                      {e.gone ? (
+                        <small>
+                          {back
+                            ? 'This can no longer be undone.'
+                            : 'This can no longer be done again.'}
+                        </small>
+                      ) : null}
                     </span>
-                    <Button
-                      disabled={state.busy}
-                      of={e.label}
-                      onClick={() => act(() => flipStep(transport, e, back))}
-                    >
-                      {back ? 'Undo' : 'Do again'}
-                    </Button>
+                    {e.gone ? null : (
+                      <Button
+                        disabled={state.busy}
+                        of={e.label}
+                        onClick={() => act(() => flipStep(transport, e, back))}
+                      >
+                        {back ? 'Undo' : 'Do again'}
+                      </Button>
+                    )}
                   </div>
                 );
               })}

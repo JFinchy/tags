@@ -113,12 +113,12 @@ const isLater = (later: Later, id: string, now: number) => {
 };
 
 /** "Pull request 482 was merged. “X” is back, as you asked." Not when others came back as well. */
-async function askedFor({ api, db }: NewsDeps, n: number): Promise<string | undefined> {
+async function askedFor({ api, db, isPrivate }: NewsDeps, n: number): Promise<string | undefined> {
   const why = (await db.meta.get(BACK_WHY_KEY))?.value;
   // Everything back since the last look has to be this one snooze.
   if (!Array.isArray(why) || why.length !== 1 || (await readPresentingState(api)).on) return;
   const row = await db.snoozes.get(String(why[0]));
-  if (!row || row.reopened !== n) return;
+  if (!row || row.reopened !== n || row.items.some((i) => isPrivate(i.url))) return;
   const what = happenedText(row, await spaceNames(db));
   const it =
     row.items.length === 1 ? `“${row.items[0]?.title}” is` : count(n, 'tab is', 'tabs are');

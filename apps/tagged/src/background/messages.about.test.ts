@@ -51,7 +51,8 @@ const about = async (url?: string) => {
 const save = (url: string, title: string, ...tags: string[]) =>
   tagPage(e.db, { url, title }, tags, { now: e.now });
 const urls = async () => (await e.api.tabs.query({})).map((t) => t.pendingUrl || t.url);
-const undo = (id: string | undefined) => value<{ ok: boolean }>('history.undo', { id });
+const undo = (id: string | undefined) =>
+  value<{ ok: boolean; notes: string[] }>('history.undo', { id });
 const everything = async () =>
   JSON.stringify([
     await e.db.pages.toArray(),
@@ -106,6 +107,14 @@ describe('everything about a page', () => {
     expect(got).toMatchObject({ github: false, name: 'Fix login redirect loop' });
     expect(got.items.map((i) => i.why)).toEqual(['Also tagged #auth']);
     expect(gh.requests).toEqual([]);
+  });
+
+  it('says why a page of Chrome or of Tagged has nothing', async () => {
+    for (const url of ['chrome://extensions/', `${ORIGIN}/tagged.html`, ''])
+      expect(await value('about.get', { url })).toMatchObject({
+        status: 'none',
+        why: expect.stringMatching(/^Open a website first/),
+      });
   });
 
   it('says so when nothing goes with it, and changes nothing by looking', async () => {
@@ -190,6 +199,23 @@ describe('keeping them together', () => {
     expect((await value<{ ok: boolean }>('history.redo', { id: step })).ok).toBe(true);
     expect(await e.db.workspaces.count()).toBe(1);
     expect((await e.db.pages.toArray()).every((p) => p.tagIds.length === 1)).toBe(true);
+  });
+
+  it('keeps the workspace when a note or steps were written in it since', async () => {
+    await connect();
+    const { id, step } = await keep('Login loop');
+    await e.db.workspaces.update(id as string, { note: 'Ask Sam', updatedAt: 9 });
+    expect((await undo(step)).notes).toContain('Kept “Login loop”: it was changed since.');
+    expect(await e.db.workspaces.get(id as string)).toMatchObject({ note: 'Ask Sam' });
+  });
+
+  it('keeps the tag when something was written about it since', async () => {
+    await connect();
+    const { step } = await keep('Login loop');
+    await e.db.tags.toCollection().modify({ about: 'All about the loop' });
+    await undo(step);
+    expect(await e.db.workspaces.count()).toBe(0);
+    expect(await e.db.tags.toArray()).toMatchObject([{ about: 'All about the loop' }]);
   });
 
   it('leaves a tag and pages from before alone when undone', async () => {

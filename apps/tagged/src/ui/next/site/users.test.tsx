@@ -39,6 +39,7 @@ function open({
   full = true,
   perms = fakePerms(true),
   answers = {} as Record<string, unknown>,
+  fromStored = false,
 } = {}) {
   const t = fakeTransport({
     'users.list': { users },
@@ -62,6 +63,7 @@ function open({
           host="localhost:3000"
           origin={LOCAL}
           full={full}
+          fromStored={fromStored}
           bar={bar}
           onOpenFull={onOpenFull}
           onOpened={onOpened}
@@ -322,4 +324,13 @@ describe('saving what is stored now', () => {
     expect(t.argsOf('users.readNow')).toEqual([]);
     expect(t.perms.remove).not.toHaveBeenCalled();
   });
+});
+
+it('coming from Stored data it reads the page at once, one time', async () => {
+  const t = open({ fromStored: true });
+  expect(await screen.findByLabelText('Name')).toBeTruthy();
+  expect(t.argsOf('users.readNow')).toEqual([{ origin: LOCAL }]);
+  await press('Cancel');
+  await screen.findByRole('region', { name: 'Admin' });
+  expect(t.argsOf('users.readNow')).toHaveLength(1);
 });

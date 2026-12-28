@@ -329,6 +329,17 @@ describe('private sites', () => {
     expect(await mine()).not.toContain(STAGING);
   });
 
+  it('leave no words about them in History', async () => {
+    await write();
+    await start();
+    await tick(1);
+    const said = async () => JSON.stringify(await e.db.history.toArray());
+    const { text } = (await steps()).steps[1] as { text: string };
+    expect(await said()).toContain(`Done: ${text}`);
+    await makePrivate('staging.example.com');
+    expect(await said()).not.toContain(text);
+  });
+
   it('end a run that has no step left', async () => {
     await write([{ url: STAGING, text: 'Look' }]);
     await start();

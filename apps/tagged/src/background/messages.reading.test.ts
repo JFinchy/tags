@@ -227,6 +227,20 @@ describe('private sites and private windows', () => {
     expect(JSON.stringify(await e.db.meta.get('reading.undo'))).not.toContain('b.example');
   });
 
+  it('Undo in History gives back the quotes, beside those saved since', async () => {
+    await e.api.storage.local.set({ [UI_NEXT_KEY]: true });
+    await paste(B);
+    await e.db.pages.update(B, { quotes: [{ text: 'First', at: 1 }] });
+    await value('reading.remove', { keys: [B], deletePages: true });
+    await paste(B);
+    await e.db.pages.update(B, { quotes: [{ text: 'Second', at: 2 }] });
+    const { entries } = await value('history.list', {});
+    const removed = entries.find((h: { label: string }) => /^Removed/.test(h.label));
+    await value('history.undo', { id: removed.id });
+    const { quotes } = (await e.db.pages.get(B)) as never as { quotes: { text: string }[] };
+    expect(quotes.map((q) => q.text).sort()).toEqual(['First', 'Second']);
+  });
+
   it('a private page in the Undo record is forgotten', async () => {
     await paste(B);
     const { undo } = await value('reading.remove', { keys: [B], deletePages: true });

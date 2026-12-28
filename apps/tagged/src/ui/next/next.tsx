@@ -13,7 +13,7 @@ import { Icon } from './icons';
 import { NewsLine } from './news/NewsLine';
 import { Button, MessageBar } from './parts';
 import { useKeyboardFocusRing } from './parts/use-keyboard-focus';
-import { type Choice, lastChoice } from './presenting/choice';
+import { type Choice, lastChoice, whatHappened } from './presenting/choice';
 import { Held, StopPresenting } from './presenting/Held';
 import { QuoteOffer } from './quotes/QuoteOffer';
 import { detectPlatform, ShortcutsScreen } from './ShortcutsScreen';
@@ -47,22 +47,15 @@ const HistoryScreen = lazy(() =>
 const SettingsScreen = lazy(() =>
   import('./settings/SettingsScreen').then((m) => ({ default: m.SettingsScreen }))
 );
-const AskScreen = lazy(() => import('./ask/AskScreen').then((m) => ({ default: m.AskScreen })));
-const WeekScreen = lazy(() => import('./week/WeekScreen').then((m) => ({ default: m.WeekScreen })));
+const AskScreen = lazy(() => import('./small').then((m) => ({ default: m.AskScreen })));
+const WeekScreen = lazy(() => import('./small').then((m) => ({ default: m.WeekScreen })));
 const SiteScreen = lazy(() => import('./site/SiteScreen').then((m) => ({ default: m.SiteScreen })));
-const PresentScreen = lazy(() =>
-  import('./presenting/PresentScreen').then((m) => ({ default: m.PresentScreen }))
-);
-const AboutScreen = lazy(() =>
-  import('./about/AboutScreen').then((m) => ({ default: m.AboutScreen }))
-);
-const StepsScreen = lazy(() =>
-  import('./project/StepsScreen').then((m) => ({ default: m.StepsScreen }))
-);
-const EndScreen = lazy(() => import('./day/EndScreen').then((m) => ({ default: m.EndScreen })));
-const TodayScreen = lazy(() =>
-  import('./day/TodayScreen').then((m) => ({ default: m.TodayScreen }))
-);
+const PickupCard = lazy(() => import('./small').then((m) => ({ default: m.PickupCard })));
+const PresentScreen = lazy(() => import('./small').then((m) => ({ default: m.PresentScreen })));
+const AboutScreen = lazy(() => import('./small').then((m) => ({ default: m.AboutScreen })));
+const StepsScreen = lazy(() => import('./small').then((m) => ({ default: m.StepsScreen })));
+const EndScreen = lazy(() => import('./small').then((m) => ({ default: m.EndScreen })));
+const TodayScreen = lazy(() => import('./small').then((m) => ({ default: m.TodayScreen })));
 const TabsScreen = lazy(() => import('./tabs/TabsScreen').then((m) => ({ default: m.TabsScreen })));
 const TagsScreen = lazy(() => import('./tags/TagsScreen').then((m) => ({ default: m.TagsScreen })));
 const WorkspacesScreen = lazy(() =>
@@ -96,6 +89,8 @@ const SHOWN_SETTINGS: ReadonlySet<ScreenId | undefined> = new Set([
   'look',
   'habits',
   'tags',
+  'idle',
+  'power',
 ]);
 /** Screens left out while presenting. */
 const isHeld = (sub: SubScreen, view: NextView): boolean =>
@@ -205,6 +200,9 @@ export function NextApp({
   const [madeSpace, setMadeSpace] = useState<string>();
   /** A new object each time: the same page can be asked for again. */
   const [peekAt, setPeekAt] = useState<{ tabId: number }>();
+  const peeked = useCallback(() => setPeekAt(undefined), []);
+  /** The selection that was answered already: it is not offered twice. */
+  const [quoted, setQuoted] = useState<string>();
   /** A screen of the Tabs view is in front of its list. */
   const [inside, setInside] = useState(false);
   const setSaid = useCallback((text: string, step?: string) => say({ text, step }), []);
@@ -359,6 +357,7 @@ export function NextApp({
   const tagTaken = useCallback(() => setTagNow(undefined), []);
 
   const turning = useRef(false);
+  const startedHere = useRef(false);
   /** Starts with a choice, or stops. Nothing (`undefined`) while another press is at work. */
   const present = useCallback(
     async (choice: Choice | { on: false }) => {
@@ -372,8 +371,8 @@ export function NextApp({
         setSwitchWarn(undefined);
         setTagNow(undefined);
         setProblem('');
-        // The red mark says that it is on.
-        setSaid(next.on ? '' : 'Stopped presenting.');
+        startedHere.current = next.on;
+        setSaid(whatHappened(next));
         return true;
       } catch {
         return false;
@@ -385,7 +384,7 @@ export function NextApp({
   );
   // Also when it was started in another window: what was said here may name a page.
   useEffect(() => {
-    if (!presenting?.on) return;
+    if (!presenting?.on || startedHere.current) return;
     say({ text: '' });
     setSwitchWarn(undefined);
   }, [presenting?.on]);
@@ -438,6 +437,7 @@ export function NextApp({
     const onKeyDown = (event: KeyboardEvent) => {
       // These keys belong to the word being composed (Japanese, Chinese).
       if (event.isComposing || event.keyCode === 229) return;
+      const { altKey, code, ctrlKey, key, metaKey, shiftKey } = event;
       const target = event.target as HTMLElement | null;
       const fieldFocused =
         target !== null &&
@@ -445,7 +445,7 @@ export function NextApp({
           target.tagName === 'TEXTAREA' ||
           target.isContentEditable);
 
-      if (event.key === 'Escape') {
+      if (key === 'Escape') {
         if (subScreen.kind !== 'none') {
           event.preventDefault();
           setSubScreen(outOf(subScreen));
@@ -458,14 +458,14 @@ export function NextApp({
         return;
       }
 
-      if (!fieldFocused && event.key === '?') {
+      if (!fieldFocused && key === '?') {
         event.preventDefault();
         flipScreen('shortcuts');
         return;
       }
 
-      const redo = event.code === 'KeyZ' && event.shiftKey && !event.altKey;
-      if (redo && !fieldFocused && (platform === 'mac' ? event.metaKey : event.ctrlKey)) {
+      const redo = code === 'KeyZ' && shiftKey && !altKey;
+      if (redo && !fieldFocused && (platform === 'mac' ? metaKey : ctrlKey)) {
         event.preventDefault();
         flip(false);
         return;
@@ -473,9 +473,13 @@ export function NextApp({
 
       // In a field with text, ⌘Z undoes the typing.
       const fieldEmpty = fieldFocused && (target as HTMLInputElement).value === '';
-      const action = matchActionKey(event, { platform, fieldFocused, fieldEmpty });
-      if (event.altKey && event.shiftKey && !event.metaKey && !event.ctrlKey && !fieldFocused) {
-        const digitMatch = /^Digit([1-9])$/.exec(event.code);
+      // Another screen would take what is being written with it. The search box is not writing.
+      const writing = fieldFocused && !target?.closest('[data-part="search-input"]');
+      const matched = matchActionKey(event, { platform, fieldFocused, fieldEmpty });
+      const action = writing && matched?.id !== 'undo-last' ? undefined : matched;
+      const option = altKey && !metaKey && !ctrlKey && !fieldFocused;
+      if (option && shiftKey) {
+        const digitMatch = /^Digit([1-9])$/.exec(code);
         if (digitMatch) {
           if (presenting?.on) {
             // Its number would give away how many are hidden, or lead to another one.
@@ -491,11 +495,11 @@ export function NextApp({
           }
         }
       }
-      if (event.altKey && !event.shiftKey && !event.metaKey && !event.ctrlKey && !fieldFocused) {
-        if (event.code === 'BracketLeft' || event.code === 'BracketRight') {
+      if (option && !shiftKey) {
+        if (code === 'BracketLeft' || code === 'BracketRight') {
           event.preventDefault();
           const curIdx = VIEWS.findIndex(([id]) => id === view);
-          const step = event.code === 'BracketRight' ? 1 : -1;
+          const step = code === 'BracketRight' ? 1 : -1;
           const nextView = VIEWS[(curIdx + step + VIEWS.length) % VIEWS.length]![0];
           setView(nextView);
           setSubScreen({ kind: 'none' });
@@ -503,23 +507,25 @@ export function NextApp({
           return;
         }
       }
-      if (action?.id === 'open-palette') {
+      const id = action?.id;
+      if (id === 'open-palette') {
         event.preventDefault();
         goTabs();
-      } else if (action?.id === 'undo-last') {
+      } else if (id === 'undo-last') {
         event.preventDefault();
         flip(true);
-      } else if (action?.id === 'open-history') {
+      } else if (id === 'open-history') {
         event.preventDefault();
         setSubScreen({ kind: 'history' });
-      } else if (action?.id === 'present') {
+      } else if (id === 'present') {
         event.preventDefault();
         void flipPresenting();
-      } else if (action?.id === 'about') {
-        event.preventDefault();
+      } else if (id === 'about') {
         // The list knows which row is meant, and opens it itself.
-        if (view !== 'tabs' || subScreen.kind !== 'none') setSubScreen({ kind: 'about' });
-      } else if (action?.id === 'open-tagged-tab' && surface !== 'full-tab') {
+        if (view === 'tabs' && subScreen.kind === 'none') return;
+        event.preventDefault();
+        setSubScreen({ kind: 'about' });
+      } else if (id === 'open-tagged-tab' && surface !== 'full-tab') {
         event.preventDefault();
         void openFullSpot('news');
       }
@@ -559,6 +565,18 @@ export function NextApp({
     setView('site');
     setSubScreen(NONE);
   };
+
+  const pickup = (otherwise?: ReactNode) => (
+    <Suspense fallback={otherwise}>
+      <PickupCard
+        transport={transport}
+        at={activeWs?.id}
+        onSaid={(text, step) => say({ text, step })}
+      >
+        {otherwise}
+      </PickupCard>
+    </Suspense>
+  );
 
   const handleUseOld = () => {
     onUseOld().catch(() => setProblem('Could not switch back. Try again.'));
@@ -827,6 +845,7 @@ export function NextApp({
             </Suspense>
           ) : view === 'spaces' ? (
             <Suspense>
+              {pickup()}
               <WorkspacesScreen
                 transport={transport}
                 activeWorkspace={activeWs}
@@ -848,9 +867,15 @@ export function NextApp({
                 onOpenFull={openFullSpot}
                 onSite={goSite}
                 loadPages={pageScreens}
-                news={
+                news={pickup(
                   <>
-                    <QuoteOffer surface={surface} transport={transport} onSaid={setSaid} />
+                    <QuoteOffer
+                      surface={surface}
+                      transport={transport}
+                      onSaid={setSaid}
+                      answered={quoted}
+                      onAnswer={setQuoted}
+                    />
                     <BeenCard
                       surface={surface}
                       transport={transport}
@@ -864,7 +889,7 @@ export function NextApp({
                       onSteps={goSteps}
                     />
                   </>
-                }
+                )}
                 onAsk={(text) => setSubScreen({ kind: 'ask', text })}
                 tagNow={tagNow}
                 onTagNow={tagTaken}
@@ -883,6 +908,7 @@ export function NextApp({
                 onSaid={setSaid}
                 onInside={setInside}
                 peekAt={peekAt}
+                onPeeked={peeked}
                 onProblem={setProblem}
               />
             </Suspense>

@@ -35,7 +35,7 @@ const SPOT_SCREEN: Partial<Record<FullSpot, ScreenId>> = {
 const SITE_SPOTS: Partial<Record<FullSpot, SiteTab>> = {
   addresses: 'paths',
   'private-sites': 'rules',
-  'stored-data': 'rules',
+  'stored-data': 'stored',
   'test-users': 'users',
 };
 

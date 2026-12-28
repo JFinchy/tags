@@ -1,10 +1,13 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { WorkspaceView } from '../../../background/messages.workspaces';
 import type { PaletteTransport } from '../../runtime-client';
 import { NextApp } from '../next';
 import { WorkspacesScreen } from './WorkspacesScreen';
+
+// Loaded once before, so that the first test does not wait for all of them.
+beforeAll(() => import('../small').then(() => undefined));
 
 afterEach(() => {
   cleanup();

@@ -287,6 +287,7 @@ export async function mergeIntoDb(
     db.stashedGroups,
     db.meta,
     db.workspaces,
+    db.workspaceLeft,
     db.reading,
     db.devEnvironments,
     db.queryPresets,
@@ -304,7 +305,7 @@ export async function mergeIntoDb(
       groups: await keysOf(db.stashedGroups),
     };
     // ---- workspaces: local wins; the file fills a missing emoji or note ----
-    for (const { kinds, steps, lastRun, ...w } of data.workspaces) {
+    for (const { kinds, steps, lastRun, left, ...w } of data.workspaces) {
       const mine = await findByName(db, w.name);
       if (mine) {
         const gaps = {
@@ -314,6 +315,9 @@ export async function mergeIntoDb(
           ...(!mine.steps && steps ? { steps, ...(lastRun ? { lastRun } : {}) } : {}),
         };
         if (Object.keys(gaps).length > 0) await db.workspaces.update(mine.id, gaps);
+        if (left && !(await db.workspaceLeft.get(mine.id))) {
+          await db.workspaceLeft.put({ id: mine.id, ...left });
+        }
         out.workspacesKept += 1;
         continue;
       }
@@ -327,6 +331,7 @@ export async function mergeIntoDb(
         ...(steps ? { steps } : {}),
         ...(steps && lastRun ? { lastRun } : {}),
       });
+      if (left) await db.workspaceLeft.put({ id: added.id, ...left });
       out.workspacesAdded += 1;
     }
     // ---- tags ----
@@ -661,6 +666,9 @@ export async function importExport(
     if (data.dayLeft) {
       const tabs = data.dayLeft.tabs.filter((t) => !deps.sites.isPrivateUrl(t.url));
       data.dayLeft = { ...data.dayLeft, tabs };
+    }
+    for (const w of data.workspaces) {
+      if (w.left?.url && deps.sites.isPrivateUrl(w.left.url)) w.left = { at: w.left.at };
     }
     // Addresses and presets say where Tagged takes a tab and what it adds there: settings.
     const skipped: Pick<ImportReport, 'environmentsSkipped' | 'presetsSkipped'> = {};
