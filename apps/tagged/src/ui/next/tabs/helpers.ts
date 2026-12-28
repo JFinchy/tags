@@ -14,6 +14,7 @@ export const FILTER_LABELS: Record<TabListFilter, string> = {
   pinned: 'Pinned',
   snoozed: 'Snoozed',
   finished: 'Already read',
+  quotes: 'Quotes',
 };
 
 export const DIALOG_FILTER_KEYS: readonly TabListFilter[] = [
@@ -24,6 +25,7 @@ export const DIALOG_FILTER_KEYS: readonly TabListFilter[] = [
   'idle',
   'saved',
   'snoozed',
+  'quotes',
 ];
 
 export const FULL_FILTER_KEYS: readonly TabListFilter[] = [
@@ -37,6 +39,7 @@ export const FULL_FILTER_KEYS: readonly TabListFilter[] = [
   'asleep',
   'pinned',
   'snoozed',
+  'quotes',
   'finished',
 ];
 
@@ -61,6 +64,7 @@ export const EMPTY_FILTER_TEXT: Partial<Record<TabListFilter, string>> = {
   saved: 'Nothing saved yet. ⌥S saves a page and closes its tab.',
   asleep: 'Every tab is awake.',
   snoozed: 'Nothing snoozed right now.',
+  quotes: 'No quotes yet. Select text on a page, open Tagged and save it.',
 };
 
 export interface SearchChip {

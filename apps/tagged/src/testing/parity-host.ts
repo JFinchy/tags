@@ -1,6 +1,7 @@
 import { createMessageRouter, MESSAGE_TYPE } from '../background/messages';
 import { mintPopoverUrl } from '../background/popover';
 import { createAiService } from '../domain/ai/service';
+import { setDot } from '../domain/been/dot';
 import { CRASH_SESSION_KEY, checkAfterStart } from '../domain/context/crash';
 import { writeTagOffers } from '../domain/context/group-watch';
 import { recordCorrection } from '../domain/context/learned';
@@ -10,12 +11,17 @@ import { createGithubService } from '../domain/github/service';
 import { recordHistoryInTx } from '../domain/history/store';
 import { createMruTracker } from '../domain/mru';
 import { RUN_KEY, type Run } from '../domain/project/run';
+import { readSelection } from '../domain/quotes/selection';
+import { RETRIEVAL_META_KEY } from '../domain/retrieval';
+import { weekStartOf } from '../domain/retrieval/weeks';
 import { updateShelfSettings } from '../domain/settings';
 import { UI_NEXT_KEY } from '../domain/settings/ui-next';
 import { saveActivity } from '../domain/shelf/activity';
 import { createSiteRegistry } from '../domain/sites';
 import { takeSnapshot } from '../domain/snapshots';
-import { tagPage } from '../domain/tags/tags';
+import { newTag, tagPage } from '../domain/tags/tags';
+import { normalisedKey } from '../domain/url-key';
+import { KEY_TIPS_KEY } from '../domain/week/key-tips';
 import { handleGroupUpdated, linkGroup } from '../domain/workspaces/links';
 import { saveWorkspace } from '../domain/workspaces/store';
 import { createFakeChromeApi } from '../platform/chrome-api.fake';
@@ -60,7 +66,9 @@ export async function createParityHost(options: ParityHostOptions = {}): Promise
   const api = createFakeChromeApi({ autoLoad: false });
   const db = new TaggedDb(`parity-${crypto.randomUUID()}`);
   const locks = createInMemoryLockManager();
-  const now = () => PARITY_NOW;
+  // The line about a week shows on its next Monday.
+  const later = options.given === 'week' ? 4 * 24 * 3_600_000 : 0;
+  const now = () => PARITY_NOW + later;
   const sites = createSiteRegistry({ api, db, locks, now });
   await sites.ready();
   const mru = createMruTracker(api, { now, sites });
@@ -167,6 +175,35 @@ export async function createParityHost(options: ParityHostOptions = {}): Promise
     for (const t of old) api.fake.setLastAccessed(t.id, at);
     const seen = new Map(old.map((t) => [t.id, at]));
     await saveActivity(api, await getOrCreateSessionId(api), old, seen, () => false);
+  }
+
+  if (/^trail$|^map:Why is this open/.test(options.given ?? '')) await addTrail(api, db, win.id);
+
+  if (/^quote$|^map:(Save a quote|Pages with quotes)/.test(options.given ?? '')) {
+    if (options.given === 'map:Pages with quotes') {
+      const page = await db.pages.toCollection().first();
+      if (page) await db.pages.put({ ...page, quotes: [{ text: QUOTE, at: PARITY_NOW }] });
+    } else {
+      api.fake.setInjectionHandler(async (i) => [
+        { result: i.func === readSelection ? { href: webTab.url, text: QUOTE } : undefined },
+      ]);
+    }
+  }
+
+  if (options.given === 'week' || options.given === mapState('Your week, on Mondays')) {
+    await addWeek(db, now());
+  }
+  if (
+    options.given === 'tips' ||
+    options.given === mapState('Clicked it three times: learn the key')
+  ) {
+    await api.storage.local.set({ [KEY_TIPS_KEY]: { S: 2 } });
+  }
+  if (options.given === 'been' || options.given === mapState('A page you saved before')) {
+    const page = await db.pages.get(normalisedKey(PR));
+    const at = PARITY_NOW - 17 * 24 * 3_600_000;
+    if (page) await db.pages.put({ ...page, note: 'Share with the team', createdAt: at });
+    await setDot(api, webTab.id, true);
   }
 
   // Neither may reach the network: an answer would differ from day to day.
@@ -350,6 +387,7 @@ interface NewsState {
 /** The prototype's states about the line for news. */
 const NEWS: Record<string, NewsState> = {
   offers: { kind: 'merged' },
+  week: { kind: 'week' },
   [mapState('A pull request was merged')]: { kind: 'merged' },
   [mapState('Something you waited for')]: { kind: 'back' },
   [mapState('A habit it noticed')]: { kind: 'learned' },
@@ -469,6 +507,54 @@ async function addSamples(api: ReturnType<typeof createFakeChromeApi>, db: Tagge
     createdAt: PARITY_NOW,
   });
   await updateShelfSettings(api, { enabled: true });
+}
+
+const QUOTE = 'A redirect address must match exactly, including the slash at the end.';
+
+/** Two pages found again, one never opened, and a tag nothing has. */
+async function addWeek(db: TaggedDb, now: number) {
+  const day = 24 * 3_600_000;
+  for (const [url, title, retrievals, saved] of [
+    ['https://recipes.example/tomato', 'Roasted tomato soup', 3, 9],
+    ['https://docs.example.com/cookies', 'Session cookies and SameSite', 1, 10],
+    ['https://blog.example/pull-request', 'How to write a good pull request', 0, 17],
+  ] as const) {
+    const at = PARITY_NOW - saved * day;
+    const { key } = await tagPage(db, { url, title }, ['reading'], { now: () => at });
+    await db.pages.update(key, { retrievals });
+    if (retrievals) await db.openings.put({ key, url, entries: [{ at: PARITY_NOW - day }] });
+    else await db.reading.put({ key, status: 'unread', addedAt: now - 17 * day, words: 920 });
+  }
+  const weeks = { [weekStartOf(PARITY_NOW)]: 4 };
+  await db.meta.put({ key: RETRIEVAL_META_KEY, value: { v: 1, weeks, recent: {} } });
+  await db.tags.put(newTag('urgent', PARITY_NOW, 'red'));
+}
+
+/** Four pages, each opened from the one before. */
+async function addTrail(api: Api, db: TaggedDb, windowId: number) {
+  const cookies = 'https://developer.mozilla.org/docs/Web/HTTP/Cookies';
+  const title = 'Session cookies and SameSite';
+  api.fake.addTab({ windowId, url: cookies, title, active: false });
+  const today = PARITY_NOW - 14 * 3_600_000;
+  const trail = [
+    [PR, 9.2],
+    ['https://github.com/acme/tags/issues/471', 9.23],
+    ['https://docs.example.com/oauth-redirects', 9 + 20 / 60],
+    [cookies, 10],
+  ] as const;
+  for (const [i, [url, hours]] of trail.entries()) {
+    const openerUrl = trail[i - 1]?.[0];
+    await db.openings.put({
+      key: normalisedKey(url),
+      url,
+      entries: [
+        {
+          at: today + hours * 3_600_000,
+          ...(openerUrl ? { openerUrl, openerKey: normalisedKey(openerUrl) } : {}),
+        },
+      ],
+    });
+  }
 }
 
 /** One step to undo. The other states start with none, as the prototype does. */

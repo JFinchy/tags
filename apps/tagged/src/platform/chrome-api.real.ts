@@ -290,6 +290,9 @@ export function createRealChromeApi(): ChromeApi {
       setBadgeText: async (details) => {
         await browser.action.setBadgeText(details);
       },
+      setBadgeBackgroundColor: async (details) => {
+        await browser.action.setBadgeBackgroundColor(details);
+      },
       getBadgeText: (details) => browser.action.getBadgeText(details),
       setTitle: async (details) => {
         await browser.action.setTitle(details);

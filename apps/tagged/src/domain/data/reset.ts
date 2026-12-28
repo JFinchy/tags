@@ -42,6 +42,7 @@ import { NOTE_KEY } from '../tags/finish';
 import { PENDING_KEY, UNDO_KEY } from '../tags/subtree';
 import { isHttpUrl, normalisedKey, stripCredentials } from '../url-key';
 import { PRESENTING_STATE_KEY } from '../visibility/filter';
+import { KEY_TIPS_KEY } from '../week/key-tips';
 import { LINKS_KEY, RECORDS_KEY, RENAMES_KEY, UNGROUPED_KEY } from '../workspaces/links';
 import { ACTIVE_WORKSPACE_KEY, SWITCH_WARNED_KEY } from '../workspaces/switch';
 import { DATA_LOCK } from './import';
@@ -233,6 +234,7 @@ export function resetData(deps: ResetDeps): Promise<ResetResult> {
           LAST_SWEEP_KEY,
           LOW_POWER_LOG_KEY,
           SWITCH_WARNED_KEY,
+          KEY_TIPS_KEY,
         ]);
         // Also bumps the index generation, so a late embed cannot write into the emptied tables.
         await clearDerived(db);

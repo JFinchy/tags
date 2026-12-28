@@ -65,6 +65,7 @@ function makeListResult(
       pinned: open.filter((i) => i.pinned).length,
       snoozed: open.concat(saved).filter((i) => i.snooze).length,
       finished: open.concat(saved).filter((i) => i.reading?.status === 'finished').length,
+      quotes: open.concat(saved).filter((i) => i.quotes).length,
     },
     tagColors: { work: 'blue', auth: 'green' },
     tagSlots: [

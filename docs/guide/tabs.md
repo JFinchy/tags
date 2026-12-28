@@ -26,6 +26,7 @@ The **Tabs** view is the first screen of the new interface (`ui.next`). It lists
 | `⌥L` / `⌥G` / `⌥S` | Tag / Group / Save and close |
 | `⌥R` / `⌥Z` / `⌥F` | Read later / Snooze / Suspend |
 | `⌥N` / `⌥P` / `⌥B` | Rename or note / Pin / Open beside |
+| `⌥Y` | [Why is this open](why-open.md) |
 | `⌥O` / `⌥V` / `⌥A` | Next sort / Next layout / Select all |
 | `⌥↑` / `⌥↓` | Reorder open tab in tab order |
 | `⌘K` | More actions menu |

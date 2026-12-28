@@ -647,6 +647,25 @@ export const chromeApiContractCases: ContractCase[] = [
     },
   },
   {
+    name: 'a badge of one tab shows on that tab only, over the common one, until it goes elsewhere',
+    async run(api, assert, ctx) {
+      ctx.cleanup(() => api.action.setBadgeText({ text: '' }));
+      const a = await newTab(api, ctx, { url: ctx.pageUrl(ctx.unique('badge-a')) });
+      const b = await newTab(api, ctx, { url: ctx.pageUrl(ctx.unique('badge-b')) });
+      await api.action.setBadgeText({ text: '!' });
+      await api.action.setBadgeText({ text: '•', tabId: a.id });
+      await api.action.setBadgeBackgroundColor({ color: '#e8743b', tabId: a.id });
+      assert.equal(await api.action.getBadgeText({ tabId: a.id }), '•');
+      assert.equal(await api.action.getBadgeText({ tabId: b.id }), '!');
+      assert.equal(await api.action.getBadgeText({}), '!');
+      await api.tabs.update(a.id, { url: ctx.pageUrl(ctx.unique('badge-c')) });
+      await ctx.waitFor(
+        async () => (await api.action.getBadgeText({ tabId: a.id })) === '!',
+        'the badge outlived the page'
+      );
+    },
+  },
+  {
     name: 'scripting.executeScript without an activeTab grant rejects without running the function',
     async run(api, assert, ctx) {
       const tab = await newTab(api, ctx, { url: ctx.pageUrl(ctx.unique('no-grant')) });

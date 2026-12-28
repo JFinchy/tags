@@ -1,0 +1,9 @@
+.tagged-next .quote {
+  margin: 8px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+  /* Its paragraphs stay apart, and a long one does not push the rest away. */
+  max-height: 9em;
+  overflow: auto;
+  white-space: pre-line;
+}

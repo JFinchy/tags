@@ -28,8 +28,10 @@ import { Icon } from '../icons';
 import { captureRowRects, glideRows, MotionController, swingTag } from '../motion';
 import { Button, EmptyState, Fav, Menu, type MenuItem, Tag } from '../parts';
 import { Held } from '../presenting/Held';
+import { many } from '../Screen';
 import type { PageScreens } from '../settings/kit';
 import type { SiteTab } from '../site/SiteScreen';
+import type { TrailOf } from '../trail/TrailScreen';
 import { useLoad } from '../use-rpc';
 import {
   buildTabsHash,
@@ -61,6 +63,9 @@ import './tabs.css';
 import type { SubModal } from './modals';
 
 const TabsModalHost = lazy(() => import('./modals'));
+const TrailScreen = lazy(() =>
+  import('../trail/TrailScreen').then((m) => ({ default: m.TrailScreen }))
+);
 
 const SAVED_PAGE_SIZE = 50;
 const LAYOUT_KEYS: readonly TabsLayout[] = ['big', 'short', 'grid'];
@@ -76,8 +81,6 @@ export interface TabsScreenProps {
   look?: LookSettings;
   onLook?: (next: LookSettings) => void;
   onOpenFull?: (spot: FullSpot) => Promise<void>;
-  /** A screen of this view covers the list, so that no view is the current one. */
-  onCovered?: (covered: boolean) => void;
   onSite?: (tab?: SiteTab) => void;
   loadPages?: () => Promise<PageScreens>;
   onAsk?: (text: string) => void;
@@ -99,6 +102,11 @@ export interface TabsScreenProps {
   onSwitchWorkspace?: (wsId: string, wsName: string) => Promise<void>;
   /** `step`: the one in History that Undo takes back. */
   onSaid: (message: string, step?: string) => void;
+  /** Its list is behind a screen of its own, or in front again. */
+  onInside?: (inside: boolean) => void;
+  onOpenWeek?: () => void;
+  /** Open Peek on this tab's row. */
+  peekAt?: { tabId: number };
   onProblem: (message: string) => void;
 }
 
@@ -120,7 +128,6 @@ export function TabsScreen({
   transport,
   look,
   onLook,
-  onCovered,
   onOpenFull,
   onSite,
   loadPages,
@@ -135,6 +142,9 @@ export function TabsScreen({
   onCloseDialog,
   onSwitchWorkspace,
   onSaid,
+  onInside,
+  onOpenWeek,
+  peekAt,
   onProblem,
 }: TabsScreenProps) {
   const isFull = surface === 'full-tab';
@@ -175,7 +185,9 @@ export function TabsScreen({
   const [anchorId, setAnchorId] = useState<string | undefined>();
   const [peekOpen, setPeekOpen] = useState(false);
   const [hoverTag, setHoverTag] = useState<string | undefined>();
-  const [sub, setSub] = useState<SubModal | { kind: 'addlinks' }>({ kind: 'none' });
+  const [sub, setSub] = useState<SubModal | { kind: 'addlinks' } | { kind: 'trail'; of: TrailOf }>({
+    kind: 'none',
+  });
   useEffect(() => {
     if (!tagNow) return;
     setSub({ kind: 'tags', targets: [tagNow as TabListItem] });
@@ -398,6 +410,15 @@ export function TabsScreen({
                   }))
               : []),
             {
+              id: 'local:why',
+              title: 'Why is this page open?',
+              shortcut: '⌥Y',
+              run: async () => setSub({ kind: 'trail', of: {} }),
+            },
+            ...(onOpenWeek
+              ? [{ id: 'local:week', title: 'Your week', run: async () => onOpenWeek() }]
+              : []),
+            {
               id: 'local:reading',
               title: 'Show to read',
               run: async () => {
@@ -566,6 +587,7 @@ export function TabsScreen({
     query,
     reload,
     transport,
+    onOpenWeek,
     workspaces,
   ]);
 
@@ -604,6 +626,15 @@ export function TabsScreen({
   const listLen = isPrefix ? prefixRows.length : items.length;
   const safeActiveIndex = listLen === 0 ? 0 : Math.max(0, Math.min(activeIndex, listLen - 1));
   const activeItem = items[safeActiveIndex];
+  const peeked = useRef<typeof peekAt>(undefined);
+  useEffect(() => {
+    if (!peekAt || peekAt === peeked.current) return;
+    const at = items.findIndex((it) => it.tabId === peekAt.tabId);
+    if (at < 0) return;
+    peeked.current = peekAt;
+    setActiveIndex(at);
+    setPeekOpen(true);
+  }, [peekAt, items]);
   const targets = useMemo<TabListItem[]>(() => {
     if (visibleSelected.length > 0) return visibleSelected;
     if (activeItem) return [activeItem];
@@ -819,12 +850,20 @@ export function TabsScreen({
     [onProblem, onSaid, reload]
   );
 
-  const covered = sub.kind !== 'none';
+  const inside = sub.kind !== 'none';
   useEffect(() => {
-    onCovered?.(covered);
-    return () => onCovered?.(false);
-  }, [covered, onCovered]);
-  const closeSub = () => setSub({ kind: 'none' });
+    onInside?.(inside);
+    return () => onInside?.(false);
+  }, [inside, onInside]);
+  const closeSub = useCallback(() => setSub({ kind: 'none' }), []);
+  const showTrail = useCallback(
+    (it?: TabListItem) =>
+      setSub({
+        kind: 'trail',
+        of: it ? { url: it.url, ...(it.tabId === undefined ? {} : { tabId: it.tabId }) } : {},
+      }),
+    []
+  );
 
   const saveAndClose = useCallback(
     (list: readonly TabListItem[]) =>
@@ -1018,6 +1057,7 @@ export function TabsScreen({
         const first = targets[0];
         if (e.code === 'KeyJ' && onAbout)
           return stop(() => onAbout(isPrefix ? undefined : first?.url));
+        if (e.code === 'KeyY') return stop(() => showTrail(first));
         if (!first) return;
         if (e.code === 'KeyL') return stop(() => setSub({ kind: 'tags', targets }));
         if (e.code === 'KeyG')
@@ -1082,6 +1122,7 @@ export function TabsScreen({
     toggleTagOnTargets,
     transport,
     focusSearch,
+    showTrail,
   ]);
 
   const words = useMemo(() => (dated ? [] : searchWordsForHighlight(query)), [dated, query]);
@@ -1098,6 +1139,7 @@ export function TabsScreen({
     pinned: 0,
     snoozed: 0,
     finished: 0,
+    quotes: 0,
   };
 
   const canReorder = sort === 'order' && filter !== 'reading' && !query && chips.length === 0;
@@ -1225,6 +1267,7 @@ export function TabsScreen({
 
         {(() => {
           const badges: Array<[string, string?]> = [];
+          if (item.quotes) badges.push([many(item.quotes, 'quote')]);
           if (item.duplicate) badges.push([item.duplicateCount === 2 ? 'twice' : 'Duplicate']);
           if (item.heavy) badges.push(['idle, memory is low']);
           if (item.reading?.status === 'unread' && mins !== undefined)
@@ -1303,7 +1346,7 @@ export function TabsScreen({
     );
   };
 
-  if ((sub.kind === 'sessions' || sub.kind === 'pile') && presenting)
+  if ((sub.kind === 'sessions' || sub.kind === 'pile' || sub.kind === 'trail') && presenting)
     return <Held onBack={closeSub} />;
 
   // Sub-screens (single lazy chunk keeps the dialog small)
@@ -1332,6 +1375,29 @@ export function TabsScreen({
           <Button onClick={() => setSub({ kind: 'none' })}>Back</Button>
         </div>
       </section>
+    );
+  }
+  if (sub.kind === 'trail') {
+    return (
+      <Suspense>
+        <TrailScreen
+          transport={transport}
+          of={sub.of}
+          onBack={closeSub}
+          onOpened={() => {
+            if (isDialog) void onCloseDialog();
+          }}
+          onSpace={(pages) => setSub({ kind: 'space', targets: pages })}
+          onSaveAndClose={saveAndClose}
+          onPin={(tabId) =>
+            transport.send('tabs.pin', { tabId, pinned: true }).then(
+              (r) => onSaid(r.summary),
+              () => onProblem('Could not update pin state.')
+            )
+          }
+          onProblem={onProblem}
+        />
+      </Suspense>
     );
   }
   if (sub.kind !== 'none') {
@@ -1425,6 +1491,7 @@ export function TabsScreen({
                 : []),
             ]
           : []),
+        mi('why', 'Why is this open?', 'Y', () => showTrail(rm)),
         mi('beside', 'Open beside this page', 'B', () =>
           runRpc(
             transport.send(
@@ -1522,6 +1589,11 @@ export function TabsScreen({
         onClose={() => {
           setPeekOpen(false);
           focusSearch();
+        }}
+        onTrail={() => showTrail(activeItem)}
+        onSaid={onSaid}
+        onOpened={() => {
+          if (isDialog) void onCloseDialog();
         }}
         onOpenRelated={(url, key) => {
           void transport.send('results.open', { target: { kind: 'archive', key } }).catch(() => {
@@ -1641,7 +1713,7 @@ export function TabsScreen({
           {selectAllBox}
           <fieldset className="pills" aria-label="Filters">
             {DIALOG_FILTER_KEYS.filter(
-              (k) => k === filter || k !== 'snoozed' || counts.snoozed > 0
+              (k) => k === filter || (k !== 'snoozed' && k !== 'quotes') || counts[k] > 0
             ).map((k) => (
               <button
                 key={k}

@@ -60,6 +60,19 @@ const snooze = async (page: Page) => {
   await page.keyboard.press('Alt+KeyZ');
   await page.getByText('Or until something happens').waitFor();
 };
+const whyOpen = async (page: Page) => {
+  await page.locator('[data-part="row"]').first().waitFor();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Alt+KeyY');
+  await page.getByText('When you opened it').waitFor();
+};
+/** The first two pages, not by a button that has a key. */
+const selectTwo = async (page: Page) => {
+  const boxes = page.locator('[data-part="row"] [data-part="row-check"]');
+  await boxes.nth(1).click({ force: true });
+  await boxes.nth(2).click({ force: true });
+};
 export const STARTS: Record<string, (page: Page) => Promise<void>> = {
   gear: settings(),
   settings: settings(),
@@ -89,6 +102,19 @@ export const STARTS: Record<string, (page: Page) => Promise<void>> = {
   pile: paste,
   'map:Snooze until something happens': snooze,
   until: snooze,
+  trail: whyOpen,
+  'map:Why is this open? (⌥Y)': whyOpen,
+  'map:Your week, on Mondays': async (page) => {
+    await page.locator('[data-part="row"]').first().waitFor();
+    await page.keyboard.type('>your week');
+    await page.locator('[data-part="row"]').filter({ hasText: 'Your week' }).click();
+    await page.getByText('Show this on Mondays').waitFor();
+  },
+  tips: selectTwo,
+  'map:Clicked it three times: learn the key': selectTwo,
+  'map:Pages with quotes': async (page) => {
+    await page.locator('[data-part="filter"]').filter({ hasText: 'Quotes' }).click();
+  },
   history: (page) => page.keyboard.press('Alt+KeyH'),
   rules: site(),
   site: site(),

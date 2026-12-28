@@ -5,6 +5,7 @@ import type { ClosedTab } from '../../bulk/close';
 import { reopenTabs } from '../../bulk/undo';
 import type { PageMeta, SnoozeItem, TaggedDb } from '../../db';
 import { inSharedGroup, sharedGroupIdsOrUnknown } from '../../groups/shared';
+import { holdsNothing } from '../../quotes/quotes';
 import type { SiteRule } from '../../sites/types';
 import { openCounts } from '../../snapshots/restore';
 import { SNOOZE_LOCK, syncSnoozeAlarm } from '../../snooze/snooze';
@@ -199,7 +200,7 @@ export function createStashSaveAdapter(deps: HistoryAdapterDeps): HistoryAdapter
       const p = part.payload as StashSavePartPayload;
       if (p.createdPage) {
         const page = await db.pages.get(p.key);
-        if (page && page.tagIds.length === 0 && !page.note && !page.name) {
+        if (page && holdsNothing(page)) {
           await db.pages.delete(p.key);
         }
       } else if (p.beforePage) {

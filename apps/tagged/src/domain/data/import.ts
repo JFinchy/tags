@@ -394,6 +394,7 @@ export async function mergeIntoDb(
           retrievals: p.retrievals,
           ...(p.note ? { note: p.note } : {}),
           ...(p.name ? { name: p.name } : {}),
+          ...(p.quotes ? { quotes: p.quotes } : {}),
           ...(p.source ? { source: p.source } : {}),
           ...(matchKey !== undefined ? { matchKey } : {}),
         };

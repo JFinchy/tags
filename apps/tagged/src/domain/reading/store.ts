@@ -8,6 +8,7 @@
  * measured or changed since is kept as it is. Only what the person did writes a record.
  */
 import type { PageMeta, TaggedDb } from '../db';
+import { holdsNothing, mergeQuotes } from '../quotes/quotes';
 import type { ExcerptRow, SummaryRow } from '../search/store';
 import { isPersonalised } from '../tags/names';
 import { tagPage } from '../tags/tags';
@@ -298,7 +299,7 @@ export function removeFromReading(
 
 /** A page this module made that nothing has been put on since. */
 const untouched = (p: PageMeta) =>
-  p.tagIds.length === 0 && !p.note && !p.name && p.bookmarkId === undefined && p.retrievals === 0;
+  holdsNothing(p) && p.bookmarkId === undefined && p.retrievals === 0;
 
 /** Whether the article has moved on from what the change being undone left. */
 async function changedSince(db: TaggedDb, undo: ReadingUndo, key: string): Promise<boolean> {
@@ -369,6 +370,7 @@ export function takeBack(deps: ReadingDeps, undo: ReadingUndo): Promise<Undone> 
               ...now,
               tagIds: [...new Set([...page.tagIds, ...now.tagIds])],
               note: now.note ?? page.note,
+              quotes: mergeQuotes(page.quotes, now.quotes),
               bookmarkId: now.bookmarkId ?? page.bookmarkId,
               createdAt: Math.min(page.createdAt, now.createdAt),
               retrievals: Math.max(page.retrievals, now.retrievals),

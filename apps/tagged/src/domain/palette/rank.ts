@@ -150,7 +150,8 @@ export function resolveArchive(
     // A record with no bookmark, no (surviving) tag and no note is a ghost: it exists only for
     // its retrieval counter, and the page is not in the archive. Tagged-but-never-stashed pages
     // stay findable by their tag.
-    if (page.bookmarkId === undefined && tagNames.length === 0 && !page.note) return [];
+    if (page.bookmarkId === undefined && tagNames.length === 0 && !page.note && !page.quotes)
+      return [];
     return [
       { page, tagNames, shelved: shelvedKeys.has(page.key), snoozed: snoozedKeys.has(page.key) },
     ];

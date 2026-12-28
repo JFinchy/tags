@@ -1,4 +1,4 @@
-import type { PageMeta, StashedGroup, Tag, TagColor } from '../db';
+import type { PageMeta, Quote, StashedGroup, Tag, TagColor } from '../db';
 import type { Environment } from '../dev/environments';
 import type { QueryPreset } from '../dev/presets';
 import type { LastRun, WorkspaceStep } from '../project/steps';
@@ -54,6 +54,7 @@ export interface ExportedPage {
   /** Tag ids on the exporting device, so a round trip keeps tag identity. */
   tagIds: string[];
   note?: string;
+  quotes?: Quote[];
   retrievals: number;
   createdAt: number;
   updatedAt: number;

@@ -12,6 +12,7 @@ import { cyrb53 } from '../domain/snapshots/capture';
 import { BACK_BADGE_KEY, BACK_WHY_KEY } from '../domain/snooze/snooze';
 import { happenedText, spaceNames } from '../domain/snooze/until';
 import { readPresentingState } from '../domain/visibility/filter';
+import { isMonday } from '../domain/week/week';
 import { pendingRenames } from '../domain/workspaces/links';
 import type { ChromeApi } from '../platform/chrome-api';
 import type { LockManager } from '../platform/locks';
@@ -35,6 +36,7 @@ export const NEWS_ORDER = [
   'learned',
   'nested',
   'run',
+  'week',
 ] as const;
 export type NewsKind = (typeof NEWS_ORDER)[number];
 
@@ -45,7 +47,7 @@ export interface NewsItem {
   /** The button that does it. Absent: there is only something to know. */
   yes?: string;
   /** The button only goes somewhere. */
-  go?: FullSpot | 'tags';
+  go?: FullSpot | 'tags' | 'week';
   /** This place may not do it: the button opens the full page, where the line is as well. */
   full?: true;
   /** The steps that are going (`tags-bazv`). `step` is the next one, if any is left. */
@@ -326,6 +328,24 @@ const SOURCES: Record<
             run: async () => (await call('project.tick', { id, step: next.id, on: true })).summary,
           }
         : {}),
+    };
+  },
+
+  async week({ now }, call) {
+    if (!isMonday(now())) return undefined;
+    const { onMondays, start, saved, found, closed } = await call('week.get', {});
+    const parts = [
+      ...(saved ? [`${count(saved, 'page')} saved`] : []),
+      ...(found ? [`${found} found again`] : []),
+    ];
+    if (!parts.length && closed) parts.push(`${count(closed, 'tab')} closed for you`);
+    if (!onMondays || !parts.length) return undefined;
+    return {
+      id: `week:${start}`,
+      text: `Your week: ${parts.join(', ')}.`,
+      yes: 'Look back',
+      go: 'week',
+      inDialog: true,
     };
   },
 };

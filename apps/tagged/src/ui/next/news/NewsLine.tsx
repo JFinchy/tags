@@ -14,7 +14,7 @@ export function NewsLine({
   onSteps,
 }: {
   transport: PaletteTransport;
-  onGo: (where: FullSpot | 'tags') => void;
+  onGo: (where: FullSpot | 'tags' | 'week') => void;
   onSaid: (text: string, step?: string | undefined) => void;
   /** All steps of the workspace that is going, or straight to the page of one (`tags-bazv`). */
   onSteps: (id: string, step?: string) => void;

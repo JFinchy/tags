@@ -442,8 +442,11 @@ export interface ChromeApi {
   action: {
     openPopup(): Promise<void>;
     /** The toolbar button's badge and title. No permission beyond the `action` manifest key. */
-    setBadgeText(details: { text: string }): Promise<void>;
-    getBadgeText(details: Record<string, never>): Promise<string>;
+    /** With `tabId`: only while that tab is in front, over the other one, until it goes elsewhere. */
+    setBadgeText(details: { text: string; tabId?: number }): Promise<void>;
+    /** With `tabId`: what shows on that tab, its own or everybody's. */
+    getBadgeText(details: { tabId?: number }): Promise<string>;
+    setBadgeBackgroundColor(details: { color: string; tabId?: number }): Promise<void>;
     setTitle(details: { title: string }): Promise<void>;
     getTitle(details: Record<string, never>): Promise<string>;
   };

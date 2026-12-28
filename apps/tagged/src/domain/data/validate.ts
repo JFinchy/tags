@@ -3,6 +3,7 @@ import { type Environment, normaliseOrigin, normaliseSite } from '../dev/environ
 import type { QueryPreset } from '../dev/presets';
 import { parsePreset } from '../dev/store';
 import { type LastRun, readLastRun, readSteps, type WorkspaceStep } from '../project/steps';
+import { readQuotes } from '../quotes/quotes';
 import { READING_STATUSES } from '../reading/types';
 import { MAX_REFUSALS, type RefusalRow } from '../refusals/store';
 import { parseYmd } from '../retrieval/weeks';
@@ -276,6 +277,8 @@ export function parseExport(text: unknown, colorForName: (n: string) => TagColor
     if (typeof note === 'string' && note.trim()) page.note = note;
     const name = textOf(own(row, 'name'), MAX_PAGE_NAME);
     if (name !== undefined) page.name = name;
+    const quotes = readQuotes(own(row, 'quotes'));
+    if (quotes) page.quotes = quotes;
     if (own(row, 'source') === 'adopted') page.source = 'adopted';
     const earlier = pagesByKey.get(key);
     if (earlier) {
@@ -291,6 +294,7 @@ export function parseExport(text: unknown, colorForName: (n: string) => TagColor
       if (merged.note !== undefined) earlier.note = merged.note;
       else delete earlier.note;
       if (merged.name !== undefined) earlier.name = merged.name;
+      if (merged.quotes) earlier.quotes = merged.quotes;
       if (merged.source) earlier.source = merged.source;
       continue;
     }

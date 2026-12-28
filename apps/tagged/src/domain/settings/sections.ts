@@ -27,13 +27,21 @@ export interface TagsSettings {
 export interface SearchSettings {
   /** Count "saved page opened again" locally. Off records nothing (existing counts stay). */
   retrievalCounter: boolean;
+  /** The line on Mondays about the week before (`tags-olsw`). */
+  weekLine: boolean;
+  /** Mention a button's key, once, after three clicks on it. */
+  keyTips: boolean;
 }
 
 export const DEFAULT_TAGS_SETTINGS: TagsSettings = {
   domainSuggestions: true,
   titleTags: false,
 };
-export const DEFAULT_SEARCH_SETTINGS: SearchSettings = { retrievalCounter: true };
+export const DEFAULT_SEARCH_SETTINGS: SearchSettings = {
+  retrievalCounter: true,
+  weekLine: true,
+  keyTips: true,
+};
 
 export type SettingsSection = 'tags' | 'search';
 
@@ -66,7 +74,10 @@ export function parseSection(
       titleTags: bool(raw.titleTags, DEFAULT_TAGS_SETTINGS.titleTags),
     };
   }
-  return { retrievalCounter: bool(raw.retrievalCounter, DEFAULT_SEARCH_SETTINGS.retrievalCounter) };
+  const known = Object.entries(DEFAULT_SEARCH_SETTINGS);
+  return Object.fromEntries(
+    known.map(([k, v]) => [k, bool(raw[k], v)])
+  ) as unknown as SearchSettings;
 }
 
 export const parseTagsSettings = (stored: unknown): TagsSettings => parseSection(stored, 'tags');

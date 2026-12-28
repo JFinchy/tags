@@ -39,6 +39,7 @@ const KEPT: Record<string, string> = {
   'sync:site:': RULES,
   'local:tagged.calm.lightened': 'Pages still to be put back as they were.',
   'local:tagged.calm.paused': 'Extensions still to be turned on again.',
+  'session:tagged.been.restored': LIVE,
   'session:tagged.calm.active': LIVE,
   'session:tagged.dup.opening': LIVE,
   'session:tagged.dup.of': TABS,

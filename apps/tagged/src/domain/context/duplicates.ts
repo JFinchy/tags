@@ -356,6 +356,10 @@ function unmerge(current: PageMeta, { keeperBefore: was, merged }: MergeUndo): P
     name: back('name'),
     bookmarkId: back('bookmarkId'),
     source: back('source'),
+    quotes:
+      JSON.stringify(current.quotes) === JSON.stringify(merged.quotes)
+        ? was.quotes
+        : current.quotes,
   };
   for (const [key, value] of Object.entries(optional)) {
     if (value === undefined) delete out[key as keyof typeof optional];

@@ -275,6 +275,7 @@ import { bridgeLegacyUndo, recordHistorySafe, shownRow, stepLeftBy } from './his
 import { meaningRows } from './meaning';
 import { type AboutMessages, createAboutHandlers } from './messages.about';
 import { type AiMessages, createAiHandlers } from './messages.ai';
+import { type BeenMessages, createBeenHandlers } from './messages.been';
 import { type CalmMessages, createCalmHandlers } from './messages.calm';
 import { type ContextMessages, createContextHandlers } from './messages.context';
 import {
@@ -292,6 +293,7 @@ import { createOnboardingHandlers, type OnboardingMessages } from './messages.on
 import { createPathsHandlers, type PathsMessages } from './messages.paths';
 import { createPileHandlers, type PileMessages } from './messages.pile';
 import { createProjectHandlers, type ProjectMessages } from './messages.project';
+import { createQuotesHandlers, type QuotesMessages } from './messages.quotes';
 import {
   addTabsAndKeys,
   createReadingHandlers,
@@ -306,6 +308,7 @@ import {
   type TabsEditMessages,
 } from './messages.tabs-edit';
 import { createTagHandlers, type TagMessages } from './messages.tags';
+import { createTrailHandlers, type TrailMessages } from './messages.trail';
 import {
   createUntilHandlers,
   parseUntil,
@@ -314,6 +317,7 @@ import {
   type UntilMessages,
 } from './messages.until';
 import { createUsersHandlers, type UsersMessages } from './messages.users';
+import { createWeekHandlers, type WeekMessages } from './messages.week';
 import { createWorkspaceHandlers, type WorkspaceMessages } from './messages.workspaces';
 import { openArchivePage } from './open';
 import {
@@ -392,6 +396,10 @@ export interface MessageMap
     PathsMessages,
     PileMessages,
     UntilMessages,
+    TrailMessages,
+    QuotesMessages,
+    BeenMessages,
+    WeekMessages,
     UsersMessages {
   /** Meaning search (M4). `query` answers any palette page; the rest only the full tab. */
   'meaning.query': {
@@ -2547,6 +2555,24 @@ const handlers: Handlers = {
     Handlers,
     keyof PresentingMessages
   >),
+  ...(createWeekHandlers<FullDeps>({ bad: () => new BadRequest() }) as unknown as Pick<
+    Handlers,
+    keyof WeekMessages
+  >),
+  ...(createBeenHandlers<FullDeps, HandlerContext>({
+    bad: () => new BadRequest(),
+    front: async (deps, ctx) => (await resolveCommandTarget(deps, ctx)).targetTab,
+  }) as unknown as Pick<Handlers, keyof BeenMessages>),
+  ...(createQuotesHandlers<FullDeps, HandlerContext>({
+    bad: () => new BadRequest(),
+    gone: () => new NotFound(),
+    front: async (deps, ctx) => (await resolveCommandTarget(deps, ctx)).targetTab,
+  }) as unknown as Pick<Handlers, keyof QuotesMessages>),
+  ...(createTrailHandlers<FullDeps, HandlerContext>({
+    bad: () => new BadRequest(),
+    gone: () => new NotFound(),
+    front: async (deps, ctx) => (await resolveCommandTarget(deps, ctx)).targetTab,
+  }) as unknown as Pick<Handlers, keyof TrailMessages>),
   ...(importerHandlers as unknown as Pick<Handlers, keyof ImporterMessages>),
   ...(onboardingHandlers as unknown as Pick<Handlers, keyof OnboardingMessages>),
   ...(readingHandlers as unknown as Pick<Handlers, keyof ReadingMessages>),

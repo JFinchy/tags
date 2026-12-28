@@ -1,4 +1,5 @@
 import type { PageMeta, Tag } from '../db';
+import { mergeQuotes } from '../quotes/quotes';
 
 /**
  * How two records of the same page and the same tag combine. Used by import (file into local) and
@@ -9,6 +10,7 @@ import type { PageMeta, Tag } from '../db';
  *  - title, url, bookmarkId, source: local wins (they describe this device's bookmark); the
  *    incoming value only fills a gap;
  *  - name (the person's own): as the note;
+ *  - quotes: both sides', each once;
  *  - note: local wins when both have one (never overwrite text the user has here); else incoming;
  *  - retrievals: the larger (a count can only grow, and adding would double on a re-import);
  *  - createdAt: the earlier; updatedAt: the later.
@@ -36,6 +38,8 @@ export function mergePage(local: PageMeta, incoming: PageMeta): PageMeta {
   else delete merged.note;
   if (name !== undefined) merged.name = name;
   else delete merged.name;
+  const quotes = mergeQuotes(local.quotes, incoming.quotes);
+  if (quotes) merged.quotes = quotes;
   if (bookmarkId !== undefined) merged.bookmarkId = bookmarkId;
   if (source !== undefined) merged.source = source;
   return merged;
@@ -61,6 +65,7 @@ export const pagesEqual = (a: PageMeta, b: PageMeta): boolean =>
   a.title === b.title &&
   a.note === b.note &&
   a.name === b.name &&
+  JSON.stringify(a.quotes ?? []) === JSON.stringify(b.quotes ?? []) &&
   a.bookmarkId === b.bookmarkId &&
   a.source === b.source &&
   a.titleBase === b.titleBase &&

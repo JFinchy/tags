@@ -83,6 +83,7 @@ const page: Fields<PageMeta> = {
   name: x,
   tagIds: x,
   note: x,
+  quotes: x,
   bookmarkId: DEVICE,
   createdAt: x,
   updatedAt: x,
@@ -353,7 +354,7 @@ const SETTINGS = {
     groups: x,
   } satisfies Fields<ShelfSettings>,
   tags: { domainSuggestions: x, titleTags: x } satisfies Fields<TagsSettings>,
-  search: { retrievalCounter: x } satisfies Fields<SearchSettings>,
+  search: { retrievalCounter: x, weekLine: x, keyTips: x } satisfies Fields<SearchSettings>,
   developer: {
     enabled: x,
     autoTags: x,
@@ -446,6 +447,7 @@ const STORED: Record<string, Line> = {
   'local:tagged.shelf.seen': DEVICE,
   'local:tagged.memory.claims': DEVICE,
   'local:tagged.shelf.lastSweep': PROGRESS,
+  'local:tagged.keyTips': PROGRESS,
   'local:tagged.crash': PROGRESS,
   'local:tagged.ai': OWN_KEY,
   'local:tagged.meaning': left('Needs a model downloaded on this device.'),
@@ -504,6 +506,7 @@ const STORED: Record<string, Line> = {
   'session:tagged.lowpower.battery': SESSION,
   'session:tagged.lowpower.muted': SESSION,
   'session:tagged.offscreen.reasons': SESSION,
+  'session:tagged.been.restored': SESSION,
   'session:tagged.e2e.toolbarPopupReply': SESSION,
 };
 
@@ -592,6 +595,7 @@ const SEED = {
     name: 'My name for it',
     tagIds: ['t1'],
     note: 'a note',
+    quotes: [{ text: 'a sentence', at: 6 }],
     bookmarkId: 'bm',
     createdAt: 4,
     updatedAt: 5,
@@ -658,7 +662,7 @@ const SETTINGS_SEED = {
     groups: 'tab',
   },
   tags: { domainSuggestions: false, titleTags: false },
-  search: { retrievalCounter: false },
+  search: { retrievalCounter: false, weekLine: false, keyTips: false },
   developer: {
     enabled: false,
     autoTags: false,

@@ -101,6 +101,14 @@ export interface PageMeta {
    * keeping different repos, schemes, and ports distinct. Indexed (UI-0 / tags-l5ci).
    */
   matchKey?: string;
+  /** Sentences the person saved from the page, oldest first (`quotes/quotes.ts`). No index. */
+  quotes?: Quote[];
+}
+
+export interface Quote {
+  text: string;
+  /** When it was saved. No two on a page have the same. */
+  at: number;
 }
 
 export type JournalStatus =

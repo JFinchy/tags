@@ -64,6 +64,8 @@ export const HISTORY_CHANGE_AUDIT: Readonly<Record<string, HistoryAuditEntry>> =
   'reading.status': { historyKind: 'reading.change' },
   'reading.keep': { reason: 'Postpones the 30-day unread prompt by updating keptAt.' },
   'reading.remove': { historyKind: 'reading.change' },
+  'quotes.save': { historyKind: 'quotes.change' },
+  'quotes.remove': { historyKind: 'quotes.change' },
   'tabs.close': { historyKind: 'bulk.close' },
   'tabs.group': { historyKind: 'groups.change' },
   'tabs.moveToWindow': { historyKind: 'tabs.arrange' },

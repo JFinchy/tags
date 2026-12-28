@@ -16,6 +16,7 @@ import { clearShortcutResult } from '@/src/background/shortcut-result';
 import { observeMruReady } from '@/src/background/startup';
 import type { BuiltinGlobals } from '@/src/domain/ai/builtin';
 import { createAiService } from '@/src/domain/ai/service';
+import { registerBeen } from '@/src/domain/been/been';
 import { createBookmarkSync, subscribeBookmarkSync } from '@/src/domain/bookmarks';
 import { registerCrashRecovery } from '@/src/domain/context/crash';
 import { registerGroupWatch } from '@/src/domain/context/group-watch';
@@ -95,6 +96,9 @@ export default defineBackground(() => {
   registerActivity({ api, now });
   // Per-page opening times and opener URL/key (tags-doek).
   registerOpenings({ api, db, sites, now });
+  registerBeen({ api, db, sites, now }, (listener) =>
+    browser.runtime.onStartup.addListener(listener)
+  );
   void clearShortcutResult(api);
   // Closes held behind "Leave site?" are finished when the tab does go.
   const heldRules = {

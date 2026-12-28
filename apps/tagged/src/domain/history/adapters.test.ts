@@ -106,6 +106,7 @@ describe('History adapters, audit, migration, and place rules (tags-2c32)', () =
       'import.run': 'page',
       'dev.profile': 'popup',
       'site.storage': 'page',
+      'quotes.change': 'dialog',
     };
     const rank: Record<Place, number> = { dialog: 0, popup: 1, page: 2 };
 

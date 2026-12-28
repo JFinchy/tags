@@ -163,7 +163,7 @@ function Devices({ perms, state }: PartProps) {
   );
 }
 
-function Counts({ transport, state }: PartProps) {
+function Counts({ transport, state, onWeek }: PartProps & Pick<ScreenProps, 'onWeek'>) {
   const { value, load } = useLoad(transport, 'retrieval.stats', ['settings']);
   const save = useCallback(
     (retrievalCounter: boolean) =>
@@ -185,6 +185,7 @@ function Counts({ transport, state }: PartProps) {
         onChange={save}
       />
       <div className="line">
+        {onWeek ? <Button onClick={onWeek}>See your week</Button> : null}
         <ConfirmButton
           label="Clear these counts"
           sure="Clear them?"
@@ -203,7 +204,7 @@ function Counts({ transport, state }: PartProps) {
 }
 
 /** What search looks through (`tags-5vwx`). */
-export function FindScreen({ transport, perms, onBack }: ScreenProps) {
+export function FindScreen({ transport, perms, onBack, onWeek }: ScreenProps) {
   const state = useRun();
   const props = { transport, perms, state };
   return (
@@ -218,7 +219,7 @@ export function FindScreen({ transport, perms, onBack }: ScreenProps) {
       <section aria-label="What search understands" style={{ display: 'contents' }}>
         <Meaning {...props} />
         <Devices {...props} />
-        <Counts {...props} />
+        <Counts {...props} onWeek={onWeek} />
       </section>
       <SaidBar state={state} />
     </Screen>

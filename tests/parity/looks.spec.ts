@@ -37,6 +37,8 @@ interface Look {
  *   here each part is done on the screen itself. The user has not said which it should be.
  * - `project-by-kind`: the Workspaces view around the kinds differs from the prototype since before.
  * - `about`, `push-steps`: only the drawn GitHub logo differs, which the test page has no icon for.
+ * - `why-open`, `your-week`: only the websites’ own icons differ, as in `try-ask`. The user has not
+ *   said yes for these screens.
  * - `site-pages`, `worth-keeping`, `suggest-tab-groups`: still waiting, see extension-starts.ts.
  */
 const toPage: Step[] = [{ click: 'button:"Open the full page"' }];
@@ -64,6 +66,10 @@ const SCREENS: Record<string, Look> = {
   'site-paths': { column: true, big: true, shared: 29 },
   'site-users': { after: toPage, shared: 36 },
   'try-ask': { shared: 18 },
+  'save-quote': { shared: 10 },
+  'saved-before': { shared: 10 },
+  'news-week': { shared: 5 },
+  'your-week': { shared: 5 },
   'news-crash': { shared: 13 },
   'news-merged': { shared: 14 },
   'news-habit': { shared: 2 },
@@ -72,7 +78,9 @@ const SCREENS: Record<string, Look> = {
 };
 const THEMES: Theme[] = ['dark', 'light'];
 
-const isNews = (name: string) => name.startsWith('news-');
+/** One line above the list. */
+const isNews = (name: string) =>
+  name.startsWith('news-') || ['save-quote', 'saved-before'].includes(name);
 const load = (name: string): Scenario =>
   require(path.join(__dirname, 'scenarios', `${name}.ts`)).scenario;
 

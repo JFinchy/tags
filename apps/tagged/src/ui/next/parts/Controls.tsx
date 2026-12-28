@@ -333,8 +333,11 @@ export function MessageBar({
   undoLabel = 'Undo',
   onUndo,
   onDismiss,
+  learn,
 }: {
   message: string;
+  /** The key of the button that was pressed, to learn it. */
+  learn?: string;
   undoLabel?: string;
   onUndo?: () => void;
   onDismiss?: () => void;
@@ -343,6 +346,11 @@ export function MessageBar({
     // Whoever shows it has the live region: one made together with its words may stay unsaid.
     <div className="said" data-part="message">
       <span>{message}</span>
+      {learn ? (
+        <span className="soft">
+          Next time, press <kbd>{learn}</kbd>
+        </span>
+      ) : null}
       <span className="right" />
       {onUndo ? <Button onClick={onUndo}>{undoLabel}</Button> : null}
       {onDismiss ? (

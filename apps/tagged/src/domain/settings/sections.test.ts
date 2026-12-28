@@ -101,7 +101,11 @@ describe('writing one section never clobbers another', () => {
     await updateShelfSettings(api, { warnLeadMs: 6 * HOUR_MS });
 
     expect(await readSection(api, 'tags')).toEqual({ domainSuggestions: false, titleTags: false });
-    expect(await readSection(api, 'search')).toEqual({ retrievalCounter: false });
+    expect(await readSection(api, 'search')).toEqual({
+      retrievalCounter: false,
+      weekLine: true,
+      keyTips: true,
+    });
     expect(await stored(api)).toEqual({
       futureTopLevel: { keep: 1 },
       shelf: {
@@ -114,7 +118,7 @@ describe('writing one section never clobbers another', () => {
         futureShelfKey: 'x',
       },
       tags: { futureTagsKey: 2, domainSuggestions: false, titleTags: false },
-      search: { retrievalCounter: false },
+      search: { retrievalCounter: false, weekLine: true, keyTips: true },
     });
   });
 

@@ -35,6 +35,9 @@
 - [ ] Tagged release 2, search by when: yesterday, last week, tuesday, in the dialog, full page and address bar - see `tagged-r2-search-when.md`
 - [ ] Tagged release 2, paste a pile of links: save, open, workspace, copy, one Undo - see `tagged-r2-pile.md`
 - [ ] Tagged release 2, snooze until something happens: a merge, a workspace, a website, and the 2-week limit - see `tagged-r2-snooze-until.md`
+- [ ] Tagged UI-9 Why is this open: the trail of a page, opening times, close what it led to (compare with Tabs: Why is this open?) - see `tagged-ui9-why-open.md`
+- [ ] Tagged UI-10 Save a quote: select text, open Tagged, save, find and jump to it (compare with What to try: Save a quote) - see `tagged-ui10-quotes.md`
+- [ ] Tagged UI-11 You saved this before: a dot on the button and one line (compare with What to try: You have been here before) - see `tagged-ui11-saved-before.md`
 - [ ] Tagged UI-6 accessibility: VoiceOver, keyboard, 200% zoom and contrast themes in History, Settings, Site, Ask and News (compare with Settings: All settings) - see `tagged-ui6-accessibility.md`
 - [ ] Closing a page that asks "Leave site?", after a reload - see `tagged-close-notes-after-reload.md`
 - [ ] Tagged UI-1 History screen (compare with Tabs: History, undo any step) - see `tagged-ui1-history.md`
@@ -85,6 +88,7 @@
 ## Minor
 
 - [ ] Tagged UI-8 A project sorted by kind: a workspace under pull requests, issues, decisions and more - see `tagged-ui8-project-by-kind.md`
+- [ ] Tagged UI-12 Your week and key tips: the Monday line, the screen, a key after three clicks (compare with What to try: Your week) - see `tagged-ui12-your-week.md`
 - [ ] Tagged UI-5 theme picker and workspace tint (compare with Settings: Color themes) - see `tagged-ui5-colors.md`
 - [ ] Tagged UI-0 prototype as the test reference: what `?release=1` hides - see `tagged-ui0-prototype-reference.md`
 - [ ] Memory experiment: one command, about an hour on a quiet computer - see `memory-experiment.md`

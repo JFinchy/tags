@@ -1,0 +1,13 @@
+.tagged-next .counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  color: var(--soft);
+}
+.tagged-next .counts b {
+  color: var(--ink);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}

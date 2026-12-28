@@ -660,6 +660,7 @@ export const EXTRA_ACTION_IDS = [
   'open-history',
   'present',
   'about',
+  'why-open',
 ] as const;
 export type ExtraActionId = (typeof EXTRA_ACTION_IDS)[number];
 export type ActionId = StaticCommandId | ExtraActionId;
@@ -757,6 +758,13 @@ export const ACTION_TABLE: readonly ActionEntry[] = [
     group: 'Views',
     key: k('KeyJ', { alt: true }),
     where: ['shortcut'],
+  },
+  {
+    id: 'why-open',
+    label: 'Why is this page open?',
+    group: 'Views',
+    key: k('KeyY', { alt: true }),
+    where: ['row', 'shortcut'],
   },
 
   // Tabs & Stash

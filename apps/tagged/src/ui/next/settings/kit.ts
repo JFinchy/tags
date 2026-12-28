@@ -20,6 +20,7 @@ export interface ScreenProps {
   onOpenFull: (spot: FullSpot) => Promise<void>;
   /** To the first screen, with something to say. */
   onHome?: (text: string) => void;
+  onWeek?: () => void;
 }
 
 /** Screens any surface may show. */

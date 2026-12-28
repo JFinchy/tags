@@ -714,6 +714,7 @@ function pristine(page: PageMeta, row: Row, tagKeys: Array<string | undefined>):
     page.title === row.item.title &&
     (page.note ?? '') === (row.item.note ?? '') &&
     page.name === undefined &&
+    page.quotes === undefined &&
     page.retrievals === 0 &&
     page.tagIds.every((id) => ours.has(id)) &&
     (page.bookmarkId === undefined ||

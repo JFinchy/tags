@@ -1,4 +1,5 @@
 import { createPileAdapter } from '../../pile/history';
+import { createQuotesAdapter } from '../../quotes/history';
 import type { HistoryAdapter } from '../store';
 import {
   createGroupsChangeAdapter,
@@ -52,6 +53,7 @@ export const HISTORY_KINDS = [
   'import.run',
   'dev.profile',
   'site.storage',
+  'quotes.change',
 ] as const;
 
 export type HistoryKind = (typeof HISTORY_KINDS)[number];
@@ -84,5 +86,6 @@ export function createHistoryAdapters(
     'import.run': createImportRunAdapter(deps),
     'dev.profile': createDevProfileAdapter(),
     'site.storage': createSiteStorageAdapter(),
+    'quotes.change': createQuotesAdapter(deps),
   };
 }

@@ -45,14 +45,14 @@
       "ticket": [
         "tags-te99"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/why-open.ts"
     },
     {
       "screen": "Tabs: Pages with quotes",
       "ticket": [
         "tags-6hbg"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/quotes-filter.ts"
     },
     {
       "screen": "Tabs: Search by when",
@@ -73,7 +73,7 @@
       "ticket": [
         "tags-6hbg"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/save-quote.ts"
     },
     {
       "screen": "Tabs: Paste a pile of links",
@@ -503,7 +503,7 @@
       "ticket": [
         "tags-cxzb"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/saved-before.ts"
     },
     {
       "screen": "When something happens: Something you waited for",
@@ -524,14 +524,14 @@
       "ticket": [
         "tags-olsw"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/your-week.ts"
     },
     {
       "screen": "When something happens: Clicked it three times: learn the key",
       "ticket": [
         "tags-olsw"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/key-tip.ts"
     },
     {
       "screen": "When something happens: Idle tabs were closed",
@@ -641,7 +641,7 @@
       "ticket": [
         "tags-te99"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-why-open.ts"
     },
     {
       "screen": "What to try: Everything about this",
@@ -689,7 +689,7 @@
       "ticket": [
         "tags-6hbg"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-save-quote.ts"
     },
     {
       "screen": "What to try: What I did today",
@@ -737,7 +737,7 @@
       "ticket": [
         "tags-cxzb"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-saved-before.ts"
     },
     {
       "screen": "What to try: Your week",
@@ -745,7 +745,7 @@
       "ticket": [
         "tags-olsw"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/news-week.ts"
     },
     {
       "screen": "What to try: Learn keys as you go",
@@ -753,7 +753,7 @@
       "ticket": [
         "tags-olsw"
       ],
-      "scenario": null
+      "scenario": "tests/parity/scenarios/try-key-tip.ts"
     },
     {
       "screen": "What to try: Settings, all of them",

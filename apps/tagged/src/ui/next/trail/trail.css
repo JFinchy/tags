@@ -1,0 +1,20 @@
+.tagged-next .trail-list,
+.tagged-next .opens {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tagged-next .trail.me {
+  border-radius: 10px;
+  background: var(--hover);
+}
+.tagged-next .opens {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 5px 12px;
+  padding: 2px 0 8px;
+  font-variant-numeric: tabular-nums;
+}
+.tagged-next .come-back {
+  padding: 6px;
+}

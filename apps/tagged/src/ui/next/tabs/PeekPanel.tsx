@@ -4,6 +4,8 @@ import type { TabListItem } from '../../../domain/tabs/list';
 import type { PaletteTransport } from '../../runtime-client';
 import { Icon } from '../icons';
 import { Button, Tag } from '../parts';
+import { PeekQuotes } from '../quotes/PeekQuotes';
+import { PeekTrail } from '../trail/PeekTrail';
 
 interface PeekData {
   title: string;
@@ -22,13 +24,25 @@ interface PeekPanelProps {
   item: TabListItem | undefined;
   onClose: () => void;
   onOpenRelated?: (url: string, key: string) => void;
+  onTrail: () => void;
+  onSaid: (text: string, step?: string) => void;
+  /** Went to the page: the dialog closes. */
+  onOpened: () => void;
 }
 
 /**
  * Space-to-peek panel (`tags-zhvf`): note, description/AI summary, tags, and related pages.
  * Text only; omits description and note on private or presented-away pages.
  */
-export function PeekPanel({ transport, item, onClose, onOpenRelated }: PeekPanelProps) {
+export function PeekPanel({
+  transport,
+  item,
+  onClose,
+  onOpenRelated,
+  onTrail,
+  onSaid,
+  onOpened,
+}: PeekPanelProps) {
   const [data, setData] = useState<PeekData | undefined>();
   const [summary, setSummary] = useState<string | undefined>();
   const [summarising, setSummarising] = useState(false);
@@ -145,6 +159,14 @@ export function PeekPanel({ transport, item, onClose, onOpenRelated }: PeekPanel
                 {summarising ? 'Summarising…' : 'Summarise'}
               </Button>
             </div>
+          ) : null}
+
+          {data ? (
+            <PeekQuotes transport={transport} url={item.url} onSaid={onSaid} onOpened={onOpened} />
+          ) : null}
+
+          {data ? (
+            <PeekTrail transport={transport} url={item.url} tabId={tabId} onShow={onTrail} />
           ) : null}
 
           {(data?.tags.length ?? 0) > 0 ? (

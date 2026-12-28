@@ -92,6 +92,7 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   'db:reading': { purge: reading },
   'meta:reading.undo': { purge: reading },
   'local:tagged.reading': none,
+  'local:tagged.keyTips': none,
 
   'db:splitPairs': { purge: (c) => purgePrivatePairs(c.db, c.isPrivate) },
 
@@ -172,6 +173,7 @@ export const PRIVATE_STORES: Record<string, PrivateStore> = {
   'session:tagged.route.started': none,
   'session:tagged.mru.session': none,
   'session:tagged.setup.pressed': none,
+  'session:tagged.been.restored': none,
   'session:tagged.popoverCap.v1.': {
     exempt:
       'A token hash and origin for an open popover, gone with the tab; none for a private window.',

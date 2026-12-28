@@ -6,6 +6,7 @@ import { getDefaultExtensionTransport, type PaletteTransport } from '../runtime-
 import type { PaletteSurface } from '../TaggedApp';
 import { useClickGuard } from '../useClickGuard';
 import { useFocusGuard } from '../useFocusGuard';
+import { BeenCard } from './been/BeenCard';
 import { flipLatest } from './history/latest';
 import { Icon } from './icons';
 import { NewsLine } from './news/NewsLine';
@@ -13,6 +14,7 @@ import { Button, MessageBar } from './parts';
 import { useKeyboardFocusRing } from './parts/use-keyboard-focus';
 import { type Choice, lastChoice } from './presenting/choice';
 import { Held, StopPresenting } from './presenting/Held';
+import { QuoteOffer } from './quotes/QuoteOffer';
 import { detectPlatform, ShortcutsScreen } from './ShortcutsScreen';
 import { type PageScreens, type ScreenId, undoStep } from './settings/kit';
 import type { SiteTab } from './site/SiteScreen';
@@ -22,6 +24,7 @@ import { useLook } from './themes/use-look';
 import { useNextTheme } from './themes/use-theme';
 import { useKeptFocus } from './use-kept-focus';
 import { useLoad } from './use-rpc';
+import { useKeyTip } from './week/use-key-tip';
 import './next.css';
 
 // Tailwind must not read this folder (assets/tailwind.css). tests/dialog.test.ts looks for this
@@ -44,6 +47,7 @@ const SettingsScreen = lazy(() =>
   import('./settings/SettingsScreen').then((m) => ({ default: m.SettingsScreen }))
 );
 const AskScreen = lazy(() => import('./ask/AskScreen').then((m) => ({ default: m.AskScreen })));
+const WeekScreen = lazy(() => import('./week/WeekScreen').then((m) => ({ default: m.WeekScreen })));
 const SiteScreen = lazy(() => import('./site/SiteScreen').then((m) => ({ default: m.SiteScreen })));
 const PresentScreen = lazy(() =>
   import('./presenting/PresentScreen').then((m) => ({ default: m.PresentScreen }))
@@ -62,7 +66,7 @@ const WorkspacesScreen = lazy(() =>
 
 type SubScreen =
   | { kind: 'none' }
-  | { kind: 'shortcuts' | 'history'; inSettings?: boolean }
+  | { kind: 'shortcuts' | 'history' | 'week'; inSettings?: boolean }
   | { kind: 'present' }
   | { kind: 'about'; url?: string | undefined }
   | { kind: 'steps'; id: string }
@@ -92,6 +96,7 @@ const isHeld = (sub: SubScreen, view: NextView): boolean =>
   sub.kind === 'none'
     ? view === 'site'
     : sub.kind === 'history' ||
+      sub.kind === 'week' ||
       sub.kind === 'ask' ||
       sub.kind === 'about' ||
       sub.kind === 'steps' ||
@@ -187,13 +192,17 @@ export function NextApp({
   const [siteTab, setSiteTab] = useState(first?.site);
   const [view, setView] = useState<NextView>(first?.view ?? (siteTab ? 'site' : 'tabs'));
   const [subScreen, setSubScreen] = useState<SubScreen>(first?.sub ?? NONE);
-  const [covered, setCovered] = useState(false);
   const [said, say] = useState<{ text: string; step?: string | undefined }>({ text: '' });
-  const setSaid = useCallback((text: string, step?: string) => say({ text, step }), []);
   /** The workspace that was just made: Workspaces goes to it. */
   const [madeSpace, setMadeSpace] = useState<string>();
+  /** A new object each time: the same page can be asked for again. */
+  const [peekAt, setPeekAt] = useState<{ tabId: number }>();
+  /** A screen of the Tabs view is in front of its list. */
+  const [inside, setInside] = useState(false);
+  const setSaid = useCallback((text: string, step?: string) => say({ text, step }), []);
   const [problem, setProblem] = useState('');
   const box = useRef<HTMLElement>(null);
+  const learn = useKeyTip(transport, box, said);
 
   const isDialog = surface === 'popover';
   const platform = detectPlatform();
@@ -231,6 +240,7 @@ export function NextApp({
     []
   );
 
+  const openWeek = useCallback(() => setSubScreen({ kind: 'week' }), []);
   const goTabs = useCallback(() => {
     setView('tabs');
     setSubScreen(NONE);
@@ -278,7 +288,8 @@ export function NextApp({
   }, [goPlace, placeAt]);
 
   /** Where the line for news leads. The dialog has none of these places itself. */
-  const goNews = (where: FullSpot | 'tags') => {
+  const goNews = (where: FullSpot | 'tags' | 'week') => {
+    if (where === 'week') return setSubScreen({ kind: 'week' });
     const place = where === 'tags' ? { view: where } : placeAt?.(`#?spot=${where}`);
     if (place) goPlace(place);
     else void openFullSpot(where as FullSpot);
@@ -558,7 +569,11 @@ export function NextApp({
             type="button"
             className="nav"
             data-part="nav-tab"
-            aria-current={subScreen.kind === 'none' && !covered && view === id ? 'page' : undefined}
+            aria-current={
+              subScreen.kind === 'none' && view === id && !(id === 'tabs' && inside)
+                ? 'page'
+                : undefined
+            }
             onClick={() => {
               if (id === 'tabs') goTabs();
               else {
@@ -662,10 +677,25 @@ export function NextApp({
               />
             </Suspense>
           ) : subScreen.kind === 'shortcuts' ? (
-            <ShortcutsScreen platform={platform} onBack={() => setSubScreen(outOf(subScreen))} />
+            <ShortcutsScreen
+              transport={transport}
+              platform={platform}
+              onBack={() => setSubScreen(outOf(subScreen))}
+            />
           ) : subScreen.kind === 'history' ? (
             <Suspense>
               <HistoryScreen transport={transport} onBack={() => setSubScreen(outOf(subScreen))} />
+            </Suspense>
+          ) : subScreen.kind === 'week' ? (
+            <Suspense>
+              <WeekScreen
+                transport={transport}
+                onBack={() => setSubScreen(outOf(subScreen))}
+                onOpened={() => {
+                  if (isDialog) void closeDialog(false);
+                }}
+                onSaid={setSaid}
+              />
             </Suspense>
           ) : subScreen.kind === 'ask' ? (
             <Suspense>
@@ -726,6 +756,7 @@ export function NextApp({
                 onScreen={(screen) => setSubScreen({ kind: 'settings', screen })}
                 onBack={() => setSubScreen(NONE)}
                 onHistory={() => setSubScreen({ kind: 'history', inSettings: true })}
+                onWeek={() => setSubScreen({ kind: 'week', inSettings: true })}
                 onShortcuts={() => setSubScreen({ kind: 'shortcuts', inSettings: true })}
                 onSite={goSite}
                 onOpenFull={openFullSpot}
@@ -785,16 +816,23 @@ export function NextApp({
                 look={look}
                 onLook={setLook}
                 onOpenFull={openFullSpot}
-                onCovered={setCovered}
                 onSite={goSite}
                 loadPages={pageScreens}
                 news={
-                  <NewsLine
-                    transport={transport}
-                    onGo={goNews}
-                    onSaid={(text, step) => say({ text, step })}
-                    onSteps={goSteps}
-                  />
+                  <>
+                    <QuoteOffer surface={surface} transport={transport} onSaid={setSaid} />
+                    <BeenCard
+                      surface={surface}
+                      transport={transport}
+                      onPeek={(tabId) => setPeekAt({ tabId })}
+                    />
+                    <NewsLine
+                      transport={transport}
+                      onGo={goNews}
+                      onSaid={setSaid}
+                      onSteps={goSteps}
+                    />
+                  </>
                 }
                 onAsk={(text) => setSubScreen({ kind: 'ask', text })}
                 tagNow={tagNow}
@@ -806,10 +844,13 @@ export function NextApp({
                 onSteps={goSteps}
                 onAbout={(url) => setSubScreen({ kind: 'about', url })}
                 onOpenShortcuts={() => setSubScreen({ kind: 'shortcuts' })}
+                onOpenWeek={openWeek}
                 onOpenSettings={() => setSubScreen({ kind: 'settings' })}
                 onCloseDialog={() => closeDialog(false)}
                 onSwitchWorkspace={handleSwitchWorkspace}
                 onSaid={setSaid}
+                onInside={setInside}
+                peekAt={peekAt}
                 onProblem={setProblem}
               />
             </Suspense>
@@ -856,6 +897,7 @@ export function NextApp({
         {said.text ? (
           <MessageBar
             message={said.text}
+            learn={learn}
             onUndo={said.step ? () => takeBack(said.step as string) : undefined}
             onDismiss={() => setSaid('')}
           />

@@ -636,6 +636,7 @@ export function createTabsEditHandlers<Ctx>(guards: {
         ...(existing?.source ? { source: existing.source } : {}),
         ...(existing?.titleBase ? { titleBase: existing.titleBase } : {}),
         ...(existing?.matchKey ? { matchKey: existing.matchKey } : {}),
+        ...(existing?.quotes ? { quotes: existing.quotes } : {}),
         ...(nextName !== undefined ? { name: nextName } : {}),
         ...(nextNote !== undefined ? { note: nextNote } : {}),
       };

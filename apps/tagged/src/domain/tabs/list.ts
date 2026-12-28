@@ -34,6 +34,7 @@ export const TAB_LIST_FILTERS = [
   'pinned',
   'snoozed',
   'finished',
+  'quotes',
 ] as const;
 export type TabListFilter = (typeof TAB_LIST_FILTERS)[number];
 
@@ -79,6 +80,8 @@ export interface TabListItem {
   workspaceIds: string[];
   workspaceName?: string;
   note?: string;
+  /** How many quotes are saved with it. */
+  quotes?: number;
   description?: string;
   workLabel?: string;
   workFailing?: boolean;
@@ -165,6 +168,7 @@ interface InternalItem {
   foldedTags: string;
   foldedGroup: string;
   foldedNote: string;
+  foldedQuotes: string;
   mruRank: number;
   haystack?: string;
 }
@@ -182,6 +186,7 @@ function emptyCounts(): Record<TabListFilter, number> {
     pinned: 0,
     snoozed: 0,
     finished: 0,
+    quotes: 0,
   };
 }
 
@@ -209,12 +214,14 @@ function matchesFilter(item: TabListItem, filter: TabListFilter): boolean {
       return item.snooze !== undefined;
     case 'finished':
       return item.reading?.status === 'finished';
+    case 'quotes':
+      return item.quotes !== undefined;
   }
 }
 
 function buildHaystack(entry: InternalItem, includeNote: boolean): string {
   if (entry.haystack !== undefined) return entry.haystack;
-  const note = includeNote ? entry.foldedNote : '';
+  const note = includeNote ? `${entry.foldedNote} ${entry.foldedQuotes}` : '';
   const hay = `${entry.foldedTitle} ${entry.foldedSite} ${entry.foldedTags} ${entry.foldedGroup} ${note}`;
   entry.haystack = hay;
   return hay;
@@ -569,6 +576,7 @@ export async function buildTabList(
     const title = page?.name?.trim() || tab.title || page?.title || url;
     const site = safeSiteOf(url);
     const note = visibility.visibleNote(page?.note);
+    const quotes = visibility.isPresenting ? undefined : page?.quotes;
     const work = collapse ? chipOf(url, title, collapse) : undefined;
     const workLabel = work?.label;
 
@@ -597,6 +605,7 @@ export async function buildTabList(
       workspaceIds: ws.ids,
       ...(ws.firstName !== undefined ? { workspaceName: ws.firstName } : {}),
       ...(note !== undefined ? { note } : {}),
+      ...(quotes?.length ? { quotes: quotes.length } : {}),
       ...(workLabel !== undefined ? { workLabel } : {}),
       lastUsed,
       ...(reading
@@ -631,6 +640,7 @@ export async function buildTabList(
       foldedTags: tagNames.join(' ').toLowerCase(),
       foldedGroup: grp?.title ? grp.title.toLowerCase() : '',
       foldedNote: note ? note.toLowerCase() : '',
+      foldedQuotes: quotes?.map((q) => q.text.toLowerCase()).join(' ') ?? '',
       mruRank: mruRankByTabId.get(tab.id) ?? Number.MAX_SAFE_INTEGER,
     });
   }
@@ -656,6 +666,7 @@ export async function buildTabList(
     const title = page?.name?.trim() || rawTitle || url;
     const site = safeSiteOf(url);
     const note = visibility.visibleNote(page?.note);
+    const quotes = visibility.isPresenting ? undefined : page?.quotes;
     const work = collapse ? chipOf(url, title, collapse) : undefined;
     const workLabel = work?.label;
 
@@ -671,6 +682,7 @@ export async function buildTabList(
       workspaceIds: ws.ids,
       ...(ws.firstName !== undefined ? { workspaceName: ws.firstName } : {}),
       ...(note !== undefined ? { note } : {}),
+      ...(quotes?.length ? { quotes: quotes.length } : {}),
       ...(workLabel !== undefined ? { workLabel } : {}),
       lastUsed,
       ...(reading
@@ -705,6 +717,7 @@ export async function buildTabList(
       foldedTags: tagNames.join(' ').toLowerCase(),
       foldedGroup: '',
       foldedNote: note ? note.toLowerCase() : '',
+      foldedQuotes: quotes?.map((q) => q.text.toLowerCase()).join(' ') ?? '',
       mruRank: Number.MAX_SAFE_INTEGER,
     });
   };
@@ -737,6 +750,7 @@ export async function buildTabList(
     }
     if (it.tags.length === 0 && !it.pinned) counts.untagged += 1;
     if (it.snooze !== undefined) counts.snoozed += 1;
+    if (it.quotes !== undefined) counts.quotes += 1;
   }
 
   // 4. Filter across ALL visible items (filter pill + tag + workspace + query/chips).
@@ -825,6 +839,7 @@ export async function buildTabList(
             foldedTags: '',
             foldedGroup: '',
             foldedNote: '',
+            foldedQuotes: '',
             mruRank: Number.MAX_SAFE_INTEGER,
           };
           if (!matchesSearch(entry, parsed, false)) continue;

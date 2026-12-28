@@ -41,7 +41,9 @@ export function FullTabsSidebar({
       <h3>Show</h3>
       <fieldset aria-label="Show">
         {FULL_FILTER_KEYS.filter(
-          (k) => k === filter || (k !== 'finished' && (k !== 'snoozed' || counts.snoozed > 0))
+          (k) =>
+            k === filter ||
+            (k !== 'finished' && ((k !== 'snoozed' && k !== 'quotes') || counts[k] > 0))
         ).map((k) => (
           <button
             key={k}

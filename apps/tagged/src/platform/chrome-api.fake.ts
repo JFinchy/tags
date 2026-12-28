@@ -82,6 +82,7 @@ export type FakeMethod =
   | 'action.openPopup'
   | 'action.setBadgeText'
   | 'action.getBadgeText'
+  | 'action.setBadgeBackgroundColor'
   | 'action.setTitle'
   | 'action.getTitle'
   | `storage.${StorageAreaName}.${StorageMethod}`
@@ -321,6 +322,7 @@ export function createFakeChromeApi(
   let seq = 0;
   const askingTabs = new Set<number>();
   const badge = { text: '', title: '' };
+  const tabBadges = new Map<number, { text: string; url?: string }>();
   const openDialogs = new Map<number, () => void>();
 
   const emitter = <A extends unknown[]>(name: string) =>
@@ -2035,12 +2037,22 @@ export function createFakeChromeApi(
       openPopup: op('action.openPopup', () => undefined),
       setBadgeText: op(
         'action.setBadgeText',
-        (d: { text: string }) => {
-          badge.text = d.text;
+        (d: { text: string; tabId?: number }) => {
+          if (d.tabId === undefined) badge.text = d.text;
+          else tabBadges.set(mustTab(d.tabId).id, { text: d.text, url: mustTab(d.tabId).url });
         },
         (d) => d
       ),
-      getBadgeText: op('action.getBadgeText', (_d: Record<string, never>) => badge.text),
+      getBadgeText: op('action.getBadgeText', (d: { tabId?: number }) => {
+        // Chrome forgets a tab's own badge when the tab goes to another page.
+        const own = d.tabId === undefined ? undefined : tabBadges.get(mustTab(d.tabId).id);
+        return own && own.url === mustTab(d.tabId as number).url ? own.text : badge.text;
+      }),
+      setBadgeBackgroundColor: op(
+        'action.setBadgeBackgroundColor',
+        (_d: { color: string; tabId?: number }) => undefined,
+        (d) => d
+      ),
       setTitle: op(
         'action.setTitle',
         (d: { title: string }) => {
