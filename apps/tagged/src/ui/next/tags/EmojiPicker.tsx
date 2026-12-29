@@ -15,6 +15,10 @@ interface EmojiPickerProps {
   onChange: (emoji: string | undefined) => void;
 }
 
+/** The emoji the picker shows, which is the one to save. */
+export const shownEmoji = (name: string, value: string | undefined): string =>
+  value ?? suggestEmojiForName(name, 1)[0] ?? '';
+
 /**
  * Shared emoji picker for tags and workspaces (`tags-54nb`).
  * Suggests emoji from the name, supports searching the catalog, pasting any multi-codepoint
@@ -38,7 +42,7 @@ export function EmojiPicker({ name, color, value, onChange }: EmojiPickerProps) 
   }, [open]);
 
   const suggested = useMemo(() => suggestEmojiForName(name, 4), [name]);
-  const shown = value === undefined ? (suggested[0] ?? '') : value;
+  const shown = shownEmoji(name, value);
   const catalog = useMemo(() => searchEmojiCatalog(query), [query]);
   const pasted = useMemo(() => {
     const trimmed = query.trim();

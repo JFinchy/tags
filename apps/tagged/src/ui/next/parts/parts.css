@@ -491,6 +491,10 @@
   min-width: 180px;
 }
 
+.tagged-next .menu-item > span {
+  white-space: nowrap;
+}
+
 .tagged-next .menu-item {
   display: flex;
   align-items: center;

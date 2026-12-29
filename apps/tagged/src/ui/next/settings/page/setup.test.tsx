@@ -80,7 +80,9 @@ describe('going through it', () => {
     await waitFor(() => expect(idle.disabled).toBe(false));
     expect(idle.checked).toBe(false);
     await press('Start using Tagged');
-    expect(t.onHome).toHaveBeenCalledWith(expect.stringContaining('You are set'));
+    await waitFor(() =>
+      expect(t.onHome).toHaveBeenCalledWith(expect.stringContaining('You are set'))
+    );
     const sent = new Set(t.send.mock.calls.map(([op]) => op));
     for (const op of ['adopt.set', 'commands.run', 'shelf.settings.set', 'settings.set']) {
       expect(sent.has(op), op).toBe(false);
@@ -93,7 +95,31 @@ describe('going through it', () => {
     await title(3);
     await press('Finish later');
     expect(t.argsOf('setup.save')).toEqual([{ step: 3, status: 'active' }]);
-    expect(t.onHome).toHaveBeenCalledWith(expect.stringContaining('Saved your place'));
+    await waitFor(() =>
+      expect(t.onHome).toHaveBeenCalledWith(expect.stringContaining('Saved your place'))
+    );
+  });
+
+  it.each([
+    ['Start using Tagged', true],
+    ['Finish later', true],
+    ['Start using Tagged', false],
+  ])('%s leaves when that is written down, so the next screen does not ask again (answers: %s)', async (button, answers) => {
+    let settle = () => {};
+    const t = open(5, {
+      'setup.save': () =>
+        new Promise((done, fail) => {
+          settle = () => (answers ? done({}) : fail(new Error('no worker')));
+        }),
+    });
+    await title(5);
+    await press(button);
+    await waitFor(() => expect(t.argsOf('setup.save')).toHaveLength(1));
+    expect(t.onHome).not.toHaveBeenCalled();
+    // The first step does not flash by.
+    expect(screen.getByText(/Step 6 of 6/)).toBeTruthy();
+    settle();
+    await waitFor(() => expect(t.onHome).toHaveBeenCalledTimes(1));
   });
 
   it('starts over once finished, and opens on the last step for the old one after it', async () => {

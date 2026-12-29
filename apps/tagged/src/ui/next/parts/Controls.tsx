@@ -227,6 +227,15 @@ export interface MenuItem {
   onSelect: () => void;
 }
 
+/** The key an item prints: a letter (alone or with Option), space, or space with Shift. */
+function printedKey(e: KeyboardEvent): string | undefined {
+  if (e.metaKey || e.ctrlKey) return undefined;
+  if (e.key === ' ' && !e.altKey) return e.shiftKey ? '⇧space' : 'space';
+  // Option changes what a letter writes, so there the place of the key counts.
+  const letter = e.altKey ? /^Key([A-Z])$/.exec(e.code)?.[1] : e.key;
+  return letter && /^[a-z]$/i.test(letter) ? letter.toUpperCase() : undefined;
+}
+
 export function Menu({
   open,
   items,
@@ -251,6 +260,9 @@ export function Menu({
     }
   }, [open, items.length]);
 
+  const latest = useRef(items);
+  latest.current = items;
+
   useEffect(() => {
     if (!open) return;
     const el = menuRef.current;
@@ -271,9 +283,26 @@ export function Menu({
         onClose();
         return;
       }
-      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
       const list = buttons();
       if (list.length === 0) return;
+      const key = printedKey(e);
+      if (key) {
+        const item = latest.current.find((it) => it.shortcut === key);
+        // Another letter goes to the next item that starts with it.
+        const starts = list.filter((b) => b.textContent?.toUpperCase().startsWith(key));
+        const next =
+          starts[starts.indexOf(doc.activeElement as HTMLButtonElement) + 1] ?? starts[0];
+        if (!item && !next) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.repeat) return;
+        if (item) {
+          item.onSelect();
+          onClose();
+        } else next?.focus();
+        return;
+      }
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
       e.preventDefault();
       const idx = list.indexOf(doc.activeElement as HTMLButtonElement);
       const next =

@@ -5,7 +5,7 @@ import { sameTag } from '../../../domain/tags/match';
 import type { PaletteTransport } from '../../runtime-client';
 import { Button } from '../parts';
 import { Screen } from '../Screen';
-import { EmojiPicker } from './EmojiPicker';
+import { EmojiPicker, shownEmoji } from './EmojiPicker';
 
 interface TagEditorScreenProps {
   transport: PaletteTransport;
@@ -78,7 +78,7 @@ export function TagEditorScreen({
       const res = await transport.send('tags.saveMeta', {
         name: targetName,
         about: about.trim() === '' ? null : about.trim(),
-        emoji: emoji === undefined ? undefined : emoji === '' ? null : emoji,
+        emoji: shownEmoji(trimmed, emoji) || null,
         color: isNested && inheritColor ? null : color,
       });
       onDone(res.summary);

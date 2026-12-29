@@ -477,10 +477,13 @@ export function SetupView({
     });
   };
   const go = (to: number) => after(() => save({ step: to, status: 'active' }));
-  const finish = () => {
-    save({ step: 0, status: 'done' });
-    onLeave();
-  };
+  /** The banner on the next screen reads this, so it is written down first. */
+  const leave = (patch: Patch) =>
+    void transport
+      .send('setup.save', patch)
+      .catch(() => undefined)
+      .then(onLeave);
+  const finish = () => leave({ step: 0, status: 'done' });
   const next = () => (summary ? finish() : go(step + 1));
 
   return (
@@ -539,12 +542,7 @@ export function SetupView({
           <button
             type="button"
             className="btn btn-sm btn-ghost ml-auto"
-            onClick={() =>
-              after(() => {
-                save({ step, status: 'active' });
-                onLeave();
-              })
-            }
+            onClick={() => after(() => leave({ step, status: 'active' }))}
           >
             Finish later
           </button>

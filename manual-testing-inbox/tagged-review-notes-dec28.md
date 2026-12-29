@@ -18,6 +18,8 @@ The list starts with the page you are on, splits Open now from Saved, and a work
 7. In a saved page's menu (three dots) choose Archive. It leaves Saved, and a search finds it. Open it: it is back in Saved after you close it.
 8. Full page, Settings, "Not opened for half a year": Keep, Archive and Remove one page each, and undo each from the message.
 9. Full page, Settings, "Tidy your bookmarks": check that a few dates look right. Delete one you can spare, look in Chrome's bookmark manager, then undo. It is back in the same folder and place.
+10. Press Command+K on a page, then a letter from the menu (for example P). It does that at once. Command+K and X closes the tab; undo it.
+11. Make a new workspace named Travel and save it without touching the emoji. It has the emoji you saw in the form.
 
 ## Pass criteria
 

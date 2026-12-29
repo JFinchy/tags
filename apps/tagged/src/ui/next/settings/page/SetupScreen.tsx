@@ -74,9 +74,9 @@ export function SetupScreen(props: ScreenProps) {
     void transport.send('setup.save', patch).catch(() => undefined);
   };
   /** What is ticked here is not lost by leaving: it is done first, and a failure stays in view. */
-  const after = async (then: () => void) => {
+  const after = async (then: () => void | Promise<void>) => {
     if (pending.current && !(await pending.current())) return;
-    then();
+    await then();
   };
   const go = (to: number) =>
     void after(() => {
@@ -84,8 +84,9 @@ export function SetupScreen(props: ScreenProps) {
       save({ step: to, status: 'active' });
     });
   const leave = (patch: Patch, text: string) =>
-    void after(() => {
-      save(patch);
+    void after(async () => {
+      // The next screen asks whether the setup is done, so that is written down first.
+      await transport.send('setup.save', patch).catch(() => undefined);
       onHome?.(text);
     });
 

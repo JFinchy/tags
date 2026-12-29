@@ -125,7 +125,7 @@ describe('SetupView', () => {
     render(<SetupView transport={env.t} onLeave={left} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Finish later' }));
     expect(env.state()).toMatchObject({ step: 1, status: 'active' });
-    expect(left).toHaveBeenCalled();
+    await waitFor(() => expect(left).toHaveBeenCalled());
     cleanup();
     env.set({ step: 5, status: 'active' });
     render(<SetupView transport={env.t} onLeave={left} />);
@@ -168,7 +168,29 @@ describe('the shortcut step and the summary', () => {
     }
     click('Finish');
     await waitFor(() => expect(env.state()).toMatchObject({ status: 'done' }));
-    expect(left).toHaveBeenCalled();
+    await waitFor(() => expect(left).toHaveBeenCalled());
+  });
+
+  it('leaves when that is written down: the banner on the next screen reads it', async () => {
+    let written = () => {};
+    const env = fake({
+      'setup.shortcut': () => ({ shortcut: '', pressedAt: 0 }),
+      'shelf.state': () => ({ settings: { enabled: false } }),
+      'setup.save': () =>
+        new Promise<void>((r) => {
+          written = r;
+        }),
+    });
+    env.set({ step: 6, status: 'active' });
+    const left = vi.fn();
+    render(<SetupView transport={env.t} onLeave={left} />);
+    await screen.findByTestId('setup-summary');
+    click('Finish');
+    await waitFor(() => expect(env.calls.some((c) => c.op === 'setup.save')).toBe(true));
+    expect(left).not.toHaveBeenCalled();
+    expect(screen.getByTestId('setup-summary')).toBeTruthy();
+    written();
+    await waitFor(() => expect(left).toHaveBeenCalledTimes(1));
   });
 });
 

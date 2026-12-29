@@ -5,7 +5,7 @@ import type { PaletteTransport } from '../../runtime-client';
 import { Button, Tag, TagSuggest } from '../parts';
 import { Screen } from '../Screen';
 import { useTagOptions } from '../tag-source';
-import { EmojiPicker } from '../tags/EmojiPicker';
+import { EmojiPicker, shownEmoji } from '../tags/EmojiPicker';
 
 interface WorkspaceEditorScreenProps {
   transport: PaletteTransport;
@@ -93,7 +93,7 @@ export function WorkspaceEditorScreen({
         color,
         include: nextInc,
         exclude: nextExc,
-        ...(emoji !== undefined ? { emoji } : {}),
+        emoji: shownEmoji(trimmed, emoji),
       });
       onDone(existing ? `Saved ${trimmed}.` : `Created ${trimmed}.`);
     } catch {
