@@ -223,6 +223,38 @@ describe('AI', () => {
     ]);
     expect(screen.getByText(/someone else’s computer/)).toBeTruthy();
   });
+  const ollama = { server: 'ollama', url: 'http://localhost:11434/v1', granted: true };
+  it.each([
+    [{ models: [], hidden: 0, problem: 'forbidden-origin' }, /Quit it and open it again/],
+    [{ models: [], hidden: 0 }, /no model Tagged can use/],
+    [{ models: [], hidden: 2 }, /no model Tagged can use/],
+  ])('never says to choose a model when there is none to choose: %j', async (answer, text) => {
+    open('ai', {
+      'ai.status': status(),
+      'ai.set': { status: status(ollama) },
+      'ai.models': answer,
+    });
+    await press(/^Ollama/);
+    await press('Connect');
+    expect((await screen.findByRole('alert')).textContent).toMatch(text);
+    expect(screen.queryByText(/Choose a model/)).toBeNull();
+    expect(screen.queryByText(/, connected/)).toBeNull();
+    expect(screen.queryByLabelText('Model')).toBeNull();
+  });
+  it('says what is wrong when the screen is opened again, until it works', async () => {
+    let answer: object = { models: [], hidden: 0, problem: 'forbidden-origin' };
+    open('ai', {
+      'ai.status': status(ollama),
+      'ai.set': { status: status(ollama) },
+      'ai.models': () => answer,
+    });
+    await screen.findByText(/Quit it and open it again/);
+    answer = { models: ['m'], hidden: 0 };
+    await press('Connect');
+    expect(await screen.findByLabelText('Model')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText(/, connected/)).toBeTruthy();
+  });
   it.each([
     'https://api.openai.com/v1',
     'http://192.168.1.2:11434',

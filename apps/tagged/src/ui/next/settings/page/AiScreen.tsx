@@ -35,6 +35,8 @@ export function AiScreen({ transport, perms, onBack }: ScreenProps) {
   const [key, setKey] = useState('');
   /** Undefined until the server has answered. */
   const [models, setModels] = useState<{ names: string[]; hidden: number }>();
+  /** Why there is no model to choose. It stays until the app answers with one. */
+  const [problem, setProblem] = useState('');
 
   // What is being typed stays when the status is only read again.
   const saved = status ? `${status.server} ${status.url}` : '';
@@ -49,7 +51,13 @@ export function AiScreen({ transport, perms, onBack }: ScreenProps) {
   const listModels = useCallback(async () => {
     const r = await transport.send('ai.models', {});
     setModels(r.problem ? undefined : { names: r.models, hidden: r.hidden });
-    return r.problem ? problemText(r.problem) : '';
+    const wrong = r.problem
+      ? problemText(r.problem)
+      : r.models.length
+        ? ''
+        : 'Connected, but it has no model Tagged can use. Add one in the app, then connect again.';
+    setProblem(wrong);
+    return !wrong;
   }, [transport]);
   const connected = !!status && status.server !== 'off' && status.granted;
   useEffect(() => {
@@ -65,6 +73,7 @@ export function AiScreen({ transport, perms, onBack }: ScreenProps) {
     setServer(next);
     setUrl(next === status?.server ? status.url : next === 'custom' ? '' : PRESET_URLS[next]);
     setModels(undefined);
+    setProblem('');
     state.setSaid(undefined);
   };
   const connect = () => {
@@ -80,12 +89,13 @@ export function AiScreen({ transport, perms, onBack }: ScreenProps) {
       const error = await save({ server, url, ...(key ? { apiKey: key } : {}) });
       if (error) return error;
       setKey('');
-      return (await listModels()) || 'Connected. Choose a model.';
+      return (await listModels()) ? 'Connected. Choose a model.' : undefined;
     });
   };
   const without = () =>
     void state.run(async () => {
       setModels(undefined);
+      setProblem('');
       return (await save({ server: 'off' })) || 'Simple rules are used.';
     });
 
@@ -120,7 +130,7 @@ export function AiScreen({ transport, perms, onBack }: ScreenProps) {
         >
           <b>
             {SERVERS[id][0]}
-            {connected && status.server === id ? ', connected' : ''}
+            {connected && !problem && status.server === id ? ', connected' : ''}
           </b>
           <span className="soft small">{SERVERS[id][1]}</span>
         </button>
@@ -178,6 +188,8 @@ export function AiScreen({ transport, perms, onBack }: ScreenProps) {
       )}
       {status.server !== 'off' && !status.granted ? (
         <p role="alert">{problemText('reconnect')}</p>
+      ) : problem ? (
+        <p role="alert">{problem}</p>
       ) : null}
       {status.server !== 'off' && status.server === server && names.length ? (
         <Pick

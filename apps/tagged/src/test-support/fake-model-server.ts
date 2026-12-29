@@ -42,6 +42,8 @@ export interface FakeModelServer {
   thinking: false | 'silent' | 'cut-off';
   /** A server that answers 400 to a request naming `reasoning_effort`. */
   rejectsEffort: boolean;
+  /** Ollama without `OLLAMA_ORIGINS`: lists answer (Chrome names no origin on GET), the rest is 403. */
+  refusesOrigin: boolean;
   /** The assistant's content for a chat request, by the schema name it asks for. */
   replies: Record<string, unknown>;
   models: string[];
@@ -59,6 +61,7 @@ export async function startFakeModelServer(): Promise<FakeModelServer> {
     delayMs: 0,
     thinking: false as FakeModelServer['thinking'],
     rejectsEffort: false,
+    refusesOrigin: false,
     models: ['fake-small', 'fake-big'],
     ollama: null as FakeModelServer['ollama'],
     replies: {
@@ -80,6 +83,7 @@ export async function startFakeModelServer(): Promise<FakeModelServer> {
       });
       const json = { 'content-type': 'application/json' };
       const remote = { remote_host: 'https://ollama.com:443', remote_model: 'elsewhere' };
+      if (state.refusesOrigin && req.method === 'POST') return void res.writeHead(403).end();
       if (req.url?.startsWith('/api/')) {
         if (!state.ollama) return void res.writeHead(404, json).end('{}');
         const known = state.ollama;

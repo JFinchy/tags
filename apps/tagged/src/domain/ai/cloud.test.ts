@@ -14,6 +14,7 @@ beforeAll(async () => {
 afterAll(() => server.close());
 beforeEach(() => {
   server.mode = 'ok';
+  server.refusesOrigin = false;
   server.seen.length = 0;
   server.models = ['fake-small', 'gpt-oss:120b-cloud', 'kimi:cloud', 'renamed', 'shown'];
   server.ollama = { renamed: { inTags: true }, shown: { inShow: true } };
@@ -84,6 +85,20 @@ describe('models that run elsewhere', () => {
     expect(await e.ai.models()).toEqual({ models: [], hidden: 0, problem: 'bad-reply' });
     await expect(run()).rejects.toMatchObject({ code: 'bad-reply' });
     expect(chats()).toHaveLength(0);
+  });
+
+  it.each([
+    'ollama',
+    'custom',
+  ] as const)('an Ollama that refuses Tagged is said to refuse, not to be empty (%s)', async (kind) => {
+    await connect('fake-small', kind);
+    server.refusesOrigin = true;
+    expect(await e.ai.models()).toEqual({ models: [], hidden: 0, problem: 'forbidden-origin' });
+    await expect(run()).rejects.toMatchObject({ code: 'forbidden-origin' });
+    expect(chats()).toHaveLength(0);
+    // Started again with the setting, it works at once.
+    server.refusesOrigin = false;
+    expect((await e.ai.models()).models).toEqual(['fake-small']);
   });
 
   it('a model the server does not have is not called', async () => {

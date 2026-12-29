@@ -8,7 +8,8 @@ const PROBLEM: Record<AiProblem, string> = {
   unreachable: 'The local AI server did not answer. Is it running?',
   timeout: 'The model took too long.',
   cancelled: 'Cancelled.',
-  'forbidden-origin': 'The server refused Tagged. Add the origin shown in Settings > Local AI.',
+  'forbidden-origin':
+    'The AI app is running but refused Tagged. Allow Tagged as shown in the AI settings. Quit it and open it again if you already have: it only reads that when it starts.',
   unauthorized: 'The server refused the API key.',
   redirect: 'The server tried to redirect, so Tagged stopped.',
   'too-large': 'The reply was too large.',

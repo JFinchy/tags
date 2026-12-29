@@ -247,7 +247,9 @@ export function createLocalClient(deps: LocalDeps) {
             try {
               if (isRemoteEntry(await ask('/api/show', { model: id }))) drop(id);
             } catch (e) {
-              if (signal?.aborted) throw e;
+              // Refused for one is refused for all: the person can put that right, so it is said.
+              if (signal?.aborted || (e instanceof AiError && e.code === 'forbidden-origin'))
+                throw e;
               // Cannot tell where it runs, so it is not offered.
               local.delete(id);
             }
