@@ -16,7 +16,7 @@ export default defineConfig({
   },
   dev: {
     server: {
-      // Pinned off 3000/3010 (web app / Tag Manager extension) to avoid collisions.
+      // Pinned: 3030 is Tagged.
       port: 3020,
     },
   },
@@ -29,7 +29,6 @@ export default defineConfig({
     name: 'No Twins - Stop Duplicate Tabs',
     description:
       'Closes duplicate tabs automatically, without yanking you across windows to do it.',
-    version: '0.2.0',
     icons: {
       16: 'icon-16.png',
       32: 'icon-32.png',

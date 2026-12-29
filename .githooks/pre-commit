@@ -40,8 +40,7 @@ root=$(git rev-parse --show-toplevel)
 cd "$root" || exit 1
 staged=$(git diff --cached --name-only --diff-filter=ACMR)
 
-# Legacy prototypes are not gated (see CLAUDE.md).
-relevant=$(printf '%s\n' "$staged" | grep -E '\.(ts|tsx|js|json)$' | grep -vE '^apps/(extension|web)/')
+relevant=$(printf '%s\n' "$staged" | grep -E '\.(ts|tsx|js|json)$')
 
 if [ -n "$relevant" ]; then
   echo "pre-commit: biome check"

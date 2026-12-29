@@ -62,6 +62,7 @@ export default defineConfig({
     plugins: [noRemoteRuntime, smallerStyles],
   }),
   modules: ['@wxt-dev/module-react'],
+  zip: { name: 'tagged' },
   react: {
     vite: {
       jsxRuntime: 'automatic',
@@ -69,7 +70,7 @@ export default defineConfig({
   },
   dev: {
     server: {
-      // 3000 web app, 3010 legacy extension, 3020 No Twins.
+      // 3020 is No Twins.
       port: 3030,
     },
   },
@@ -119,7 +120,6 @@ export default defineConfig({
   manifest: {
     name: 'Tagged',
     description: 'Tabs you can find again: stash to bookmarks, tag, and jump.',
-    version: '0.0.1',
     // The new interface (docs/reset/mockups/2026-12-ui-v2.html) draws tags with `clip-path: shape()`
     // and uses the styleable select (`appearance: base-select`): both arrived in Chrome 135.
     minimum_chrome_version: '135',

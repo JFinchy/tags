@@ -13,8 +13,6 @@ env:
   # A global DEBUG=* makes Playwright and the Tailwind CLI write huge logs.
   DEBUG: ''
   TURBO_TELEMETRY_DISABLED: '1'
-  # Packages that are green and gated. apps/extension and apps/web are legacy
-  # (see docs/reset/2026-12-reset-proposal.md §7.8) and join when rebuilt.
   GATED: --filter=@tag-manager/core --filter=@tag-manager/ui --filter=@tag-manager/no-twins --filter=@tag-manager/url --filter=@tag-manager/tagged
 
 jobs:

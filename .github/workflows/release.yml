@@ -1,0 +1,76 @@
+name: Release
+
+# How to make one: RELEASING.md
+on:
+  push:
+    tags: ['tagged-v*', 'no-twins-v*']
+
+permissions:
+  contents: read
+
+env:
+  DEBUG: ''
+  TURBO_TELEMETRY_DISABLED: '1'
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      app: ${{ steps.check.outputs.app }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      # No cache: what is published is built only from this commit and the lockfile.
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+      - name: The commit is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - run: pnpm install --frozen-lockfile
+      - id: check
+        name: The tag, package.json and changelog agree
+        run: node .github/release.mjs check "$GITHUB_REF_NAME"
+      - name: Checks
+        run: pnpm turbo run type-check lint test build --filter="@tag-manager/$APP..."
+        env:
+          APP: ${{ steps.check.outputs.app }}
+      - name: Permissions, and no test hooks
+        if: steps.check.outputs.app == 'tagged'
+        run: pnpm turbo run test:manifest --filter=@tag-manager/tagged
+      - name: Zip
+        run: |
+          pnpm --filter "@tag-manager/$APP" run zip
+          node .github/release.mjs pack "$GITHUB_REF_NAME"
+        env:
+          APP: ${{ steps.check.outputs.app }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+
+  # Only this job can write, and it runs no code from the packages.
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: release
+          path: release
+      - name: Make the GitHub release
+        run: |
+          case "$VERSION" in 0.*) pre=--prerelease ;; *) pre= ;; esac
+          gh release create "$GITHUB_REF_NAME" release/*.zip release/*.sha256 \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TITLE $VERSION" --notes-file release/notes.md $pre
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          TITLE: ${{ needs.build.outputs.app == 'tagged' && 'Tagged' || 'No Twins' }}

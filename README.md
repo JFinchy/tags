@@ -1,67 +1,43 @@
-# Tag Manager
+# Tagged and No Twins
 
-> **Organize your browser tabs with Workspaces, Categories, and Tags.**
+Two Chrome extensions for people with too many tabs.
 
-Tag Manager is a powerful browser extension that brings sanity to your browsing experience. By implementing a three-tier hierarchy (Workspaces > Categories > Tags), it helps you manage context switching, reduce memory usage, and keep your digital life organized.
+- **[Tagged](apps/tagged)** finds, tags, saves and reopens your tabs, bookmarks and saved pages from one place. It is in testing and not in the Chrome Web Store yet. [Guide](docs/guide/README.md)
+- **[No Twins](apps/no-twins)** stops duplicate tabs. It is in the [Chrome Web Store](https://chromewebstore.google.com/detail/no-twins-stop-duplicate-t/eoaeamkgdgnmfgfdkkmffhmpncfjidfo).
 
-This repository is a monorepo containing the browser extension and a web-based companion/prototyping app.
+Your tabs, tags and notes stay on your computer. There is no account and no server.
 
-## 🚀 Key Features
+## Install Tagged
 
-- **🏷️ Tag Manager:** A unified interface to manage tags, assign them to tabs, and organize your content.
-- **🗂️ Workspace Manager:** Group your tabs into distinct contexts (e.g., "Work", "Personal", "Research") to separate concerns and reduce clutter.
-- **🔍 Advanced Tab Search:** Find any tab instantly using powerful filters (e.g., `term -exclude`), visual chips, and fuzzy search.
-- **⚡ Smart Suggestions:** AI-powered tag recommendations based on URL patterns and page content.
-- **💻 Developer Mode:** Tools for managing localhost paths and browser storage for web developers.
+You need Chrome 135 or newer.
 
-## 📂 Project Structure
+1. Download `tagged-<version>-chrome.zip` from [Releases](../../releases) and unzip it into a folder you will keep, such as `~/Extensions/tagged`.
+2. Open `chrome://extensions` and turn on **Developer mode**.
+3. Choose **Load unpacked** and pick that folder.
+4. Press ⌥T (Alt+T).
 
-This project uses [Turborepo](https://turbo.build/) to manage the following applications and packages:
+**To update:** replace what is in that same folder with the new version, then press the reload arrow on Tagged in `chrome://extensions`. Keep the folder where it is: Chrome ties your data to its location. Before an update, save a copy in Settings, **Back up, import and reset**.
 
-- **`apps/extension`**: The browser extension (built with [WXT](https://wxt.dev/)).
-- **`apps/web`**: A [Next.js](https://nextjs.org/) web application used for rapid prototyping of UI components and features.
-- **`packages/core`**: Shared business logic, types, and services.
-- **`packages/ui`**: Shared React components (Tailwind + DaisyUI).
-- **`packages/config`**: Shared configurations (Tailwind, TypeScript, etc.).
+Versions before 1.0 are for testing. Anything can change between them.
 
-## 📖 Documentation
+## Develop
 
-- **[Getting Started](./docs/getting-started.md)**: Setup guide for developers.
-- **[Project Overview](./docs/overview.md)**: Detailed breakdown of features, concepts, and UX.
-- **[Architecture](./docs/architecture.md)**: Technical deep dive into the system design.
-- **[Roadmap](./docs/roadmap.md)**: Current status and future plans.
-- **[Quick Reference](./docs/quick-reference.md)**: Handy commands and tips.
-- **[Changelog](./docs/changelog.md)**: History of changes.
+Node 24 and pnpm (see `.nvmrc` and `package.json`).
 
-## 🛠️ Quick Start
+```bash
+pnpm install
+pnpm dev:tagged        # or dev:no-twins
+pnpm turbo run type-check lint test build
+pnpm e2e:install       # once
+pnpm test:e2e
+```
 
-1.  **Install dependencies:**
-    ```bash
-    pnpm install
-    ```
+| Folder | What it is |
+| --- | --- |
+| `apps/tagged`, `apps/no-twins` | The extensions, built with [WXT](https://wxt.dev/) |
+| `packages/url` | Comparing addresses and matching site rules |
+| `packages/core`, `packages/ui` | Shared by No Twins |
+| `docs/guide` | How to use Tagged |
+| `docs/reset` | Plans, and the prototype the tests compare against |
 
-2.  **Run the extension in development mode (Chrome):**
-    ```bash
-    pnpm ext:dev:chrome
-    ```
-    This will build the extension and launch a dedicated Chrome instance with it installed.
-
-3.  **Run the web prototype:**
-    ```bash
-    pnpm web:dev
-    ```
-    Open [http://localhost:3000](http://localhost:3000) to view the feature prototypes.
-
-## 🧪 Prototyping
-
-We use the web application (`apps/web`) to prototype complex UI interactions before moving them to the extension. You can find these prototypes in `apps/web/src/app/prototype`:
-- **Tag Manager**: `/prototype/tag-manager`
-- **Workspace Manager**: `/prototype/workspace-manager`
-
-## 🤝 Contributing
-
-Please read the [Roadmap](./docs/roadmap.md) to see what we are currently working on.
-
----
-
-*Built with [WXT](https://wxt.dev/), [React](https://react.dev/), [Tailwind CSS](https://tailwindcss.com/), and [DaisyUI](https://daisyui.com/).*
+[RELEASING.md](RELEASING.md) says how a version is made.

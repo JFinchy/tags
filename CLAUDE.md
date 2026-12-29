@@ -10,7 +10,9 @@ data-safety rules in §7.16). `docs/reset/mockups/` is the UI reference.
 - `apps/tagged`: the rebuild (WXT + React 19 + Tailwind 4 + DaisyUI 5). Gated in CI. Domain code in
   `src/domain/**` takes a `ChromeApi` (`src/platform/chrome-api.ts`) and never imports `browser`
   (Biome enforces it); tests use the in-memory fake, held to Chrome's behaviour by the contract suite.
-- `apps/extension`, `apps/web`: legacy v0 prototypes (tag `legacy-v0`), not gated.
+
+The first extension and web app were removed in December 2026; they are in the history (tag `legacy-v0`).
+How a version is made: `RELEASING.md`.
 
 ## Commands
 
@@ -42,7 +44,7 @@ Biome 2 config is the root `biome.json`, which extends
 ## Pre-commit hook
 
 `.githooks/pre-commit` (installed by `pnpm install` via `prepare`) refuses files over 10 MB, then,
-only if staged `.ts/.tsx/.js/.json` files outside `apps/extension` and `apps/web` exist, runs Biome on
+only if staged `.ts/.tsx/.js/.json` files exist, runs Biome on
 them and `turbo type-check` for each staged gated package (core, ui, url, no-twins, tagged), plus
 `lint:root` when `tests/` or a root config is staged. Doc-only commits skip all of it. It adds the
 mise shims to PATH when they exist (GUI git clients) and checks the working-tree files, so stage what

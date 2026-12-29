@@ -1,6 +1,6 @@
 {
   "name": "@tag-manager/tagged",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
   "description": "Tagged: tab and bookmark manager (WXT + React 19 + Tailwind 4 + DaisyUI 5)",
   "type": "module",
@@ -8,6 +8,7 @@
     "build": "NODE_ENV=production wxt build",
     "build:e2e": "NODE_ENV=production wxt build --mode e2e",
     "dev": "wxt",
+    "zip": "NODE_ENV=production wxt zip",
     "type-check": "tsc --noEmit",
     "lint": "biome check .",
     "test": "vitest run",
