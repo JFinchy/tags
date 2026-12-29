@@ -97,13 +97,6 @@ export function TagEditorScreen({
     <Screen title={existing ? `Edit #${existing.name}` : 'New tag'} onBack={onBack}>
       <form
         className="tags-form"
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            e.preventDefault();
-            e.stopPropagation();
-            onBack();
-          }
-        }}
         onSubmit={(e) => {
           e.preventDefault();
           void save();

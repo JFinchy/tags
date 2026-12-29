@@ -20,6 +20,8 @@ The list starts with the page you are on, splits Open now from Saved, and a work
 9. Full page, Settings, "Tidy your bookmarks": check that a few dates look right. Delete one you can spare, look in Chrome's bookmark manager, then undo. It is back in the same folder and place.
 10. Press Command+K on a page, then a letter from the menu (for example P). It does that at once. Command+K and X closes the tab; undo it.
 11. Make a new workspace named Travel and save it without touching the emoji. It has the emoji you saw in the form.
+12. Open Tags, then New tag, and press Escape: you are back at your tags, and Tagged stays open. Do it again with the left arrow. Open a tag to edit it and press the left arrow in its name: only the cursor moves.
+13. Quit Ollama and open it without `OLLAMA_ORIGINS`, then press Connect in Settings, AI: it says that Ollama refused Tagged, not "Connected".
 
 ## Pass criteria
 

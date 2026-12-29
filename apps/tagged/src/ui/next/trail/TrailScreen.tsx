@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import type { TabListItem } from '../../../domain/tabs/list';
 import type { From, TrailRow } from '../../../domain/trail/trail';
 import type { PaletteTransport } from '../../runtime-client';
@@ -57,17 +56,6 @@ export function TrailScreen({
     ['tabs', 'saved', 'sites', 'history'],
     of
   );
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.isComposing) return;
-      e.preventDefault();
-      e.stopPropagation();
-      onBack();
-    };
-    // Before the frame, which would close the whole dialog.
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [onBack]);
 
   if (!value) {
     return (

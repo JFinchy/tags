@@ -30,18 +30,6 @@ export function TagChangePanel({ transport, mode, tag, onBack, onDone }: TagChan
     else selectRef.current?.focus();
   }, [mode]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        onBack();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onBack]);
-
   const unchanged = mode === 'rename' && to.trim() === tag.name;
 
   const runPreview = async () => {

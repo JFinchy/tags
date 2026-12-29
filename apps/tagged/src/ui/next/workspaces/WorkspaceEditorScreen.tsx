@@ -113,13 +113,6 @@ export function WorkspaceEditorScreen({
     <Screen title={existing ? `Edit ${existing.name}` : 'New workspace'} onBack={onBack}>
       <form
         className="ws-form"
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            e.preventDefault();
-            e.stopPropagation();
-            onBack();
-          }
-        }}
         onSubmit={(e) => {
           e.preventDefault();
           void save();

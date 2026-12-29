@@ -70,7 +70,7 @@ export function TagPickerScreen({
   const suggested = [...new Set(offers.flatMap((o) => o.tags))].filter((n) => !draft.includes(n));
 
   return (
-    <Screen title="Add tags" onBack={onBack}>
+    <Screen title="Add tags" onBack={onBack} unsaved={draft.length > 0}>
       <div className="tabs-form">
         <p className="soft">
           To {targets.length === 1 ? `“${targets[0]!.title}”` : `${targets.length} pages`}
