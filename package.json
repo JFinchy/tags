@@ -1,6 +1,7 @@
 {
 	"name": "tag-manager",
 	"private": true,
+	"license": "SEE LICENSE IN LICENSE.md",
 	"description": "Tagged and No Twins: Chrome extensions for people with too many tabs",
 	"version": "0.1.0",
 	"scripts": {

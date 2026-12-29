@@ -9,7 +9,6 @@ import type { Scenario } from './scenario';
 
 // Every file in scenarios/ runs: one cannot be written and then forgotten.
 const folder = path.join(__dirname, 'scenarios');
-const beans = path.join(__dirname, '../../.beans');
 const files = readdirSync(folder).filter((f) => f.endsWith('.ts'));
 const scenarios = files.map((f) => require(path.join(folder, f)).scenario as Scenario);
 
@@ -46,10 +45,6 @@ test('the list of allowed differences is well formed and names real scenarios', 
     // One for a size or theme that never runs would never be found stale.
     if (d.size) expect(of?.sizes, d.scenario).toContain(d.size);
     if (d.theme) expect(of?.themes, d.scenario).toContain(d.theme);
-    expect(
-      readdirSync(beans).some((f) => f.startsWith(`${d.ticket}--`)),
-      d.ticket
-    ).toBe(true);
   }
 });
 

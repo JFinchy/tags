@@ -1,5 +1,5 @@
 /**
- * The `ui.next` switch: which interface the pages start (docs/reset/2026-12-ui-plan.md, UI-6). The
+ * The `ui.next` switch: which interface the pages start (UI-6). The
  * new one, unless the person went back to the old one on this device, which stores exactly
  * `false`. In `storage.local`: each device chooses for itself. Reset forgets the choice; export and
  * import leave it out. It goes when the old interface does (`tags-36s6`).

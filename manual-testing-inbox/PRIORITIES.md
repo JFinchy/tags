@@ -96,6 +96,5 @@
 - [ ] Tagged UI-12 Your week and key tips: the Monday line, the screen, a key after three clicks (compare with What to try: Your week) - see `tagged-ui12-your-week.md`
 - [ ] Tagged UI-5 theme picker and workspace tint (compare with Settings: Color themes) - see `tagged-ui5-colors.md`
 - [ ] Tagged UI-0 prototype as the test reference: what `?release=1` hides - see `tagged-ui0-prototype-reference.md`
-- [ ] Memory experiment: one command, about an hour on a quiet computer - see `memory-experiment.md`
 
 ## Backlog (passed)

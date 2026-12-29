@@ -1,8 +1,8 @@
 # Tagged monorepo
 
-pnpm + Turborepo. The spec for the current rebuild is
-`docs/reset/2026-12-reset-proposal.md` (milestones in §7.3, testing in §7.8,
-data-safety rules in §7.16). `docs/reset/mockups/` is the UI reference.
+pnpm + Turborepo. `docs/reset/mockups/2026-12-ui-v2.html` is the reference for how each screen of
+Tagged looks and reads, and the shared tests compare against it. Notes such as "§7.16" and ids such
+as `tags-1k0r` in comments point to planning documents and tickets that are not in this repository.
 
 - `apps/no-twins`: shipped duplicate-tab extension (WXT). Gated in CI.
 - `packages/core`, `packages/ui`: shared code. Gated in CI.
@@ -11,7 +11,7 @@ data-safety rules in §7.16). `docs/reset/mockups/` is the UI reference.
   `src/domain/**` takes a `ChromeApi` (`src/platform/chrome-api.ts`) and never imports `browser`
   (Biome enforces it); tests use the in-memory fake, held to Chrome's behaviour by the contract suite.
 
-The first extension and web app were removed in December 2026; they are in the history (tag `legacy-v0`).
+The first extension and web app were removed in December 2026; they are in the history.
 How a version is made: `RELEASING.md`.
 
 ## Commands

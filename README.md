@@ -38,6 +38,16 @@ pnpm test:e2e
 | `packages/url` | Comparing addresses and matching site rules |
 | `packages/core`, `packages/ui` | Shared by No Twins |
 | `docs/guide` | How to use Tagged |
-| `docs/reset` | Plans, and the prototype the tests compare against |
+| `docs/reset/mockups` | The prototype the tests compare against |
 
 [RELEASING.md](RELEASING.md) says how a version is made.
+
+## License
+
+[PolyForm Shield 1.0.0](LICENSE.md). You may use, change and share this code, also at work, but not to make a product that competes with Tagged or No Twins. This makes it source available, not open source. The license text is what counts, not this summary.
+
+The Instrument Sans font has [its own license](apps/tagged/src/ui/next/fonts/OFL.txt).
+
+## History
+
+This history was tidied before the code became public: each commit stands for a pull request or a larger step, and planning notes were left out. Commits before the last few may therefore not build or pass every check.

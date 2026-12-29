@@ -63,8 +63,8 @@ jobs:
             test-results/
           retention-days: 14
 
-  # The prototype is the reference for the new interface (docs/reset/2026-12-ui-plan.md,
-  # "The prototype is the test"). File pages only: no build, no network. About 3 minutes.
+  # The prototype is the reference for the new interface (docs/reset/mockups).
+  # File pages only: no build, no network. About 3 minutes.
   prototype:
     name: Prototype checks
     runs-on: ubuntu-24.04
@@ -78,7 +78,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
-      - name: Every screen has a ticket, and the prototype has its fingerprint
+      - name: The list of screens is complete, and the prototype has its fingerprint
         run: node docs/reset/mockups/2026-12-ui-screens.check.mjs
       - name: Prototype behavior
         run: node docs/reset/mockups/2026-12-ui-v2.check.mjs "$RUNNER_TEMP/prototype-pictures/check"

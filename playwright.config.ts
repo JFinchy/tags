@@ -3,7 +3,7 @@ import { defineConfig } from '@playwright/test';
 /**
  * Extension e2e: real Chromium with the built extension loaded, one test at a
  * time (each test launches its own persistent context). Headless by default;
- * set HEADED=1 to watch. See docs/reset/2026-12-reset-proposal.md §7.8.
+ * set HEADED=1 to watch.
  *
  * Build first: `pnpm test:e2e:no-twins` builds No Twins, then runs this.
  * The `web` project returns when apps/web builds again (M5).

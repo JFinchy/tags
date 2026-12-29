@@ -51,7 +51,7 @@ const smallerStyles = {
   },
 };
 
-/** The only suggested key (ui-plan, decision 4). Chrome drops it if another extension has it. */
+/** The only suggested key. Chrome drops it if another extension has it. */
 const OPEN_KEY = { default: 'Alt+T' };
 
 export default defineConfig({

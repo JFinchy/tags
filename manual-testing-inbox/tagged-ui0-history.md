@@ -1,7 +1,7 @@
 # Tagged UI-0: History log and undo
 
 Branch: `feat/ui0-history`
-Files changed: `docs/reset/2026-12-history-design.md`, `apps/tagged/src/domain/history/{types,store,tags-adapter}.ts`, `apps/tagged/src/domain/history/history.test.ts`, `apps/tagged/src/background/{access,messages}.ts`
+Files changed: `apps/tagged/src/domain/history/{types,store,tags-adapter}.ts`, `apps/tagged/src/domain/history/history.test.ts`, `apps/tagged/src/background/{access,messages}.ts`
 
 ## What to verify
 

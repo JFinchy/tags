@@ -21,7 +21,7 @@ itself is part of the system under test.
 - **Pass:** move its line to **Backlog** at the bottom of `PRIORITIES.md`
   (dated). Leave the detail file in place as the record of what was verified
   and how. The feature record itself lives in
-  `docs/reset/2026-12-reset-proposal.md` until a `FEATURES.md` exists.
+  the changelog of the app.
 - **Fail:** leave the line in its tier with a one-line note on what broke,
   pointing at the detail file. Fix it on the originating branch, re-merge,
   re-test.
