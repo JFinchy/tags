@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The layout buttons in Tabs look right from the start, not only after you opened Site.
+
 ## 0.1.0
 
 The first version to download. Tagged finds, tags, saves and reopens tabs, bookmarks and saved pages.
