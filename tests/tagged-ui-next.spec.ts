@@ -70,6 +70,17 @@ for (const file of ['tagged.html', 'popup.html']) {
   });
 }
 
+test('the layout buttons have their looks before any other screen was opened', async ({
+  harness,
+  extensionId,
+}) => {
+  await setSwitch(harness, true);
+  const page = await openExtensionPage(harness, extensionId, 'tagged.html');
+  const pressed = page.locator('.seg button[aria-pressed="true"]').first();
+  await expect(pressed).toHaveCSS('height', '24px');
+  await expect(page.locator('.seg').first()).toHaveCSS('padding', '2px');
+});
+
 test('in-page dialog, switch off: the old palette, and nothing new is loaded', async ({
   context,
   harness,
