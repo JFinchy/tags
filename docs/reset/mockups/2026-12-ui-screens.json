@@ -1,7 +1,7 @@
 {
   "about": "Every screen of the prototype, the id of the work that built it, and the shared test that compares both. Checked by 2026-12-ui-screens.check.mjs.",
   "prototype": "2026-12-ui-v2.html",
-  "sha256": "4b2f1f424e34256b5541ecc6c8d82f2e7c0e14be58b2bc7331c86765fb7ea9dc",
+  "sha256": "e0c402c2ee8bd0549b5e55f66ca25f0ab4dc033fdcd8f253db778e2e173f0fdb",
  "withoutSharedTest": 47,
   "allowedDifferences": [],
   "screens": [

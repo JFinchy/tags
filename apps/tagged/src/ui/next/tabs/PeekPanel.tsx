@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { TagColor } from '../../../domain/db';
 import type { TabListItem } from '../../../domain/tabs/list';
+import { problemText, sourceText } from '../../ai-problem';
 import type { PaletteTransport } from '../../runtime-client';
 import { Icon } from '../icons';
 import { Button, Tag } from '../parts';
@@ -49,6 +50,11 @@ export function PeekPanel({
   const [data, setData] = useState<PeekData | undefined>();
   const [summary, setSummary] = useState<string | undefined>();
   const [summarising, setSummarising] = useState(false);
+  /** Something can sum this page up: it has saved text, and there is AI. */
+  const [canSum, setCanSum] = useState(false);
+  const [wrong, setWrong] = useState('');
+  /** Who wrote the summary. */
+  const [by, setBy] = useState('');
   const [failed, setFailed] = useState(false);
   const aliveRef = useRef(true);
 
@@ -66,6 +72,8 @@ export function PeekPanel({
   useEffect(() => {
     setData(undefined);
     setSummary(undefined);
+    setCanSum(false);
+    setWrong('');
     setFailed(false);
     if (!key || !url) {
       return;
@@ -81,8 +89,11 @@ export function PeekPanel({
     );
     transport.send('ai.summary', { url }).then(
       (res) => {
-        if (alive && res?.available && 'text' in res && typeof res.text === 'string') {
+        if (!alive || !res?.available) return;
+        setCanSum(true);
+        if (typeof res.text === 'string') {
           setSummary(res.text);
+          setBy(sourceText(res.source, res.model));
         }
       },
       () => undefined
@@ -97,15 +108,20 @@ export function PeekPanel({
   const summarise = () => {
     if (!url || summarising) return;
     setSummarising(true);
+    setWrong('');
     transport
       .send('ai.summarise', { url, requestId: crypto.randomUUID() })
       .then(
         (res) => {
-          if (aliveRef.current && res?.available && 'text' in res && typeof res.text === 'string') {
+          if (!aliveRef.current) return;
+          if (typeof res?.text === 'string') {
             setSummary(res.text);
-          }
+            setBy(sourceText(res.source, res.model));
+          } else setWrong(res?.problem ? problemText(res.problem) : 'It could not be summed up.');
         },
-        () => undefined
+        () => {
+          if (aliveRef.current) setWrong('It could not be summed up.');
+        }
       )
       .finally(() => {
         if (aliveRef.current) setSummarising(false);
@@ -154,7 +170,7 @@ export function PeekPanel({
 
           {summary ? (
             <p className="peek-desc" dir="auto">
-              {summary}
+              {summary} <small className="soft">{by}.</small>
             </p>
           ) : data?.description ? (
             <p className="peek-desc" dir="auto">
@@ -164,11 +180,12 @@ export function PeekPanel({
             <p className="peek-desc">No description saved for this page yet.</p>
           )}
 
-          {!summary ? (
-            <div>
+          {!summary && canSum ? (
+            <div aria-live="polite">
               <Button disabled={summarising} onClick={summarise}>
                 {summarising ? 'Summarising…' : 'Summarise'}
               </Button>
+              {wrong ? <p className="small">{wrong}</p> : null}
             </div>
           ) : null}
 

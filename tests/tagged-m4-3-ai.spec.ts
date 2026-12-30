@@ -132,4 +132,31 @@ test.describe('with the loopback host granted', () => {
     await app.getByRole('button', { name: 'Undo' }).click();
     await expect.poll(async () => (await tabs()).length).toBe(2);
   });
+
+  test('Set up AI says it is ready, and trying it asks the model about a made-up page', async () => {
+    await harness.page.evaluate(() => chrome.storage.local.set({ 'ui.next': true }));
+    await harness.request('ai.set', { server: 'custom', url: model.url, model: '' });
+    const app = await launched.context.newPage();
+    const openScreen = async () => {
+      await app.goto('about:blank');
+      await app.goto(`chrome-extension://${launched.extensionId}/tagged.html#settings?spot=ai`);
+    };
+    await openScreen();
+    await expect(app.getByRole('heading', { name: 'Your AI app is connected' })).toBeVisible();
+    await app.getByLabel('Model').selectOption('fake-small');
+    await expect(app.getByRole('heading', { name: 'AI is ready' })).toBeVisible();
+    model.seen.length = 0;
+    await app.getByRole('button', { name: 'Try it' }).click();
+    await expect(app.getByText(/It works\..*from-model\. From fake-small/)).toBeVisible();
+    expect(model.chats()).toHaveLength(1);
+    expect(model.chats()[0]?.body).toContain('Lemon cake');
+
+    // The app is closed, then opened again: coming back is enough.
+    model.models = [];
+    await openScreen();
+    await expect(app.getByRole('heading', { name: /has no model/ })).toBeVisible();
+    model.models = ['fake-small'];
+    await app.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(app.getByRole('heading', { name: 'AI is ready' })).toBeVisible();
+  });
 });

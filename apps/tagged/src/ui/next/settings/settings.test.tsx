@@ -257,3 +257,23 @@ describe('closing idle tabs', () => {
     expect(await screen.findByText('That tab is not open any more.')).toBeTruthy();
   });
 });
+
+describe('the AI row says how AI is set', () => {
+  const ai = { server: 'ollama', url: '', model: 'small', hasKey: false, granted: true };
+  const none = { prompt: false, summary: false };
+  it.each([
+    [{ ...ai, builtin: none }, 'small'],
+    [{ ...ai, model: '', builtin: none }, 'Choose a model'],
+    [{ ...ai, granted: false, builtin: none }, 'Not connected'],
+    [{ ...ai, server: 'off', builtin: none }, 'Not set up'],
+    [{ ...ai, server: 'off', builtin: { ...none, prompt: true } }, 'Chrome’s own'],
+  ])('%j', async (status, says) => {
+    open(undefined, { 'ai.status': status }, { surface: 'full-tab' });
+    expect(await screen.findByText(says)).toBeTruthy();
+  });
+  it('is not asked for over a website', async () => {
+    const t = open(undefined, {}, { surface: 'popover' });
+    await screen.findByText('Suggests tags and what to keep');
+    expect(t.argsOf('ai.status')).toEqual([]);
+  });
+});

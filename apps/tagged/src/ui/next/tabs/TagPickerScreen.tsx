@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { TabListItem } from '../../../domain/tabs/list';
+import { problemText, sourceText } from '../../ai-problem';
 import type { PaletteTransport } from '../../runtime-client';
 import { Button, Tag, TagSuggest } from '../parts';
 import { Screen } from '../Screen';
@@ -69,6 +70,13 @@ export function TagPickerScreen({
 
   const suggested = [...new Set(offers.flatMap((o) => o.tags))].filter((n) => !draft.includes(n));
 
+  const model = offers.find((o) => o.kind === 'model');
+  const from = model?.problem
+    ? problemText(model.problem)
+    : model?.tags.some((n) => suggested.includes(n))
+      ? `${sourceText(model.source, model.model)}.`
+      : '';
+
   return (
     <Screen title="Add tags" onBack={onBack} unsaved={draft.length > 0}>
       <div className="tabs-form">
@@ -121,6 +129,7 @@ export function TagPickerScreen({
             ))}
           </div>
         ) : null}
+        <output className="soft small">{from}</output>
 
         <div className="tabs-form-row">
           <Button
