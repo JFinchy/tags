@@ -22,6 +22,7 @@ import { fakePerms, fakeTransport } from '../../fake-transport';
 import type { ScreenId, ScreenProps } from '../kit';
 import { SettingsScreen } from '../SettingsScreen';
 import { pages } from '.';
+import { allowCommand } from './AiSteps';
 import { BATCH, OLD, sortTab } from './KeepScreen';
 
 afterEach(cleanup);
@@ -216,8 +217,8 @@ describe('AI', () => {
     const key = screen.getByLabelText<HTMLInputElement>(/^Key/);
     fireEvent.change(key, { target: { value: 'sk-1' } });
     await asksInTheClick(perms, await button('Connect'));
-    await screen.findByText('Connected. Choose a model.');
-    expect(key.value).toBe('');
+    await screen.findByText('Choose a model to finish.');
+    expect(screen.queryByLabelText(/^Key/)).toBeNull();
     expect(s.argsOf('ai.set')).toEqual([
       { server: 'custom', url: 'http://localhost:9/v1', apiKey: 'sk-1' },
     ]);
@@ -225,9 +226,10 @@ describe('AI', () => {
   });
   const ollama = { server: 'ollama', url: 'http://localhost:11434/v1', granted: true };
   it.each([
-    [{ models: [], hidden: 0, problem: 'forbidden-origin' }, /Quit it and open it again/],
-    [{ models: [], hidden: 0 }, /no model Tagged can use/],
-    [{ models: [], hidden: 2 }, /no model Tagged can use/],
+    [{ models: [], hidden: 0, problem: 'forbidden-origin' }, /refused Tagged/],
+    [{ models: [], hidden: 0, problem: 'unreachable' }, /Ollama is not answering/],
+    [{ models: [], hidden: 0 }, /has no model/],
+    [{ models: [], hidden: 2 }, /has no model/],
   ])('never says to choose a model when there is none to choose: %j', async (answer, text) => {
     open('ai', {
       'ai.status': status(),
@@ -236,24 +238,88 @@ describe('AI', () => {
     });
     await press(/^Ollama/);
     await press('Connect');
-    expect((await screen.findByRole('alert')).textContent).toMatch(text);
+    expect(await screen.findByText(text)).toBeTruthy();
     expect(screen.queryByText(/Choose a model/)).toBeNull();
-    expect(screen.queryByText(/, connected/)).toBeNull();
+    expect(screen.queryByText('AI is ready')).toBeNull();
     expect(screen.queryByLabelText('Model')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Try it' })).toBeNull();
   });
-  it('says what is wrong when the screen is opened again, until it works', async () => {
-    let answer: object = { models: [], hidden: 0, problem: 'forbidden-origin' };
-    open('ai', {
-      'ai.status': status(ollama),
-      'ai.set': { status: status(ollama) },
-      'ai.models': () => answer,
+  it('looks again by itself on coming back from the app, and keeps the steps meanwhile', async () => {
+    let answer: unknown = { models: [], hidden: 0, problem: 'forbidden-origin' };
+    open('ai', { 'ai.status': status(ollama), 'ai.models': () => answer });
+    await screen.findByText(/refused Tagged/);
+    expect(screen.getByText(/OLLAMA_ORIGINS=|OLLAMA_ORIGINS "/)).toBeTruthy();
+    let say: (v: unknown) => void = () => undefined;
+    answer = new Promise((resolve) => {
+      say = resolve;
     });
-    await screen.findByText(/Quit it and open it again/);
-    answer = { models: ['m'], hidden: 0 };
-    await press('Connect');
+    fireEvent.focus(window);
+    expect(screen.getByText(/refused Tagged/)).toBeTruthy();
+    say({ models: ['m'], hidden: 0 });
     expect(await screen.findByLabelText('Model')).toBeTruthy();
-    expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.getByText(/, connected/)).toBeTruthy();
+    expect(screen.queryByText(/refused Tagged/)).toBeNull();
+  });
+  it('says it is ready only when the app still has the chosen model', async () => {
+    open('ai', {
+      'ai.status': status({ ...ollama, model: 'gone' }),
+      'ai.models': { models: ['m'], hidden: 0 },
+    });
+    expect(await screen.findByText(/no longer has gone/)).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Where to use it' })).toBeNull();
+    expect(screen.queryByText('AI is ready')).toBeNull();
+    cleanup();
+    open('ai', {
+      'ai.status': status({ ...ollama, model: 'm' }),
+      'ai.models': { models: ['m'], hidden: 0 },
+    });
+    expect(await screen.findByText('AI is ready')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Where to use it' })).toBeTruthy();
+    expect(screen.getByText('Ollama is connected and uses m.')).toBeTruthy();
+    // The form is out of the way until it is asked for.
+    expect(screen.queryByLabelText('Address')).toBeNull();
+    await press('Change app or address');
+    expect(screen.getByLabelText<HTMLInputElement>('Address').value).toBe(ollama.url);
+  });
+  it.each([
+    [{ tags: ['cake'], source: 'local', model: 'm' }, /It works\..*cake\. From m on this computer/],
+    [{ tags: [], source: 'local', model: 'm' }, /It works\..*no tags this time/],
+    [{ tags: [], problem: 'timeout' }, /^The model took too long\.$/],
+    // Ollama failed and Chrome's own answered: both are said.
+    [{ tags: ['cake'], source: 'builtin', problem: 'unreachable' }, /did not answer.*built-in AI/],
+    [{ tags: [] }, /^No model answered\.$/],
+  ])('tries the model on a made-up page: %j', async (answer, text) => {
+    const s = open('ai', {
+      'ai.status': status({ ...ollama, model: 'm' }),
+      'ai.models': { models: ['m'], hidden: 0 },
+      'ai.suggestTags': answer,
+    });
+    await press('Try it');
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(s.argsOf('ai.suggestTags')).toEqual([
+      expect.objectContaining({ url: 'https://example.com/lemon-cake', kind: 'model' }),
+    ]);
+  });
+  it('asks Chrome again inside the click when access was taken away', async () => {
+    const perms = fakePerms(true);
+    const s = open(
+      'ai',
+      {
+        'ai.status': status({ ...ollama, granted: false }),
+        'ai.set': { status: status(ollama) },
+        'ai.models': { models: ['m'], hidden: 0 },
+      },
+      perms
+    );
+    expect(await screen.findByText('Ollama is not connected')).toBeTruthy();
+    expect(s.argsOf('ai.models')).toEqual([]);
+    await asksInTheClick(perms, await button('Allow and reconnect'));
+    expect(await screen.findByLabelText('Model')).toBeTruthy();
+  });
+  it('gives each system the command that lasts there', () => {
+    const o = 'chrome-extension://x';
+    expect(allowCommand(o, 'mac')).toBe(`launchctl setenv OLLAMA_ORIGINS "${o}"`);
+    expect(allowCommand(o, 'windows')).toBe(`setx OLLAMA_ORIGINS "${o}"`);
+    expect(allowCommand(o, 'other')).toBe(`OLLAMA_ORIGINS="${o}" ollama serve`);
   });
   it.each([
     'https://api.openai.com/v1',

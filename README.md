@@ -8,6 +8,7 @@
 <p align="center">
   <a href="#install">Install</a> &nbsp;&nbsp;
   <a href="docs/guide/README.md">Guide</a> &nbsp;&nbsp;
+  <a href="#bring-your-own-local-ai">Local AI</a> &nbsp;&nbsp;
   <a href="#keys">Keys</a> &nbsp;&nbsp;
   <a href="#what-leaves-your-computer">Privacy</a> &nbsp;&nbsp;
   <a href="#no-twins">No Twins</a> &nbsp;&nbsp;
@@ -46,6 +47,14 @@ Write `close duplicates` or `suspend everything except github`. Tagged shows exa
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/ask-dark.webp">
   <img src="docs/images/ask-light.webp" width="100%" alt="Typing save the Lisbon tabs lists the three tabs that would be saved, each with a Leave out button, above a Do it button.">
 </picture>
+
+## Bring your own local AI
+
+Connect [Ollama](https://ollama.com), [LM Studio](https://lmstudio.ai) or another app that runs models on your computer, and choose a model. Where Chrome has its own built-in model, Tagged can use that with no setup.
+
+It suggests tags, names tab groups, sums up saved pages, and helps when Tagged doesn't understand what you typed. It never closes or changes anything by itself, private sites are never sent to it, and only addresses on your own computer work, so there is no cloud key to paste.
+
+Everything also works without AI. [Set it up](docs/guide/ai-and-search.md)
 
 ## See everything at once
 
@@ -110,7 +119,7 @@ Nothing, unless you turn on one of these:
 | Turn on search by meaning | A search model is downloaded once, and runs on your computer |
 | Check saved pages | Each saved link is visited once, to see if it still opens |
 
-AI is optional and stays on this computer too: Chrome's built-in model, or one you run yourself with an app such as Ollama.
+AI is not in this list because it [runs on your computer](#bring-your-own-local-ai).
 
 Saved pages are ordinary Chrome bookmarks. If you have Chrome sync on, Google syncs them like your other bookmarks.
 

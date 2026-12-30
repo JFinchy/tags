@@ -3,6 +3,8 @@
 ## Unreleased
 
 - The layout buttons in Tabs look right from the start, not only after you opened Site.
+- **Set up AI** says whether AI is ready, what to do when it is not, and where to use it. **Try it** asks the model something.
+- Tag suggestions and **Summarise** say which model answered, or why none did. **Summarise** only shows where there is something to sum up and AI to do it.
 
 ## 0.1.0
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import type { FullSpot } from '../../../background/full-spots';
 import { FullPageGate } from '../FullPageGate';
 import { Button } from '../parts';
@@ -134,7 +134,15 @@ export function SettingsScreen({
 }
 
 /** A heading, or a row: its title (empty: that of its screen), a line about it, where it leads, and how it is set now. */
-type Row = string | [title: string, about: string, to: ScreenId | (() => void), value?: string];
+type Row = string | [title: string, about: string, to: ScreenId | (() => void), value?: ReactNode];
+
+/** Only where the worker says it: in the full page. */
+function AiState({ transport }: Pick<ScreenProps, 'transport'>) {
+  const ai = useLoad(transport, 'ai.status', ['settings']).value;
+  if (!ai) return null;
+  if (ai.server === 'off') return ai.builtin.prompt ? 'Chrome’s own' : 'Not set up';
+  return !ai.granted ? 'Not connected' : ai.model || 'Choose a model';
+}
 
 function List({
   transport,
@@ -205,7 +213,12 @@ function List({
     ['History', 'Undo any step of the last 7 days', onHistory, '⌥H'],
     'Finding and suggesting',
     ['', 'Bookmarks, search by meaning, other devices', 'find'],
-    ['', 'Suggests tags and what to keep', 'ai'],
+    [
+      '',
+      'Suggests tags and what to keep',
+      'ai',
+      full ? <AiState key="ai" transport={transport} /> : undefined,
+    ],
     [
       'Tag suggestions and bookmark titles',
       'Tags from the same site, and tags in bookmark names',
